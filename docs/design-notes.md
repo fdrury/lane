@@ -404,9 +404,14 @@ deterministic, and bounded**.
           }
       } overspeed_check
       ```
-    - Open: outcome labels (`above`/`overlap`/`below`, or `a > b` /
-      `a ?= b` / `a < b`). Also whether `compare` takes an optional extra
-      margin (`margin 50`) and whether that replaces `within … of`.
+    - Open: outcome labels: words (`above`/`overlap`/`below`) or
+      operator symbols (`a > b` / `a ?= b` / `a < b`). Owner undecided.
+    - **Decided: no built-in margin.** A margin is ordinary arithmetic on
+      an operand, e.g. `compare c (airspeed_kt, vne_kt - margin_kt)`, or
+      a user-written function.
+    - Proposed: drop `within … of`. Approximate equality is the `overlap`
+      outcome of `compare`, with a margin added by arithmetic if needed.
+      That leaves one construct for all comparisons of values with error.
     - The error bounds come from the error tracker and are constants. They
       are listed in the compiler report, so nothing is hidden.
 
