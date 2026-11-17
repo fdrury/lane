@@ -99,8 +99,8 @@ review-report generator render names visually. For example,
 | R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
 | R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
-| R23 | Arrays and lists are bit-packed by default when their element range leaves unused bits. Full-width elements (e.g. bytes) use plain layout. No project-wide flag. | Decided |
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
+| R23 | Arrays and lists are bit-packed by default when their element range leaves unused bits. Full-width elements (e.g. bytes) use plain layout. No project-wide flag. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
