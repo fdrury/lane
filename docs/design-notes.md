@@ -587,6 +587,87 @@ bugs:
   Formatting buffers are sized at compile time, and formatting can't
   overflow.
 
+## Type and unit registry: `.bakery` files (owner's idea, proposed)
+
+One file (or a few) defines the types for a whole project or folder
+scope, instead of scattering type definitions through the code. Contents:
+
+- **Dimensions:** length, time, mass, angle (turns), and so on.
+- **Units:** `m`, `s`, `ft` (= 381/1250 m, an exact rational), `kt`.
+- **Quantity kinds:** speed = length/time; torque and energy are distinct
+  kinds that share a dimension.
+- **Domain types:** `airspeed`, which is a speed in kt with range,
+  resolution, and accuracy.
+- **Name grammar:** which name suffixes map to which type and unit (the
+  compiler decodes `airspeed_kt` using the registry).
+- **Declared operations:** `length / time -> speed`, and so on (R4).
+- **Conversions:** exact-rational factors, with rounding stated.
+
+Proposed rules:
+- Written in a **declarative subset of Lane**, using the same parser, so
+  there is only one grammar to qualify. The `.bakery` extension marks the
+  file's role.
+- **Scoping:** a `.bakery` applies to its folder and every subfolder.
+  Subfolders may **add** types but never **redefine** or shadow inherited
+  ones. Strict and predictable.
+- A **standard bakery** ships with the language: SI dimensions and units
+  plus common aerospace and automotive units. It is verified once, so
+  projects don't start from scratch.
+- The Icing renderer and the MC/DC test generator read the same registry,
+  for display and for unit-aware test values.
+- Open: libraries bring their own `.bakery`. How are conflicts between
+  two libraries' types resolved? Probably all libraries must share the
+  standard bakery's dimensions, and library-specific types are namespaced
+  by library.
+
+## Imports and modules (proposals, undecided)
+
+Owner's goals: a clear distinction between libraries and local files (as
+in C's `<...>` vs `"..."`), no include paths, and maximum strictness.
+
+**Proposal A: two keywords, root-relative paths**
+```
+use lib aerolib.atmosphere;          -- external library, by package name
+use local flight.control.pid;        -- this project, path from project root
+```
+- The folder structure *is* the module structure. No relative `../`
+  paths and no search paths.
+- `lib` and `local` are distinct namespaces. A local module can never
+  shadow a library, or the reverse.
+
+**Proposal B: manifest-driven (strictest)**
+- A project manifest lists **every** module and **every** library (exact
+  version + content hash). An import may only name something in the
+  manifest; anything else is an error.
+- The whole dependency graph is visible in one reviewed file. Like Ada
+  GPR project files or Bazel BUILD files.
+- Certification bonus: the manifest is most of a DO-178C **Software
+  Configuration Index**, which could be generated from it.
+
+**Proposal C: explicit item imports**
+```
+use lib aerolib.atmosphere { density_at, sea_level_pressure };
+```
+- Every imported name is listed, with no wildcards. A reader can find the
+  origin of any name without tools.
+
+**Strictness rules (proposed for any option)**
+- No wildcard imports.
+- No circular imports. The module graph is a DAG, which also gives
+  modular proofs and build order.
+- No conditional imports and no preprocessor.
+- Unused imports are compile errors.
+- Libraries pinned by version **and** content hash (supply-chain
+  integrity).
+- **Criticality-aware imports:** each library and module declares its
+  assurance level (DAL A-E / ASIL A-D / QM). Importing lower-assurance
+  code into higher-criticality code is a compile error unless a
+  partitioning or justification record is declared.
+
+**Recommendation:** combine them. B's manifest for libraries and
+versions, A's `lib`/`local` keywords and root-relative paths, and C's
+explicit item lists.
+
 ## Integer representation (R22, decided: compiler chooses)
 
 The user declares only the **range**. Signedness and bit width are chosen
