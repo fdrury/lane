@@ -635,6 +635,33 @@ generics are a verification burden in safety-critical work.
   5. PowerPC (NXP e200/e500/e6500): automotive (MPC57xx) and legacy and
      current avionics.
   6. RISC-V: emerging, open ISA.
+- **WebAssembly target (proposed, possibly early).** The Rust-for-web
+  equivalent: Rust compiles to `wasm32` and uses wasm-bindgen, wasm-pack,
+  and Trunk. Lane maps onto Wasm unusually well:
+  - Wasm has only *structured* control flow: `block`, `loop`, and
+    `br <label depth>`. Lane contexts, including leaving or restarting an
+    outer context, map directly, with no goto and no flag variables.
+  - Static memory fits Wasm's linear memory, so no allocator is needed.
+  - Integer-only arithmetic fits Wasm's deterministic i32/i64 operations.
+    128-bit intermediates are emitted as i64 pairs.
+  - Wasm has a formal, mechanized specification (WasmCert), which helps
+    qualification arguments.
+  - Simpler than a native target: a single module binary format, with no
+    linker or ELF.
+  - Runs everywhere through a runtime (wasmtime, or a browser), so it is
+    a portable way to execute Lane tests before native backends exist.
+    It could replace or follow the IR interpreter.
+  - Enables a **browser playground**: the Lane compiler itself compiled
+    to Wasm, with editor, Icing rendering, and prover in the browser.
+    Valuable for adoption when open-sourced.
+  - Use cases: simulation and "digital twin" runs of the same verified
+    control law, HMI prototypes, and teaching.
+  - Needs: the Wasm emitter, a JS binding generator for exported and
+    imported functions (how quantity types appear to JS, e.g. scaled
+    integers plus unit metadata), and text/strings, which Lane hasn't
+    designed yet.
+  - Wasm is a *target*, not an intermediate language. The native product
+    path stays stand-alone (R15).
 - **Stage 0 language: Rust** (proposed). It has memory safety, enums and
   pattern matching that suit ASTs and IR, built-in testing, and
   cross-platform builds. C would mean faster-to-crash string and tree
