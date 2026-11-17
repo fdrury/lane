@@ -105,6 +105,7 @@ review-report generator render names visually. For example,
 | R25 | Unit conversions and SI prefixes are declared in `.bakery` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. | Decided |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle |
 | R27 | English keywords preferred over symbols and shorthand, each with exactly one meaning and no false friends. | Decided |
+| R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The bakery rejects unit tokens that collide case-insensitively. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -663,7 +664,26 @@ by these rules (proposed):
   source, but never invisible.
 - Prior art: the Mars Climate Orbiter loss (lbf·s vs N·s) is exactly what
   typed, automatic conversion prevents.
-- **Naming hazard to resolve in the name grammar:** prefix/unit
+- **Decided (R28): identifiers and keywords are case-insensitive** (as
+  in Ada, Fortran, Pascal, SPICE). The formatter rewrites every
+  occurrence to one canonical capitalization: the declared spelling for
+  names, lowercase for keywords. `Airspeed_KT` and `airspeed_kt` are the
+  same name, and only one form ever appears in formatted code.
+  - Consequence: unit tokens that differ only by case collide.
+    - `MW` megawatt vs `mW` milliwatt: a factor of 10^9.
+    - `Mm` megametre vs `mm` millimetre.
+    - `Pa` pascal vs `pA` picoampere.
+    - `T` tesla vs `t` tonne.
+  - **The bakery must reject any case-insensitive collision** between
+    unit tokens, prefixed or not. The registry is then guaranteed
+    unambiguous.
+  - Name tokens therefore need case-independent spellings. Options:
+    (a) spelled-out units and prefixes (`power_megawatt`,
+    `length_millimetre`), matching the English-keyword philosophy;
+    (b) SPICE-style short tokens (SPICE is case-insensitive and uses
+    `m` = milli and `meg` = mega). Icing renders proper SI symbols (MW,
+    mm, µs) in the editor either way.
+- **Naming hazard (now partly resolved by R28):** prefix/unit
   collisions. `m` is metre *and* milli. `ms` could be millisecond or
   metre·second. `M` (mega) vs `m` (milli) needs case-sensitive names, or
   spelled-out prefixes. The suffix grammar must make every unit string
