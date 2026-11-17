@@ -96,7 +96,7 @@ review-report generator render names visually. For example,
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values. Values carrying error are compared with an explicit tolerance. | Decided; syntax proposed (`within … of`) |
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
-| R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided (`!=` and `definitely`/`possibly` proposed) |
+| R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided (`!=` decided; `definitely`/`possibly` keywords undecided) |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -368,6 +368,8 @@ deterministic, and bounded**.
       (a + err_a > b − err_b).
     - Example: an overspeed warning uses `possibly speed > limit` (warn
       early). Permission to proceed uses `definitely` (only when sure).
+    - Keyword alternatives under consideration: `definitely`/`possibly`,
+      `certainly`/`possibly`, `surely`/`maybe`, `all`/`any`. Owner undecided.
     - The error bounds come from the error tracker and are constants. They
       are listed in the compiler report, so nothing is hidden.
 
@@ -376,7 +378,7 @@ deterministic, and bounded**.
 - `:=` is assignment. `==` is equality (exact values only, R17).
 - A lone `=` is not an operator at all, so it is a syntax error. That
   makes C's `if (a = b)` bug impossible.
-- Proposed: `!=` for not-equal. It is the most widely recognized form (C,
+- **Decided:** `!=` for not-equal. It is the most widely recognized form (C,
   Rust, Python, Java). Ada's `/=` and MATLAB's `~=` were rejected.
 - Logical operators are the keywords `and`, `or`, `not`.
 - **Decided (R18): angles in turns (binary angular measurement, BAM).** A
