@@ -96,7 +96,8 @@ review-report generator render names visually. For example,
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values. Values carrying error are compared with an explicit tolerance. | Decided; syntax proposed (`within … of`) |
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
-| R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided (`!=` decided; `definitely`/`possibly` keywords undecided) |
+| R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
+| R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -359,17 +360,53 @@ deterministic, and bounded**.
   - The compiler checks the tolerance is at least the combined error of
     both operands. Otherwise the comparison could fail purely from
     rounding, and it is rejected.
-  - **Ordering comparisons on approximate values (proposed).** A bare
-    `<`, `<=`, `>`, `>=` is allowed only on exact values. With error, the
-    programmer must choose which way to be conservative:
-    - `definitely a > b`: true only if a > b for *every* value inside
-      both error bands (a − err_a > b + err_b).
-    - `possibly a > b`: true if a > b for *any* value inside the bands
-      (a + err_a > b − err_b).
-    - Example: an overspeed warning uses `possibly speed > limit` (warn
-      early). Permission to proceed uses `definitely` (only when sure).
-    - Keyword alternatives under consideration: `definitely`/`possibly`,
-      `certainly`/`possibly`, `surely`/`maybe`, `all`/`any`. Owner undecided.
+  - **Exact values (decided):** normal comparisons (`<`, `<=`, `>`, `>=`,
+    `==`, `!=`) apply as usual.
+  - **Values with error (owner's idea, R20, direction decided, syntax
+    open): a forced, exhaustive compare construct**, instead of
+    `definitely`/`possibly` keywords. Comparing a and b, with error bands
+    err_a and err_b, has exactly three outcomes:
+
+    | Outcome | Condition |
+    |---------|-----------|
+    | a certainly above b | a − err_a > b + err_b |
+    | bands overlap (indeterminate) | otherwise |
+    | a certainly below b | a + err_a < b − err_b |
+
+    - All three outcomes must be handled. By construction they are
+      exhaustive and mutually exclusive, which satisfies R9 with no proof
+      needed.
+    - Several outcomes may share a branch by **listing them explicitly in
+      one header**. There is no fallthrough. Each branch ends in
+      `leave`/`restart` (R9).
+    - Branch order has no meaning (the outcomes are exclusive). So an
+      editor "fill in missing cases" action can't introduce
+      order-dependent bugs.
+    - The overlap case forces the engineer to decide what "too close to
+      call" means. Example: an overspeed warning puts overlap with
+      "above" (warn early). Permission to proceed puts overlap with
+      "below" (act only when sure).
+    - With exact values, overlap reduces to `==`. The same construct is a
+      three-way compare (like C++ `<=>` or Rust `Ordering`).
+    - Owner's sketch: `compare(a,b){ a>b: a?=b: c:=1; a<b: c:=2; }`, using
+      `?=` for the overlap case. Adapted to the decided rules (named
+      context, braces, explicit leave):
+
+      ```
+      compare overspeed_check (airspeed_kt, vne_kt) {
+          above, overlap {
+              overspeed_warning := true;
+              leave overspeed_check;
+          }
+          below {
+              overspeed_warning := false;
+              leave overspeed_check;
+          }
+      } overspeed_check
+      ```
+    - Open: outcome labels (`above`/`overlap`/`below`, or `a > b` /
+      `a ?= b` / `a < b`). Also whether `compare` takes an optional extra
+      margin (`margin 50`) and whether that replaces `within … of`.
     - The error bounds come from the error tracker and are constants. They
       are listed in the compiler report, so nothing is hidden.
 
