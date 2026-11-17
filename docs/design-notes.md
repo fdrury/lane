@@ -616,6 +616,44 @@ code (R2).
   conversion between interface and internal types is explicit.
 - Fixed-point types follow the same rule for their stored integer.
 
+### Bit packing (proposed)
+
+Storing exactly the bits a range needs: 0..100 → 7 bits, 0..1000 → 10
+bits, a flag → 1 bit.
+
+- **Cost per access:**
+  - Read = load word, shift, mask (+ sign-extend if signed).
+  - Write = read-modify-write: load, clear field, OR in value, store.
+  - A field that straddles a word boundary needs two loads/stores.
+  - Typically 2-6 extra instructions. That is still deterministic, so
+    WCET stays analyzable.
+- **Benefit:** modest for scalars (7 vs 8 bits saves 12.5%). Large for
+  arrays of small-range values: flags save 87.5%, 10-bit values save
+  37.5%, and tables, history buffers, and logs gain the most. On MCUs,
+  RAM is usually scarcer than flash, so trading code size (flash) and
+  cycles for RAM is often a good deal.
+- **Safety hazard: concurrency.** Read-modify-write on a shared word
+  means that if an ISR or another task writes a neighbouring field
+  between the load and the store, its update is lost. **Rule: the
+  compiler must not pack together data written by different
+  tasks/ISRs.** It must reject the layout (or use atomic access), never
+  silently allow it.
+- Never applies to interface types; their layout is explicit (R22).
+- **Granularity (proposed):**
+  - Per-declaration `packed` (mainly arrays and records), where the
+    savings concentrate.
+  - Optionally a project-wide default in the build configuration.
+  - Certification note: the layout mode is part of the verified
+    configuration. Tests and analyses must run on the layout that ships.
+- **Middle ground:** byte packing rounds to whole bytes, e.g. 0..100000
+  in 3 bytes instead of 4. Fewer shift/mask operations, but unaligned
+  accesses fault on some cores (e.g. Cortex-M0), so the compiler must
+  emit byte-wise access there.
+- **Free win (proposed default):** the compiler reorders fields of
+  *internal* records (never interface records) to remove padding. This
+  saves memory at no speed cost. The rule is documented, and the result
+  appears in the layout report.
+
 ## Limited object orientation (proposed)
 
 Reference: **DO-332**, the Object-Oriented Technology and Related
