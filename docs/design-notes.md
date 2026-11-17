@@ -98,7 +98,7 @@ review-report generator render names visually. For example,
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
 | R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
-| R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
+| R21 | Strings are fixed-length 7-bit ASCII character arrays, padded with spaces. | Decided |
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 | R23 | No bit packing for now. Every value uses its standard width (R22). The packing analysis is kept for a possible future version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, using a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
@@ -108,6 +108,7 @@ review-report generator render names visually. For example,
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The bakery rejects unit tokens that collide case-insensitively. | Decided |
 | R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). `__` separates the unit from the rest of the name. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. | Decided |
+| R31 | Constants are UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case still has no meaning to the compiler. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -583,12 +584,23 @@ bugs:
     finding the length takes O(n), and strings can't contain a 0 byte.
     Null-terminated text is produced only at OS/hardware boundaries, by
     explicit conversion.
-  - **Owner currently leaning toward the alternative**: exact fixed
-    length padded with spaces (Ada `String`, Fortran `CHARACTER*N`). It is
-    simpler and has no length field. Its weakness is that padding is a
-    common source of confusion. If adopted, trailing spaces must have
-    defined meaning in comparisons (Fortran and SQL `CHAR` ignore them).
-    Not yet decided.
+  - **Decided: exact fixed length, padded with spaces** (as in Ada
+    `String`, Fortran `CHARACTER*N`). This supersedes the bounded
+    capacity-plus-length proposal above.
+    - Natural starting value: all spaces, so there is never uninitialized
+      text.
+    - **Timing:** every operation (copy, compare, search) touches exactly
+      N characters, independent of content, so execution time is
+      constant and WCET equals the actual time.
+    - Assigning a shorter literal pads it. A longer one is a compile
+      error, never silent truncation. Runtime text from outside (e.g. a
+      received message) that might not fit must be handled explicitly.
+    - Trailing spaces are not data: "ABC" in a 6-char string *is*
+      "ABC␣␣␣". Text with meaningful trailing spaces needs a byte array.
+    - Open: comparing strings of different lengths. Either pad the
+      shorter one (Fortran rule) or require equal lengths (stricter).
+    - "Used length" = position of the last non-space character. Finding
+      it is an O(N) scan, but N is fixed, so it is deterministic.
 - **Every index and slice is proven in bounds** (AoRTE). There are no
   runtime overruns.
 - **Literals** have their exact length. `"OVERSPEED"` fits any string with
@@ -771,9 +783,9 @@ type airspeed is speed {
 operation distance / duration gives speed;
 ```
 
-**Lane code:**
+**Lane code** (constants in UPPER_SNAKE_CASE, decided as R31):
 ```
-constant vne_airspeed__knot := 250;
+constant VNE_AIRSPEED__KNOT := 250;
 variable indicated_airspeed__knot := 0;
 variable indicated_airspeed__metre_per_second := 0;
 ```
@@ -784,6 +796,24 @@ variable indicated_airspeed__metre_per_second := 0;
   - the words before the type are free description (`vne`,
     `indicated`).
 - Every variable must be initialized. Storage is static (R5).
+- **R31:** constants are written in UPPER_SNAKE_CASE, and everything else
+  in lower snake_case. Names are case-insensitive (R28), so case carries
+  no meaning for the compiler. The formatter enforces it from the
+  declaration, for readers. Because of that, the `constant` keyword is
+  still required; capitalization alone can't make something constant.
+- **Ranges only in the bakery (owner leaning toward this; it answers open
+  question 2).** Effect on overflow proofs: the prover starts from the
+  type's range, which may be wider than a particular variable ever
+  needs. Mitigations, none of which need per-variable ranges:
+  - Flow-sensitive range analysis: inside `when x < 250 { ... }` or a
+    `compare` branch, the prover already knows the narrower bound.
+  - Function contracts (`requires`) narrow parameter ranges.
+  - Declare a narrower bakery type when a quantity really has a
+    narrower range.
+  - Cost: intermediate widths are chosen from type ranges, so they are
+    occasionally wider than strictly needed. There are also more bakery
+    types to declare. Benefit: every range is in one reviewed place, and
+    consistent across the project.
 - A variable stores values in the unit its name gives. The type's range,
   resolution, and accuracy are converted exactly (rational scale), so
   the same `airspeed` type can be held in knot or metre_per_second.
