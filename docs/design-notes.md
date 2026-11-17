@@ -1,0 +1,526 @@
+# Lane — Design Notes
+
+Name: **Lane** (decided for now, 2026-11-17). Formerly the working name "Pylon", dropped as too close to "Python". A nod to Drury Lane and the Muffin Man, and to lane-keeping: staying inside safe bounds.
+
+Living document. Records decisions (with rationale) and open questions.
+
+## Tool naming (bakery theme; ideas, nothing decided)
+
+The language name stays serious, and the tools can be playful. Candidates:
+
+| Tool | Name idea | Why |
+|------|-----------|-----|
+| Toolchain / compiler | **Muffin Man** (`muffinman`; avoid plain `muffin`, which is Cinnamon's window manager) | He lives on Drury Lane |
+| Formatter | **Tin** | Everything in its own fixed cup |
+| Prover | **Proof** / **Proofer** | Dough is proofed before baking |
+| Visual name renderer | **Icing** / **Frosting** | Makes names pretty without changing what's underneath |
+| Linter | **Sifter** | Sifts out the lumps |
+| Test / MC/DC generator | **Taster** | Checks every batch |
+| Package / library manager | **Pantry** | Where the ingredients live |
+
+## Name candidates (historical)
+
+| Name | Meaning | Conflicts found (2026-11-17) |
+|------|---------|------------------------------|
+| **Lane** | Drury Lane (the Muffin Man). Also lane-keeping: staying inside safe bounds | None found as a language (Lua "Lanes" is a threading library) |
+| Tin | Muffin tin: fixed cups, i.e. static allocation | Not checked |
+| Muffin | The Muffin Man | Tiny hobby project "MuffinScript"; too whimsical for certification documents? |
+| Vernier | Precision measurement scale; also vernier thrusters for spacecraft attitude control | None found |
+| Plumb | "True" / exactly vertical | Small 2014 functional language |
+| Datum | Engineering reference point | Several small projects |
+| Spar | Main structural member of a wing | Too close to SPARK |
+
+## Goals
+
+1. **Safety-critical use**: automotive (ISO 26262) and aerospace (DO-178C).
+   The incumbents are C, C++, and Ada/SPARK. Rust is being qualified
+   through Ferrocene and the Safety-Critical Rust Consortium.
+2. **Self-hosting**: the compiler will eventually be written in Lane.
+3. **Native formal methods** (decided): verification is part of the
+   language and compiler, not an add-on tool.
+
+## Formal methods design (draft)
+
+- Contracts are core syntax: `requires`, `ensures`, loop `invariant` and
+  `variant`, type invariants, ghost code.
+- Every program must prove absence of runtime errors (AoRTE): no
+  overflow, no division by zero, no out-of-range values, no
+  out-of-bounds indexing. A program without that proof does not compile.
+- Proving functional correctness is opt-in per module, at different
+  levels, similar to SPARK's stone/bronze/silver/gold levels.
+- The language is designed for provability: no aliasing or pointer
+  arithmetic, side-effect-free expressions, bounded loops, and ranged
+  types for every value. The unit system is the first layer of
+  verification.
+- The compiler generates verification conditions and sends them to SMT
+  solvers (Z3, CVC5, Alt-Ergo), possibly through Why3. Proofs are cached
+  so builds stay incremental.
+- Certification target: DO-333 credit for proofs, replacing some testing
+  (as SPARK does). This requires a qualification plan for the prover.
+- References: SPARK/Ada, Dafny, Why3, Frama-C/ACSL, F*, Lustre/Kind 2.
+
+## Visual rendering of names (idea)
+
+The source file stays plain ASCII, so diffs, reviews, and tool
+qualification work normally. The editor (LSP) and the documentation or
+review-report generator render names visually. For example,
+`speed_m_per_s` is shown with the unit as a fraction (m over s), and
+`accel_m_per_s2` is shown as m/s² stacked.
+
+- The rendering must be lossless and one-to-one, so a reviewer looking at
+  the rendered form sees exactly what was written.
+- Prior art: Fortress (Sun) rendered source as mathematical notation, and
+  Agda uses Unicode notation.
+- Rendering is easy only if the name grammar is strictly defined, which is
+  a reason to settle that syntax early.
+
+## Core rules (from the language owner)
+
+| # | Rule | Status |
+|---|------|--------|
+| R1 | A variable's type is encoded in its name. | Decided; syntax still open |
+| R2 | Base (primitive) types cannot be used directly. Every variable has a domain type. | Decided |
+| R3 | A variable's unit is encoded in its name. | Decided; syntax still open |
+| R4 | Arithmetic between types must be explicitly defined (e.g. `distance / time -> speed`). Operations that aren't defined are compile errors. | Decided |
+| R5 | All memory is statically allocated. No heap, ever. | Decided |
+| R6 | ~~One loop form: unconditional loop with break/continue.~~ Superseded by R7. | Superseded |
+| R7 | **Restartable contexts** replace loops. A named context runs once, top to bottom. Every path through it must end in an explicit restart or leave. Iteration happens only through an explicit restart. | Proposed; keywords still open |
+| R8 | Every context is named. Every restart and leave names its target. | Decided |
+| R9 | Conditionals are guarded contexts. Every branch ends in an explicit `leave` or `restart`; this is mandatory, with no shorthand. | Decided (proof of exhaustive and exclusive guards still proposed) |
+| R10 | Contexts and branches are delimited by braces `{ }`. Braces are always required, even around a single statement. | Decided |
+| R11 | Formatting (indentation, newlines, brace placement) has one canonical form, defined in the spec and enforced by the tooling. | Decided (K&R) |
+| R12 | Accuracy and error are declared on types, propagated through every operation, and enforced by the compiler. | Decided |
+| R13 | Every statement ends with `;`. Exactly one statement per line, enforced by the formatter. | Decided |
+| R14 | Mixed operators require parentheses. There is no implicit precedence. | Decided; exact rule proposed |
+| R15 | Lane stands alone. The compiler generates machine code directly, with no C or other intermediate language in the product path. | Decided |
+| R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
+
+### Notes on R10/R11 (braces and formatting)
+
+Sketch:
+
+```
+context choose_mode {
+    when airspeed_kt < stall_kt {
+        enter_recovery();
+        leave choose_mode;
+    }
+    otherwise {
+        hold_mode();
+        leave choose_mode;
+    }
+} choose_mode
+```
+
+- Semicolons (R13): statements end with `;`. Lines ending in `{` or
+  `}` do not. One statement per line. A long statement may wrap onto
+  continuation lines (indented further), but two statements never share a
+  line.
+
+- Proposal: the closing brace repeats the context name, and the compiler
+  checks that it matches. This keeps long and nested contexts readable.
+- Proposal: a canonical formatter ships with the compiler (like `gofmt`),
+  and the compiler or linter rejects code that isn't canonically
+  formatted. Style debates disappear from code review, and the
+  indentation always reflects the real structure (avoiding bugs like
+  Apple's "goto fail").
+- **Decided:** K&R brace style (opening brace on the same line) is the
+  canonical form. The owner found Allman acceptable too but preferred
+  K&R. Following R11, the formatter emits only K&R.
+
+### Notes on R5 (static memory)
+
+- Every array size and buffer capacity is a compile-time constant.
+- No recursion, so the compiler can compute the maximum stack depth
+  exactly. Option: give every local a fixed address too, so there is no
+  runtime stack at all.
+- Consequence for self-hosting: the compiler itself will have fixed
+  capacities (maximum identifiers, AST nodes, and so on) and will report
+  an error cleanly when one is exceeded.
+
+### Notes on R7/R8 (restartable contexts)
+
+Sketch (keywords not final):
+
+```
+context scan_sensors
+    variant sensors_remaining          -- must decrease on every restart
+    leave scan_sensors when sensors_remaining = 0
+    ...
+    restart scan_sensors
+end scan_sensors
+```
+
+- A single construct replaces loops, scoped blocks, and C's
+  "goto cleanup" pattern. A context with no `restart` is just a block
+  with structured early exit.
+- Every path must end in a terminator: the compiler rejects falling off
+  the end of a context, the same way it would reject a missing `return`.
+  Mid-context exits use `leave X when cond` or `restart X when cond`.
+- An inner context may leave or restart an outer context by name.
+- Termination: the proof obligation sits exactly at each `restart`. The
+  variant must strictly decrease, or a declared maximum restart count must
+  hold. This also gives WCET analysis its bounds.
+- A context marked as never-ending (for example, the top-level control
+  loop) must have no path that leaves it.
+- Control flow stays structured (a reducible control-flow graph), which
+  helps WCET analysis, MC/DC coverage, and proofs.
+- Prior art: Ada named blocks and loops, Zig and Rust labeled blocks,
+  Common Lisp `block`/`return-from`, Dijkstra's guarded commands.
+- **Conditionals are contexts too** (R9, proposed). A context can hold
+  guarded branches, as in Dijkstra's guarded commands:
+
+  ```
+  context choose_mode
+      when airspeed_kt < stall_kt
+          enter_recovery
+          leave choose_mode
+      when airspeed_kt >= stall_kt and airspeed_kt <= vne_kt
+          hold_mode
+          leave choose_mode
+      when airspeed_kt > vne_kt
+          reduce_power
+          leave choose_mode
+  end choose_mode
+  ```
+
+  - The guards must be proven **exhaustive** (some guard always holds) and
+    **mutually exclusive** (at most one holds). Order then doesn't matter,
+    and each guard can be reviewed on its own. `otherwise` is allowed but
+    must be explicit.
+  - Each branch ends in `leave` or `restart`, the same as any context.
+  - So if, if/else, switch/match, while, and loops are all one construct:
+    a named context, optional guards, and explicit terminators.
+  - Each guard is one MC/DC decision.
+  - **Decided:** the trailing `leave`/`restart` is mandatory on every
+    branch. There is no shorthand.
+- Keyword candidates for restart / leave: `restart`/`leave`,
+  `repeat`/`leave`, `again`/`done`. For the construct itself:
+  `context`, `block`, `step`, `phase`.
+
+### Notes on R4
+
+- Compiler check: a declared operation must also be dimensionally
+  consistent. For example, `speed / distance -> velocity` is wrong:
+  speed/distance has dimension 1/time. Requiring declarations *and*
+  checking them catches mistakes in the declarations themselves.
+- Some quantities share a dimension but are different kinds and must not
+  mix: torque vs. energy (both N·m), angle vs. a plain ratio, frequency vs.
+  angular rate.
+- Some quantities have an absolute and a relative form: timestamp vs.
+  duration, absolute vs. delta temperature, position vs. displacement.
+  For example, `timestamp - timestamp -> duration` is valid but
+  `timestamp + timestamp` is not.
+- Some quantities depend on a reference frame (body, NED, ECEF). The frame
+  may need to be part of the type.
+- Unit conversions (ft ↔ m, lbf·s ↔ N·s) must be explicit and declared once.
+  The Mars Climate Orbiter was lost to exactly this mix-up.
+
+## Number representations (proposed)
+
+Every numeric type declares a **range**. That is decided; the owner
+likes ranges. Proposed representations:
+
+1. **Integer.** Ranged, e.g. `0 .. 100`. Storage width is derived from the
+   range or set explicitly. Division semantics (truncate vs. floor) are
+   explicit.
+2. **Fixed-point.** A fraction whose denominator (the scale) is a
+   compile-time constant: value = stored_integer × scale (+ offset).
+   - This is the bounded form of the owner's integer/fraction idea. The
+     numerator is stored and the denominator lives in the type.
+   - Scale 2^-n gives binary fixed-point (fast shifts). Scale 10^-n gives
+     decimal (exactly 0.01). An optional offset matches CAN/DBC signal
+     encoding (physical = raw × factor + offset).
+   - Deterministic and fast, and needs no FPU. Common in automotive ECUs.
+   - Multiplication and division must state a rounding mode.
+3. ~~Floating-point.~~ **Decided: no floating point.** The owner wants to
+   avoid floating-point errors. Integers and fixed-point only.
+   - Dynamic range: 64-bit fixed-point covers aerospace needs. Earth–Moon
+     distance at micrometre resolution is about 3.8e14, well under 2^63
+     (about 9.2e18). The compiler sizes intermediates (up to 128 bits) from
+     the range proofs.
+   - Exactness rules:
+     - Adding or subtracting values with the same scale is exact.
+     - Multiplying is exact into the widened product scale.
+     - Rounding happens **only** when narrowing into a coarser declared
+       type, and the code must state the rounding mode. Rounding is
+       always visible in the source.
+   - Division, sqrt, and trig can't be exact in any representation. Their
+     error is bounded, deterministic, and specified (library contracts;
+     CORDIC for trig).
+   - **Decided: error tracking (R12).** Types declare an accuracy. The
+     compiler propagates error bounds through every operation and
+     **enforces** them: if it can't prove the declared accuracy, the build
+     fails. Prior art: Gappa, FPTaylor, Daisy/Rosa.
+     - Accuracy can be absolute (±0.05 m/s) or relative (±0.1%, i.e.
+       significant figures). Relative error near zero needs care, so it
+       may need an absolute floor.
+     - Error sources: arithmetic rounding **and** input uncertainty
+       (sensor accuracy declared at the interface). The result is total
+       uncertainty, not just numerical error.
+     - Worst-case (interval) bounds are what get proven. Statistical
+       (1σ, GUM-style) bounds could be reported, but not used as proof.
+     - **Decided:** the compiler never changes representations or scales
+       automatically to meet a tolerance. It reports where the error
+       budget is exceeded, and the programmer fixes the types. Nothing
+       happens behind the scenes.
+
+### Intermediate overflow (proposed)
+
+- **Exact intermediate semantics.** Every expression means its exact
+  mathematical value. Each subexpression's range follows from the ranges
+  of its operands. For example, `a * b` with a in 0..1000 and b in
+  0..1e6 gives 0..1e9.
+- The spec fixes a deterministic rule: each intermediate gets the
+  smallest supported width that holds its proven range, capped at 128
+  bits. If a subexpression can't be proven to fit, **the program is
+  rejected**. There is no wraparound, no saturation, and no runtime trap.
+  The chosen intermediate widths are listed in the compiler's report, so
+  nothing is hidden.
+- If interval analysis is too pessimistic (e.g. `x - x`, or `(a*b)/c`
+  where a and b are correlated), the SMT prover uses contracts and
+  invariants to prove tighter bounds. Or the programmer splits the
+  expression into named steps with declared types.
+- **No reassociation.** Evaluation order is exactly as written. `(a*b)/c`
+  and `a*(b/c)` differ in range and rounding, so the compiler never
+  swaps one for the other.
+- **Decided (R14): mandatory parentheses.** There is no operator
+  precedence to remember. Proposed exact rule: only a chain of the *same*
+  associative operator may go without parentheses (`a + b + c`,
+  `a * b * c`, `p and q and r`). Anything else needs them: `(a * b) / c`,
+  `(a - b) - c`, `(x > 0) and (y > 0)`. Chains evaluate left to right.
+- Accumulators in restartable contexts: the range proof uses the
+  context's restart bound and a loop invariant (e.g.
+  sum ≤ count × max_item).
+- Open: under R4 every operation must be declared. Do intermediate unit
+  types (e.g. m·m inside `(d * d) / t`) need declarations, or only the
+  final result?
+
+**Exact rationals (integer/integer pairs) only at compile time**: for
+constants and unit conversion factors (e.g. ft→m = 381/1250 exactly),
+rounded once, at a defined point, into the target type.
+
+Why not runtime rationals:
+- Every finite float is exactly m × 2^e, so a rational *can* represent
+  it. But binary64 needs numerators and denominators of up to about 1,075
+  bits, not 64.
+- Denominators grow with every add or multiply. Reducing them needs a GCD,
+  whose run time depends on the data, which works against WCET analysis
+  and static memory.
+- sqrt, sin, cos, and atan2 give irrational results, so rounding is
+  needed anyway.
+- There is no hardware support.
+
+General rules: no implicit conversions between representations.
+Conversions state their rounding mode. Overflow is ruled out by the range
+proof.
+
+## Built-in test framework with MC/DC generation (proposed)
+
+Goal: the toolchain does the mechanical work of reaching MC/DC, and the
+human supplies only what must come from the requirements.
+
+**Why this language makes it tractable**
+- Every decision is explicit and named (context plus guard). There is no
+  hidden control flow.
+- Every input has a declared range, so the input domain is bounded. The
+  SMT solver can *construct* inputs that make each condition
+  independently affect the decision. Most tools only measure coverage
+  after the fact.
+- **Infeasible combinations are proven infeasible**, not left as
+  unexplained gaps. The proof becomes the coverage justification.
+- No heap, no recursion, static memory: harnesses are simple and
+  deterministic.
+
+**Workflow**
+1. Requirements-based tests come first. Each test links to a requirement
+   ID.
+2. The tool measures coverage (statement, decision, MC/DC) at Lane source
+   level.
+3. For each gap, the tool generates the minimal MC/DC case set (n+1 cases
+   for n conditions) and shows the inputs to the user, rendered with
+   units.
+4. **The user enters the expected result *blind*,** without seeing what
+   the code computes, from the requirement. Then the tool runs the code
+   and compares. This avoids the "oracle problem" of rubber-stamping
+   whatever the code does.
+5. Where a function has `ensures` contracts derived from requirements,
+   those contracts are an independent oracle and check results
+   automatically.
+6. Gap analysis as DO-178C §6.4.4.3 requires: a gap that no requirement
+   explains is classified as (a) a missing or incomplete requirement,
+   (b) dead code to remove, or (c) deactivated code to justify. The tool
+   must not just generate tests to cover code with no requirement.
+
+**Test records** are reviewable, version-controlled data: inputs,
+expected outputs (with unit and tolerance, using R12), requirement ID,
+rationale, who confirmed, and when.
+
+**Also generated:** boundary-value cases from the declared ranges and
+resolutions (min, min+step, nominal, max−step, max), and robustness cases
+at hardware/interface boundaries, where raw data enters the type system.
+
+**Qualification:** test generation and coverage measurement are
+verification tools, qualified under DO-330 TQL-5. That is far lighter
+than the compiler's qualification. Coverage is measured on Lane source.
+The C backend must preserve decision structure so source-to-object
+traceability holds for Level A.
+
+## Compilation and traceability (proposed)
+
+DO-178C Level A requires source-to-object traceability (§6.4.4.2b).
+Object code that doesn't trace to source needs extra verification.
+Traceability therefore limits optimization. That fits the "nothing
+behind the scenes" principle.
+
+**Decided (R15): Lane stands alone. No C (or other language) in the
+product path.** The Lane compiler generates machine code itself.
+
+**Lane → Lane IR → machine code (our compiler)**
+- Deterministic, structure-preserving translation. Each Lane statement
+  becomes an identifiable machine-code sequence, using a small,
+  documented set of code-generation templates (which are themselves
+  reviewable).
+- Emits a **trace map**: Lane file:line ↔ object address (plus
+  requirement IDs), and debug info (DWARF) pointing at Lane source.
+- With only one translation step, traceability is *direct*.
+- No optimizing transformations: no inlining, common-subexpression
+  elimination, reordering, or loop transformations.
+- Allowed: evaluating compile-time constants (exact rationals → declared
+  type), which is already part of the language semantics.
+- **Advisory optimizer:** the compiler *reports* opportunities ("this
+  expression is computed twice; consider naming it") and never applies
+  them itself. The programmer makes the change in source, where it is
+  reviewed and traced.
+- **Dead code is a compile error**, never silently removed. DO-178C wants
+  dead code removed from the source.
+
+**Consequences of standing alone**
+- The MISRA C mapping problem disappears. `restart` and `leave` of any
+  context, inner or outer, are plain jumps in machine code.
+- We must build: an instruction selector per target ISA, an object-file
+  writer (ELF; PE/COFF for a Windows host), a linker or linker-script
+  handling, startup code, and debug info.
+- The whole compiler is ours to qualify (DO-330 TQL-1 / ISO 26262 TCL3).
+  The no-optimization, template-based design keeps that tractable.
+  Consider translation validation (checking each output against its
+  source) as additional evidence.
+- Automated checks compare decision counts and branch structure between
+  Lane source and object code.
+
+**Performance:** most of the cost is offset by the language itself: no
+heap, static memory, fixed-point (no FPU), and no dynamic dispatch. A
+straightforward translation is already efficient, and unoptimized,
+predictable code also makes WCET analysis tighter.
+
+## Limited object orientation (proposed)
+
+Reference: **DO-332**, the Object-Oriented Technology and Related
+Techniques supplement to DO-178C. Its vulnerability analysis covers:
+inheritance (requires *local type consistency* / Liskov substitution
+verification), dynamic dispatch (coverage and WCET problems),
+polymorphism, overloading, type conversion, exceptions, dynamic memory
+and garbage collection, virtualization, templates/generics, and inlining.
+
+Strategy: include the features that carry low risk under DO-332, and leave
+out the ones that create the verification burden. Then most OOT-specific
+objectives don't apply, and we document why.
+
+**Include ("struct as object")**
+- **Records:** named fields, each with its own type, unit, range, and
+  accuracy.
+- **Methods:** functions bound to a record type, with an *explicit* self
+  parameter (no hidden `this`). Parameter modes are explicit: `in`,
+  `out`, `in out` (as in Ada). No pointers.
+- **Encapsulation:** private fields, modifiable only by the record's own
+  module.
+- **Type invariants:** proven to hold at every public boundary. This ties
+  into native formal methods.
+- **Composition:** a record contains other records.
+- Records can be quantities: e.g. a 3-vector in a reference frame. Their
+  arithmetic is declared the same way as scalar arithmetic (R4).
+
+**Exclude**
+- Inheritance and subclassing (so no LSP verification is needed).
+- Dynamic dispatch / virtual methods (so no vtables and no dispatch
+  coverage problem).
+- Overloading. It also conflicts with type-in-name.
+- Hidden constructors/destructors. Initialization is explicit, and
+  destructors are pointless with static memory.
+- Exceptions, and GC or dynamic allocation (already excluded by R5).
+
+**Decided (R16): no user-defined generics.** The owner's reasoning:
+generics are a verification burden in safety-critical work.
+- Every instantiation must be verified separately (DO-332), and
+  instantiations multiply code, test, and proof effort.
+- Mitigation: **language-provided** fixed-capacity building blocks,
+  verified once as part of the language and compiler qualification. Users
+  can't write generic code, but they can use these with any element type:
+  - Arrays: fixed length, indexed by a ranged index type (as in Ada).
+  - Possibly bounded stack, queue/ring buffer, and table/map, all with
+    static capacity.
+- Mitigation: **built-in numeric operations on every quantity type**:
+  comparisons, `min`, `max`, `abs`, `clamp`. Without them, every unit
+  type would need its own copies. `sqrt` follows declared dimension rules
+  (sqrt of m² → m).
+- Remaining cost: algorithms like sort or search over different record
+  types are written once per type, or work on index arrays. This is
+  acceptable, and each copy is directly verifiable.
+- Compile-time interfaces: not planned.
+
+## Candidate safety properties (to discuss)
+
+- No undefined behavior. Integer overflow is either a compile-time
+  proof obligation or defined behavior, never silent wraparound.
+- Ranged types (as in Ada): `altitude` is a value in -1000 .. 60000 ft.
+- No dynamic memory allocation after initialization.
+- No unbounded recursion; loops have provable bounds, so worst-case
+  execution time (WCET) can be analyzed.
+- Contracts (pre/postconditions) with a path to formal proof (SPARK-like).
+- Deterministic concurrency model, like Ada's Ravenscar profile.
+- Fixed-point arithmetic as a first-class feature.
+- Bidirectional traceability between requirements and code.
+
+## Implementation strategy (proposal)
+
+- **Stage 0**: a bootstrap compiler written in an existing language. It
+  is temporary scaffolding and is discarded once Lane self-hosts.
+- **Lane IR + interpreter first**: Stage 0 compiles to Lane's own
+  intermediate representation (IR), and an IR interpreter runs it. That
+  makes the language usable (tests, the prover, even an early self-host)
+  before any native backend exists.
+- **Native backends** (stand-alone; no C). The goal is broad support,
+  starting with the most popular targets:
+  1. x86-64 (Windows and Linux): the host, needed so the compiler runs on
+     development machines and can self-host.
+  2. ARM Thumb-2 (Cortex-M, Cortex-R): the largest embedded ecosystem,
+     widely used in automotive (e.g. Cortex-R52). Cheap boards, and QEMU
+     for automated testing.
+  3. AArch64 (Cortex-A): ADAS domain controllers, newer avionics, and
+     Apple Silicon and ARM Linux hosts.
+  4. Infineon TriCore (AURIX): dominant in automotive powertrain and
+     chassis safety MCUs.
+  5. PowerPC (NXP e200/e500/e6500): automotive (MPC57xx) and legacy and
+     current avionics.
+  6. RISC-V: emerging, open ISA.
+- **Stage 0 language: Rust** (proposed). It has memory safety, enums and
+  pattern matching that suit ASTs and IR, built-in testing, and
+  cross-platform builds. C would mean faster-to-crash string and tree
+  handling for a tool we throw away anyway.
+- **Stage 1**: rewrite the compiler in Lane and compile it with Stage 0.
+- **Stage 2**: Stage 1 compiles itself. Its output must match Stage 1's
+  output byte for byte (the self-hosting fixpoint).
+- **Qualification note**: a self-hosted compiler raises the "trusting
+  trust" problem. Plan for tool qualification (DO-330, ISO 26262-8 §11)
+  and consider diverse double-compiling.
+
+## Open questions
+
+1. Concrete syntax for type and unit in a name. Some options:
+   `altitude_ft`, `altitude: Altitude[ft]`, `altitude'ft`. Is the name the
+   *only* declaration of type?
+2. Bootstrap language for Stage 0: Rust proposed (owner: "C or Rust").
+3. ~~Target: C or native?~~ Decided: native only (R15), broad support,
+   most popular first. Proposed order is under Implementation strategy.
+4. Which standards documents to obtain: DO-178C, DO-330, DO-332 (OOT),
+   DO-333 (formal methods), ISO 26262 parts 6 and 8.
