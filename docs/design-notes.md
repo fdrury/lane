@@ -98,6 +98,7 @@ review-report generator render names visually. For example,
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
 | R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
+| R21 | Strings are fixed-size character arrays. Proposed: bounded capacity plus length, no null terminator, ASCII characters. | Decided in principle; details proposed |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -544,6 +545,41 @@ product path.** The Lane compiler generates machine code itself.
 heap, static memory, fixed-point (no FPU), and no dynamic dispatch. A
 straightforward translation is already efficient, and unoptimized,
 predictable code also makes WCET analysis tighter.
+
+## Strings (R21: fixed-size character arrays, decided; details proposed)
+
+Owner's direction: strings are fixed-size character arrays, similar to C.
+That fits static memory (R5). Proposed refinements to avoid C's string
+bugs:
+
+- **Bounded strings, no null terminator.** A string has a compile-time
+  *capacity* N and a current *length* (a ranged value 0..N), stored
+  alongside the characters. Comparable to Ada `Bounded_String` and Rust
+  `heapless::String<N>`.
+  - C's null terminator is rejected. It can go missing (overruns),
+    finding the length takes O(n), and strings can't contain a 0 byte.
+    Null-terminated text is produced only at OS/hardware boundaries, by
+    explicit conversion.
+  - Alternative still open: exact fixed length with padding (Ada
+    `String`, Fortran `CHARACTER*N`). Simpler, but padding is a common
+    source of confusion.
+- **Every index and slice is proven in bounds** (AoRTE). There are no
+  runtime overruns.
+- **Literals** have their exact length. `"OVERSPEED"` fits any string with
+  capacity ≥ 9, which is checked at compile time.
+- **Concatenation and append:** the result capacity must be proven
+  sufficient. Otherwise the programmer handles both outcomes explicitly
+  (fits / doesn't fit), in the style of `compare`. There is no silent
+  truncation.
+- **Characters:** proposed 7-bit ASCII as the character type (it matches
+  ASCII source files, displays, and logs). Raw bytes are a separate type.
+  UTF-8 is deferred: it would be stored as bytes, with "character" ≠
+  byte.
+- **Numbers to text:** the compiler knows each quantity type's range and
+  resolution, so it knows the maximum printed width. For example,
+  `speed_mps` 0..100 at 0.01 prints as at most `"100.00 m/s"`, 10 chars.
+  Formatting buffers are sized at compile time, and formatting can't
+  overflow.
 
 ## Limited object orientation (proposed)
 
