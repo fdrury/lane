@@ -94,6 +94,8 @@ review-report generator render names visually. For example,
 | R14 | Mixed operators require parentheses. There is no implicit precedence. | Decided; exact rule proposed |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other intermediate language in the product path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
+| R17 | `=` and `≠` are allowed only on exact values. Values carrying error are compared with an explicit tolerance. | Decided; syntax proposed (`within … of`) |
+| R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -310,6 +312,74 @@ Why not runtime rationals:
 - sqrt, sin, cos, and atan2 give irrational results, so rounding is
   needed anyway.
 - There is no hardware support.
+
+### Irrational values: π, sqrt, trig (proposed)
+
+Every runtime value in Lane is rational (integer, or fixed-point =
+integer / constant denominator). Irrational results are therefore always
+approximations. That is true of *every* finite number system, including
+floats. Lane's difference is that each approximation is **explicit,
+deterministic, and bounded**.
+
+- **Constants (π, e, √2):** computed at compile time to arbitrary
+  precision and rounded **once** into the declared type. The error is at
+  most half a resolution step, and it is known.
+- **Math functions** (sqrt, sin, cos, atan2, exp, log) are built into the
+  language. Each has an **accuracy contract**, verified once as part of
+  the language:
+  - Fixed iteration counts, so timing is deterministic (WCET).
+  - Candidate algorithms:
+    - Integer sqrt: digit-by-digit. It gives the exact floor of the
+      result, so the error is at most 1 LSB.
+    - CORDIC for trig: shift-add only, about 1 bit per iteration, a
+      natural fit for fixed-point.
+    - Range reduction plus minimax polynomials (Remez/Chebyshev), not raw
+      Taylor series. Taylor series converge poorly away from their center.
+    - Lookup tables with interpolation (familiar from automotive
+      calibration maps).
+  - Error bounds are rigorous: Taylor/Lagrange remainder, or a
+    Sollya-style verified minimax bound.
+- **Error propagation through functions (R12):** output error =
+  approximation error + |f′| × input error. Example: sin/cos pass input
+  error through (|f′| ≤ 1). sqrt amplifies relative error near 0, so a
+  type feeding sqrt may need a declared minimum, or the prover rejects it.
+- **Identities are approximate:** sin² + cos² ≠ 1 exactly, and
+  sqrt(x)² ≠ x. **Decided (R17):** `=` / `≠` are allowed only on
+  *exact* values (zero accumulated error). Values with error must be
+  compared with an explicit tolerance. The error tracker knows which is
+  which.
+  - Approximate-equality syntax (proposed): `a within 0.05 of b`. The
+    tolerance is mandatory and unit-checked.
+  - `~=` rejected: it means **not equal** in MATLAB and Lua. MATLAB and
+    Simulink are everywhere in automotive and aerospace, so `~=` would be
+    read backwards by much of the target audience.
+  - The display layer (Icing) may render `within` as `≈` with the
+    tolerance shown. The source stays ASCII.
+  - The compiler checks the tolerance is at least the combined error of
+    both operands. Otherwise the comparison could fail purely from
+    rounding, and it is rejected.
+  - Open: ordering comparisons (`<`, `>`) on approximate values near a
+    threshold. Possibly flag or require a margin when the operands'
+    error straddles the threshold.
+- **Decided (R18): angles in turns (binary angular measurement, BAM).** A
+  full circle = 2^n counts.
+  - Wraparound at 360° is free and exact.
+  - Common angles (90°, 45°, and 1/360 turn for degrees) are exact.
+  - No π is needed for angle arithmetic.
+  - Radians are available, but turns ↔ radians involves π and so has a
+    declared conversion error.
+- With fractions-only arithmetic, a Taylor series stays exactly rational
+  term by term (x^n / n!), but the denominators grow factorially. The
+  exact partial sum quickly exceeds any fixed width, so the result must
+  be rounded to a fraction with a bounded denominator anyway. Similarly,
+  √2's best fractions (3/2, 7/5, 17/12, 41/29, 99/70, 577/408, ...) are
+  good approximations, but using them in further arithmetic multiplies
+  denominators. Conclusion: "fractions only" plus irrational functions
+  always ends in "round to a fraction with a bounded denominator", which
+  is fixed-point.
+- Compared with C's libm: IEEE 754 requires correct rounding only for
+  sqrt. sin and cos results differ between libraries and platforms. Lane
+  guarantees identical results on every target.
 
 General rules: no implicit conversions between representations.
 Conversions state their rounding mode. Overflow is ruled out by the range
