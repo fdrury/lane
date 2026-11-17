@@ -102,6 +102,9 @@ review-report generator render names visually. For example,
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 | R23 | No bit packing for now. Every value uses its standard width (R22). The packing analysis is kept for a possible future version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, using a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
+| R25 | Unit conversions and SI prefixes are declared in `.bakery` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. | Decided |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle |
+| R27 | English keywords preferred over symbols and shorthand, each with exactly one meaning and no false friends. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -223,6 +226,20 @@ end scan_sensors
   may need to be part of the type.
 - Unit conversions (ft ↔ m, lbf·s ↔ N·s) must be explicit and declared once.
   The Mars Climate Orbiter was lost to exactly this mix-up.
+
+## Keyword philosophy (R27, owner preference)
+
+Prefer **English keywords** over symbols and shorthand (e.g. `and`, `or`,
+`not`, `leave`, `restart`, `compare`, `above`/`overlap`/`below`), *with
+great care*:
+- Each keyword has exactly **one** meaning. No overloading by context.
+- No **false friends**: a keyword or operator must not mean something
+  different in a language the target audience uses (C, C++, Ada, MATLAB,
+  Simulink, Python, Rust). This is why `~=` was rejected.
+- A small, fixed reserved-word list, published in the spec.
+- Keywords are whole, ordinary words. No abbreviations (`fn`, `impl`).
+- Symbols are kept where they are universal and unambiguous: arithmetic
+  `+ - * /`, comparisons `< <= > >= == !=`, assignment `:=`, braces, `;`.
 
 ## Number representations (proposed)
 
@@ -601,7 +618,10 @@ scope, instead of scattering type definitions through the code. Contents:
 - **Name grammar:** which name suffixes map to which type and unit (the
   compiler decodes `airspeed_kt` using the registry).
 - **Declared operations:** `length / time -> speed`, and so on (R4).
-- **Conversions:** exact-rational factors, with rounding stated.
+- **Conversions:** exact-rational factors.
+- **Prefixes:** SI prefixes (nano, micro, milli, kilo, mega, giga, ...)
+  defined once and applied to every unit that allows them (km, mm, us,
+  MW). Binary prefixes (Ki, Mi) are kept distinct from kilo/mega.
 
 Proposed rules:
 - Written in a **declarative subset of Lane**, using the same parser, so
@@ -620,7 +640,37 @@ Proposed rules:
   standard bakery's dimensions, and library-specific types are namespaced
   by library.
 
-## Imports and modules (proposals, undecided)
+### Automatic unit conversion (R25, decided by owner)
+
+Conversions declared in the bakery are applied **implicitly**. This is a
+deliberate, bounded exception to "nothing behind the scenes", made safe
+by these rules (proposed):
+- **Same quantity kind only.** ft ↔ m and kt ↔ m/s convert. Torque ↔
+  energy never converts, and length ↔ time is a type error as before.
+- **Exact factors:** factors are exact rationals from the bakery. Thanks
+  to exact intermediate semantics, conversion inside an expression is
+  exact. Rounding happens only once, at the final store into the
+  destination type (consistent with R12). The error tracker includes it.
+- **Which unit wins:** operands convert to the unit of the destination
+  (assignment target, parameter, or the declared result of an
+  operation). Mixed-unit expressions like `alt_ft + delta_m` are computed
+  exactly and rounded once into the target.
+- **Absolute vs. relative quantities:** affine conversions (°C ↔ °F, K)
+  apply offsets only to absolute values. Temperature differences convert
+  by scale only. The bakery must mark which is which.
+- **Visible in tools:** every implicit conversion is listed in the
+  compiler report, and Icing can mark it in the editor. Implicit in the
+  source, but never invisible.
+- Prior art: the Mars Climate Orbiter loss (lbf·s vs N·s) is exactly what
+  typed, automatic conversion prevents.
+- **Naming hazard to resolve in the name grammar:** prefix/unit
+  collisions. `m` is metre *and* milli. `ms` could be millisecond or
+  metre·second. `M` (mega) vs `m` (milli) needs case-sensitive names, or
+  spelled-out prefixes. The suffix grammar must make every unit string
+  parse exactly one way. Candidates: explicit `per`/product separators
+  (`m_per_s`, `N_m`), and case-sensitive unit symbols.
+
+## Imports and modules (R26: combine A + B + C, decided in principle)
 
 Owner's goals: a clear distinction between libraries and local files (as
 in C's `<...>` vs `"..."`), no include paths, and maximum strictness.
@@ -664,9 +714,10 @@ use lib aerolib.atmosphere { density_at, sea_level_pressure };
   code into higher-criticality code is a compile error unless a
   partitioning or justification record is declared.
 
-**Recommendation:** combine them. B's manifest for libraries and
-versions, A's `lib`/`local` keywords and root-relative paths, and C's
-explicit item lists.
+**Decided in principle (R26):** combine them. B's manifest for
+libraries and versions, A's `lib`/`local` keywords and root-relative
+paths, and C's explicit item lists. The owner likes parts of each; the
+exact syntax and which strictness rules to adopt are still to settle.
 
 ## Integer representation (R22, decided: compiler chooses)
 
