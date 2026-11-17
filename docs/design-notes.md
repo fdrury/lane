@@ -94,8 +94,9 @@ review-report generator render names visually. For example,
 | R14 | Mixed operators require parentheses. There is no implicit precedence. | Decided; exact rule proposed |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other intermediate language in the product path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
-| R17 | `=` and `≠` are allowed only on exact values. Values carrying error are compared with an explicit tolerance. | Decided; syntax proposed (`within … of`) |
+| R17 | `==` and `!=` are allowed only on exact values. Values carrying error are compared with an explicit tolerance. | Decided; syntax proposed (`within … of`) |
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
+| R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided (`!=` and `definitely`/`possibly` proposed) |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -344,7 +345,7 @@ deterministic, and bounded**.
   error through (|f′| ≤ 1). sqrt amplifies relative error near 0, so a
   type feeding sqrt may need a declared minimum, or the prover rejects it.
 - **Identities are approximate:** sin² + cos² ≠ 1 exactly, and
-  sqrt(x)² ≠ x. **Decided (R17):** `=` / `≠` are allowed only on
+  sqrt(x)² ≠ x. **Decided (R17):** `==` / `!=` are allowed only on
   *exact* values (zero accumulated error). Values with error must be
   compared with an explicit tolerance. The error tracker knows which is
   which.
@@ -358,9 +359,26 @@ deterministic, and bounded**.
   - The compiler checks the tolerance is at least the combined error of
     both operands. Otherwise the comparison could fail purely from
     rounding, and it is rejected.
-  - Open: ordering comparisons (`<`, `>`) on approximate values near a
-    threshold. Possibly flag or require a margin when the operands'
-    error straddles the threshold.
+  - **Ordering comparisons on approximate values (proposed).** A bare
+    `<`, `<=`, `>`, `>=` is allowed only on exact values. With error, the
+    programmer must choose which way to be conservative:
+    - `definitely a > b`: true only if a > b for *every* value inside
+      both error bands (a − err_a > b + err_b).
+    - `possibly a > b`: true if a > b for *any* value inside the bands
+      (a + err_a > b − err_b).
+    - Example: an overspeed warning uses `possibly speed > limit` (warn
+      early). Permission to proceed uses `definitely` (only when sure).
+    - The error bounds come from the error tracker and are constants. They
+      are listed in the compiler report, so nothing is hidden.
+
+### Assignment and comparison operators (R19, decided)
+
+- `:=` is assignment. `==` is equality (exact values only, R17).
+- A lone `=` is not an operator at all, so it is a syntax error. That
+  makes C's `if (a = b)` bug impossible.
+- Proposed: `!=` for not-equal. It is the most widely recognized form (C,
+  Rust, Python, Java). Ada's `/=` and MATLAB's `~=` were rejected.
+- Logical operators are the keywords `and`, `or`, `not`.
 - **Decided (R18): angles in turns (binary angular measurement, BAM).** A
   full circle = 2^n counts.
   - Wraparound at 360° is free and exact.
