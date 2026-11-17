@@ -98,7 +98,8 @@ review-report generator render names visually. For example,
 | R18 | Angles are stored in turns (binary angular measurement). Radians are available with a declared conversion error. | Decided |
 | R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
-| R21 | Strings are fixed-size character arrays. Proposed: bounded capacity plus length, no null terminator, ASCII characters. | Decided in principle; details proposed |
+| R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
+| R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -560,9 +561,12 @@ bugs:
     finding the length takes O(n), and strings can't contain a 0 byte.
     Null-terminated text is produced only at OS/hardware boundaries, by
     explicit conversion.
-  - Alternative still open: exact fixed length with padding (Ada
-    `String`, Fortran `CHARACTER*N`). Simpler, but padding is a common
-    source of confusion.
+  - **Owner currently leaning toward the alternative**: exact fixed
+    length padded with spaces (Ada `String`, Fortran `CHARACTER*N`). It is
+    simpler and has no length field. Its weakness is that padding is a
+    common source of confusion. If adopted, trailing spaces must have
+    defined meaning in comparisons (Fortran and SQL `CHAR` ignore them).
+    Not yet decided.
 - **Every index and slice is proven in bounds** (AoRTE). There are no
   runtime overruns.
 - **Literals** have their exact length. `"OVERSPEED"` fits any string with
@@ -571,15 +575,46 @@ bugs:
   sufficient. Otherwise the programmer handles both outcomes explicitly
   (fits / doesn't fit), in the style of `compare`. There is no silent
   truncation.
-- **Characters:** proposed 7-bit ASCII as the character type (it matches
-  ASCII source files, displays, and logs). Raw bytes are a separate type.
-  UTF-8 is deferred: it would be stored as bytes, with "character" ≠
-  byte.
+- **Characters (decided): 7-bit ASCII only for now.** It matches ASCII
+  source files, displays, and logs. Raw bytes are a separate type. Anyone
+  needing UTF-8 can handle it as byte arrays. (UTF-8 is 1-4 bytes per code
+  point, so no fixed bytes-per-character exists.)
 - **Numbers to text:** the compiler knows each quantity type's range and
   resolution, so it knows the maximum printed width. For example,
   `speed_mps` 0..100 at 0.01 prints as at most `"100.00 m/s"`, 10 chars.
   Formatting buffers are sized at compile time, and formatting can't
   overflow.
+
+## Integer representation (R22, decided: compiler chooses)
+
+The user declares only the **range**. Signedness and bit width are chosen
+by the compiler using a fixed rule written into the spec. They are never
+declared in ordinary code. Base types like `int32` don't exist in user
+code (R2).
+
+- **Why this is safe, and not "behind the scenes":**
+  - Overflow is ruled out by proof (R14 and the intermediate-overflow
+    rules), and arithmetic means exact math. So **width cannot change a
+    program's meaning**, only its memory use and speed.
+  - The rule is deterministic and documented, so anyone can predict the
+    result from the source.
+  - The compiler report lists the chosen representation of every type.
+- **Proposed rule:** signed if and only if the range includes negative
+  values. Width is the smallest of 8/16/32/64 bits that holds the range.
+  - Open: smallest width (saves memory) vs. the target's natural word
+    size (faster on some CPUs, e.g. 32-bit on ARM). This could be one
+    project-wide setting that is visible in the build configuration.
+  - No biased/offset storage by default (e.g. 1000..1255 is not stored in
+    8 bits). No automatic bit-packing of arrays. Both are available only
+    explicitly.
+- **Exception: interface types need explicit layout.** Hardware
+  registers, memory-mapped I/O, bus messages (CAN, ARINC 429, MIL-STD-1553),
+  file formats, and shared memory must match an external bit layout
+  exactly. These use an explicit **representation clause** giving bit
+  width, signedness, bit position, and byte order (endianness), as in
+  Ada's `for T'Size use ...` and record representation clauses. Boundary
+  conversion between interface and internal types is explicit.
+- Fixed-point types follow the same rule for their stored integer.
 
 ## Limited object orientation (proposed)
 
