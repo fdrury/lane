@@ -597,8 +597,20 @@ bugs:
       received message) that might not fit must be handled explicitly.
     - Trailing spaces are not data: "ABC" in a 6-char string *is*
       "ABC␣␣␣". Text with meaningful trailing spaces needs a byte array.
-    - Open: comparing strings of different lengths. Either pad the
-      shorter one (Fortran rule) or require equal lengths (stricter).
+    - **Decided: strings must be the same length to compare.** Lengths
+      are part of the type, so this is checked at compile time.
+    - Comparing parts of strings uses an explicit region with a stated
+      length, like Java's `String.regionMatches(offset, other,
+      otherOffset, len)` or C's `strncmp`. Proposed form, a **slice with
+      a constant length** that yields a fixed-length string, so the
+      normal `==` rule applies:
+      ```
+      when callsign[start 1 length 3] == "BAW" { ... }
+      ```
+      - The length must be a compile-time constant, so the result type
+        is known. The start may be a runtime value, and it is proven in
+        bounds (start + length ≤ string length).
+      - Open: 0-based or 1-based positions; exact slice syntax.
     - "Used length" = position of the last non-space character. Finding
       it is an O(N) scan, but N is fixed, so it is deterministic.
 - **Every index and slice is proven in bounds** (AoRTE). There are no
