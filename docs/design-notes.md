@@ -100,7 +100,7 @@ review-report generator render names visually. For example,
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
 | R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
-| R23 | Arrays and lists are bit-packed by default when their element range leaves unused bits. Full-width elements (e.g. bytes) use plain layout. No project-wide flag. | Decided |
+| R23 | No bit packing for now. Every value uses its standard width (R22). The packing analysis is kept for a possible future version. | Deferred |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -617,7 +617,7 @@ code (R2).
   conversion between interface and internal types is explicit.
 - Fixed-point types follow the same rule for their stored integer.
 
-### Bit packing (proposed)
+### Bit packing (deferred, not in the first version)
 
 Storing exactly the bits a range needs: 0..100 → 7 bits, 0..1000 → 10
 bits, a flag → 1 bit.
@@ -640,8 +640,11 @@ bits, a flag → 1 bit.
   tasks/ISRs.** It must reject the layout (or use atomic access), never
   silently allow it.
 - Never applies to interface types; their layout is explicit (R22).
-- **Decided (R23): arrays and lists are bit-packed by default.** There is
-  no project-wide packing flag. Scalars and records are not packed.
+- **R23 (deferred): no bit packing for now.** An earlier draft decision
+  (packing arrays by default) was withdrawn. The notes below are kept for
+  a possible future version. Previously considered:
+  arrays and lists bit-packed by default, with no project-wide packing
+  flag. Scalars and records are not packed.
   - Elements whose range exactly fills a standard width (e.g. byte arrays
     0..255, or 0..65535) use plain layout. The compiler takes a separate,
     simple path, with no shift/mask code.
