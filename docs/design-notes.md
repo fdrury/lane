@@ -106,6 +106,7 @@ review-report generator render names visually. For example,
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle |
 | R27 | English keywords preferred over symbols and shorthand, each with exactly one meaning and no false friends. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The bakery rejects unit tokens that collide case-insensitively. | Decided |
+| R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). Proposed: `__` separates the unit from the rest of the name. | Decided; separator proposed |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -683,6 +684,37 @@ by these rules (proposed):
     (b) SPICE-style short tokens (SPICE is case-insensitive and uses
     `m` = milli and `meg` = mega). Icing renders proper SI symbols (MW,
     mm, µs) in the editor either way.
+- **Decided (R29): units are spelled out in names** (`metre`, `knot`,
+  `megawatt`), per the English-word philosophy. Single canonical spelling
+  per unit, from the bakery. Open: metre vs meter, and singular only
+  (proposed).
+  - **Problem with "unit = everything after the last underscore":** spelled-out
+    compound units contain underscores themselves (`metre_per_second`,
+    `newton_metre`), so the last-underscore rule would see only
+    `second`.
+  - **Proposal: double underscore separates the unit:**
+    `left_wheel_speed__metre_per_second`, `vne_airspeed__knot`. Everything
+    after `__` is the unit expression, parsed with the bakery grammar
+    (`per`, products by `_`, `squared`/`cubed`). Explicit and unambiguous,
+    with no guessing.
+  - Rejected alternative: greedy longest suffix that matches a known
+    unit. It works mostly, but it's implicit and fragile when
+    descriptive words are also unit names (`second_stage_thrust...`).
+  - Open: where the *type* sits (R1). Proposed: the last word before
+    `__` is the bakery type (`..._airspeed__knot` → type `airspeed`),
+    and words before it are free description.
+- **Rendering (Icing):** the bakery gives each unit and prefix a LaTeX
+  symbol (`\mu`, `\Omega`, `^{\circ}`). Compound forms (fractions, powers)
+  are generated from the unit structure, so `metre_per_second` renders as
+  rac{m}{s} without per-unit LaTeX.
+  - VS Code feasibility: the editor is a fixed-height text grid, but an
+    extension can hide the raw suffix with a decoration and draw an SVG
+    image inline (`contentIconPath`), e.g. a stacked fraction rendered by
+    KaTeX/MathJax to SVG. Caveats: the fraction must fit one line's
+    height (small at normal font sizes); show raw text on the line with
+    the cursor (Obsidian-style live preview); a full-size version in
+    hovers. Fallback: compact Unicode such as `m·s⁻¹` or `m⁄s`, plain
+    text with no images. Needs a prototype.
 - **Naming hazard (now partly resolved by R28):** prefix/unit
   collisions. `m` is metre *and* milli. `ms` could be millisecond or
   metre·second. `M` (mega) vs `m` (milli) needs case-sensitive names, or
