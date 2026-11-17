@@ -106,7 +106,8 @@ review-report generator render names visually. For example,
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle |
 | R27 | English keywords preferred over symbols and shorthand, each with exactly one meaning and no false friends. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The bakery rejects unit tokens that collide case-insensitively. | Decided |
-| R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). Proposed: `__` separates the unit from the rest of the name. | Decided; separator proposed |
+| R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). `__` separates the unit from the rest of the name. | Decided |
+| R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -686,13 +687,16 @@ by these rules (proposed):
     mm, µs) in the editor either way.
 - **Decided (R29): units are spelled out in names** (`metre`, `knot`,
   `megawatt`), per the English-word philosophy. Single canonical spelling
-  per unit, from the bakery. Open: metre vs meter, and singular only
-  (proposed).
+  per unit, from the bakery.
+  - **Spelling (R30, decided):** Canadian spelling (metre, litre, colour,
+    centre). Where Canadian usage doesn't specify, use US spelling. This
+    applies to keywords, the standard bakery, and documentation.
+  - Singular vs. plural unit names (`knot` vs. `knots`): **deferred**.
   - **Problem with "unit = everything after the last underscore":** spelled-out
     compound units contain underscores themselves (`metre_per_second`,
     `newton_metre`), so the last-underscore rule would see only
     `second`.
-  - **Proposal: double underscore separates the unit:**
+  - **Decided: double underscore separates the unit:**
     `left_wheel_speed__metre_per_second`, `vne_airspeed__knot`. Everything
     after `__` is the unit expression, parsed with the bakery grammar
     (`per`, products by `_`, `squared`/`cubed`). Explicit and unambiguous,
@@ -703,10 +707,12 @@ by these rules (proposed):
   - Open: where the *type* sits (R1). Proposed: the last word before
     `__` is the bakery type (`..._airspeed__knot` → type `airspeed`),
     and words before it are free description.
-- **Rendering (Icing):** the bakery gives each unit and prefix a LaTeX
-  symbol (`\mu`, `\Omega`, `^{\circ}`). Compound forms (fractions, powers)
-  are generated from the unit structure, so `metre_per_second` renders as
-  rac{m}{s} without per-unit LaTeX.
+- **Rendering (Icing), decided:** the bakery gives the **complete** LaTeX
+  rendering for every unit it declares, compound units included. Nothing
+  is generated from unit structure; the owner wants no rendering
+  assumptions. (Open: whether prefixed forms such as kilometre also need
+  an explicit rendering, or whether prefix + unit concatenation is
+  acceptable.)
   - VS Code feasibility: the editor is a fixed-height text grid, but an
     extension can hide the raw suffix with a decoration and draw an SVG
     image inline (`contentIconPath`), e.g. a stacked fraction rendered by
@@ -721,6 +727,88 @@ by these rules (proposed):
   spelled-out prefixes. The suffix grammar must make every unit string
   parse exactly one way. Candidates: explicit `per`/product separators
   (`m_per_s`, `N_m`), and case-sensitive unit symbols.
+
+## Declarations (first draft, for discussion)
+
+Everything here follows the decided rules: types and units come from the
+name (R1, R3, R29), the bakery defines them (R25), English keywords
+(R27), K&R braces, `;`, `:=`.
+
+**Bakery file (`flight.bakery`):**
+```
+dimension length;
+dimension time;
+
+unit metre measures length {
+    render "\mathrm{m}";
+}
+unit second measures time {
+    render "\mathrm{s}";
+}
+unit foot measures length {
+    equals 381/1250 metre;
+    render "\mathrm{ft}";
+}
+unit metre_per_second measures length per time {
+    equals metre per second;
+    render "rac{\mathrm{m}}{\mathrm{s}}";
+}
+unit knot measures length per time {
+    equals 1852/3600 metre_per_second;
+    render "\mathrm{kt}";
+}
+
+quantity distance measures length;
+quantity duration measures time;
+quantity speed measures length per time;
+
+type airspeed is speed {
+    range 0 to 400 knot;
+    resolution 1/10 knot;
+    accuracy 1/2 knot;
+}
+
+operation distance / duration gives speed;
+```
+
+**Lane code:**
+```
+constant vne_airspeed__knot := 250;
+variable indicated_airspeed__knot := 0;
+variable indicated_airspeed__metre_per_second := 0;
+```
+- The keyword says constant or variable. The **name says everything
+  else**:
+  - the last word before `__` is the bakery type (`airspeed`);
+  - after `__` is the unit (`knot`);
+  - the words before the type are free description (`vne`,
+    `indicated`).
+- Every variable must be initialized. Storage is static (R5).
+- A variable stores values in the unit its name gives. The type's range,
+  resolution, and accuracy are converted exactly (rational scale), so
+  the same `airspeed` type can be held in knot or metre_per_second.
+- Types without a unit (choices/enumerations, strings, records) have no
+  `__` part. Their type is the last word:
+  ```
+  -- bakery
+  type engine_state is choice of stopped, starting, running;
+  -- code
+  variable main_engine_state := stopped;
+  ```
+- Base types (`int`, `bool`) don't exist in user code (R2). Even a yes/no
+  value is a declared choice type.
+
+**Open questions on this draft**
+1. Must bakery type names be **single words** (no underscores)? Then
+   "last word before `__`" is unambiguous. Otherwise `ground_speed__knot`
+   could be description `ground` + type `speed`, or type `ground_speed`.
+   Proposed: single words.
+2. Per-variable range narrowing (e.g. a variable restricted to 0..250 kt
+   inside the 0..400 kt type)? Or only through new bakery types?
+3. Dimensionless numbers (counts, ratios, percentages): `retry_count`
+   with `__each`? `__percent`? Or a unit-less numeric type?
+4. Keyword choice: `constant`/`variable`, and bakery words `measures`,
+   `equals`, `render`, `gives`.
 
 ## Imports and modules (R26: combine A + B + C, decided in principle)
 
