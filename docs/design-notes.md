@@ -99,6 +99,7 @@ review-report generator render names visually. For example,
 | R19 | `:=` assigns, `==` compares. A lone `=` is a syntax error. | Decided |
 | R20 | Comparing values that carry error uses an exhaustive three-way `compare` (above, overlap, below). Every outcome must be handled, and outcomes may share a branch only by being listed explicitly. | Decided in principle; syntax open |
 | R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
+| R23 | Arrays and lists are bit-packed by default when their element range leaves unused bits. Full-width elements (e.g. bytes) use plain layout. No project-wide flag. | Decided |
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
@@ -639,12 +640,27 @@ bits, a flag → 1 bit.
   tasks/ISRs.** It must reject the layout (or use atomic access), never
   silently allow it.
 - Never applies to interface types; their layout is explicit (R22).
-- **Granularity (proposed):**
-  - Per-declaration `packed` (mainly arrays and records), where the
-    savings concentrate.
-  - Optionally a project-wide default in the build configuration.
-  - Certification note: the layout mode is part of the verified
-    configuration. Tests and analyses must run on the layout that ships.
+- **Decided (R23): arrays and lists are bit-packed by default.** There is
+  no project-wide packing flag. Scalars and records are not packed.
+  - Elements whose range exactly fills a standard width (e.g. byte arrays
+    0..255, or 0..65535) use plain layout. The compiler takes a separate,
+    simple path, with no shift/mask code.
+  - Only arrays whose element range leaves unused bits get packed.
+  - Proposed: an explicit `unpacked` annotation to opt out, e.g. for hot
+    loops in a control law or for arrays written by several tasks.
+  - Proposed: **no element straddles a word boundary.** For example,
+    10-bit elements go 3 per 32-bit word, wasting 2 bits. Every access is
+    then one load/store plus shift/mask: simpler code, faster, and still
+    most of the savings. Elements of 1, 2, 4, 8 bits never waste
+    anything.
+  - The concurrency rule applies. If different tasks/ISRs write
+    different elements of one packed array, the compiler **rejects** it
+    and the programmer adds `unpacked`. It never silently falls back.
+  - Packed elements have no address (Lane has no pointers anyway).
+    Passing one as `in out` is copy-in/copy-out.
+  - Scope: arrays of scalars first. Arrays of records are later.
+  - Certification note: tests and analyses run on the shipped layout,
+    which is now the default.
 - **Middle ground:** byte packing rounds to whole bytes, e.g. 0..100000
   in 3 bytes instead of 4. Fewer shift/mask operations, but unaligned
   accesses fault on some cores (e.g. Cortex-M0), so the compiler must
