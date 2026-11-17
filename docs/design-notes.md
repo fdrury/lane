@@ -101,6 +101,7 @@ review-report generator render names visually. For example,
 | R21 | Strings are fixed-size character arrays of 7-bit ASCII. Bounded (capacity plus length) vs. padded fixed length is undecided; owner leans toward padded. | ASCII decided; layout open |
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 | R23 | No bit packing for now. Every value uses its standard width (R22). The packing analysis is kept for a possible future version. | Deferred |
+| R24 | The compiler reorders fields of internal records to remove padding, using a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -668,7 +669,7 @@ bits, a flag → 1 bit.
   in 3 bytes instead of 4. Fewer shift/mask operations, but unaligned
   accesses fault on some cores (e.g. Cortex-M0), so the compiler must
   emit byte-wise access there.
-- **Free win (proposed default):** the compiler reorders fields of
+- **Decided (R24): free win, on by default.** The compiler reorders fields of
   *internal* records (never interface records) to remove padding. This
   saves memory at no speed cost. The rule is documented, and the result
   appears in the layout report.
