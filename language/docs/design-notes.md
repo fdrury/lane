@@ -105,7 +105,7 @@ meaning.
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
 | R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided |
-| R44 | Counts use the dimensionless unit `count`. In `first__count`, `first` is description and `count` is the type and unit. | Decided |
+| R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`/`restart` accept a trailing `if cond`. | Decided; implemented. The dispatch-header alternative is open |
@@ -127,10 +127,13 @@ meaning.
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
-| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knot(...)`. Procedures carry no unit. | Decided; implemented |
+| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knot_q(...)`. Procedures carry no unit. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
+| R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, and bit patterns take none (L0409). | Decided; implemented |
+| R71 | `here.` may optionally qualify a call to a function in the same module. (Caveat: optional means two spellings; the formatter's treatment is to be decided.) | Decided; not yet implemented |
+| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; waits on the import system |
 
 ---
 
@@ -142,7 +145,7 @@ A value name is `description_words_type__unit`:
 - Everything after the single `__` is the **unit**, e.g.
   `metre_per_second`.
 - The word before `__` is the **type**, e.g. `airspeed` in
-  `indicated_airspeed__knot`, or `count` in `first__count`.
+  `indicated_airspeed__knot_q`, or `count` in `first__count_i`.
 - Earlier words are free **description** (`indicated`, `first`).
 - Values without a unit (choices, text, records) have no `__` part.
 
@@ -151,13 +154,13 @@ and at most one `__`. Function names carry no unit (L0405). Context names
 start with `context_`, and nothing else may (L0401, L0402).
 
 **Open:** the exact grammar that identifies the type word. The review
-showed the rule is fragile, e.g. `line_length__count` (is the type
+showed the rule is fragile, e.g. `line_length__count_i` (is the type
 `length` or `count`?). See Open questions.
 
 ### 4.2 Case and spelling (R28, R30, R31)
 
 - Identifiers and keywords are case-insensitive, as in Ada, Fortran, and
-  Pascal. `Airspeed__KNOT` and `airspeed__knot` are the same name, and
+  Pascal. `Airspeed__KNOT_q` and `airspeed__knot_q` are the same name, and
   the formatter writes one canonical form.
 - Case-insensitivity makes symbol pairs such as `MW` (megawatt) and `mW`
   (milliwatt) collide, which is why units are spelled out (R29) and why a
@@ -273,8 +276,8 @@ SVG, showing the raw text on the cursor's line; plain Unicode
 ### 4.7 Declarations
 
 ```
-constant VNE_AIRSPEED__KNOT := 250;
-variable indicated_airspeed__knot := 0;
+constant VNE_AIRSPEED__KNOT_Q := 250;
+variable indicated_airspeed__knot_q := 0;
 variable main_engine_state := stopped;
 ```
 - `constant` or `variable`, then the name, then `:=` and a mandatory
@@ -392,7 +395,7 @@ approximations, as in every finite number system.
   comparison.
 - Sketch (syntax open):
   ```
-  compare context_overspeed (airspeed__knot, VNE__KNOT) {
+  compare context_overspeed (airspeed__knot_q, VNE__KNOT_Q) {
       above, overlap {
           overspeed_warning__flag := true;
           leave context_overspeed;
@@ -448,14 +451,14 @@ One construct replaces loops, blocks, `if`, `while`, and C's "goto
 cleanup":
 
 ```
-start context_walk if position__count < INPUT_LENGTH__COUNT {
-    constant SYMBOL__CHARACTER := input__text[position__count];
-    position__count++;
+start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
+    constant SYMBOL__CHARACTER := input__text[position__count_i];
+    position__count_i++;
     start context_move if SYMBOL__CHARACTER == "(" {
-        floor__count++;
+        floor__count_i++;
         leave context_move;
     } else if SYMBOL__CHARACTER == ")" {
-        floor__count--;
+        floor__count_i--;
         leave context_move;
     } else {
         // other characters do not move
@@ -506,7 +509,7 @@ start context_each for symbol__character in line__text {
     restart context_each;
 } end context_each
 
-start context_count for row__count from 0 below 10 {
+start context_count for row__count_i from 0 below 10 {
     ...
     restart context_count;
 } end context_count
@@ -524,7 +527,7 @@ start context_count for row__count from 0 below 10 {
 `list.filter(x => x > 3)`) aren't proposed. They need functions as
 values, and capturing variables needs hidden storage, which is hard to
 analyse statically. Alternative later: built-in collection operations
-with an inline condition, e.g. `count of x in values__count where x > 3`
+with an inline condition, e.g. `count of x in values__count_i where x > 3`
 or `sum of ...`, compiled to plain loops.
 
 ### 6.1b Problems that are usually recursive (no recursion, R5)
@@ -560,28 +563,28 @@ or `sum of ...`, compiled to plain loops.
 ### 7.1 Functions and procedures (R37, R57)
 
 ```
-function ground_speed__knot(true_airspeed__knot, wind_speed__knot)
-requires wind_speed__knot <= 100;
-ensures ground_speed__knot >= true_airspeed__knot;
+function ground_speed__knot_q(true_airspeed__knot_q, wind_speed__knot_q)
+requires wind_speed__knot_q <= 100;
+ensures ground_speed__knot_q >= true_airspeed__knot_q;
 {
-    return true_airspeed__knot + wind_speed__knot;
+    return true_airspeed__knot_q + wind_speed__knot_q;
 }
 
 procedure report(void) {
-    print(VNE_AIRSPEED__KNOT);
+    print(VNE_AIRSPEED__KNOT_Q);
     return;
 }
 ```
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
-  `speed__knot := ground_speed__knot(...)`. The old two-name form gets a
+  `speed__knot_q := ground_speed__knot_q(...)`. The old two-name form gets a
   targeted error (L0407). It returns exactly one value, writes nothing
   outside itself, and can't call procedures (L0614, L0622).
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
   constant holding a function's result can't simply reuse the function's
-  name (`constant STEP_X__COUNT := step_x__count(...)` collides). Open:
+  name (`constant STEP_X__COUNT_I := step_x__count_i(...)` collides). Open:
   accept it (choose a different variable name) or adopt a naming
-  convention, e.g. verb-first function names (`compute_step_x__count`).
+  convention, e.g. verb-first function names (`compute_step_x__count_i`).
 - A **procedure** returns nothing (`function void` is rejected in favour
   of `procedure`, L0208) and exists for effects.
 - **Parameters** are by-value, read-only copies (L0606, L0624). An empty
@@ -654,8 +657,8 @@ One family, each a generalization of the last:
    plus the largest payload, so it is static.
    ```
    outcome airspeed_reading {
-       valid gives airspeed__knot,
-       stale gives age__millisecond,
+       valid gives airspeed__knot_q,
+       stale gives age__millisecond_q,
        failed,
    }
    ```
@@ -666,14 +669,14 @@ One family, each a generalization of the last:
 ```
 // in a .recipe file
 record wheel {
-    speed__metre_per_second;
-    brake_pressure__pascal;
+    speed__metre_per_second_q;
+    brake_pressure__pascal_q;
 }
 
 // in code
 variable front_left_wheel := wheel {
-    speed__metre_per_second := 0,
-    brake_pressure__pascal := 0,
+    speed__metre_per_second_q := 0,
+    brake_pressure__pascal_q := 0,
 };
 front_left_wheel := apply_brake(front_left_wheel, 2000);
 ```
@@ -712,19 +715,19 @@ Algorithms over different record types are written per type.
 ### 10.1 Arrays (R32, R42, R56)
 
 ```
-variable samples__volt[3] := {
+variable samples__volt_q[3] := {
     1,
     2,
     3,
 };
-variable history__volt[64] := { all 0 };
+variable history__volt_q[64] := { all 0 };
 ```
 - Explicit size, plus a complete initializer or the fill form `{ all v }`
   with any value. The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
-- `samples__volt.length` is a compile-time property, written without
+- `samples__volt_q.length` is a compile-time property, written without
   parentheses (R58). A row has one too: `grid[0].length`.
 - **Proposed (R56):** named dimensions, so rows and columns can't be
   confused: `variable grid__flag[x: 140, y: 140] := { all false };`,
@@ -841,7 +844,7 @@ Options:
   register write and listed in reports. Ownership is managed by hand, as
   in C.
 - **B. DMA buffers as a storage class with ownership (recommended):**
-  `dma_buffer adc_buffer of sample__volt[64] in region dma_ram;` A
+  `dma_buffer adc_buffer of sample__volt_q[64] in region dma_ram;` A
   built-in `start_transfer` hands the buffer to the hardware. While it
   is owned by hardware, reading it is a compile error. Completion (via a
   channel from the DMA interrupt) hands it back. The primitive passes
@@ -1137,7 +1140,7 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 Comments must not repeat what the code states (sizes, values, names),
 because they drift. Tooling: a lint that flags numbers in comments that
 match nearby literals or constants, and doc comments that reference
-names (`@{LINE_CAPACITY__COUNT}`), which Cookbook validates and renders
+names (`@{LINE_CAPACITY__COUNT_I}`), which Cookbook validates and renders
 with the current value.
 
 ### 13.8b Standard library (direction)
@@ -1183,7 +1186,7 @@ design", to be addressed together):
 
 0. **Imports as namespaces (owner idea):** instead of C-style prefixes on
    every function, qualify by module: `use lib numerics as num;` then
-   `num.mean__metres(samples__metres)`. Proposal: imported names are
+   `num.mean__metres_q(samples__metres_q)`. Proposal: imported names are
    *always* qualified, so the origin of every call is visible and
    collisions are impossible. Interacts with R26 (explicit item lists may
    become unnecessary) and with `.` for records and `.length`.
@@ -1192,8 +1195,7 @@ design", to be addressed together):
     `requires`/`ensures`). The prover must show each recursive call
     makes progress (a decreasing measure), and stack use is depth ×
     frame size. Mutually recursive functions all declare it.
-0b. **Representation in names (owner leaning toward single-letter
-    markers on every numeric name).** Candidate letters, after the unit:
+0b. **Representation in names: decided as R70.** Candidate letters, after the unit:
     `_i` whole number, `_q` fixed point (the Q-format notation embedded
     and DSP engineers already use, e.g. CMSIS-DSP `q15_t`/`q31_t`), `_r`
     rational / bounded fraction, `_f` float (R59). Example:
@@ -1203,7 +1205,7 @@ design", to be addressed together):
     so a final single letter can't be mistaken for a unit. Bit patterns,
     flags, characters, and text need no marker.
 0c. **Qualified names:** imported names are always qualified
-    (`num.mean__metres(...)`), so they can't collide with local names,
+    (`num.mean__metres_q(...)`), so they can't collide with local names,
     which are unqualified. A `here.` prefix for local calls would add
     noise without preventing any extra collision (Rust has an optional
     `self::`). Open: whether built-ins move under a standard-library
@@ -1240,7 +1242,7 @@ design", to be addressed together):
    ranges then move to individual declarations (which the reviewers also
    recommend).
 4. **Plural unit names (owner leaning yes):** proposal: plural is the one
-   canonical spelling (`altitude__feet`, `__metres_per_second`,
+   canonical spelling (`altitude__feet_q`, `__metres_per_second`,
    `__newton_metres`), declared in the recipe, including irregular
    plurals (foot → feet) and invariant ones (hertz). Singular is never
    accepted, so there is still one way to write each unit. Also open:

@@ -267,29 +267,29 @@ mod tests {
 
     const GOOD: &str = r#"
 // A valid stage 0 program.
-constant VNE_AIRSPEED__KNOT := 250;
-constant SAMPLE_COUNT__EACH := 3;
-variable samples__volt[SAMPLE_COUNT__EACH] := {
+constant VNE_AIRSPEED__KNOT_I := 250;
+constant SAMPLE_COUNT__EACH_I := 3;
+variable samples__volt_i[SAMPLE_COUNT__EACH_I] := {
     1,
     2,
     3,
 };
-variable history__volt[64] := { all 0 };
+variable history__volt_i[64] := { all 0 };
 
-function add_wind__knot(
-    true_airspeed__knot,
-    wind_speed__knot,
+function add_wind__knot_i(
+    true_airspeed__knot_i,
+    wind_speed__knot_i,
 ) {
-    return true_airspeed__knot + wind_speed__knot;
+    return true_airspeed__knot_i + wind_speed__knot_i;
 }
 
 procedure scan(void) {
-    variable index__each := 0;
-    start context_scan if index__each >= SAMPLE_COUNT__EACH {
+    variable index__each_i := 0;
+    start context_scan if index__each_i >= SAMPLE_COUNT__EACH_I {
         leave context_scan;
     } else {
-        samples__volt[index__each] := 0;
-        index__each := index__each + 1;
+        samples__volt_i[index__each_i] := 0;
+        index__each_i := index__each_i + 1;
         restart context_scan;
     } end context_scan
     return;
@@ -305,38 +305,38 @@ procedure scan(void) {
     #[test]
     fn lone_equals_is_rejected() {
         assert!(codes(
-            "variable x__each := 0;\nprocedure f(void) {\n    x__each = 1;\n    return;\n}\n"
+            "variable x__each_i := 0;\nprocedure f(void) {\n    x__each_i = 1;\n    return;\n}\n"
         )
         .contains(&"L0104"));
     }
 
     #[test]
     fn mixed_operators_need_parentheses() {
-        let src = "constant A__EACH := 1;\nconstant B__EACH := 2;\nconstant C__EACH := A__EACH * B__EACH / 2;\n";
+        let src = "constant A__EACH_I := 1;\nconstant B__EACH_I := 2;\nconstant C__EACH_I := A__EACH_I * B__EACH_I / 2;\n";
         assert!(codes(src).contains(&"L0301"));
-        let ok = "constant A__EACH := 1;\nconstant B__EACH := 2;\nconstant C__EACH := (A__EACH * B__EACH) / 2;\n";
+        let ok = "constant A__EACH_I := 1;\nconstant B__EACH_I := 2;\nconstant C__EACH_I := (A__EACH_I * B__EACH_I) / 2;\n";
         assert!(!codes(ok).contains(&"L0301"));
     }
 
     #[test]
     fn subtraction_cannot_chain() {
-        assert!(codes("constant A__EACH := 5 - 2 - 1;\n").contains(&"L0302"));
+        assert!(codes("constant A__EACH_I := 5 - 2 - 1;\n").contains(&"L0302"));
     }
 
     #[test]
     fn same_associative_operator_may_chain() {
-        assert!(codes("constant A__EACH := 1 + 2 + 3;\n").is_empty());
+        assert!(codes("constant A__EACH_I := 1 + 2 + 3;\n").is_empty());
     }
 
     #[test]
     fn context_must_terminate() {
-        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__each := 0;\n    start context_b {\n        x__each := 1;\n    } end context_b\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__each_i := 0;\n    start context_b {\n        x__each_i := 1;\n    } end context_b\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0502"]);
     }
 
     #[test]
     fn context_prefix_rules() {
-        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__each := 0;\n";
+        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__each_i := 0;\n";
         let c = codes(src);
         assert!(c.contains(&"L0401"));
         assert!(c.contains(&"L0402"));
@@ -350,30 +350,30 @@ procedure scan(void) {
 
     #[test]
     fn array_rules() {
-        let size = "variable a__each[3] := {\n    1,\n    2,\n};\n";
+        let size = "variable a__each_i[3] := {\n    1,\n    2,\n};\n";
         assert!(codes(size).contains(&"L0601"));
-        let comma = "variable a__each[2] := {\n    1,\n    2\n};\n";
+        let comma = "variable a__each_i[2] := {\n    1,\n    2\n};\n";
         assert!(codes(comma).contains(&"L0602"));
-        let layout = "variable a__each[2] := {\n    1, 2,\n};\n";
+        let layout = "variable a__each_i[2] := {\n    1, 2,\n};\n";
         assert!(codes(layout).contains(&"L0603"));
     }
 
     #[test]
     fn conditions_belong_to_contexts() {
-        let src = "variable x__each := 0;\nprocedure f(void) {\n    if x__each > 0 {\n        return;\n    }\n    return;\n}\n";
+        let src = "variable x__each_i := 0;\nprocedure f(void) {\n    if x__each_i > 0 {\n        return;\n    }\n    return;\n}\n";
         assert!(codes(src).contains(&"L0209"));
     }
 
     #[test]
     fn unreachable_code_is_error() {
         let src =
-            "variable x__each := 0;\nprocedure f(void) {\n    return;\n    x__each := 1;\n}\n";
+            "variable x__each_i := 0;\nprocedure f(void) {\n    return;\n    x__each_i := 1;\n}\n";
         assert!(codes(src).contains(&"L0508"));
     }
 
     #[test]
     fn valued_functions_are_pure() {
-        let src = "variable g__each := 0;\nfunction f__count(a__each) {\n    g__each := a__each;\n    return a__each;\n}\nfunction h__each(out b__each) {\n    return 1;\n}\n";
+        let src = "variable g__each_i := 0;\nfunction f__count_i(a__each_i) {\n    g__each_i := a__each_i;\n    return a__each_i;\n}\nfunction h__each_i(out b__each_i) {\n    return 1;\n}\n";
         let c = codes(src);
         assert!(c.contains(&"L0614"));
         assert!(c.contains(&"L0624"));
@@ -381,13 +381,13 @@ procedure scan(void) {
 
     #[test]
     fn names_are_case_insensitive() {
-        let src = "variable speed__knot := 0;\nvariable SPEED__KNOT := 1;\n";
+        let src = "variable speed__knot_i := 0;\nvariable SPEED__KNOT_I := 1;\n";
         assert!(codes(src).contains(&"L0604"));
     }
 
     #[test]
     fn one_statement_per_line() {
-        let src = "variable a__each := 0;\nprocedure f(void) {\n    a__each := 1; a__each := 2;\n    return;\n}\n";
+        let src = "variable a__each_i := 0;\nprocedure f(void) {\n    a__each_i := 1; a__each_i := 2;\n    return;\n}\n";
         assert!(codes(src).contains(&"L0904"));
     }
 
@@ -425,29 +425,29 @@ procedure scan(void) {
     #[test]
     fn runs_contexts_guards_and_calls() {
         let src = r#"
-function sum_to__count(limit__count) {
-    variable total__count := 0;
-    variable index__count := 1;
+function sum_to__count_i(limit__count_i) {
+    variable total__count_i := 0;
+    variable index__count_i := 1;
     start context_sum {
-        leave context_sum if index__count > limit__count;
-        total__count := total__count + index__count;
-        index__count := index__count + 1;
+        leave context_sum if index__count_i > limit__count_i;
+        total__count_i := total__count_i + index__count_i;
+        index__count_i := index__count_i + 1;
         restart context_sum;
     } end context_sum
-    return total__count;
+    return total__count_i;
 }
 
-function double__count(value__count) {
-    return value__count * 2;
+function double__count_i(value__count_i) {
+    return value__count_i * 2;
 }
 
 procedure main(void) {
-    variable result__count := sum_to__count(10);
-    result__count := double__count(result__count);
-    print(result__count);
-    variable grid__count[2][3] := { all 7 };
-    grid__count[1][2] := 9;
-    print(grid__count[1][2] + grid__count[0][0]);
+    variable result__count_i := sum_to__count_i(10);
+    result__count_i := double__count_i(result__count_i);
+    print(result__count_i);
+    variable grid__count_i[2][3] := { all 7 };
+    grid__count_i[1][2] := 9;
+    print(grid__count_i[1][2] + grid__count_i[0][0]);
     print(-7 mod 3);
     print(-7 / 2);
     variable name__text[8] := "lane";
@@ -460,31 +460,31 @@ procedure main(void) {
 
     #[test]
     fn runtime_checks_stand_in_for_proofs() {
-        let bounds = "procedure main(void) {\n    variable a__count[2] := { all 0 };\n    print(a__count[2]);\n    return;\n}\n";
+        let bounds = "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    print(a__count_i[2]);\n    return;\n}\n";
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
         let divide = "procedure main(void) {\n    print(7 / 2);\n    print(7 rem 3);\n    print(-7 rem 3);\n    print(7 mod 3);\n    print(-7 mod 3);\n    return;\n}\n";
         assert_eq!(run(divide).unwrap(), "3\n1\n-1\n1\n2\n");
-        let zero = "procedure main(void) {\n    variable z__count := 0;\n    print(7 / z__count);\n    return;\n}\n";
+        let zero = "procedure main(void) {\n    variable z__count_i := 0;\n    print(7 / z__count_i);\n    return;\n}\n";
         assert_eq!(run(zero).unwrap_err(), vec!["L1002"]);
         // R55: first match wins, and later conditions are not evaluated.
         let ordered = "procedure main(void) {
-    variable n__count := 5;
-    variable a__count[2] := { all 0 };
-    variable i__count := 2;
-    start context_a if n__count > 3 {
+    variable n__count_i := 5;
+    variable a__count_i[2] := { all 0 };
+    variable i__count_i := 2;
+    start context_a if n__count_i > 3 {
         print(1);
         leave context_a;
-    } else if n__count > 4 {
+    } else if n__count_i > 4 {
         print(2);
         leave context_a;
     } else {
         print(3);
         leave context_a;
     } end context_a
-    start context_b if i__count >= 2 {
+    start context_b if i__count_i >= 2 {
         print(4);
         leave context_b;
-    } else if a__count[i__count] == 0 {
+    } else if a__count_i[i__count_i] == 0 {
         print(5);
         leave context_b;
     } else {
@@ -506,25 +506,25 @@ procedure main(void) {
     fn context_entry_condition_makes_if_and_while() {
         let src = r#"
 procedure main(void) {
-    variable count__count := 12;
-    start context_clamp if count__count > 10 {
-        count__count := 10;
+    variable count__count_i := 12;
+    start context_clamp if count__count_i > 10 {
+        count__count_i := 10;
         leave context_clamp;
     } else {
         // already within the limit
         leave context_clamp;
     } end context_clamp
-    print(count__count);
-    variable total__count := 0;
-    start context_add if total__count < 5 {
-        total__count := total__count + 2;
+    print(count__count_i);
+    variable total__count_i := 0;
+    start context_add if total__count_i < 5 {
+        total__count_i := total__count_i + 2;
         restart context_add;
     } else {
         // reached the target
         leave context_add;
     } end context_add
-    print(total__count);
-    start context_skipped if total__count < 0 {
+    print(total__count_i);
+    start context_skipped if total__count_i < 0 {
         print(999);
         leave context_skipped;
     } else {
@@ -540,28 +540,28 @@ procedure main(void) {
     #[test]
     fn arms_flags_and_contracts() {
         let src = r#"
-function sign_of__count(value__count)
-ensures (sign_of__count >= -1) and (sign_of__count <= 1);
+function sign_of__count_i(value__count_i)
+ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
 {
-    start context_pick if value__count > 0 {
+    start context_pick if value__count_i > 0 {
         return 1;
-    } else if value__count < 0 {
+    } else if value__count_i < 0 {
         return -1;
     } else {
         return 0;
     } end context_pick
 }
 
-function half__count(value__count)
-requires (value__count mod 2) == 0;
+function half__count_i(value__count_i)
+requires (value__count_i mod 2) == 0;
 {
-    return value__count / 2;
+    return value__count_i / 2;
 }
 
 procedure main(void) {
-    print(sign_of__count(-5));
+    print(sign_of__count_i(-5));
     variable seen__flag := false;
-    start context_mark if sign_of__count(3) == 1 {
+    start context_mark if sign_of__count_i(3) == 1 {
         seen__flag := true;
         leave context_mark;
     } else {
@@ -569,8 +569,8 @@ procedure main(void) {
         leave context_mark;
     } end context_mark
     print(seen__flag);
-    print(half__count(8));
-    print(half__count(7));
+    print(half__count_i(8));
+    print(half__count_i(7));
     return;
 }
 "#;
@@ -585,7 +585,7 @@ procedure main(void) {
     fn conditional_contexts_need_explained_else() {
         let single = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a\n    return;\n}\n";
         assert!(codes(single).is_empty());
-        let no_else = "variable x__count := 0;\nprocedure f(void) {\n    start context_a if x__count > 1 {\n        return;\n    } else if x__count < 0 {\n        return;\n    } end context_a\n    return;\n}\n";
+        let no_else = "variable x__count_i := 0;\nprocedure f(void) {\n    start context_a if x__count_i > 1 {\n        return;\n    } else if x__count_i < 0 {\n        return;\n    } end context_a\n    return;\n}\n";
         assert!(codes(no_else).contains(&"L0211"));
         let silent = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert!(codes(silent).contains(&"L0210"));
@@ -595,25 +595,25 @@ procedure main(void) {
 
     #[test]
     fn increments_only_as_statements() {
-        let ok = "procedure main(void) {\n    variable n__count := 1;\n    n__count++;\n    n__count++;\n    n__count--;\n    print(n__count);\n    return;\n}\n";
+        let ok = "procedure main(void) {\n    variable n__count_i := 1;\n    n__count_i++;\n    n__count_i++;\n    n__count_i--;\n    print(n__count_i);\n    return;\n}\n";
         assert_eq!(run(ok).unwrap(), "2\n");
-        let inside = "procedure main(void) {\n    variable n__count := 1;\n    print(n__count++);\n    return;\n}\n";
+        let inside = "procedure main(void) {\n    variable n__count_i := 1;\n    print(n__count_i++);\n    return;\n}\n";
         assert!(codes(inside).contains(&"L0111"));
-        let prefix = "procedure main(void) {\n    variable n__count := 1;\n    ++n__count;\n    return;\n}\n";
+        let prefix = "procedure main(void) {\n    variable n__count_i := 1;\n    ++n__count_i;\n    return;\n}\n";
         assert!(codes(prefix).contains(&"L0111"));
-        let compound = "procedure main(void) {\n    variable n__count := 10;\n    n__count += 5;\n    n__count -= (2 + 1);\n    print(n__count);\n    return;\n}\n";
+        let compound = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i += 5;\n    n__count_i -= (2 + 1);\n    print(n__count_i);\n    return;\n}\n";
         assert_eq!(run(compound).unwrap(), "12\n");
-        let unparenthesized = "procedure main(void) {\n    variable n__count := 10;\n    n__count -= 2 + 1;\n    return;\n}\n";
+        let unparenthesized = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i -= 2 + 1;\n    return;\n}\n";
         assert!(codes(unparenthesized).contains(&"L0114"));
-        let times = "procedure main(void) {\n    variable n__count := 10;\n    n__count *= 2;\n    return;\n}\n";
+        let times = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i *= 2;\n    return;\n}\n";
         assert!(codes(times).contains(&"L0110"));
     }
 
     #[test]
     fn newcomer_mistakes_get_targeted_errors_without_cascades() {
-        let src = "procedure main(void) {\n    variable n__count := 1;\n    while n__count < 3 {\n        n__count++;\n    }\n    return;\n}\n";
+        let src = "procedure main(void) {\n    variable n__count_i := 1;\n    while n__count_i < 3 {\n        n__count_i++;\n    }\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0212"]);
-        let semi = "procedure main(void) {\n    variable n__count := 1\n    print(n__count);\n    return;\n}\n";
+        let semi = "procedure main(void) {\n    variable n__count_i := 1\n    print(n__count_i);\n    return;\n}\n";
         let d = check_source(semi);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].code, d[0].span.line), ("L0213", 2));
@@ -621,7 +621,7 @@ procedure main(void) {
 
     #[test]
     fn length_is_capacity_size_is_used() {
-        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.size());\n    print(grid__count.length);\n    print(grid__count[0].length);\n    return;\n}\n";
+        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.size());\n    print(grid__count_i.length);\n    print(grid__count_i[0].length);\n    return;\n}\n";
         assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
         let mixed = "procedure main(void) {
     variable t__text[4] := \"ab\";
@@ -665,25 +665,25 @@ procedure main(void) {
 
     #[test]
     fn functions_return_arrays() {
-        let src = "function double_all__count(values__count) {
-    variable out__count[3] := values__count;
-    variable i__count := 0;
-    start context_each if i__count < 3 {
-        out__count[i__count] := values__count[i__count] * 2;
-        i__count++;
+        let src = "function double_all__count_i(values__count_i) {
+    variable out__count_i[3] := values__count_i;
+    variable i__count_i := 0;
+    start context_each if i__count_i < 3 {
+        out__count_i[i__count_i] := values__count_i[i__count_i] * 2;
+        i__count_i++;
         restart context_each;
     } end context_each
-    return out__count;
+    return out__count_i;
 }
 procedure main(void) {
-    variable v__count[3] := {
+    variable v__count_i[3] := {
         1,
         2,
         3,
     };
-    v__count := double_all__count(v__count);
-    variable w__count[3] := double_all__count(v__count);
-    print(w__count);
+    v__count_i := double_all__count_i(v__count_i);
+    variable w__count_i[3] := double_all__count_i(v__count_i);
+    print(w__count_i);
     return;
 }
 ";
@@ -697,10 +697,10 @@ procedure main(void) {
     #[test]
     fn whole_local_arrays_can_be_copied() {
         let src = "procedure main(void) {
-    variable a__count[3] := { all 7 };
-    variable b__count[3] := { all 0 };
-    b__count := a__count;
-    print(b__count);
+    variable a__count_i[3] := { all 7 };
+    variable b__count_i[3] := { all 0 };
+    b__count_i := a__count_i;
+    print(b__count_i);
     return;
 }
 ";
@@ -712,14 +712,54 @@ procedure main(void) {
     }
 
     #[test]
+    fn numbers_carry_a_representation_letter() {
+        assert!(codes(
+            "variable steps__count := 0;
+"
+        )
+        .contains(&"L0409"));
+        assert!(codes(
+            "variable steps__count_x := 0;
+"
+        )
+        .contains(&"L0409"));
+        assert!(codes(
+            "variable ready__flag_i := true;
+"
+        )
+        .contains(&"L0409"));
+        let fine = "variable steps__count_i := 0;
+variable ready__flag := true;
+variable word__bits32 := 0x0;
+variable letter__character := \"a\";
+";
+        assert!(codes(fine).is_empty());
+        assert!(codes(
+            "function half(a__count_i) {
+    return a__count_i;
+}
+"
+        )
+        .contains(&"L0405"));
+        assert!(codes(
+            "function half__count(a__count_i) {
+    return a__count_i;
+}
+"
+        )
+        .contains(&"L0409"));
+    }
+
+    #[test]
     fn parameters_are_read_only() {
-        let src = "function f__count(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
+        let src =
+            "function f__count_i(a__count_i) {\n    a__count_i := 1;\n    return a__count_i;\n}\n";
         assert!(codes(src).contains(&"L0606"));
     }
 
     #[test]
     fn recursion_is_rejected() {
-        let src = "function f__count(a__count) {\n    return g__count(a__count);\n}\nfunction g__count(a__count) {\n    return f__count(a__count);\n}\n";
+        let src = "function f__count_i(a__count_i) {\n    return g__count_i(a__count_i);\n}\nfunction g__count_i(a__count_i) {\n    return f__count_i(a__count_i);\n}\n";
         assert!(codes(src).contains(&"L0619"));
     }
 
@@ -728,16 +768,17 @@ procedure main(void) {
         assert!(codes("function void f(void) {\n    return;\n}\n").contains(&"L0208"));
         // The old two-name form gets a targeted error (R66).
         assert!(
-            codes("function r__count f(a__count) {\n    return a__count;\n}\n").contains(&"L0407")
+            codes("function r__count_i f(a__count_i) {\n    return a__count_i;\n}\n")
+                .contains(&"L0407")
         );
         // Functions carry their result's unit; procedures carry none.
-        assert!(codes("function f(a__count) {\n    return a__count;\n}\n").contains(&"L0405"));
-        assert!(codes("procedure p__count(void) {\n    return;\n}\n").contains(&"L0405"));
+        assert!(codes("function f(a__count_i) {\n    return a__count_i;\n}\n").contains(&"L0405"));
+        assert!(codes("procedure p__count_i(void) {\n    return;\n}\n").contains(&"L0405"));
     }
 
     #[test]
     fn functions_cannot_call_procedures() {
-        let src = "procedure p(void) {\n    return;\n}\nfunction f__count(a__count) {\n    p();\n    return a__count;\n}\n";
+        let src = "procedure p(void) {\n    return;\n}\nfunction f__count_i(a__count_i) {\n    p();\n    return a__count_i;\n}\n";
         assert!(codes(src).contains(&"L0622"));
     }
 

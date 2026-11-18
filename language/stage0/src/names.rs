@@ -90,6 +90,43 @@ pub fn check_case(text: &str, is_constant: bool, span: Span, diags: &mut Vec<Dia
     }
 }
 
+/// Units whose values are not numbers, so they carry no representation
+/// letter (R70).
+pub const NON_NUMERIC_UNITS: &[&str] = &[
+    "flag",
+    "character",
+    "text",
+    "bits8",
+    "bits16",
+    "bits32",
+    "bits64",
+];
+
+/// R70: a numeric name ends with a representation letter after its unit:
+/// `_i` whole number, `_q` fixed point, `_r` bounded fraction, `_f` float.
+/// Returns an error message, or `None` if the name is fine.
+pub fn representation_problem(norm: &str) -> Option<String> {
+    let (_, unit) = norm.split_once("__")?;
+    let (base, letter) = match unit.rsplit_once('_') {
+        Some((b, l)) if l.len() == 1 => (b, Some(l)),
+        _ => (unit, None),
+    };
+    let non_numeric = NON_NUMERIC_UNITS.contains(&base) || NON_NUMERIC_UNITS.contains(&unit);
+    match (non_numeric, letter) {
+        (true, Some(l)) if NON_NUMERIC_UNITS.contains(&base) => Some(format!(
+            "`__{base}` values aren't numbers, so they take no representation letter (found `_{l}`)"
+        )),
+        (true, _) => None,
+        (false, Some("i" | "q" | "r" | "f")) => None,
+        (false, Some(l)) => Some(format!(
+            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f`"
+        )),
+        (false, None) => Some(format!(
+            "a number's name ends with its representation: `__{unit}_i` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float)"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

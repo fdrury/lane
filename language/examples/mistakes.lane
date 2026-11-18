@@ -1,11 +1,11 @@
 // Deliberately broken: shows what Lane's diagnostics look like.
-constant VNE_AIRSPEED__KNOT := 250;
-variable airspeed__knot := 0;
-variable margin__knot := 10;
+constant VNE_AIRSPEED__KNOT_I := 250;
+variable airspeed__knot_i := 0;
+variable margin__knot_i := 10;
 
 procedure check_speed(void) {
-    airspeed__knot = 120;
-    start context_check if airspeed__knot > VNE_AIRSPEED__KNOT - margin__knot * 2 {
+    airspeed__knot_i = 120;
+    start context_check if airspeed__knot_i > VNE_AIRSPEED__KNOT_I - margin__knot_i * 2 {
         return;
     } else {
         leave context_check;

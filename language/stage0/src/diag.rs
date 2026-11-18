@@ -263,10 +263,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       suffix means wrapping on bit patterns (`+%`, `<<%`).",
     ),
     (
+        "L0409",
+        "Representation letter",
+        "A number's name ends with a single letter after its unit saying how it is stored \
+      (R70): `_i` whole number, `_q` fixed point (the Q format embedded engineers know), \
+      `_r` bounded fraction (rational), `_f` floating point. Example: \
+      `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, \
+      characters, text, and bit patterns (`__flag`, `__character`, `__text`, `__bits32`) are \
+      not numbers and take no letter.",
+    ),
+    (
         "L0407",
         "One name per function",
-        "Functions no longer have a separate result name: write `function name__unit(...)` \
-      instead of `function result__unit name(...)` (R66).",
+        "Functions no longer have a separate result name: write `function name__unit_i(...)` \
+      instead of `function result__unit_i name(...)` (R66).",
     ),
     (
         "L0111",
@@ -281,7 +291,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Lane uses different words for some familiar constructs: loops and `if` are named \
       contexts (`start context_x if ... { } end context_x`), `break`/`continue` are \
       `leave`/`restart`, functions are `function`/`procedure`, and variables are declared \
-      with `variable name__unit := value;`.",
+      with `variable name__unit_i := value;`.",
     ),
     (
         "L0213",
@@ -325,7 +335,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0403",
         "Malformed name",
         "Names are snake_case words separated by single underscores, with at most one \
-      double underscore `__` separating the unit: `left_wheel_speed__metre_per_second`. \
+      double underscore `__` separating the unit: `left_wheel_speed__metre_per_second_i`. \
       Names may not start or end with `_` or contain `___`.",
     ),
     (
@@ -337,7 +347,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0405",
         "Function and procedure names",
         "A function's name carries the unit of its result, and stands for that result in \
-      `ensures` (R66): `function ground_speed__knots(airspeed__knots, wind__knots) {`. A \
+      `ensures` (R66): `function ground_speed__knots_i(airspeed__knots_i, wind__knots_i) {`. A \
       procedure returns nothing, so its name has no unit.",
     ),
     (
@@ -398,7 +408,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0604",
         "Duplicate declaration",
         "This name is already declared in the same scope. Names are case-insensitive (R28), \
-      so `Speed__knot` and `speed__knot` are the same name.",
+      so `Speed__knot_i` and `speed__knot_i` are the same name.",
     ),
     (
         "L0605",
@@ -425,7 +435,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0609",
         "Wrong number of indices",
-        "Index an array with one index per dimension, e.g. `grid__each[2][3]`.",
+        "Index an array with one index per dimension, e.g. `grid__each_i[2][3]`.",
     ),
     (
         "L0611",

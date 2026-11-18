@@ -115,6 +115,17 @@ impl Checker {
             );
         }
         names::check_case(&name.text, is_constant, name.span, &mut self.diags);
+        self.check_representation(name);
+    }
+
+    /// R70: numeric names carry a representation letter.
+    fn check_representation(&mut self, name: &Name) {
+        if let Some(msg) = names::representation_problem(&name.norm) {
+            self.diags.push(
+                Diagnostic::error("L0409", name.span, msg)
+                    .with_help("e.g. `steps__count_i`, `altitude__feet_q`, `drag__newtons_f`"),
+            );
+        }
     }
 
     fn declare_global(&mut self, name: &Name, sym: Sym) {
@@ -206,6 +217,9 @@ impl Checker {
                     // R66: functions carry their result's unit; procedures
                     // return nothing, so they carry none.
                     let has_unit = f.name.norm.contains("__");
+                    if has_unit && f.result.is_some() {
+                        self.check_representation(&f.name);
+                    }
                     if f.result.is_some() && !has_unit {
                         self.diags.push(
                             Diagnostic::error(
