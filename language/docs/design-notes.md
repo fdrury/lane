@@ -112,13 +112,15 @@ meaning.
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
 | R49 | Only a chain containing `else if` must end with an `else` arm (L0211), matching MISRA C Rule 15.7. An `else` that only exits must carry a comment saying why (L0210). | Decided; implemented |
 | R50 | License: Apache-2.0. | Decided |
-| R51 | `x++;` and `x--;` are allowed only as statements on their own: never inside an expression or call, and with no prefix form. Compound assignment (`+=` etc.) is currently rejected (L0110). | Decided; implemented. `+=`/`-=` reopened |
+| R51 | `x++;`, `x--;`, `x += term;` and `x -= term;` are allowed only as statements on their own: never inside an expression or call, and with no prefix form. The right side of `+=`/`-=` is a single term or parenthesized (`x -= (a - b);`, L0114). There is no `*=` or `/=` (L0110). | Decided; implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists lives in locals of a task's never-ending top-level context. Tasks and interrupts share data only through channels or protected objects. External data uses the calibration and register storage classes. | Decided; mechanisms proposed |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned |
-| R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; stage 0 update pending |
+| R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
+| R58 | Lengths follow Java's convention: `array.length` is the fixed size (a compile-time property, no parentheses; a row of a grid also has one: `grid[0].length`). `text.length()` is the used length of padded text (up to the last non-space). Containers will use `.size()` for their current element count. | Decided; implemented (`.length`, `.length()`) |
+| R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metre_f`). | Decided, conditional on allowing floats |
 
 ---
 
@@ -646,10 +648,18 @@ variable history__volt[64] := { all 0 };
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
 - `samples__volt.length` is a compile-time property, written without
-  parentheses.
+  parentheses (R58). A row has one too: `grid[0].length`.
 - **Proposed (R56):** named dimensions, so rows and columns can't be
   confused: `variable grid__flag[x: 140, y: 140] := { all false };`,
   indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`.
+  - **Storage order (proposed):** the declared order is the storage
+    order (first dimension outermost), under a fixed, documented rule.
+    Index expressions name their dimensions, so swapping the declaration
+    to `[y: 140, x: 140]` changes only the memory layout, not any code
+    that uses the array. The compiler *advises* (it never silently
+    reorders) when loops walk an array against its layout. On cached
+    processors that can be several times slower; on cacheless
+    microcontrollers it matters little.
 - Whole arrays can be assigned and passed. Array results from functions
   are planned (7.2).
 - **Open:** array initializers from function calls, and re-filling an
@@ -684,8 +694,8 @@ variable history__volt[64] := { all 0 };
   constant-length slices (syntax open).
 - A 1-character literal (`"("`) is a character. UTF-8 is handled as byte
   arrays.
-- **Open:** the name for the used length (position of the last
-  non-space): `size()` or `used_length()`.
+- `text.length` is the capacity; `text.length()` is the used length, up
+  to the last non-space (R58, Java convention).
 
 ---
 
@@ -972,17 +982,34 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 ## 15. Open questions
 
 **Syntax and naming**
-1. **Compound assignment:** allow `+=`/`-=`? MISRA permits them, but
-   they hide precedence when the right side is an expression.
-2. **Representation in names:** whether and how a name marks integer,
-   fixed-point, or float (candidates such as `_int`/`_fra`/`_flo`), and
-   whether to allow every combination.
-3. **Exact name grammar:** how the type word is identified. Single-word
-   type names? Explicit type declarations checked against the name? The
-   review's critique (C1, language designer).
+1. **Fractions vs. fixed resolution.** The owner wants a value with
+   "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point
+   (fixed denominator) can't. Candidate: a **bounded fraction**
+   representation (numerator and denominator stored, denominator ≤ a
+   declared maximum, results rounded to the nearest such fraction by
+   continued fractions, worst-case error ≤ 1/(2 × max denominator)),
+   alongside integer (denominator 1) and fixed point (one denominator).
+   Trade-off: exact simple ratios vs. speed and uneven spacing.
+2. **Representation in names:** only floats are marked (`_f`, R59).
+   Integers and fixed point are exact fractions, distinguished by their
+   resolution, so they need no marker.
+3. **Exact name grammar / unit-first naming.** The owner proposes that
+   each variable names only its unit, with the unit belonging to a
+   quantity kind (`foot` → length) that supplies operations, like
+   inheritance. A type word is then needed only where a unit is shared
+   by several kinds:
+   - torque vs. energy (both N·m; SI writes joule for energy);
+   - temperature vs. temperature change (both °C);
+   - instant vs. duration (both seconds);
+   - angle vs. plain ratio (radian is dimensionless);
+   - frame (body vs. NED velocity);
+   - same unit, different range or accuracy (airspeed vs. wind speed,
+     both knots).
+   Open: distinct unit spellings vs. an optional type word, and whether
+   ranges then move to individual declarations (which the reviewers also
+   recommend).
 4. Singular vs. plural unit names; whether prefixed units need explicit
    renderings.
-5. **Used length of padded text:** `size()` or `used_length()`.
 6. Syntax for records, choices, outcomes, `compare` labels, bit
    operations, array operations, slices, variants, and test doubles.
 7. The **dispatch-header** alternative to arms on the start line.
@@ -1010,6 +1037,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 18. A **defensive code** construct, exempt from the dead-code rule.
 19. Effect contracts (`global`/`depends`) and an effectful-read class
     for I/O and registers.
+19a. **Addresses without pointers:** DMA buffers and similar need a
+    hardware address. Proposal: statically placed buffers, plus one
+    restricted, reported built-in for handing an address to a register,
+    instead of general pointers or a Rust-style `unsafe`.
 20. Mandatory `variant` on restarting contexts.
 
 **System**
