@@ -203,14 +203,33 @@ impl Checker {
                 Item::Function(f) => {
                     names::check_shape(&f.name.text, f.name.span, &mut self.diags);
                     names::check_case(&f.name.text, false, f.name.span, &mut self.diags);
-                    if f.name.norm.contains("__") {
+                    // R66: functions carry their result's unit; procedures
+                    // return nothing, so they carry none.
+                    let has_unit = f.name.norm.contains("__");
+                    if f.result.is_some() && !has_unit {
                         self.diags.push(
                             Diagnostic::error(
                                 "L0405",
                                 f.name.span,
-                                format!("`{}` contains a unit", f.name.text),
+                                format!("function `{}` must carry its result's unit", f.name.text),
                             )
-                            .with_help("put the unit on the result name instead"),
+                            .with_help(format!(
+                                "e.g. `{}__count` or `{}__flag`",
+                                f.name.text, f.name.text
+                            )),
+                        );
+                    }
+                    if f.result.is_none() && has_unit {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0405",
+                                f.name.span,
+                                format!(
+                                    "procedure `{}` returns nothing, so it has no unit",
+                                    f.name.text
+                                ),
+                            )
+                            .with_help("remove the `__unit` part, or make it a function"),
                         );
                     }
                     if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
@@ -380,9 +399,6 @@ impl Checker {
         self.scopes.push(HashMap::new());
         self.in_function = f.result.is_some();
         self.current = f.name.norm.clone();
-        if let Some(r) = &f.result {
-            names::check_shape(&r.text, r.span, &mut self.diags);
-        }
         for p in &f.params {
             self.check_value_name(&p.name, false);
             // Parameters may be whole arrays; stage 0 does not track their dims.
@@ -398,7 +414,12 @@ impl Checker {
         // `ensures` may name the result (e.g. `ensures total__count >= 0;`).
         self.scopes.push(HashMap::new());
         if let Some(r) = &f.result {
-            self.declare_local(r, Sym::value(SymKind::Constant, usize::MAX, false, None));
+            // The function's own name stands for its result here (it
+            // intentionally hides the function itself).
+            self.scopes.last_mut().expect("scope").insert(
+                r.norm.clone(),
+                Sym::value(SymKind::Constant, usize::MAX, false, None),
+            );
         }
         for e in &f.ensures {
             self.expr(e);

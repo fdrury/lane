@@ -1,14 +1,17 @@
 //! `lane`: Stage 0 bootstrap compiler for the Lane language.
 //!
-//! Usage:
+//! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json]
-//!   lane run <file.lane> --start <procedure>
+//!   lane run <file.lane> --start <procedure> [--engine vm|tree]
 //!   lane explain <CODE>
+//!   lane preheat
+//!   lane help
 
 mod ast;
 mod builtins;
 mod check;
 mod diag;
+mod help;
 mod interp;
 mod lexer;
 mod names;
@@ -114,7 +117,7 @@ pub fn run_source_with(
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane explain <CODE>"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -125,6 +128,11 @@ fn main() -> ExitCode {
         return usage();
     };
     match cmd.as_str() {
+        "help" | "--help" | "-h" => {
+            print!("{}", help::HELP);
+            ExitCode::SUCCESS
+        }
+        "preheat" => help::preheat(),
         "explain" => {
             let Some(code) = args.get(1) else {
                 return usage();
@@ -268,7 +276,7 @@ variable samples__volt[SAMPLE_COUNT__EACH] := {
 };
 variable history__volt[64] := { all 0 };
 
-function ground_speed__knot add_wind(
+function add_wind__knot(
     true_airspeed__knot,
     wind_speed__knot,
 ) {
@@ -365,7 +373,7 @@ procedure scan(void) {
 
     #[test]
     fn valued_functions_are_pure() {
-        let src = "variable g__each := 0;\nfunction r__each f(a__each) {\n    g__each := a__each;\n    return a__each;\n}\nfunction r__each h(out b__each) {\n    return 1;\n}\n";
+        let src = "variable g__each := 0;\nfunction f__count(a__each) {\n    g__each := a__each;\n    return a__each;\n}\nfunction h__each(out b__each) {\n    return 1;\n}\n";
         let c = codes(src);
         assert!(c.contains(&"L0614"));
         assert!(c.contains(&"L0624"));
@@ -417,7 +425,7 @@ procedure scan(void) {
     #[test]
     fn runs_contexts_guards_and_calls() {
         let src = r#"
-function total__count sum_to(limit__count) {
+function sum_to__count(limit__count) {
     variable total__count := 0;
     variable index__count := 1;
     start context_sum {
@@ -429,13 +437,13 @@ function total__count sum_to(limit__count) {
     return total__count;
 }
 
-function doubled__count double(value__count) {
+function double__count(value__count) {
     return value__count * 2;
 }
 
 procedure main(void) {
-    variable result__count := sum_to(10);
-    result__count := double(result__count);
+    variable result__count := sum_to__count(10);
+    result__count := double__count(result__count);
     print(result__count);
     variable grid__count[2][3] := { all 7 };
     grid__count[1][2] := 9;
@@ -532,8 +540,8 @@ procedure main(void) {
     #[test]
     fn arms_flags_and_contracts() {
         let src = r#"
-function sign__count sign_of(value__count)
-ensures (sign__count >= -1) and (sign__count <= 1);
+function sign_of__count(value__count)
+ensures (sign_of__count >= -1) and (sign_of__count <= 1);
 {
     start context_pick if value__count > 0 {
         return 1;
@@ -544,16 +552,16 @@ ensures (sign__count >= -1) and (sign__count <= 1);
     } end context_pick
 }
 
-function half__count half(value__count)
+function half__count(value__count)
 requires (value__count mod 2) == 0;
 {
     return value__count / 2;
 }
 
 procedure main(void) {
-    print(sign_of(-5));
+    print(sign_of__count(-5));
     variable seen__flag := false;
-    start context_mark if sign_of(3) == 1 {
+    start context_mark if sign_of__count(3) == 1 {
         seen__flag := true;
         leave context_mark;
     } else {
@@ -561,8 +569,8 @@ procedure main(void) {
         leave context_mark;
     } end context_mark
     print(seen__flag);
-    print(half(8));
-    print(half(7));
+    print(half__count(8));
+    print(half__count(7));
     return;
 }
 "#;
@@ -657,7 +665,7 @@ procedure main(void) {
 
     #[test]
     fn functions_return_arrays() {
-        let src = "function doubled__count double_all(values__count) {
+        let src = "function double_all__count(values__count) {
     variable out__count[3] := values__count;
     variable i__count := 0;
     start context_each if i__count < 3 {
@@ -673,8 +681,8 @@ procedure main(void) {
         2,
         3,
     };
-    v__count := double_all(v__count);
-    variable w__count[3] := double_all(v__count);
+    v__count := double_all__count(v__count);
+    variable w__count[3] := double_all__count(v__count);
     print(w__count);
     return;
 }
@@ -705,24 +713,31 @@ procedure main(void) {
 
     #[test]
     fn parameters_are_read_only() {
-        let src = "function r__count f(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
+        let src = "function f__count(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
         assert!(codes(src).contains(&"L0606"));
     }
 
     #[test]
     fn recursion_is_rejected() {
-        let src = "function r__count f(a__count) {\n    return g(a__count);\n}\nfunction r__count g(a__count) {\n    return f(a__count);\n}\n";
+        let src = "function f__count(a__count) {\n    return g__count(a__count);\n}\nfunction g__count(a__count) {\n    return f__count(a__count);\n}\n";
         assert!(codes(src).contains(&"L0619"));
     }
 
     #[test]
     fn function_void_suggests_procedure() {
         assert!(codes("function void f(void) {\n    return;\n}\n").contains(&"L0208"));
+        // The old two-name form gets a targeted error (R66).
+        assert!(
+            codes("function r__count f(a__count) {\n    return a__count;\n}\n").contains(&"L0407")
+        );
+        // Functions carry their result's unit; procedures carry none.
+        assert!(codes("function f(a__count) {\n    return a__count;\n}\n").contains(&"L0405"));
+        assert!(codes("procedure p__count(void) {\n    return;\n}\n").contains(&"L0405"));
     }
 
     #[test]
     fn functions_cannot_call_procedures() {
-        let src = "procedure p(void) {\n    return;\n}\nfunction r__count f(a__count) {\n    p();\n    return a__count;\n}\n";
+        let src = "procedure p(void) {\n    return;\n}\nfunction f__count(a__count) {\n    p();\n    return a__count;\n}\n";
         assert!(codes(src).contains(&"L0622"));
     }
 

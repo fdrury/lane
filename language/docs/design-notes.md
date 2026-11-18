@@ -127,6 +127,10 @@ meaning.
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
+| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knot(...)`. Procedures carry no unit. | Decided; implemented |
+| R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
+| R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
+| R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 
 ---
 
@@ -556,7 +560,7 @@ or `sum of ...`, compiled to plain loops.
 ### 7.1 Functions and procedures (R37, R57)
 
 ```
-function ground_speed__knot add_wind(true_airspeed__knot, wind_speed__knot)
+function ground_speed__knot(true_airspeed__knot, wind_speed__knot)
 requires wind_speed__knot <= 100;
 ensures ground_speed__knot >= true_airspeed__knot;
 {
@@ -568,10 +572,16 @@ procedure report(void) {
     return;
 }
 ```
-- A **function** names its result first, in C's return-type position;
-  the result name carries the type and unit. It returns exactly one
-  value, writes nothing outside itself, and can't call procedures (L0614,
-  L0622).
+- **R66:** a **function**'s name carries its result's unit and stands for
+  the result in `ensures` (L0405). Call sites show the unit:
+  `speed__knot := ground_speed__knot(...)`. The old two-name form gets a
+  targeted error (L0407). It returns exactly one value, writes nothing
+  outside itself, and can't call procedures (L0614, L0622).
+- **Consequence found in AoC day 3:** names are case-insensitive, so a
+  constant holding a function's result can't simply reuse the function's
+  name (`constant STEP_X__COUNT := step_x__count(...)` collides). Open:
+  accept it (choose a different variable name) or adopt a naming
+  convention, e.g. verb-first function names (`compute_step_x__count`).
 - A **procedure** returns nothing (`function void` is rejected in favour
   of `procedure`, L0208) and exists for effects.
 - **Parameters** are by-value, read-only copies (L0606, L0624). An empty
@@ -1066,8 +1076,11 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 - **One download, everything included.** Every back end is built into the
   single `lane` tool, so there are no separate cross-compilers, linkers,
   or SDKs to install (a direct benefit of R15/R52). The installer puts
-  `lane` on PATH. `lane doctor` checks the setup and explains each
-  problem in plain words.
+  `lane` on PATH. **`lane preheat`** (R67, implemented) checks the setup
+  (installation, PATH, file access, the VM, native executables on this
+  machine) and explains each problem and its fix in plain words.
+  **`lane help`** (implemented) explains every command, the engines, and
+  why there are several targets.
 - **Targets are chosen by what you're deploying to, in plain language:**
   "this Windows PC", "a Linux server", "Raspberry Pi Pico", "STM32
   Nucleo-F446RE", "a web browser". The internal triple (architecture,
@@ -1119,6 +1132,25 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 
 ---
 
+### 13.8a Documentation rules for code (decided, R68)
+
+Comments must not repeat what the code states (sizes, values, names),
+because they drift. Tooling: a lint that flags numbers in comments that
+match nearby literals or constants, and doc comments that reference
+names (`@{LINE_CAPACITY__COUNT}`), which Cookbook validates and renders
+with the current value.
+
+### 13.8b Standard library (direction)
+
+The usual non-recursive algorithm forms ship with the language:
+fixed-capacity stack, queue, heap, set, and map; breadth-first and
+depth-first search with explicit stacks; iterative sorting (merge, heap);
+next-permutation; bottom-up dynamic-programming helpers; and line, word,
+and number parsing (the AoC findings). With no user generics (R16),
+these are language-provided. No lambdas (R69): users write ordinary
+functions, and there are no built-in one-off forms such as
+`count of … where …`.
+
 ### 13.9 Debugging (owner: "a huge value add")
 
 - Debug information for every target (DWARF; PDB/CodeView on Windows),
@@ -1145,25 +1177,23 @@ design", to be addressed together):
 - case-insensitive collisions (better error);
 - `return … if`;
 - `read_file` treated as pure;
-- a result name equal to a parameter name.
+- a result name equal to a parameter name (resolved by R66).
 
 **Syntax and naming**
 
-0. **Function naming (owner's expectation):** the function name carries
-   its result's unit, with no separate result name:
-   `function ground_speed__knots(airspeed__knots, wind__knots) {`.
-   Call sites then show the unit (`x__knots := ground_speed__knots(...)`),
-   `ensures` refers to the function name, and the result-vs-parameter
-   name clash disappears. Procedures have no unit.
-0a. **Comments must not repeat what the code states** (owner rule).
-    Proposed tooling: a lint for numbers in comments that match nearby
-    literals or constants ("this comment repeats 32; refer to
-    LINE_CAPACITY__COUNT"); and doc comments that reference names
-    (`@{LINE_CAPACITY__COUNT}`), which Cookbook checks and renders with
-    the current value, so documentation can't drift.
-0b. **Tool name for `lane doctor`:** keep the familiar `doctor` (Flutter,
-    Homebrew, npm) or a bakery word such as `lane preheat` ("is the oven
-    ready?").
+0. **Imports as namespaces (owner idea):** instead of C-style prefixes on
+   every function, qualify by module: `use lib numerics as num;` then
+   `num.mean__metres(samples__metres)`. Proposal: imported names are
+   *always* qualified, so the origin of every call is visible and
+   collisions are impossible. Interacts with R26 (explicit item lists may
+   become unnecessary) and with `.` for records and `.length`.
+0a. **Bounded recursion syntax (proposal):** a contract-style line, e.g.
+    `recursion at most 64;` between the signature and the body (beside
+    `requires`/`ensures`). The prover must show each recursive call
+    makes progress (a decreasing measure), and stack use is depth ×
+    frame size. Mutually recursive functions all declare it.
+0b. **Representation in names:** the owner wants more worked examples
+    comparing name markers (`altitude__feet_int`) with float-only `_f`.
 1. **Fractions vs. fixed resolution.** The owner confirms bounded fractions are
    the intent, and thinks fixed point also has a place; still deciding. The owner wants a value with
    "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point

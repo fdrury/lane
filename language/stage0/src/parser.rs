@@ -7,7 +7,7 @@
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
-//! function  := "function" NAME NAME "(" params ")" contract* block   -- result name, then function name
+//! function  := "function" NAME "(" params ")" contract* block   -- NAME carries the result unit (R66)
 //!            | "procedure" NAME "(" params ")" contract* block
 //! params    := "void" | NAME ("," NAME)* ","?      -- always by value
 //! contract  := ("requires" | "ensures") expr ";"
@@ -391,9 +391,30 @@ impl<'a> Parser<'a> {
             );
             None
         } else {
-            Some(self.name("the result name")?)
+            None
         };
         let name = self.name("a function name")?;
+        // R66: a function's name is also its result's name, and carries the
+        // result's unit (`ground_speed__knots`).
+        let result = if is_procedure {
+            result
+        } else {
+            Some(name.clone())
+        };
+        if let Tok::Ident(_) = self.peek() {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0407",
+                    span,
+                    "a function has one name, which carries its result's unit",
+                )
+                .with_help(
+                    "write `function name__unit(...)`, e.g. `function ground_speed__knots(...)`",
+                ),
+            );
+            return Err(());
+        }
         self.expect(Tok::LParen, "`(`")?;
         let mut params = Vec::new();
         if self.eat_kw(Kw::Void) {

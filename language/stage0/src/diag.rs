@@ -263,6 +263,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       suffix means wrapping on bit patterns (`+%`, `<<%`).",
     ),
     (
+        "L0407",
+        "One name per function",
+        "Functions no longer have a separate result name: write `function name__unit(...)` \
+      instead of `function result__unit name(...)` (R66).",
+    ),
+    (
         "L0111",
         "Increment only as a statement",
         "`x++;` and `x--;` are statements on their own line. They can't appear inside an \
@@ -329,9 +335,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0405",
-        "Function names carry no unit",
-        "Only values have units. Function names may not contain `__`. The unit belongs to \
-      the result name in the return position.",
+        "Function and procedure names",
+        "A function's name carries the unit of its result, and stands for that result in \
+      `ensures` (R66): `function ground_speed__knots(airspeed__knots, wind__knots) {`. A \
+      procedure returns nothing, so its name has no unit.",
     ),
     (
         "L0501",

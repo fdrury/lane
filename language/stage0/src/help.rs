@@ -1,0 +1,207 @@
+//! `lane help` and `lane preheat`: written for people new to Lane and to
+//! compiled languages. Explain *why*, not just *what*.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+pub const HELP: &str = r#"Lane: a programming language for safety-critical software
+===========================================================
+
+Lane checks your program very strictly before it runs, so many mistakes
+that other languages only find at run time (or never) are found while you
+write code. Every error has a code (like L0301) that `lane explain` turns
+into a full explanation.
+
+GETTING STARTED
+  lane preheat                         Check that everything is installed
+                                       and working ("is the oven ready?").
+  lane check day01.lane                Check a program without running it.
+  lane run day01.lane --start solve    Check, then run, starting at
+                                       `procedure solve(void)`.
+  lane explain L0301                   Explain an error code in detail.
+
+COMMANDS
+  check <file.lane>... [--format human|json]
+      Checks names, contexts, arrays, and the other rules, and reports
+      every problem it finds. `--format json` produces machine-readable
+      output for editors, scripts, and AI assistants.
+
+  run <file.lane> --start <procedure> [--engine vm|tree]
+      Checks the program, then runs it. Lane has no implicit `main`: you
+      say where to start. Paths that the program reads (read_file) are
+      relative to the program's own folder.
+      --engine vm    (default) runs on the Lane virtual machine: a
+                     program inside `lane` that executes Lane's
+                     compiled instructions.
+      --engine tree  runs on the original, slower interpreter. Results are
+                     identical; it exists to cross-check the VM.
+
+  explain <CODE>
+      Full explanation of an error code, with how to fix it.
+
+  preheat
+      Checks your installation and explains anything that is wrong.
+
+  help
+      This text.
+
+WHERE YOUR PROGRAM RUNS: TARGETS
+  A "target" is the kind of machine a program is built for. Programs
+  have to be built differently for different machines because they
+  differ in:
+    - the processor's instruction set (x86-64 in most PCs, ARM in phones
+      and most microcontrollers, ...),
+    - whether there is an operating system at all (Windows and Linux
+      provide files and a console; a microcontroller usually has neither),
+    - the executable file format the system expects, and
+    - how functions pass values to each other on that machine.
+  Lane includes every target in this one tool, so there is nothing else
+  to install.
+
+  Today (stage 0) Lane runs programs on its built-in virtual machine, on
+  this computer. Native targets, which produce real executables, are
+  being built: first "this Windows PC" (x86-64), then Linux, then
+  microcontrollers. `lane preheat` shows which work on this machine.
+
+LEARN MORE
+  - The design notes describe every rule and why it exists:
+    language/docs/design-notes.md
+  - Example programs: projects/advent-of-code/2015/
+"#;
+
+/// Run the installation checks, explaining each result.
+pub fn preheat() -> ExitCode {
+    println!("Preheating Lane: checking that everything is ready.\n");
+    let mut problems = 0;
+
+    // 1. This program, and whether it can be run as `lane` from anywhere.
+    let exe = std::env::current_exe().ok();
+    match &exe {
+        Some(p) => ok(&format!("Lane is running from {}", p.display())),
+        None => {
+            problems += 1;
+            bad(
+                "Couldn't tell where Lane is installed.",
+                "This is unusual. Reinstalling Lane usually fixes it.",
+            )
+        }
+    }
+    let on_path = exe
+        .as_ref()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .map(|dir| path_contains(&dir))
+        .unwrap_or(false);
+    if on_path {
+        ok("`lane` is on your PATH, so you can run it from any folder.");
+    } else {
+        problems += 1;
+        bad(
+            "`lane` is not on your PATH.",
+            "PATH is the list of folders your terminal searches for commands. \
+             Without Lane's folder on it, you have to type the full path to lane \
+             every time. Add the folder shown above to PATH (on Windows: Settings > \
+             System > About > Advanced system settings > Environment Variables), \
+             then open a new terminal.",
+        );
+    }
+
+    // 2. Writing files (programs and build outputs need it).
+    let probe = std::env::temp_dir().join("lane-preheat-probe.txt");
+    match std::fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            ok("Lane can write files (needed to build programs).");
+        }
+        Err(e) => {
+            problems += 1;
+            bad(
+                &format!("Lane can't write to the temporary folder: {e}"),
+                "Check that your temporary folder exists and that you have permission \
+                 to write to it.",
+            );
+        }
+    }
+
+    // 3. The virtual machine.
+    let mut out = Vec::new();
+    let src = "procedure preheat(void) {\n    print(6 * 7);\n    return;\n}\n";
+    match crate::run_source(src, "preheat", PathBuf::from("."), &mut out) {
+        Ok(_) if out == b"42\n" => {
+            ok("The Lane virtual machine runs programs (this is how `lane run` works today).")
+        }
+        _ => {
+            problems += 1;
+            bad(
+                "The Lane virtual machine didn't run a test program correctly.",
+                "Please report this, including the output of `lane preheat`.",
+            );
+        }
+    }
+
+    // 4. Native executables for this machine.
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        let path = std::env::temp_dir().join("lane-preheat-native.exe");
+        let result = std::fs::write(&path, crate::native::selftest_exe())
+            .ok()
+            .and_then(|()| std::process::Command::new(&path).output().ok());
+        let _ = std::fs::remove_file(&path);
+        match result {
+            Some(o) if o.status.success() => ok(
+                "Native target \"this Windows PC\" (x86-64): Lane can build and run a \
+                 real .exe on this machine. (Compiling Lane programs to it is in progress.)",
+            ),
+            _ => {
+                problems += 1;
+                bad(
+                    "Lane couldn't run a native test program on this PC.",
+                    "Security software sometimes blocks new executables in the \
+                     temporary folder. Try allowing it, or report the problem.",
+                );
+            }
+        }
+    } else {
+        note(
+            "Native executables aren't available for this machine yet; programs run on \
+             the Lane virtual machine instead, with identical results.",
+        );
+    }
+
+    println!();
+    if problems == 0 {
+        println!("The oven is hot: everything is ready. Try `lane help` to get started.");
+        ExitCode::SUCCESS
+    } else {
+        println!("{problems} problem(s) found. Each one above says how to fix it.");
+        ExitCode::from(1)
+    }
+}
+
+fn ok(msg: &str) {
+    println!("  [ok]  {msg}");
+}
+
+fn note(msg: &str) {
+    println!("  [--]  {msg}");
+}
+
+fn bad(msg: &str, fix: &str) {
+    println!("  [!!]  {msg}\n        How to fix: {fix}");
+}
+
+fn path_contains(dir: &Path) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let want = normalize(dir);
+    std::env::split_paths(&path).any(|p| normalize(&p) == want)
+}
+
+fn normalize(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.trim_end_matches('/').to_string();
+    if cfg!(windows) {
+        s.to_ascii_lowercase()
+    } else {
+        s
+    }
+}
