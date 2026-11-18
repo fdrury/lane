@@ -1,0 +1,944 @@
+//! A small x86-64 instruction encoder.
+//!
+//! This is an assembler API, not a text parser: each method appends the
+//! bytes of exactly one instruction. Encodings are fixed and predictable
+//! (the same call always produces the same bytes, and jumps always use
+//! 32-bit displacements), so generated code stays reviewable against the
+//! templates that produced it.
+//!
+//! Two kinds of target are resolved after emission:
+//! - [`Label`]s are positions inside this code buffer. Forward and
+//!   backward references are patched by [`Asm::finish`].
+//! - [`Symbol`]s live outside the code (data, imports). The encoder only
+//!   records a [`Reloc`]; the image writer patches it once the section
+//!   layout is known.
+
+/// A general-purpose register. The discriminant is the hardware number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reg {
+    Rax = 0,
+    Rcx = 1,
+    Rdx = 2,
+    Rbx = 3,
+    Rsp = 4,
+    Rbp = 5,
+    Rsi = 6,
+    Rdi = 7,
+    R8 = 8,
+    R9 = 9,
+    R10 = 10,
+    R11 = 11,
+    R12 = 12,
+    R13 = 13,
+    R14 = 14,
+    R15 = 15,
+}
+
+impl Reg {
+    fn num(self) -> u8 {
+        self as u8
+    }
+
+    fn low(self) -> u8 {
+        self as u8 & 7
+    }
+
+    /// As a byte register, `spl`, `bpl`, `sil`, and `dil` need a REX
+    /// prefix; without one the same numbers mean `ah`, `ch`, `dh`, `bh`.
+    fn byte_needs_rex(self) -> bool {
+        (4..8).contains(&self.num())
+    }
+}
+
+/// Operand size for instructions that come in 32- and 64-bit forms.
+/// 32-bit operations zero the upper half of the destination register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    W32,
+    W64,
+}
+
+impl Width {
+    fn rex_w(self) -> bool {
+        self == Width::W64
+    }
+}
+
+/// Condition codes, numbered as in the `Jcc`/`SETcc` opcodes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cond {
+    O = 0x0,
+    No = 0x1,
+    /// Unsigned below (carry).
+    B = 0x2,
+    /// Unsigned above or equal (no carry).
+    Ae = 0x3,
+    E = 0x4,
+    Ne = 0x5,
+    /// Unsigned below or equal.
+    Be = 0x6,
+    /// Unsigned above.
+    A = 0x7,
+    S = 0x8,
+    Ns = 0x9,
+    P = 0xA,
+    Np = 0xB,
+    /// Signed less.
+    L = 0xC,
+    /// Signed greater or equal.
+    Ge = 0xD,
+    /// Signed less or equal.
+    Le = 0xE,
+    /// Signed greater.
+    G = 0xF,
+}
+
+/// Two-operand integer arithmetic. The discriminant is the `/digit` used
+/// by the immediate forms (`81 /n`, `83 /n`); the register forms use
+/// opcode `n * 8 + 1` (r/m, reg) and `n * 8 + 3` (reg, r/m).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alu {
+    Add = 0,
+    Or = 1,
+    And = 4,
+    Sub = 5,
+    Xor = 6,
+    Cmp = 7,
+}
+
+/// Shifts and rotations. The discriminant is the `/digit` of `C1`/`D3`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shift {
+    Rol = 0,
+    Ror = 1,
+    Shl = 4,
+    Shr = 5,
+    Sar = 7,
+}
+
+/// A position in the code buffer, bound with [`Asm::bind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Label(u32);
+
+/// Something outside the code buffer (static data, an import slot).
+/// The image writer hands these out and resolves them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Symbol(pub u32);
+
+/// A memory operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mem {
+    /// `[base + disp]`.
+    Base(Reg, i32),
+    /// `[rip + disp]` reaching a label in this code buffer.
+    Label(Label),
+    /// `[rip + disp]` reaching `symbol + addend`, patched by the image writer.
+    Symbol(Symbol, i32),
+}
+
+/// A RIP-relative reference to a symbol, for the image writer to patch.
+/// The 32-bit field at `at` must become
+/// `address(symbol) + addend - address(next_ip)`, where `next_ip` is the
+/// offset of the end of the instruction (RIP is relative to that).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reloc {
+    pub at: usize,
+    pub next_ip: usize,
+    pub symbol: Symbol,
+    pub addend: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsmError {
+    UnboundLabel(Label),
+    LabelBoundTwice(Label),
+    /// A displacement does not fit in 32 bits (code larger than 2 GiB).
+    OutOfRange(Label),
+}
+
+impl std::fmt::Display for AsmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AsmError::UnboundLabel(l) => write!(f, "label {} is used but never bound", l.0),
+            AsmError::LabelBoundTwice(l) => write!(f, "label {} is bound twice", l.0),
+            AsmError::OutOfRange(l) => write!(f, "label {} is out of 32-bit range", l.0),
+        }
+    }
+}
+
+/// Finished machine code: label references are patched, symbol
+/// references are listed in `relocs`.
+#[derive(Debug)]
+pub struct Assembled {
+    pub code: Vec<u8>,
+    pub relocs: Vec<Reloc>,
+    label_offsets: Vec<usize>,
+}
+
+impl Assembled {
+    /// The offset of a label inside `code`.
+    pub fn label_offset(&self, label: Label) -> usize {
+        self.label_offsets[label.0 as usize]
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RipTarget {
+    Label(Label),
+    Symbol(Symbol, i32),
+}
+
+#[derive(Clone, Copy)]
+struct Fixup {
+    at: usize,
+    next_ip: usize,
+    label: Label,
+}
+
+/// The encoder. Emit instructions, bind labels, then call [`Asm::finish`].
+#[derive(Default)]
+pub struct Asm {
+    code: Vec<u8>,
+    labels: Vec<Option<usize>>,
+    fixups: Vec<Fixup>,
+    relocs: Vec<Reloc>,
+    /// A RIP-relative field of the instruction being emitted. Its value
+    /// depends on where the instruction ends, so it is recorded only once
+    /// any trailing immediate has been written (see `seal`).
+    pending: Option<(usize, RipTarget)>,
+    error: Option<AsmError>,
+}
+
+fn fits_i8(v: i32) -> bool {
+    (i8::MIN as i32..=i8::MAX as i32).contains(&v)
+}
+
+impl Asm {
+    pub fn new() -> Asm {
+        Asm::default()
+    }
+
+    /// The current offset: where the next instruction will start.
+    pub fn offset(&self) -> usize {
+        self.code.len()
+    }
+
+    pub fn new_label(&mut self) -> Label {
+        self.labels.push(None);
+        Label((self.labels.len() - 1) as u32)
+    }
+
+    /// Bind `label` to the current offset.
+    pub fn bind(&mut self, label: Label) {
+        let slot = &mut self.labels[label.0 as usize];
+        if slot.is_some() {
+            self.error.get_or_insert(AsmError::LabelBoundTwice(label));
+        } else {
+            *slot = Some(self.code.len());
+        }
+    }
+
+    /// Overwrite a 32-bit field written earlier (for example the frame
+    /// size returned by [`Asm::sub_rsp_imm32`]).
+    pub fn patch_u32(&mut self, at: usize, value: u32) {
+        self.code[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// Append raw bytes (padding, data embedded in code).
+    pub fn bytes(&mut self, b: &[u8]) {
+        self.code.extend_from_slice(b);
+    }
+
+    /// Resolve every label reference.
+    pub fn finish(self) -> Result<Assembled, AsmError> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        let mut code = self.code;
+        let label_offsets = self
+            .labels
+            .iter()
+            .map(|l| l.unwrap_or(usize::MAX))
+            .collect();
+        for f in &self.fixups {
+            let Some(target) = self.labels[f.label.0 as usize] else {
+                return Err(AsmError::UnboundLabel(f.label));
+            };
+            let rel = target as i64 - f.next_ip as i64;
+            let Ok(rel) = i32::try_from(rel) else {
+                return Err(AsmError::OutOfRange(f.label));
+            };
+            code[f.at..f.at + 4].copy_from_slice(&rel.to_le_bytes());
+        }
+        Ok(Assembled {
+            code,
+            relocs: self.relocs,
+            label_offsets,
+        })
+    }
+
+    // ----- encoding helpers -----
+
+    fn u8(&mut self, b: u8) {
+        self.code.push(b);
+    }
+
+    fn i32(&mut self, v: i32) {
+        self.code.extend_from_slice(&v.to_le_bytes());
+    }
+
+    /// REX = 0100WRXB. `reg` and `base` are full register numbers; only
+    /// bit 3 goes into the prefix. Emitted only when needed (or forced for
+    /// the byte registers `spl`..`dil`).
+    fn rex(&mut self, w: bool, reg: u8, base: u8, force: bool) {
+        let v = 0x40 | (w as u8) << 3 | (reg >> 3 & 1) << 2 | (base >> 3 & 1);
+        if v != 0x40 || force {
+            self.u8(v);
+        }
+    }
+
+    fn modrm(&mut self, md: u8, reg: u8, rm: u8) {
+        self.u8(md << 6 | (reg & 7) << 3 | (rm & 7));
+    }
+
+    /// `opcode` with a register-direct ModRM: `reg` field and `rm` register.
+    fn op_rr(&mut self, w: bool, opcode: &[u8], reg: u8, rm: u8, force_rex: bool) {
+        self.rex(w, reg, rm, force_rex);
+        self.bytes(opcode);
+        self.modrm(0b11, reg, rm);
+    }
+
+    /// `opcode` with a memory ModRM. A RIP-relative operand leaves its
+    /// displacement pending; the caller must call `seal` once the whole
+    /// instruction (including any immediate) has been emitted.
+    fn op_rm(&mut self, w: bool, opcode: &[u8], reg: u8, mem: Mem, force_rex: bool) {
+        match mem {
+            Mem::Base(base, disp) => {
+                self.rex(w, reg, base.num(), force_rex);
+                self.bytes(opcode);
+                // rbp and r13 as base with mod 00 would mean RIP/disp32,
+                // so they always carry a displacement.
+                let md = if disp == 0 && base.low() != 5 {
+                    0b00
+                } else if fits_i8(disp) {
+                    0b01
+                } else {
+                    0b10
+                };
+                self.modrm(md, reg, base.low());
+                // rsp and r12 as base need a SIB byte: no index, base = rm.
+                if base.low() == 4 {
+                    self.u8(0x24);
+                }
+                match md {
+                    0b01 => self.u8(disp as i8 as u8),
+                    0b10 => self.i32(disp),
+                    _ => {}
+                }
+            }
+            Mem::Label(_) | Mem::Symbol(..) => {
+                self.rex(w, reg, 0, force_rex);
+                self.bytes(opcode);
+                self.modrm(0b00, reg, 0b101);
+                let target = match mem {
+                    Mem::Label(l) => RipTarget::Label(l),
+                    Mem::Symbol(s, a) => RipTarget::Symbol(s, a),
+                    Mem::Base(..) => unreachable!(),
+                };
+                self.pending = Some((self.code.len(), target));
+                self.i32(0);
+            }
+        }
+    }
+
+    /// Record the pending RIP-relative field now that the instruction ends.
+    fn seal(&mut self) {
+        if let Some((at, target)) = self.pending.take() {
+            let next_ip = self.code.len();
+            match target {
+                RipTarget::Label(label) => self.fixups.push(Fixup { at, next_ip, label }),
+                RipTarget::Symbol(symbol, addend) => self.relocs.push(Reloc {
+                    at,
+                    next_ip,
+                    symbol,
+                    addend,
+                }),
+            }
+        }
+    }
+
+    fn rel32_to(&mut self, label: Label) {
+        let at = self.code.len();
+        self.i32(0);
+        self.fixups.push(Fixup {
+            at,
+            next_ip: at + 4,
+            label,
+        });
+    }
+
+    // ----- data movement -----
+
+    /// `mov dst, src`.
+    pub fn mov_rr(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.op_rr(w.rex_w(), &[0x89], src.num(), dst.num(), false);
+    }
+
+    /// `mov dst, imm32`. With `W64` the immediate is sign-extended
+    /// (`REX.W C7 /0`); with `W32` it is zero-extended (`B8+r`).
+    pub fn mov_ri(&mut self, w: Width, dst: Reg, imm: i32) {
+        match w {
+            Width::W32 => {
+                self.rex(false, 0, dst.num(), false);
+                self.u8(0xB8 + dst.low());
+                self.i32(imm);
+            }
+            Width::W64 => {
+                self.op_rr(true, &[0xC7], 0, dst.num(), false);
+                self.i32(imm);
+            }
+        }
+    }
+
+    /// `mov dst, imm64` (always the 10-byte `REX.W B8+r` form).
+    pub fn mov_ri64(&mut self, dst: Reg, imm: i64) {
+        self.rex(true, 0, dst.num(), false);
+        self.u8(0xB8 + dst.low());
+        self.bytes(&imm.to_le_bytes());
+    }
+
+    /// `mov dst, [mem]`.
+    pub fn load(&mut self, w: Width, dst: Reg, mem: Mem) {
+        self.op_rm(w.rex_w(), &[0x8B], dst.num(), mem, false);
+        self.seal();
+    }
+
+    /// `mov [mem], src`.
+    pub fn store(&mut self, w: Width, mem: Mem, src: Reg) {
+        self.op_rm(w.rex_w(), &[0x89], src.num(), mem, false);
+        self.seal();
+    }
+
+    /// `mov [mem], imm32` (sign-extended to 64 bits with `W64`).
+    pub fn store_imm(&mut self, w: Width, mem: Mem, imm: i32) {
+        self.op_rm(w.rex_w(), &[0xC7], 0, mem, false);
+        self.i32(imm);
+        self.seal();
+    }
+
+    /// `mov byte [mem], src8` (the low byte of `src`).
+    pub fn store8(&mut self, mem: Mem, src: Reg) {
+        self.op_rm(false, &[0x88], src.num(), mem, src.byte_needs_rex());
+        self.seal();
+    }
+
+    /// `movzx dst32, byte [mem]`; the upper 32 bits are zeroed too.
+    pub fn load_u8(&mut self, dst: Reg, mem: Mem) {
+        self.op_rm(false, &[0x0F, 0xB6], dst.num(), mem, false);
+        self.seal();
+    }
+
+    /// `movzx dst32, word [mem]`; the upper 32 bits are zeroed too.
+    pub fn load_u16(&mut self, dst: Reg, mem: Mem) {
+        self.op_rm(false, &[0x0F, 0xB7], dst.num(), mem, false);
+        self.seal();
+    }
+
+    /// `movzx dst, src8` (the low byte of `src`).
+    pub fn movzx_r8(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.op_rr(
+            w.rex_w(),
+            &[0x0F, 0xB6],
+            dst.num(),
+            src.num(),
+            src.byte_needs_rex(),
+        );
+    }
+
+    /// `lea dst, [mem]`.
+    pub fn lea(&mut self, dst: Reg, mem: Mem) {
+        self.op_rm(true, &[0x8D], dst.num(), mem, false);
+        self.seal();
+    }
+
+    pub fn push(&mut self, r: Reg) {
+        self.rex(false, 0, r.num(), false);
+        self.u8(0x50 + r.low());
+    }
+
+    pub fn pop(&mut self, r: Reg) {
+        self.rex(false, 0, r.num(), false);
+        self.u8(0x58 + r.low());
+    }
+
+    // ----- arithmetic and logic -----
+
+    /// `op dst, src` for add, or, and, sub, xor, cmp.
+    pub fn alu_rr(&mut self, op: Alu, w: Width, dst: Reg, src: Reg) {
+        self.op_rr(
+            w.rex_w(),
+            &[(op as u8) << 3 | 1],
+            src.num(),
+            dst.num(),
+            false,
+        );
+    }
+
+    /// `op dst, imm` (imm8 form when it fits, else imm32; sign-extended).
+    pub fn alu_ri(&mut self, op: Alu, w: Width, dst: Reg, imm: i32) {
+        if fits_i8(imm) {
+            self.op_rr(w.rex_w(), &[0x83], op as u8, dst.num(), false);
+            self.u8(imm as i8 as u8);
+        } else {
+            self.op_rr(w.rex_w(), &[0x81], op as u8, dst.num(), false);
+            self.i32(imm);
+        }
+    }
+
+    /// `op dst, [mem]`.
+    pub fn alu_rm(&mut self, op: Alu, w: Width, dst: Reg, mem: Mem) {
+        self.op_rm(w.rex_w(), &[(op as u8) << 3 | 3], dst.num(), mem, false);
+        self.seal();
+    }
+
+    /// `sub rsp, imm32`, always in the 4-byte immediate form so a frame
+    /// size can be patched later. Returns the offset of the immediate.
+    pub fn sub_rsp_imm32(&mut self, imm: u32) -> usize {
+        self.op_rr(true, &[0x81], Alu::Sub as u8, Reg::Rsp.num(), false);
+        let at = self.code.len();
+        self.i32(imm as i32);
+        at
+    }
+
+    /// `add rsp, imm32` (4-byte immediate form). Returns the offset of the
+    /// immediate.
+    pub fn add_rsp_imm32(&mut self, imm: u32) -> usize {
+        self.op_rr(true, &[0x81], Alu::Add as u8, Reg::Rsp.num(), false);
+        let at = self.code.len();
+        self.i32(imm as i32);
+        at
+    }
+
+    /// `imul dst, src` (signed multiply, low half kept).
+    pub fn imul_rr(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.op_rr(w.rex_w(), &[0x0F, 0xAF], dst.num(), src.num(), false);
+    }
+
+    /// `imul dst, src, imm`.
+    pub fn imul_rri(&mut self, w: Width, dst: Reg, src: Reg, imm: i32) {
+        if fits_i8(imm) {
+            self.op_rr(w.rex_w(), &[0x6B], dst.num(), src.num(), false);
+            self.u8(imm as i8 as u8);
+        } else {
+            self.op_rr(w.rex_w(), &[0x69], dst.num(), src.num(), false);
+            self.i32(imm);
+        }
+    }
+
+    fn group3(&mut self, w: Width, digit: u8, r: Reg) {
+        self.op_rr(w.rex_w(), &[0xF7], digit, r.num(), false);
+    }
+
+    /// `not r` (bitwise complement).
+    pub fn not(&mut self, w: Width, r: Reg) {
+        self.group3(w, 2, r);
+    }
+
+    /// `neg r` (two's complement negation).
+    pub fn neg(&mut self, w: Width, r: Reg) {
+        self.group3(w, 3, r);
+    }
+
+    /// `div r`: unsigned divide rdx:rax (edx:eax) by `r`.
+    pub fn div(&mut self, w: Width, r: Reg) {
+        self.group3(w, 6, r);
+    }
+
+    /// `idiv r`: signed divide rdx:rax (edx:eax) by `r`. Quotient in rax,
+    /// remainder in rdx, both truncated toward zero.
+    pub fn idiv(&mut self, w: Width, r: Reg) {
+        self.group3(w, 7, r);
+    }
+
+    /// `cqo`: sign-extend rax into rdx:rax (before a 64-bit `idiv`).
+    pub fn cqo(&mut self) {
+        self.bytes(&[0x48, 0x99]);
+    }
+
+    /// `cdq`: sign-extend eax into edx:eax (before a 32-bit `idiv`).
+    pub fn cdq(&mut self) {
+        self.u8(0x99);
+    }
+
+    /// Shift or rotate `r` by `cl`.
+    pub fn shift_cl(&mut self, op: Shift, w: Width, r: Reg) {
+        self.op_rr(w.rex_w(), &[0xD3], op as u8, r.num(), false);
+    }
+
+    /// Shift or rotate `r` by an immediate count.
+    pub fn shift_ri(&mut self, op: Shift, w: Width, r: Reg, count: u8) {
+        self.op_rr(w.rex_w(), &[0xC1], op as u8, r.num(), false);
+        self.u8(count);
+    }
+
+    /// `cmp a, b`.
+    pub fn cmp_rr(&mut self, w: Width, a: Reg, b: Reg) {
+        self.alu_rr(Alu::Cmp, w, a, b);
+    }
+
+    /// `cmp a, imm`.
+    pub fn cmp_ri(&mut self, w: Width, a: Reg, imm: i32) {
+        self.alu_ri(Alu::Cmp, w, a, imm);
+    }
+
+    /// `test a, b`.
+    pub fn test_rr(&mut self, w: Width, a: Reg, b: Reg) {
+        self.op_rr(w.rex_w(), &[0x85], b.num(), a.num(), false);
+    }
+
+    /// `test r, imm32`.
+    pub fn test_ri(&mut self, w: Width, r: Reg, imm: i32) {
+        self.op_rr(w.rex_w(), &[0xF7], 0, r.num(), false);
+        self.i32(imm);
+    }
+
+    /// `setcc r8`: the low byte of `r` becomes 1 or 0.
+    pub fn setcc(&mut self, cond: Cond, r: Reg) {
+        self.op_rr(
+            false,
+            &[0x0F, 0x90 + cond as u8],
+            0,
+            r.num(),
+            r.byte_needs_rex(),
+        );
+    }
+
+    // ----- control flow -----
+
+    /// `jmp label` (rel32).
+    pub fn jmp(&mut self, label: Label) {
+        self.u8(0xE9);
+        self.rel32_to(label);
+    }
+
+    /// `jcc label` (rel32).
+    pub fn jcc(&mut self, cond: Cond, label: Label) {
+        self.bytes(&[0x0F, 0x80 + cond as u8]);
+        self.rel32_to(label);
+    }
+
+    /// `call label` (rel32).
+    pub fn call(&mut self, label: Label) {
+        self.u8(0xE8);
+        self.rel32_to(label);
+    }
+
+    /// `call [mem]`, for example `call [rip + import_slot]`.
+    pub fn call_mem(&mut self, mem: Mem) {
+        self.op_rm(false, &[0xFF], 2, mem, false);
+        self.seal();
+    }
+
+    /// `call r`.
+    pub fn call_r(&mut self, r: Reg) {
+        self.op_rr(false, &[0xFF], 2, r.num(), false);
+    }
+
+    pub fn ret(&mut self) {
+        self.u8(0xC3);
+    }
+
+    pub fn int3(&mut self) {
+        self.u8(0xCC);
+    }
+
+    pub fn nop(&mut self) {
+        self.u8(0x90);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reg::*;
+    use super::Width::*;
+    use super::*;
+
+    /// Encode one instruction (no labels) and return its bytes.
+    fn enc(f: impl FnOnce(&mut Asm)) -> Vec<u8> {
+        let mut a = Asm::new();
+        f(&mut a);
+        a.finish().unwrap().code
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter()
+            .map(|x| format!("{x:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    macro_rules! check {
+        ($expected:expr, |$a:ident| $body:expr) => {{
+            let got = enc(|$a| {
+                $body;
+            });
+            assert_eq!(hex(&got), $expected, "{}", stringify!($body));
+        }};
+    }
+
+    #[test]
+    fn mov_register_and_immediate() {
+        check!("48 89 D8", |a| a.mov_rr(W64, Rax, Rbx));
+        check!("49 89 C0", |a| a.mov_rr(W64, R8, Rax));
+        check!("4C 89 C0", |a| a.mov_rr(W64, Rax, R8));
+        check!("4D 89 C8", |a| a.mov_rr(W64, R8, R9));
+        check!("89 D8", |a| a.mov_rr(W32, Rax, Rbx));
+        check!("44 89 C1", |a| a.mov_rr(W32, Rcx, R8));
+        check!("B8 01 00 00 00", |a| a.mov_ri(W32, Rax, 1));
+        check!("41 BA 05 00 00 00", |a| a.mov_ri(W32, R10, 5));
+        check!("B9 F5 FF FF FF", |a| a.mov_ri(W32, Rcx, -11));
+        check!("48 C7 C0 FF FF FF FF", |a| a.mov_ri(W64, Rax, -1));
+        check!("49 C7 C7 00 01 00 00", |a| a.mov_ri(W64, R15, 256));
+        check!("48 B8 88 77 66 55 44 33 22 11", |a| a
+            .mov_ri64(Rax, 0x1122334455667788));
+        check!("49 B9 FF FF FF FF FF FF FF FF", |a| a.mov_ri64(R9, -1));
+    }
+
+    #[test]
+    fn mov_memory_addressing_forms() {
+        check!("48 8B 03", |a| a.load(W64, Rax, Mem::Base(Rbx, 0)));
+        check!("48 8B 44 24 08", |a| a.load(W64, Rax, Mem::Base(Rsp, 8)));
+        check!("48 8B 45 F8", |a| a.load(W64, Rax, Mem::Base(Rbp, -8)));
+        check!("48 8B 45 00", |a| a.load(W64, Rax, Mem::Base(Rbp, 0)));
+        check!("49 8B 04 24", |a| a.load(W64, Rax, Mem::Base(R12, 0)));
+        check!("49 8B 45 00", |a| a.load(W64, Rax, Mem::Base(R13, 0)));
+        check!("4D 8B 4F 7F", |a| a.load(W64, R9, Mem::Base(R15, 127)));
+        check!("48 8B 81 80 00 00 00", |a| a.load(
+            W64,
+            Rax,
+            Mem::Base(Rcx, 128)
+        ));
+        check!("8B 41 80", |a| a.load(W32, Rax, Mem::Base(Rcx, -128)));
+        check!("48 89 8C 24 00 01 00 00", |a| a.store(
+            W64,
+            Mem::Base(Rsp, 0x100),
+            Rcx
+        ));
+        check!("44 89 07", |a| a.store(W32, Mem::Base(Rdi, 0), R8));
+        check!("48 C7 44 24 20 00 00 00 00", |a| a.store_imm(
+            W64,
+            Mem::Base(Rsp, 0x20),
+            0
+        ));
+        check!("88 01", |a| a.store8(Mem::Base(Rcx, 0), Rax));
+        check!("40 88 31", |a| a.store8(Mem::Base(Rcx, 0), Rsi));
+        check!("41 88 50 FF", |a| a.store8(Mem::Base(R8, -1), Rdx));
+        check!("0F B6 01", |a| a.load_u8(Rax, Mem::Base(Rcx, 0)));
+        check!("44 0F B6 42 03", |a| a.load_u8(R8, Mem::Base(Rdx, 3)));
+        check!("0F B7 06", |a| a.load_u16(Rax, Mem::Base(Rsi, 0)));
+        check!("48 8D 44 24 20", |a| a.lea(Rax, Mem::Base(Rsp, 0x20)));
+        check!("4C 8D 4C 24 28", |a| a.lea(R9, Mem::Base(Rsp, 0x28)));
+    }
+
+    #[test]
+    fn alu_forms() {
+        check!("48 01 D8", |a| a.alu_rr(Alu::Add, W64, Rax, Rbx));
+        check!("48 29 D8", |a| a.alu_rr(Alu::Sub, W64, Rax, Rbx));
+        check!("48 21 D1", |a| a.alu_rr(Alu::And, W64, Rcx, Rdx));
+        check!("48 09 C8", |a| a.alu_rr(Alu::Or, W64, Rax, Rcx));
+        check!("31 C0", |a| a.alu_rr(Alu::Xor, W32, Rax, Rax));
+        check!("45 31 C0", |a| a.alu_rr(Alu::Xor, W32, R8, R8));
+        check!("48 39 D8", |a| a.cmp_rr(W64, Rax, Rbx));
+        check!("4C 39 C1", |a| a.cmp_rr(W64, Rcx, R8));
+        check!("48 83 EC 28", |a| a.alu_ri(Alu::Sub, W64, Rsp, 0x28));
+        check!("48 83 F8 0A", |a| a.cmp_ri(W64, Rax, 10));
+        check!("48 83 C0 FF", |a| a.alu_ri(Alu::Add, W64, Rax, -1));
+        check!("48 81 C0 00 10 00 00", |a| a.alu_ri(
+            Alu::Add,
+            W64,
+            Rax,
+            0x1000
+        ));
+        check!("81 E1 FF 00 00 00", |a| a.alu_ri(Alu::And, W32, Rcx, 0xFF));
+        check!("49 83 F0 01", |a| a.alu_ri(Alu::Xor, W64, R8, 1));
+        check!("48 03 44 24 08", |a| a.alu_rm(
+            Alu::Add,
+            W64,
+            Rax,
+            Mem::Base(Rsp, 8)
+        ));
+        check!("48 81 EC 28 00 00 00", |a| {
+            a.sub_rsp_imm32(0x28);
+        });
+        check!("48 81 C4 28 00 00 00", |a| {
+            a.add_rsp_imm32(0x28);
+        });
+    }
+
+    #[test]
+    fn multiply_divide_unary() {
+        check!("48 0F AF C3", |a| a.imul_rr(W64, Rax, Rbx));
+        check!("4C 0F AF C1", |a| a.imul_rr(W64, R8, Rcx));
+        check!("0F AF C3", |a| a.imul_rr(W32, Rax, Rbx));
+        check!("48 6B C0 0A", |a| a.imul_rri(W64, Rax, Rax, 10));
+        check!("48 69 C0 E8 03 00 00", |a| a.imul_rri(W64, Rax, Rax, 1000));
+        check!("48 99", |a| a.cqo());
+        check!("99", |a| a.cdq());
+        check!("48 F7 F9", |a| a.idiv(W64, Rcx));
+        check!("49 F7 F8", |a| a.idiv(W64, R8));
+        check!("F7 F9", |a| a.idiv(W32, Rcx));
+        check!("48 F7 F1", |a| a.div(W64, Rcx));
+        check!("48 F7 D0", |a| a.not(W64, Rax));
+        check!("48 F7 D8", |a| a.neg(W64, Rax));
+        check!("41 F7 DB", |a| a.neg(W32, R11));
+    }
+
+    #[test]
+    fn shifts_and_rotations() {
+        check!("48 D3 E0", |a| a.shift_cl(Shift::Shl, W64, Rax));
+        check!("48 D3 E8", |a| a.shift_cl(Shift::Shr, W64, Rax));
+        check!("48 D3 F8", |a| a.shift_cl(Shift::Sar, W64, Rax));
+        check!("48 D3 C0", |a| a.shift_cl(Shift::Rol, W64, Rax));
+        check!("48 D3 C8", |a| a.shift_cl(Shift::Ror, W64, Rax));
+        check!("D3 E2", |a| a.shift_cl(Shift::Shl, W32, Rdx));
+        check!("48 C1 E0 04", |a| a.shift_ri(Shift::Shl, W64, Rax, 4));
+        check!("C1 C8 07", |a| a.shift_ri(Shift::Ror, W32, Rax, 7));
+        check!("49 C1 C1 0D", |a| a.shift_ri(Shift::Rol, W64, R9, 13));
+        check!("48 C1 EA 3F", |a| a.shift_ri(Shift::Shr, W64, Rdx, 63));
+    }
+
+    #[test]
+    fn compare_test_setcc_movzx() {
+        check!("48 85 C0", |a| a.test_rr(W64, Rax, Rax));
+        check!("85 C9", |a| a.test_rr(W32, Rcx, Rcx));
+        check!("4D 85 C9", |a| a.test_rr(W64, R9, R9));
+        check!("48 F7 C1 01 00 00 00", |a| a.test_ri(W64, Rcx, 1));
+        check!("0F 94 C0", |a| a.setcc(Cond::E, Rax));
+        check!("0F 95 C1", |a| a.setcc(Cond::Ne, Rcx));
+        check!("40 0F 9C C6", |a| a.setcc(Cond::L, Rsi));
+        check!("41 0F 9F C0", |a| a.setcc(Cond::G, R8));
+        check!("0F 92 C3", |a| a.setcc(Cond::B, Rbx));
+        check!("0F B6 C0", |a| a.movzx_r8(W32, Rax, Rax));
+        check!("48 0F B6 C0", |a| a.movzx_r8(W64, Rax, Rax));
+        check!("40 0F B6 C7", |a| a.movzx_r8(W32, Rax, Rdi));
+        check!("45 0F B6 C1", |a| a.movzx_r8(W32, R8, R9));
+    }
+
+    #[test]
+    fn stack_and_calls() {
+        check!("55", |a| a.push(Rbp));
+        check!("41 54", |a| a.push(R12));
+        check!("5D", |a| a.pop(Rbp));
+        check!("41 5F", |a| a.pop(R15));
+        check!("C3", |a| a.ret());
+        check!("FF D0", |a| a.call_r(Rax));
+        check!("41 FF D3", |a| a.call_r(R11));
+        check!("FF 54 24 08", |a| a.call_mem(Mem::Base(Rsp, 8)));
+    }
+
+    #[test]
+    fn jumps_forward_and_backward() {
+        // Backward: a jump to its own start is -5.
+        let mut a = Asm::new();
+        let top = a.new_label();
+        a.bind(top);
+        a.jmp(top);
+        assert_eq!(hex(&a.finish().unwrap().code), "E9 FB FF FF FF");
+
+        // Forward over one byte, then a backward conditional jump.
+        let mut a = Asm::new();
+        let top = a.new_label();
+        let skip = a.new_label();
+        a.bind(top);
+        a.jcc(Cond::E, skip);
+        a.nop();
+        a.bind(skip);
+        a.jcc(Cond::Ne, top);
+        assert_eq!(
+            hex(&a.finish().unwrap().code),
+            "0F 84 01 00 00 00 90 0F 85 F3 FF FF FF"
+        );
+
+        // call rel32 to a label after it.
+        let mut a = Asm::new();
+        let f = a.new_label();
+        a.call(f);
+        a.ret();
+        a.bind(f);
+        a.ret();
+        let done = a.finish().unwrap();
+        assert_eq!(hex(&done.code), "E8 01 00 00 00 C3 C3");
+        assert_eq!(done.label_offset(f), 6);
+    }
+
+    #[test]
+    fn rip_relative_label_and_symbol() {
+        // lea rcx, [rip + data]; data directly follows: displacement 0.
+        let mut a = Asm::new();
+        let data = a.new_label();
+        a.lea(Rcx, Mem::Label(data));
+        a.bind(data);
+        assert_eq!(hex(&a.finish().unwrap().code), "48 8D 0D 00 00 00 00");
+
+        // The displacement is relative to the end of the instruction,
+        // after the trailing immediate.
+        let mut a = Asm::new();
+        let data = a.new_label();
+        a.store_imm(W32, Mem::Label(data), 7);
+        a.bind(data);
+        assert_eq!(
+            hex(&a.finish().unwrap().code),
+            "C7 05 00 00 00 00 07 00 00 00"
+        );
+
+        // Symbols are left for the image writer.
+        let mut a = Asm::new();
+        a.nop();
+        a.call_mem(Mem::Symbol(Symbol(3), 0));
+        a.load(W64, Rax, Mem::Symbol(Symbol(4), 8));
+        a.store_imm(W64, Mem::Symbol(Symbol(5), 0), -1);
+        let done = a.finish().unwrap();
+        assert_eq!(
+            hex(&done.code),
+            "90 FF 15 00 00 00 00 48 8B 05 00 00 00 00 \
+             48 C7 05 00 00 00 00 FF FF FF FF"
+        );
+        assert_eq!(
+            done.relocs,
+            vec![
+                Reloc {
+                    at: 3,
+                    next_ip: 7,
+                    symbol: Symbol(3),
+                    addend: 0
+                },
+                Reloc {
+                    at: 10,
+                    next_ip: 14,
+                    symbol: Symbol(4),
+                    addend: 8
+                },
+                Reloc {
+                    at: 17,
+                    next_ip: 25,
+                    symbol: Symbol(5),
+                    addend: 0
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn label_errors() {
+        let mut a = Asm::new();
+        let l = a.new_label();
+        a.jmp(l);
+        assert_eq!(a.finish().unwrap_err(), AsmError::UnboundLabel(l));
+
+        let mut a = Asm::new();
+        let l = a.new_label();
+        a.bind(l);
+        a.bind(l);
+        assert_eq!(a.finish().unwrap_err(), AsmError::LabelBoundTwice(l));
+    }
+}

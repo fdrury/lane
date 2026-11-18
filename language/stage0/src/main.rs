@@ -12,6 +12,7 @@ mod diag;
 mod interp;
 mod lexer;
 mod names;
+mod native;
 mod parser;
 mod span;
 mod vm;
@@ -243,6 +244,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        "native-selftest" => native::selftest_command(&args[1..]),
         _ => usage(),
     }
 }

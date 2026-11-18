@@ -1,0 +1,210 @@
+//! Native back end groundwork: an x86-64 encoder and a PE32+ writer.
+//!
+//! Lane stands alone (R52): no C compiler, no external linker, no libc.
+//! The compiler writes machine code and executable files itself. This
+//! module is not wired to the front end yet; `lane native-selftest`
+//! exercises it end to end.
+
+// Parts of the encoder API are not used until code generation exists.
+#[allow(dead_code)]
+pub mod pe;
+#[allow(dead_code)]
+pub mod x86;
+
+use pe::Image;
+use std::process::ExitCode;
+use x86::{Alu, Asm, Cond, Mem, Reg, Width};
+
+const STD_OUTPUT_HANDLE: i32 = -11;
+
+/// A console program that prints `Hello from Lane`, then each of `values`
+/// in decimal on its own line, then exits with code 0. If writing to
+/// standard output fails it exits with code 1.
+///
+/// Every call follows the Windows x64 convention: arguments in rcx, rdx,
+/// r8, r9, then the stack; 32 bytes of shadow space above the return
+/// address; rsp 16-byte aligned at each `call`.
+fn print_program(values: &[i64]) -> Vec<u8> {
+    use Reg::*;
+    use Width::*;
+
+    let mut img = Image::new();
+    // Deepest path: entry (0x28) + print_i64 (0x48) + write_bytes (0x40)
+    // plus what kernel32 needs; 64 KiB is ample, committed up front.
+    img.set_stack(0x1_0000, 0x1_0000);
+    let k32 = "kernel32.dll";
+    let get_std_handle = img.import(k32, "GetStdHandle");
+    let write_file = img.import(k32, "WriteFile");
+    for f in ["ReadFile", "CreateFileA", "GetFileSize", "CloseHandle"] {
+        img.import(k32, f);
+    }
+    let exit_process = img.import(k32, "ExitProcess");
+    let greeting_text = b"Hello from Lane\n";
+    let greeting = img.rdata(greeting_text, 1);
+    let numbers: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let numbers = img.data(&numbers, 8);
+    let stdout = img.bss(8, 8);
+
+    let mut a = Asm::new();
+    let write_bytes = a.new_label();
+    let print_i64 = a.new_label();
+
+    // Entry. rsp = 8 (mod 16) here (the caller pushed a return address);
+    // 0x28 restores alignment and leaves the 32-byte shadow space.
+    let entry = a.offset();
+    a.sub_rsp_imm32(0x28);
+    a.mov_ri(W32, Rcx, STD_OUTPUT_HANDLE);
+    a.call_mem(Mem::Symbol(get_std_handle, 0));
+    a.store(W64, Mem::Symbol(stdout, 0), Rax);
+    a.lea(Rcx, Mem::Symbol(greeting, 0));
+    a.mov_ri(W32, Rdx, greeting_text.len() as i32);
+    a.call(write_bytes);
+    for i in 0..values.len() {
+        a.load(W64, Rcx, Mem::Symbol(numbers, 8 * i as i32));
+        a.call(print_i64);
+    }
+    a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
+    a.call_mem(Mem::Symbol(exit_process, 0));
+    a.int3();
+
+    // write_bytes(rcx = pointer, rdx = length): WriteFile to stdout.
+    // Frame 0x38: shadow space, the fifth argument at [rsp+0x20], and the
+    // bytes-written result at [rsp+0x28].
+    let fail = a.new_label();
+    a.bind(write_bytes);
+    a.sub_rsp_imm32(0x38);
+    a.mov_rr(W64, R8, Rdx); // nNumberOfBytesToWrite
+    a.mov_rr(W64, Rdx, Rcx); // lpBuffer
+    a.load(W64, Rcx, Mem::Symbol(stdout, 0)); // hFile
+    a.lea(R9, Mem::Base(Rsp, 0x28)); // lpNumberOfBytesWritten
+    a.store_imm(W64, Mem::Base(Rsp, 0x20), 0); // lpOverlapped = NULL
+    a.call_mem(Mem::Symbol(write_file, 0));
+    a.test_rr(W32, Rax, Rax);
+    a.jcc(Cond::E, fail);
+    a.add_rsp_imm32(0x38);
+    a.ret();
+    a.bind(fail);
+    a.mov_ri(W32, Rcx, 1);
+    a.call_mem(Mem::Symbol(exit_process, 0));
+    a.int3();
+
+    // print_i64(rcx = value): decimal digits and a newline.
+    // The digits are produced from a non-positive copy of the value, so
+    // i64::MIN needs no special case: idiv truncates toward zero, giving
+    // remainders in -9..=0 and digit = '0' - remainder.
+    // After push rbx and 0x40, rsp is aligned; the digit buffer is
+    // [rsp+0x20, rsp+0x40), filled backwards from its end.
+    let not_positive = a.new_label();
+    let digit = a.new_label();
+    let unsigned = a.new_label();
+    a.bind(print_i64);
+    a.push(Rbx);
+    a.sub_rsp_imm32(0x40);
+    a.mov_rr(W64, Rbx, Rcx); // keep the sign (rbx is callee-saved)
+    a.mov_rr(W64, Rax, Rcx);
+    a.test_rr(W64, Rax, Rax);
+    a.jcc(Cond::Le, not_positive);
+    a.neg(W64, Rax);
+    a.bind(not_positive);
+    a.lea(R8, Mem::Base(Rsp, 0x40)); // one past the end of the buffer
+    a.alu_ri(Alu::Sub, W64, R8, 1);
+    a.mov_ri(W32, R10, b'\n' as i32);
+    a.store8(Mem::Base(R8, 0), R10);
+    a.mov_ri(W32, Rcx, 10);
+    a.bind(digit);
+    a.cqo();
+    a.idiv(W64, Rcx);
+    a.mov_ri(W32, R10, b'0' as i32);
+    a.alu_rr(Alu::Sub, W64, R10, Rdx);
+    a.alu_ri(Alu::Sub, W64, R8, 1);
+    a.store8(Mem::Base(R8, 0), R10);
+    a.test_rr(W64, Rax, Rax);
+    a.jcc(Cond::Ne, digit);
+    a.test_rr(W64, Rbx, Rbx);
+    a.jcc(Cond::Ns, unsigned);
+    a.alu_ri(Alu::Sub, W64, R8, 1);
+    a.mov_ri(W32, R10, b'-' as i32);
+    a.store8(Mem::Base(R8, 0), R10);
+    a.bind(unsigned);
+    a.mov_rr(W64, Rcx, R8);
+    a.lea(Rdx, Mem::Base(Rsp, 0x40));
+    a.alu_rr(Alu::Sub, W64, Rdx, R8);
+    a.call(write_bytes);
+    a.add_rsp_imm32(0x40);
+    a.pop(Rbx);
+    a.ret();
+
+    let code = a.finish().expect("self-test labels are all bound");
+    img.write(&code, entry)
+        .expect("self-test image is well formed")
+}
+
+/// The self-test executable: prints `Hello from Lane` and
+/// `-1234567890123`, then exits with code 0.
+pub fn selftest_exe() -> Vec<u8> {
+    print_program(&[-1_234_567_890_123])
+}
+
+/// `lane native-selftest <out.exe>`.
+pub fn selftest_command(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        eprintln!("usage: lane native-selftest <out.exe>");
+        return ExitCode::from(2);
+    };
+    match std::fs::write(path, selftest_exe()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: cannot write {path}: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selftest_exe_is_deterministic() {
+        let a = selftest_exe();
+        assert_eq!(&a[..2], b"MZ");
+        assert_eq!(a, selftest_exe());
+    }
+
+    /// Write `exe` to a fresh temporary directory, run it, and return
+    /// (exit code, stdout).
+    #[cfg(windows)]
+    fn run_exe(name: &str, exe: &[u8]) -> (Option<i32>, Vec<u8>) {
+        let dir = std::env::temp_dir().join(format!("lane-native-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{name}.exe"));
+        std::fs::write(&path, exe).unwrap();
+        let out = std::process::Command::new(&path).output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (out.status.code(), out.stdout)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn selftest_exe_runs() {
+        let (code, stdout) = run_exe("selftest", &selftest_exe());
+        assert_eq!(
+            String::from_utf8_lossy(&stdout),
+            "Hello from Lane\n-1234567890123\n"
+        );
+        assert_eq!(code, Some(0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn decimal_printing_edge_cases() {
+        let values = [0, 7, -1, 10, -10, 1_000_000, i64::MAX, i64::MIN];
+        let (code, stdout) = run_exe("decimal", &print_program(&values));
+        let mut expected = String::from("Hello from Lane\n");
+        for v in values {
+            expected.push_str(&format!("{v}\n"));
+        }
+        assert_eq!(String::from_utf8_lossy(&stdout), expected);
+        assert_eq!(code, Some(0));
+    }
+}
