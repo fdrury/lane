@@ -112,6 +112,8 @@ review-report generator render names visually. For example,
 | R32 | Zero-based indexing everywhere. | Decided |
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries come early. | Decided; design proposed |
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
+| R35 | Lane may call C through a quarantined, opt-in foreign interface. Pure projects are strongly preferred. | Decided in principle; controls proposed |
+| R36 | The documentation tool is named Recipe. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -559,21 +561,30 @@ place, implementation and private parts elsewhere. Options:
 - **B. Single file with `public` markers**, plus a generated interface
   view (in the IDE and in docs), as in Rust or Go. Less duplication, but
   the public surface isn't a separately reviewed artifact.
-- Open: file extensions (e.g. `.lane` body and `.lanespec` spec).
+- **Variants favour A.** One `.liner` spec with several bodies
+  (`board_a`, `sim`) is exactly R34's module substitution. Dependents
+  compile and prove against the spec only, so swapping a body never
+  re-verifies callers. With B, every variant file repeats the public
+  part, and a separate check must ensure they match.
+- **Spec file extension: `.liner`** (as in muffin liner; owner's idea).
+  Body: `.lane`.
+- Owner is tempted by both A and B; undecided. A possible combination:
+  `.liner` required only for modules imported from outside their folder,
+  or for modules with variants.
 
 ## Documentation generator (proposed)
 
 - Doxygen can be pointed at new languages only through an *input filter*
   that rewrites source into C-like text. That's workable as a stopgap but
   loses Lane's semantics.
-- Proposed: a **Lane-native doc generator** (tool name idea: **Recipe**).
+- **Decided: a Lane-native doc generator named Recipe.**
   It understands what Doxygen can't: units and LaTeX rendering from the
   bakery, ranges, resolution, accuracy, contracts (`requires`/`ensures`),
   WCET budgets, requirement trace links, and the spec/body split.
 - Doc-comment tags familiar from Doxygen/Javadoc (`@brief`, `@param`),
   so there's nothing new to learn.
-- **Open: comment syntax is undecided.** Earlier sketches used both `--`
-  and `//`. Pick one.
+- **Comment syntax: open** (owner has no strong preference yet). The
+  candidates are `//` and `--`. Earlier sketches used both.
 
 ## Hardware support: CMSIS and RTOS (proposed)
 
@@ -600,17 +611,62 @@ place, implementation and private parts elsewhere. Options:
 - A small Lane kernel implements it (tool name idea: **Oven**). It aligns
   with AUTOSAR OS/OSEK concepts (automotive) and later ARINC 653 time and
   space partitioning (aerospace IMA).
-- **Open, important:** interoperability with existing C code (vendor
-  drivers, FreeRTOS, Zephyr, VxWorks, PikeOS) needs an ABI-level foreign
-  function interface. R15 keeps C out of Lane's *compilation path*, but
-  should Lane programs be able to *call* existing C libraries? This
-  matters for adoption.
+- **Decided (R35): Lane may call C, with a strong preference for pure
+  projects.** See "Foreign code (C) policy" below.
+
+## Foreign code (C) policy (R35)
+
+**The hidden costs of allowing C calls**
+- **Guarantees stop at the boundary, and not only locally.** C can
+  overflow, overrun buffers, and write anywhere, including Lane's static
+  data. One bad C call can invalidate proofs about *any* Lane code.
+  Memory safety is a whole-program property.
+- **Proofs, timing, and stack** analysis can't see inside C. Its
+  behaviour, WCET, and stack use become *assumptions*.
+- **Hidden heap and state:** C may `malloc` (breaking R5 globally), use
+  globals, be non-reentrant, or disable interrupts.
+- **Units and ranges vanish:** C integers carry neither. The boundary is
+  exactly where Mars-Climate-Orbiter-style mistakes re-enter.
+- **Toolchain re-entry:** a C compiler and linker rejoin the build, along
+  with their qualification, supply-chain, and reproducibility concerns.
+  Our compiler must also implement each target's C ABI (calling
+  conventions, struct layout), which is more code to qualify.
+- **Certification:** the C code needs its own DO-178C / ISO 26262
+  evidence (coverage, reviews), plus integration analysis.
+- **Ecosystem cost:** easy FFI means libraries become thin wrappers
+  around C, and the ecosystem never becomes pure (Rust's `-sys`
+  crates).
+
+**Controls (proposed)**
+- **Opt-in per project:** the manifest must say `allow foreign` and list
+  every C library with version + hash. Off by default.
+- **Quarantined modules:** only modules marked foreign-capable in the
+  manifest may declare C functions. Everything else stays pure.
+- **Foreign declarations in a `.liner`** with full Lane types, units, and
+  ranges, plus `requires`/`ensures`, WCET bound, and stack bound. All are
+  marked **trusted assumptions** and listed in the reports.
+- **Boundary validation:** values returned from C are checked against
+  their declared ranges at runtime (the one place runtime checks exist),
+  with every outcome handled explicitly, like `compare`.
+- **No pointers into Lane memory:** C receives copies, or dedicated
+  buffers in a separate region.
+- **Spatial isolation where hardware allows:** C code and data run in a
+  separate MPU/MMU region or RTOS partition, so a C bug can't corrupt
+  Lane memory.
+- **Criticality rule (R26):** DAL A / ASIL D modules may not call C
+  without a justification record.
+- **Visible purity:** every build reports "100% Lane" or lists the
+  foreign code it contains.
 
 ## Showcase projects: Unix tools and an OS (ideas)
 
 - **Core Unix utilities** (`cat`, `wc`, `head`, `tail`, `cut`, `tr`,
   `uniq`, `grep`, `sort`, ...). Excellent sample projects that stress
   strings, files, and arguments.
+  - Precedent: Ubuntu 25.10 replaced GNU coreutils with the Rust
+    `uutils` coreutils (and `sudo` with `sudo-rs`). Lesson: the hard part
+    is exact GNU compatibility, and uutils uses the GNU test suite as its
+    oracle. Lane can do the same.
   - Static memory means streaming with fixed buffers. Arbitrarily long
     lines are handled explicitly in chunks. `sort` on large inputs needs
     an external merge sort with temp files. `grep` needs bounded regex
