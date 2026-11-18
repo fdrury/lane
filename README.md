@@ -3,7 +3,8 @@
 Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
 
-Status: **early design**. No compiler exists yet. Decisions and open
+Status: **early design**. A Stage 0 front end (parser and checker) exists;
+programs can't be run yet. Decisions and open
 questions are recorded in [language/docs/design-notes.md](language/docs/design-notes.md).
 
 ## Principles
