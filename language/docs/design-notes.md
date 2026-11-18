@@ -121,6 +121,9 @@ meaning.
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and later the item count of a container. Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metre_f`). | Decided, conditional on allowing floats |
+| R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
+| R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
+| R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
 
 ---
 
@@ -410,16 +413,27 @@ hardware timers, registers, and turn-based angles.
 - **One kind: `bits` types**, unsigned with an exact width: `bits8`,
   `bits16`, `bits32`, `bits64`. Unit-first naming:
   `state_a__bits32`, `status__bits16`.
-- **Modular arithmetic by definition:** `+`, `-`, `*` on a `bits` type
-  wrap modulo 2^width. Wrapping is the declared meaning of the type, not
-  overflow. Ada's modular types work the same way. There is no division.
+- **Wrapping arithmetic (open):** hashes, checksums, and hardware
+  counters need arithmetic modulo 2^width (like an odometer: one more
+  than the maximum is 0). Options:
+  - plain `+`, `-`, `*` wrap on `bits` types (as Ada's modular types);
+  - explicit wrapping operators `+%`, `-%`, `*%` (as Zig), so every
+    wrap is visible, with plain `+` on `bits` an error;
+  - wrapping functions (`wrapping_add(a, b)`, as Rust).
+  Leaning: Zig-style explicit operators. No division either way.
 - **Per-bit logic:** `and`, `or`, `xor`, `not` act per bit on `bits`
   operands (logical on flags; the operand types decide, and mixing is an
-  error). Shifts are `<<` and `>>`: bits shifted out are discarded, and
-  the amount must be less than the width (proven; checked at run time
-  in stage 0). Rotation is `rotate_left(x, n)` / `rotate_right(x, n)`.
-- **Literals are hex or binary** (`0x67452301`, `0b1010`) wherever a
-  `bits` value is expected. That catches MATLAB's `^`-as-power habit,
+  error).
+- **Shift and rotate (open):** the owner wants them to look alike. C has
+  no rotate operator: it is written `(x << n) | (x >> (32 - n))`, which
+  is undefined behaviour when `n` is 0. C++20 added `std::rotl`/`rotr`
+  and Rust uses `rotate_left`. Options: all four as infix words, like
+  `and`/`or` (`x shift_left 3`, `x rotate_left 7`); or `<<`/`>>` for
+  shift with `<<<`/`>>>` for rotate (a false friend: `>>>` is Java's
+  and JavaScript's unsigned shift). Either way, bits shifted out are
+  discarded, and the amount must be less than the width.
+- **Literals are hex or binary** (`0x67452301`, `0b1010`, R61) wherever
+  a `bits` value is expected. That catches MATLAB's `^`-as-power habit,
   since `a ^ 2` can't silently mean XOR.
 - **No mixing** with numbers or other widths. Conversions are explicit:
   `to_bits32(count)` (the count must fit) and `to_count(bits)`.
@@ -787,6 +801,13 @@ Options:
   program processes the other; completion hands over the filled half.
   A common case of B.
 
+Decided: **B** (R62). Double buffering is offered as the streaming form
+of B rather than forced on every transfer, because forcing it would
+double RAM per buffer, add a buffer's worth of latency, and fit one-shot
+transfers poorly (SPI command/response, UART messages, flash writes).
+The streaming form adds a checked deadline: processing a half must
+finish before the other half fills.
+
 
 ### 11.4 Time (proposed)
 
@@ -1063,6 +1084,12 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 8. Exempting comparisons inside `and`/`or` from mandatory parentheses.
 
 **Numbers and accuracy**
+
+8a. **`%` operator:** C's `%` truncates (−7 % 3 = −1) while Python's
+    floors (−7 % 3 = 2), so `%` is a false friend for negative operands.
+    Proposal: allow `%` only where the dividend is proven non-negative
+    and the divisor positive (the cases where C and Python agree; stage 0
+    checks at run time), and keep `modulo()` for the general case.
 
 9. **Floating point:** keep the ban, or allow it on targets with an FPU
    under strict rules? An `f` suffix (`0.5f`) would mark float literals,
