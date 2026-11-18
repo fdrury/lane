@@ -495,7 +495,8 @@ impl Checker {
             }
             StmtKind::Assign { target, value } => {
                 self.place(target);
-                self.expr(value);
+                // A whole array may be assigned (`b := a;`), as from a call.
+                self.arg(value);
             }
             StmtKind::Call(e) => {
                 if let ExprKind::Call { callee, args } = &e.kind {

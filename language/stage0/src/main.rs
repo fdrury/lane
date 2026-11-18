@@ -687,6 +687,23 @@ procedure main(void) {
     }
 
     #[test]
+    fn whole_local_arrays_can_be_copied() {
+        let src = "procedure main(void) {
+    variable a__count[3] := { all 7 };
+    variable b__count[3] := { all 0 };
+    b__count := a__count;
+    print(b__count);
+    return;
+}
+";
+        assert_eq!(
+            run(src).unwrap(),
+            "{7, 7, 7}
+"
+        );
+    }
+
+    #[test]
     fn parameters_are_read_only() {
         let src = "function r__count f(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
         assert!(codes(src).contains(&"L0606"));
