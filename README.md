@@ -4,20 +4,25 @@ Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
 
 Status: **early design**. The Stage 0 bootstrap can check and run simple
-programs. Decisions and open
-questions are recorded in [language/docs/design-notes.md](language/docs/design-notes.md).
+programs. The current design is in
+[language/docs/design-notes.md](language/docs/design-notes.md), and git
+history holds earlier versions. The adversarial design review is in
+[language/docs/review-2026-11-18.md](language/docs/review-2026-11-18.md).
 
 ## Principles
 
-- Units and types are part of every variable. All arithmetic between
+- Units and types are part of every value. All arithmetic between
   quantities is explicitly declared and dimensionally checked.
-- Every numeric value has a declared range and accuracy. No floating point.
-- Formal verification is built in. Absence of runtime errors is proven at
-  compile time.
-- All memory is static. No heap and no recursion.
-- Nothing happens behind the scenes: no implicit conversions, no
-  precedence rules, no hidden optimizations.
-- Stand-alone native compiler, designed to compile itself.
+- Every number has a declared range and accuracy. Absence of runtime
+  errors is proven at compile time. No floating point (under review).
+- All memory is static: no heap, no recursion, no program-wide globals.
+- Nothing hidden: no operator precedence, no hidden optimizations, and
+  no representation changes behind the programmer's back. Unit
+  conversions declared once in `.recipe` files are the one deliberate
+  implicit step, and each one is reported.
+- Every loop and conditional is a named context with explicit exits.
+- Stand-alone native compiler, designed to compile itself, and callable
+  from C.
 
 ## Repository layout
 
@@ -26,7 +31,8 @@ questions are recorded in [language/docs/design-notes.md](language/docs/design-n
 | `language/docs/` | Design notes and, later, the language reference |
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
-| `projects/` | Programs written in Lane (Advent of Code, and later coreutils) |
+| `projects/advent-of-code/` | Advent of Code solutions in Lane (2015 practice; see its README) |
+| `projects/` | Other Lane programs (coreutils later) |
 
 ## Stage 0 compiler
 
@@ -41,8 +47,8 @@ cargo test
 ```
 
 Implemented so far: lexer, parser, checker, and a tree-walking
-interpreter. Run-time checks stand in for the future prover. Types, units,
-the bakery, and proofs are not implemented yet.
+interpreter. Run-time checks stand in for the future prover. Types,
+units, `.recipe` files, the bakery, and proofs are not implemented yet.
 
 ## Contributing
 
