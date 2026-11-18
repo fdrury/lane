@@ -114,12 +114,13 @@ review-report generator render names visually. For example,
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
 | R35 | No C interoperability for now. The quarantined foreign-interface design is kept for later. | Deferred |
 | R36 | The documentation tool is named Recipe. | Decided |
-| R37 | Functions use C-style syntax. The result's name sits in the return-type position (it carries the type and unit). `void` is explicit for no result and no parameters. Parameter modes are `in`, `out`, `in out`. | Decided in principle; syntax provisional |
+| R37 | Ada-style split. A **procedure** has no result, and each parameter is by value (`in`) or by mutable reference (`in out`/`out`). A **function** takes only by-value parameters and returns a single value (which may be a record), with no side effects. In a function, the result's name takes C's return-type position. `(void)` marks an empty parameter list. | Decided |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value and its status are tied together, so the value can only be read where its status has been checked. | Decided in principle |
-| R39 | Context names must start with `context_`, a prefix reserved for them. Contexts are written `start context_x { ... } end context_x`. `restart`/`leave` always name their target. | Decided; exact form provisional |
+| R39 | Context names must start with `context_`, a prefix reserved for them. Contexts are written `start context_x { ... } end context_x`. `restart`/`leave` always name their target. | Decided |
 | R40 | Comments are `//` to end of line only, with no block comments. Newlines are otherwise insignificant to the grammar. Layout is enforced by the formatter and linter, not the grammar. | Decided |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, function length, parameter count) are enforced by the linter, with HIS-style defaults configurable per project. | Proposed |
-| R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. | Decided; fill form proposed |
+| R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. `{ all <value> }` fills every element with any value. | Decided |
+| R44 | Counts use the dimensionless unit `count`, e.g. `floor__count`. The design for other unitless and non-numeric values is still open. | Decided for counts |
 | R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
@@ -1506,7 +1507,9 @@ generics are a verification burden in safety-critical work.
 
 ## Functions, errors, contexts, comments, arrays (decisions of 2026-11-17)
 
-**Functions (R37).** The owner prefers C-style syntax. Since a name
+**Functions (R37), revised: Ada-style.** A `procedure` has no result and takes `in` (by value) or `in out`/`out` (mutable reference) parameters. A `function` takes only `in` parameters, returns one value (possibly a record), and has no side effects: it can't write globals or call procedures, and the compiler enforces this. Recursion is rejected (call-graph cycle check, R5). Earlier draft below, superseded where it differs.
+
+Earlier draft: the owner prefers C-style syntax. Since a name
 carries its type and unit, the **result's name** takes C's return-type
 position, and parameters need no separate type:
 ```
@@ -1575,8 +1578,8 @@ start context_scan_sensors {
 ```
 - The `context_` prefix is reserved. Every context name starts with it,
   and nothing else may.
-- Open: whether both braces *and* `start`/`end` are wanted (belt and
-  braces), or one of them.
+- **Decided:** both braces and `start`/`end` (owner: "I like your
+  start/end setup").
 
 **Comments (R40).**
 - `//` only, no block comments. This is the safer choice: block comments
@@ -1595,7 +1598,7 @@ warnings) at the highest criticality levels:
 - ≤ 5 parameters.
 - ISO 26262-6 also recommends low complexity and restricted size.
 
-**Arrays (R42).**
+**Arrays (R42).** `{ all <value> }` accepts any value, not just 0.
 ```
 variable samples__volt[3] := {
     0,
@@ -1613,6 +1616,26 @@ variable samples__volt[3] := {
     tables self-checking. Optional, later.
   - Multi-dimensional arrays use nested braces, one row per line:
     `matrix__metre[3][3]`.
+
+## Stage 0 status (2026-11-17)
+
+`language/stage0` (Rust, zero dependencies):
+- **Front end:** lexer, parser, checker.
+- **Tree-walking interpreter:** `lane run file.lane` runs
+  `procedure main(void)`.
+- **Run-time stand-ins for future proofs:** array bounds, division by
+  zero, inexact `/`, overflow (128-bit), overlapping guards, and string
+  length mismatch. Each is a coded error.
+- **Built-ins:** `print`, `read_file`, `character_code`, `floor_divide`,
+  `modulo`, `minimum`, `maximum`, `absolute_value`.
+- **Value model:** integers, characters (a 1-character literal such as
+  `"("` is a character), conditions, and nested arrays. Text is a
+  space-padded character array.
+- Not yet: bakery, types/units, decimals/fixed-point, records, outcome
+  types, `compare`, imports, the prover.
+- **Usability finding (open):** a plain "if" needs a context, an
+  `otherwise`, and a `leave` in every branch (about 7 lines). See
+  `projects/advent-of-code/2015/day01.lane`.
 
 ## Outstanding items (consolidated 2026-11-17)
 
