@@ -109,6 +109,8 @@ review-report generator render names visually. For example,
 | R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). `__` separates the unit from the rest of the name. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. | Decided |
 | R31 | Constants are UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case still has no meaning to the compiler. | Decided |
+| R32 | Zero-based indexing everywhere. | Decided |
+| R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries come early. | Decided; design proposed |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -610,7 +612,8 @@ bugs:
       - The length must be a compile-time constant, so the result type
         is known. The start may be a runtime value, and it is proven in
         bounds (start + length ≤ string length).
-      - Open: 0-based or 1-based positions; exact slice syntax.
+      - **Decided (R32): zero-based indexing** everywhere (strings,
+        arrays). Open: exact slice syntax.
     - "Used length" = position of the last non-space character. Finding
       it is an O(N) scan, but N is fixed, so it is deterministic.
 - **Every index and slice is proven in bounds** (AoRTE). There are no
@@ -900,6 +903,71 @@ use lib aerolib.atmosphere { density_at, sea_level_pressure };
 libraries and versions, A's `lib`/`local` keywords and root-relative
 paths, and C's explicit item lists. The owner likes parts of each; the
 exact syntax and which strictness rules to adopt are still to settle.
+
+## Multi-dimensional arrays (R33: native and efficient, decided; design proposed)
+
+Owner's goal: MATLAB-level ease with vectors, matrices, and N-d arrays,
+built into the language, and efficient.
+
+- **Static shapes.** Dimensions are compile-time constants and part of
+  the type (static memory, R5). **Shapes are checked at compile time:**
+  (3×4)·(4×2) → (3×2), and a mismatch is a compile error, not a MATLAB
+  runtime error.
+- **Language-provided**, not a library (consistent with R16: no
+  generics, so the language supplies containers). Verified once.
+- **Row-major** layout (C, NumPy default). Proposed; MATLAB and Fortran
+  use column-major. Interface types can declare either.
+- **No implicit broadcasting** (NumPy's silent shape expansion).
+  Expanding a vector across a matrix is written explicitly.
+- **Operators: avoid the false friend.** `*` on matrices means matrix
+  product in MATLAB but element-wise product in NumPy. Per R27, `*` is a
+  compile error between arrays. Proposed English forms:
+  - `a matmul b`, `a dot b`, `a cross b`
+  - `each a * b`: element-wise, any operator
+  - `transpose a`
+  - Wording open.
+- **Units in arrays:**
+  - Homogeneous arrays: one unit for every element (a position vector in
+    metres). Supported first.
+  - Heterogeneous: state vectors ([position, velocity]) and Kalman filter
+    covariances (unit of P[i,j] = unit_i × unit_j). Hart's
+    *Multidimensional Analysis* shows dimensionally consistent matrices
+    have row/column unit structure. Planned later. **No mainstream
+    language checks this**, and it is a real source of filter bugs.
+- **Reference frames:** a vector type carries its frame (body, NED, ECEF).
+  Rotation types are typed `from` one frame `to` another. A rotation
+  from body to NED applied to a body vector gives an NED vector. Mixing
+  frames is a compile error.
+- **Fixed-point linear algebra:** dot products accumulate in widened
+  intermediates. Range is proven (n × max product), and the error
+  tracker bounds the accumulated rounding (R12).
+- **No silent singularity:** no plain `inverse`. Solving a linear system
+  returns an exhaustive outcome (solved / singular / ill-conditioned
+  beyond the accuracy budget) that must be handled, like `compare`.
+- **Efficiency without hidden optimization:** built-in array operations
+  use fixed, documented code templates per target, possibly SIMD.
+  Element order is fixed and documented. They are traceable because
+  each template is reviewed once as part of the language.
+- Slicing: constant-length slices along each dimension (as for strings),
+  e.g. `m[row 2, all]`. Syntax open.
+
+## Early libraries: NumPy and Matplotlib equivalents (goal, proposed)
+
+The owner wants NumPy-like and Matplotlib-like capabilities early.
+
+- **Numerics library:** mostly built on the native arrays above. It
+  differs from NumPy by design: static shapes, fixed-point, unit-aware,
+  frame-aware, and no broadcasting. Contents: linear algebra (solve,
+  decompositions), statistics, filtering, interpolation, lookup tables,
+  and integration.
+- **Plotting library:** host-side. It writes **SVG** directly (plain
+  text, bounded size, so fixed buffers work). **Axis labels and units
+  come from the types automatically**, rendered with the bakery's LaTeX.
+  Alternatively, it plots in the browser via the Wasm target.
+- Roadmap: as soon as the interpreter runs real programs, before
+  self-hosting. Plotting also needs file output.
+- Bakery-theme names (ideas): numerics = **Flour** (the base
+  ingredient); plotting = **Sprinkles** or **Glaze**.
 
 ## Integer representation (R22, decided: compiler chooses)
 
