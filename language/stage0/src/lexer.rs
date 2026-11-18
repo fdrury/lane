@@ -84,6 +84,9 @@ pub enum Tok {
     Minus,
     PlusPlus,
     MinusMinus,
+    PlusAssign,
+    MinusAssign,
+    Dot,
     Star,
     Slash,
     LParen,
@@ -114,6 +117,9 @@ impl Tok {
             Tok::Plus => "`+`".into(),
             Tok::Minus => "`-`".into(),
             Tok::PlusPlus => "`++`".into(),
+            Tok::PlusAssign => "`+=`".into(),
+            Tok::MinusAssign => "`-=`".into(),
+            Tok::Dot => "`.`".into(),
             Tok::MinusMinus => "`--`".into(),
             Tok::Star => "`*`".into(),
             Tok::Slash => "`/`".into(),
@@ -438,7 +444,15 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     Tok::Slash
                 }
             }
-            b'+' | b'-' | b'*' if c.peek() == Some(b'=') => {
+            b'+' if c.peek() == Some(b'=') => {
+                c.bump();
+                Tok::PlusAssign
+            }
+            b'-' if c.peek() == Some(b'=') => {
+                c.bump();
+                Tok::MinusAssign
+            }
+            b'*' if c.peek() == Some(b'=') => {
                 c.bump();
                 let t = make(&c, Tok::Assign);
                 let op = b as char;
@@ -466,6 +480,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             b'[' => Tok::LBracket,
             b']' => Tok::RBracket,
             b',' => Tok::Comma,
+            b'.' => Tok::Dot,
             b';' => Tok::Semi,
             _ => {
                 // Non-ASCII bytes were reported above; skip continuation bytes quietly.

@@ -660,6 +660,37 @@ impl<'a> Interp<'a> {
                 })?;
                 Self::index_into(root, &idx, e.span).cloned()
             }
+            ExprKind::Length { base, used } => {
+                let owned;
+                let value = match &base.kind {
+                    ExprKind::Name(n) => self.get(&n.norm).ok_or_else(|| {
+                        rt("L0605", n.span, format!("`{}` is not declared", n.text))
+                    })?,
+                    _ => {
+                        owned = self.eval(base)?;
+                        &owned
+                    }
+                };
+                let Value::Array(items) = value else {
+                    return Err(rt("L1010", base.span, "`.length` needs an array"));
+                };
+                if !*used {
+                    return Ok(Value::Int(items.len() as i128));
+                }
+                // Used length of padded text: up to the last non-space (R21).
+                let mut n = items.len();
+                while n > 0 && items[n - 1] == Value::Char(b' ') {
+                    n -= 1;
+                }
+                if items.iter().any(|v| !matches!(v, Value::Char(_))) {
+                    return Err(rt(
+                        "L1010",
+                        base.span,
+                        "`.length()` is for text; use `.length`",
+                    ));
+                }
+                Ok(Value::Int(n as i128))
+            }
             ExprKind::Call { callee, args } => self
                 .call(callee, args, e.span)?
                 .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),

@@ -533,8 +533,12 @@ procedure main(void) {
         assert!(codes(inside).contains(&"L0111"));
         let prefix = "procedure main(void) {\n    variable n__count := 1;\n    ++n__count;\n    return;\n}\n";
         assert!(codes(prefix).contains(&"L0111"));
-        let compound = "procedure main(void) {\n    variable n__count := 1;\n    n__count += 2;\n    return;\n}\n";
-        assert!(codes(compound).contains(&"L0110"));
+        let compound = "procedure main(void) {\n    variable n__count := 10;\n    n__count += 5;\n    n__count -= (2 + 1);\n    print(n__count);\n    return;\n}\n";
+        assert_eq!(run(compound).unwrap(), "12\n");
+        let unparenthesized = "procedure main(void) {\n    variable n__count := 10;\n    n__count -= 2 + 1;\n    return;\n}\n";
+        assert!(codes(unparenthesized).contains(&"L0114"));
+        let times = "procedure main(void) {\n    variable n__count := 10;\n    n__count *= 2;\n    return;\n}\n";
+        assert!(codes(times).contains(&"L0110"));
     }
 
     #[test]
@@ -545,6 +549,12 @@ procedure main(void) {
         let d = check_source(semi);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].code, d[0].span.line), ("L0213", 2));
+    }
+
+    #[test]
+    fn length_follows_java_convention() {
+        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.length());\n    print(grid__count.length);\n    print(grid__count[0].length);\n    return;\n}\n";
+        assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
     }
 
     #[test]

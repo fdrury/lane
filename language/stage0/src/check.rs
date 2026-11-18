@@ -774,6 +774,40 @@ impl Checker {
                 }
             }
             ExprKind::Call { callee, args } => self.call(callee, args, e.span, false),
+            ExprKind::Length { base, .. } => match &base.kind {
+                // A bare array name is allowed here (it is not indexed).
+                ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
+                    None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                    Some(sym) if sym.dims == 0 => self.err(
+                        "L0609",
+                        n.span,
+                        format!("`{}` is not an array, so it has no length", n.text),
+                    ),
+                    Some(_) => {}
+                },
+                // A partly indexed array (a row of a grid) also has a length.
+                ExprKind::Index { base: arr, indices } => {
+                    for i in indices {
+                        self.expr(i);
+                    }
+                    match self.lookup(&arr.norm).cloned() {
+                        None => {
+                            self.err("L0605", arr.span, format!("`{}` is not declared", arr.text))
+                        }
+                        Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self
+                            .err(
+                                "L0609",
+                                arr.span,
+                                format!(
+                                    "`{}` has {} dimension(s); index fewer to take a length",
+                                    arr.text, sym.dims
+                                ),
+                            ),
+                        Some(_) => {}
+                    }
+                }
+                _ => self.expr(base),
+            },
             ExprKind::Unary { operand, .. } => self.expr(operand),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);

@@ -642,6 +642,48 @@ impl<'a> Parser<'a> {
                         span,
                     });
                 }
+                if matches!(self.peek(), Tok::PlusAssign | Tok::MinusAssign) {
+                    // `x += term;` / `x -= term;`: statements only, and the right
+                    // side is a single term or parenthesized (R51).
+                    let op = if *self.peek() == Tok::PlusAssign {
+                        BinOp::Add
+                    } else {
+                        BinOp::Sub
+                    };
+                    self.bump();
+                    let rhs = self.unary()?;
+                    if let Some(next) = self.binop() {
+                        let span = self.span();
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0114",
+                                span,
+                                format!(
+                                    "the right side of `{}=` must be a single term",
+                                    if op == BinOp::Add { "+" } else { "-" }
+                                ),
+                            )
+                            .with_help(format!("add parentheses: `x -= (a {} b);`", next.symbol())),
+                        );
+                        return Err(());
+                    }
+                    let end = self.expect(Tok::Semi, "`;`")?;
+                    let value = Expr {
+                        span: place.span.to(rhs.span),
+                        kind: ExprKind::Binary {
+                            op,
+                            lhs: Box::new(place.clone()),
+                            rhs: Box::new(rhs),
+                        },
+                    };
+                    return Ok(Stmt {
+                        kind: StmtKind::Assign {
+                            target: place,
+                            value,
+                        },
+                        span: start.to(end),
+                    });
+                }
                 if self.eat(&Tok::Assign) {
                     if !matches!(place.kind, ExprKind::Name(_) | ExprKind::Index { .. }) {
                         self.diags.push(Diagnostic::error(
@@ -794,7 +836,42 @@ impl<'a> Parser<'a> {
         self.primary()
     }
 
+    /// A primary expression followed by any `.length` / `.length()`.
     fn primary(&mut self) -> PResult<Expr> {
+        let mut e = self.primary_base()?;
+        while *self.peek() == Tok::Dot {
+            self.bump();
+            let member = self.name("`length` after `.`")?;
+            if member.norm != "length" {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0202",
+                        member.span,
+                        "record fields are not implemented in stage 0",
+                    )
+                    .with_help("only `.length` and `.length()` are available"),
+                );
+                return Err(());
+            }
+            let used = if self.eat(&Tok::LParen) {
+                self.expect(Tok::RParen, "`)`")?;
+                true
+            } else {
+                false
+            };
+            let span = e.span.to(self.prev_span());
+            e = Expr {
+                kind: ExprKind::Length {
+                    base: Box::new(e),
+                    used,
+                },
+                span,
+            };
+        }
+        Ok(e)
+    }
+
+    fn primary_base(&mut self) -> PResult<Expr> {
         let start = self.span();
         match self.peek().clone() {
             Tok::Int(s) => {

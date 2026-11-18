@@ -72,6 +72,12 @@ pub enum ExprKind {
         callee: Name,
         args: Vec<Expr>,
     },
+    /// `a.length` (fixed size, compile-time) or `text.length()` (used length
+    /// of padded text: up to the last non-space). Java-style convention.
+    Length {
+        base: Box<Expr>,
+        used: bool,
+    },
     Unary {
         op: UnOp,
         operand: Box<Expr>,

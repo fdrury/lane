@@ -221,9 +221,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0110",
-        "No compound assignment",
-        "Lane has no `+=`, `-=`, `*=`, or `/=`. Write the assignment out: `x := x + 5;`. To \
-      add or subtract one, `x++;` and `x--;` are allowed as statements on their own.",
+        "No `*=` or `/=`",
+        "Lane has `+=` and `-=` (statements only, with a single-term right side), but no `*=` \
+      or `/=`: multiplication and division change scale and rounding, so write them out: \
+      `x := x * 2;`.",
+    ),
+    (
+        "L0114",
+        "`+=` takes a single term",
+        "`x += term;` and `x -= term;` are statements on their own (R51). The right side must \
+      be one term (a name, number, call, or element) or parenthesized, so `x -= a - b;` must \
+      be written `x -= (a - b);` and can't be misread as `x - a - b`.",
     ),
     (
         "L0111",
