@@ -124,6 +124,8 @@ review-report generator render names visually. For example,
 | R46 | A context may have an entry condition, `start context_x if cond {`, checked on every entry including after `restart`. With `restart` it is a while loop; when its body always leaves, it is an if. Without a condition it always runs. Multi-way choices still use exhaustive guards. | Prototyped; owner still considering |
 | R47 | Conditions use `if` (owner: `when` sounds like waiting). **Every condition belongs to a named context:** `start context_x if a { ... } else if b { ... } else { ... } end context_x`. Arms are mutually exclusive (order never matters) and are re-checked on `restart`. With no true arm and no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`/`restart` take `if cond`. | Prototyped; owner still considering |
 | R48 | Bakery names, swapped: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, and **Cookbook** is the documentation tool. | Decided |
+| R49 | Every conditional context ends with an `else` arm (L0211). An `else` that only exits must carry a comment saying why nothing happens (L0210). This follows MISRA C Rule 15.7. | Decided; implemented |
+| R50 | License: Apache-2.0. | Decided |
 | R44 | Counts use the dimensionless unit `count`, e.g. `floor__count`. The design for other unitless and non-numeric values is still open. | Decided for counts |
 | R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
@@ -1706,6 +1708,128 @@ start context_move if symbol__character == "(" {
   is true: the `else` arm runs, or the context is skipped.
 - Every arm ends in `leave`, `restart`, or `return`.
 
+### Alternative under consideration: dispatch header (owner's idea, half-baked)
+
+All the conditions listed together first, deciding which context to
+enter. The candidate contexts follow, like a switch statement. This is
+close to Simulink's **If / Switch Case Action Subsystems**, where one
+block computes which action subsystem runs, so automotive engineers
+will recognise it. Sketch:
+
+```
+choose context_move
+    if SYMBOL__CHARACTER == "(" enter context_up;
+    else if SYMBOL__CHARACTER == ")" enter context_down;
+    else enter context_ignore;
+from {
+    start context_up {
+        floor__count := floor__count + 1;
+        leave context_up;
+    } end context_up
+    start context_down {
+        floor__count := floor__count - 1;
+        leave context_down;
+    } end context_down
+    start context_ignore {
+        // other characters do not move
+        leave context_ignore;
+    } end context_ignore
+} end context_move
+```
+- Pros: the whole decision is reviewable in one place, like a decision
+  table, which is ideal for MC/DC analysis and requirements tracing.
+  Every action is a fully named context. The mapping from condition to
+  action is explicit.
+- Cons: the condition is far from its action, the form is longer, and
+  there are two levels of names. Rules are needed for which contexts may
+  be targets (only those listed under `from`) and whether one context may
+  serve several conditions.
+- Open: keywords (`choose`/`enter`/`from` are placeholders).
+
+## Unit test framework with test doubles (proposed)
+
+Owner: a test framework with mocks, stubs, and fakes, kept distinct.
+Standard definitions (Meszaros, *xUnit Test Patterns*, 2007; Fowler,
+"Mocks Aren't Stubs"):
+
+| Double | What it is | Verifies calls? |
+|--------|-----------|-----------------|
+| Dummy | Passed but never used | No |
+| **Stub** | Returns canned answers; no logic | No |
+| Spy | A stub that records calls for later assertions | Afterwards, by test code |
+| **Fake** | A working but simplified implementation (in-memory store, simple sensor model) | No |
+| **Mock** | Pre-programmed with expected calls; fails the test if they don't happen | Yes, automatically |
+
+How it fits Lane:
+- **Substitution at the `.liner` boundary.** A double is an alternative
+  body for a module spec, selected by a test variant in the bakery
+  (R34/R43). There's no runtime dependency injection and no pointers;
+  it's resolved at compile time.
+- **The kind is declared, and the compiler enforces it:**
+  - `stub` bodies may only return constants or table lookups on the
+    arguments (no logic, no state).
+  - `fake` bodies are ordinary Lane.
+  - `mock` bodies declare expected calls (order, arguments, count),
+    checked automatically when the test ends.
+  - `spy` records calls.
+- **Doubles can never reach a production build:** the bakery rejects any
+  non-test variant that links one.
+- Pure functions rarely need doubles (call them directly). Doubles mostly
+  replace **procedures**: hardware, I/O, and other modules' effects.
+- Coverage (Taster) excludes double bodies. Test records link to
+  requirements (DO-178C). Tests can run on the host interpreter or on
+  target.
+- Sketch:
+  ```
+  test braking_reduces_speed
+  requires_requirement "SRS-BRK-012"
+  uses mock hardware.brake_valve {
+      expect set_pressure(2000) once;
+  }
+  uses stub hardware.wheel_sensor {
+      read_speed() gives 30;
+  }
+  {
+      ...
+      return;
+  }
+  ```
+
+## Bit operation syntax: words vs. symbols (owner unsure)
+
+Symbols risk confusion. `^` is power in MATLAB but XOR in C. `&`/`|` sit
+next to `and`/`or`. `~` means not-equal in MATLAB (`~=`). Options:
+- **A. Words** (current): `bit_and`, `shift_left`, ... Clear but long.
+- **B. Reuse the logical keywords on bits types, as Ada does:**
+  `and`, `or`, `xor`, `not` act per bit when the operands are a `bits`
+  type. They still mean conjunction etc., applied per bit, so R27's "one
+  meaning" holds. Shifts use `<<` and `>>`, which mean the same in C,
+  C++, Java, Python, and Rust and don't exist in MATLAB.
+  `rotate_left`/`rotate_right` are functions.
+- **C. C symbols** (`& | ^ ~ << >>`), made safe by type rules: they apply
+  only to `bits` types, which have no arithmetic, so `a ^ 2` meant as
+  power can't silently compile. **Literals for `bits` types must be
+  binary or hex** (`0b0010`, `0x2`), which also catches MATLAB habits.
+- Leaning: **B**, as it has the fewest new symbols and no false friends.
+
+## Multicore (owner: "a big up and coming thing")
+
+Certifying safety-critical multicore systems is current industry work:
+- Aerospace: CAST-32A, now EASA AMC 20-193 and FAA AC 20-193. These
+  cover interference through shared caches, memory controllers, and
+  interconnects.
+- Automotive: multicore ECUs (e.g. AURIX, 3-6 cores) with AUTOSAR LET.
+
+Lane's angle:
+- No shared mutable memory in user code. Each task's data is statically
+  placed per core.
+- Cross-core communication only through LET/dataflow channels, which are
+  deterministic.
+- Compiler-generated interference budgets and analysis inputs.
+
+The timing architecture is still to be decided by the owner (see the
+concurrency research section).
+
 ## Records (proposed)
 
 ```
@@ -1896,8 +2020,7 @@ Layered, so most code needs nothing extra:
   checks that the diagnostics example reports errors.
 - **Templates (added):** bug report, design proposal, PR checklist.
 - **Still to do (needs owner decisions):**
-  - Choose a license (Apache-2.0 recommended: permissive with a patent
-    grant, common for compilers; or MIT/Apache-2.0 dual like Rust).
+  - License: **Apache-2.0, decided (R50)**. `LICENSE` added.
   - Create the GitHub repository and push.
   - Add README badges, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, and
     CHANGELOG.

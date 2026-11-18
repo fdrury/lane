@@ -22,11 +22,12 @@ use diag::{Diagnostic, Severity};
 /// Run the full front end on one source text.
 pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
     let mut diags = Vec::new();
-    let tokens = lexer::lex(source, &mut diags);
+    let mut comment_lines = Vec::new();
+    let tokens = lexer::lex(source, &mut diags, &mut comment_lines);
     let mut p = parser::Parser::new(&tokens);
     let program = p.parse_program();
     diags.extend(p.diags);
-    let mut c = check::Checker::new();
+    let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
     diags.extend(c.diags);
     diags.sort_by_key(|d| (d.span.line, d.span.col));
@@ -375,7 +376,7 @@ procedure main(void) {
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
         let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
         assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
-        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a if x__count > 1 {\n        leave context_a;\n    } else if x__count > 2 {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
+        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a if x__count > 1 {\n        leave context_a;\n    } else if x__count > 2 {\n        leave context_a;\n    } else {\n        // neither\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert_eq!(run(overlap).unwrap_err(), vec!["L1004"]);
     }
 
@@ -387,16 +388,25 @@ procedure main(void) {
     start context_clamp if count__count > 10 {
         count__count := 10;
         leave context_clamp;
+    } else {
+        // already within the limit
+        leave context_clamp;
     } end context_clamp
     print(count__count);
     variable total__count := 0;
     start context_add if total__count < 5 {
         total__count := total__count + 2;
         restart context_add;
+    } else {
+        // reached the target
+        leave context_add;
     } end context_add
     print(total__count);
     start context_skipped if total__count < 0 {
         print(999);
+        leave context_skipped;
+    } else {
+        // never negative
         leave context_skipped;
     } end context_skipped
     return;
@@ -432,6 +442,9 @@ procedure main(void) {
     start context_mark if sign_of(3) == 1 {
         seen__flag := true;
         leave context_mark;
+    } else {
+        // not positive: leave the flag unset
+        leave context_mark;
     } end context_mark
     print(seen__flag);
     print(half(8));
@@ -444,6 +457,16 @@ procedure main(void) {
         assert_eq!(String::from_utf8(out).unwrap(), "-1\ntrue\n4\n");
         let codes: Vec<_> = result.unwrap_err().iter().map(|d| d.code).collect();
         assert_eq!(codes, vec!["L1013"]);
+    }
+
+    #[test]
+    fn conditional_contexts_need_explained_else() {
+        let no_else = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a\n    return;\n}\n";
+        assert!(codes(no_else).contains(&"L0211"));
+        let silent = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
+        assert!(codes(silent).contains(&"L0210"));
+        let explained = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        // nothing to do\n        leave context_a;\n    } end context_a\n    return;\n}\n";
+        assert!(codes(explained).is_empty());
     }
 
     #[test]

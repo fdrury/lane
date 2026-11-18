@@ -159,7 +159,9 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub fn lex(source: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
+/// Tokenize `source`. Line numbers of `//` comments are appended to
+/// `comment_lines` (used to require explanations in empty `else` arms).
+pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u32>) -> Vec<Token> {
     let mut c = Cursor {
         bytes: source.as_bytes(),
         pos: 0,
@@ -197,6 +199,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
                     c.bump();
                 }
                 Some(b'/') if c.peek2() == Some(b'/') => {
+                    comment_lines.push(c.line);
                     while let Some(b) = c.peek() {
                         if b == b'\n' {
                             break;

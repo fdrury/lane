@@ -49,3 +49,7 @@ the bakery, and proofs are not implemented yet.
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/),
 for example `feat(parser): add context syntax` or
 `docs: record no-generics decision`.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

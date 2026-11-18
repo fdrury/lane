@@ -7,6 +7,8 @@ procedure check_speed(void) {
     airspeed__knot = 120;
     start context_check if airspeed__knot > VNE_AIRSPEED__KNOT - margin__knot * 2 {
         return;
+    } else {
+        leave context_check;
     } end context_check
     start scan {
         leave context_scan;

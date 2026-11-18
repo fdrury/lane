@@ -206,6 +206,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `start context_x if a { ... } else if b { ... } else { ... } end context_x`.",
     ),
     (
+        "L0210",
+        "Silent `else` needs a comment",
+        "An `else` arm that does nothing but exit must explain why in a comment, e.g. \
+      `// nothing to do: other characters are ignored`. This follows MISRA C Rule 15.7: \
+      the final `else` contains an action or a comment saying why no action is taken.",
+    ),
+    (
+        "L0211",
+        "Conditional context needs `else`",
+        "Every context with `if` arms ends with an `else` arm (MISRA C Rule 15.7), so the \
+      case where no condition holds is always handled deliberately.",
+    ),
+    (
         "L0207",
         "`else` without `if`",
         "`else` must directly follow the closing brace of an `if` or `else if` branch.",

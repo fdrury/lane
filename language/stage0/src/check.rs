@@ -60,11 +60,12 @@ pub struct Checker {
     in_function: bool,
     current: String,
     calls: HashMap<String, Vec<(String, Span)>>,
+    comment_lines: Vec<u32>,
     pub diags: Vec<Diagnostic>,
 }
 
 impl Checker {
-    pub fn new() -> Self {
+    pub fn new(comment_lines: Vec<u32>) -> Self {
         let mut globals = HashMap::new();
         for b in builtins::ALL {
             globals.insert(b.name.to_string(), Sym::callable(b.is_procedure, b.arity));
@@ -76,8 +77,15 @@ impl Checker {
             in_function: false,
             current: String::new(),
             calls: HashMap::new(),
+            comment_lines,
             diags: Vec::new(),
         }
+    }
+
+    fn has_comment(&self, b: &Block) -> bool {
+        self.comment_lines
+            .iter()
+            .any(|&l| l >= b.open.line && l <= b.close.line)
     }
 
     fn err(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
@@ -529,6 +537,29 @@ impl Checker {
                         format!("`{}` reuses a name from an enclosing scope", name.text),
                     );
                 }
+                if !arms.is_empty() {
+                    match default {
+                        None => self.diags.push(
+                            Diagnostic::error(
+                                "L0211",
+                                end_name.span,
+                                format!("conditional context `{}` has no `else` arm", name.text),
+                            )
+                            .with_help(
+                                "add an `else` arm with a comment saying why nothing happens",
+                            ),
+                        ),
+                        Some(d) if exit_only(d) && !self.has_comment(d) => self.diags.push(
+                            Diagnostic::error(
+                                "L0210",
+                                d.open,
+                                "an `else` arm that only exits must say why in a comment",
+                            )
+                            .with_help("add a comment such as `// nothing to do: input finished`"),
+                        ),
+                        Some(_) => {}
+                    }
+                }
                 self.contexts.push(name.norm.clone());
                 let bodies: Vec<&Block> =
                     arms.iter().map(|a| &a.body).chain(default.iter()).collect();
@@ -769,6 +800,17 @@ pub fn is_terminator(s: &Stmt) -> bool {
         }
         _ => false,
     }
+}
+
+/// A block whose only statement is a bare `leave`, `restart`, or `return;`.
+fn exit_only(b: &Block) -> bool {
+    b.stmts.len() == 1
+        && matches!(
+            b.stmts[0].kind,
+            StmtKind::Leave { cond: None, .. }
+                | StmtKind::Restart { cond: None, .. }
+                | StmtKind::Return(None)
+        )
 }
 
 /// Does anything in the block `leave` the named context?
