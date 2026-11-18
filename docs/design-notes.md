@@ -112,7 +112,7 @@ review-report generator render names visually. For example,
 | R32 | Zero-based indexing everywhere. | Decided |
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries come early. | Decided; design proposed |
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
-| R35 | Lane may call C through a quarantined, opt-in foreign interface. Pure projects are strongly preferred. | Decided in principle; controls proposed |
+| R35 | No C interoperability for now. The quarantined foreign-interface design is kept for later. | Deferred |
 | R36 | The documentation tool is named Recipe. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
@@ -611,10 +611,13 @@ place, implementation and private parts elsewhere. Options:
 - A small Lane kernel implements it (tool name idea: **Oven**). It aligns
   with AUTOSAR OS/OSEK concepts (automotive) and later ARINC 653 time and
   space partitioning (aerospace IMA).
-- **Decided (R35): Lane may call C, with a strong preference for pure
-  projects.** See "Foreign code (C) policy" below.
+- C interoperability (vendor drivers, existing RTOSes): **deferred**
+  (R35). See "Foreign code (C) policy" below.
 
-## Foreign code (C) policy (R35)
+## Foreign code (C) policy (R35: DEFERRED; not in the initial language)
+
+Owner decision: leave C compatibility out for now. The analysis below
+is kept for when it is revisited.
 
 **The hidden costs of allowing C calls**
 - **Guarantees stop at the boundary, and not only locally.** C can
@@ -658,9 +661,67 @@ place, implementation and private parts elsewhere. Options:
 - **Visible purity:** every build reports "100% Lane" or lists the
   foreign code it contains.
 
+## AI integration (proposed)
+
+Owner's thesis: agentic AI lowers the adoption barrier for new languages
+that are worth it. Training data comes from adoption, but that lags by a
+year or more. These steps work **immediately**, with no training data:
+
+**1. Design for AI (mostly already true)**
+- Lane is explicit: no precedence, one canonical format, no implicit
+  behaviour, and **types and units visible in every name**. Reasoning is
+  local, and an agent doesn't need to chase declarations.
+- **Design goal: the complete language reference fits in an AI context
+  window** (target: well under 100k tokens). It is a forcing function for
+  simplicity.
+
+**2. Tight feedback loops**
+- Agents are strongest when a checker tells them precisely what's wrong.
+  The compiler, prover, error tracker, and timing tool are that checker.
+- **Machine-readable diagnostics from day one:** `--format json`, with a
+  stable error code, location, explanation, and suggested fix. Prover
+  failures include a **counterexample** (concrete values that break the
+  claim).
+- AI-written code is only as trustworthy as its verification. Lane's
+  proofs and enforced contracts are exactly what makes AI output
+  trustworthy in safety work. Positioning: *a language where AI-written
+  code can be trusted because the compiler proves it.* Humans keep the
+  blind confirmation of expected test results (Taster).
+
+**3. Protocol integration**
+- **Language Server (LSP):** `lane lsp`, used by editors and by agents
+  through IDE integrations.
+- **MCP server (`lane mcp`):** a thin wrapper over the CLI.
+  - Tools: check/compile, prove (with counterexamples), explain error
+    code, format, run tests, generate MC/DC cases, WCET/stack report.
+  - Lookups: query the bakery (available types, units, operations,
+    conversions), search the standard library, and look up Recipe docs.
+  - Resources: the language reference, the project manifest, and the
+    bakery contents.
+- **Agent instructions:** `lane new` generates an `AGENTS.md`/`CLAUDE.md`
+  with the project's conventions. Publish a Claude Code skill or plugin
+  and equivalents for other agents.
+
+**4. AI-readable documentation**
+- `llms.txt` / `llms-full.txt` on the docs site (Recipe can generate
+  them).
+- Translation guides: "Lane for C / Ada / MATLAB / Python programmers",
+  covering false friends explicitly.
+- A large corpus of small, complete, compiling examples, tested in CI so
+  they never rot.
+
+**5. Adoption → training data (long term)**
+- Open source with a permissive license. High-quality showcase code
+  (coreutils, numerics, plotting, the RTOS). Rosetta Code entries.
+  Eventually GitHub Linguist registration for syntax highlighting.
+- **Migration tools:** AI-assisted C/MATLAB/Simulink → Lane translation,
+  with the Lane compiler and prover as the checker. Probably the
+  strongest adoption lever in industry.
+
 ## Showcase projects: Unix tools and an OS (ideas)
 
-- **Core Unix utilities** (`cat`, `wc`, `head`, `tail`, `cut`, `tr`,
+- **Core Unix utilities: planned (owner: "let's do coreutils in Lane at
+  some point").** (`cat`, `wc`, `head`, `tail`, `cut`, `tr`,
   `uniq`, `grep`, `sort`, ...). Excellent sample projects that stress
   strings, files, and arguments.
   - Precedent: Ubuntu 25.10 replaced GNU coreutils with the Rust
