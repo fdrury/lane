@@ -836,29 +836,47 @@ impl<'a> Parser<'a> {
         self.primary()
     }
 
-    /// A primary expression followed by any `.length` / `.length()`.
+    /// A primary expression followed by any `.length` / `.size()` (R58):
+    /// `.length` is the fixed capacity (no parentheses: it never changes),
+    /// `.size()` is how much is currently in it (used length of text).
     fn primary(&mut self) -> PResult<Expr> {
         let mut e = self.primary_base()?;
         while *self.peek() == Tok::Dot {
             self.bump();
-            let member = self.name("`length` after `.`")?;
-            if member.norm != "length" {
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0202",
-                        member.span,
-                        "record fields are not implemented in stage 0",
-                    )
-                    .with_help("only `.length` and `.length()` are available"),
-                );
-                return Err(());
-            }
-            let used = if self.eat(&Tok::LParen) {
-                self.expect(Tok::RParen, "`)`")?;
-                true
-            } else {
-                false
+            let member = self.name("`length` or `size()` after `.`")?;
+            let has_parens = *self.peek() == Tok::LParen;
+            let used = match (member.norm.as_str(), has_parens) {
+                ("length", false) => false,
+                ("size", true) => true,
+                ("length", true) | ("size", false) => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0215",
+                            member.span,
+                            "use `.length` (no parentheses) or `.size()` (with parentheses)",
+                        )
+                        .with_help(
+                            "`.length` is the fixed capacity; `.size()` is how much is in use",
+                        ),
+                    );
+                    return Err(());
+                }
+                _ => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0202",
+                            member.span,
+                            "record fields are not implemented in stage 0",
+                        )
+                        .with_help("only `.length` and `.size()` are available"),
+                    );
+                    return Err(());
+                }
             };
+            if used {
+                self.bump();
+                self.expect(Tok::RParen, "`)`")?;
+            }
             let span = e.span.to(self.prev_span());
             e = Expr {
                 kind: ExprKind::Length {

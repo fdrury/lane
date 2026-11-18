@@ -234,6 +234,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       be written `x -= (a - b);` and can't be misread as `x - a - b`.",
     ),
     (
+        "L0215",
+        "`.length` vs `.size()`",
+        "`.length` (no parentheses) is a fixed capacity that never changes. `.size()` (with       parentheses) is how much is currently in use: the used length of padded text, or later       the number of items in a container.",
+    ),
+    (
         "L0111",
         "Increment only as a statement",
         "`x++;` and `x--;` are statements on their own line. They can't appear inside an \

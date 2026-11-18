@@ -119,7 +119,7 @@ meaning.
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
-| R58 | Lengths follow Java's convention: `array.length` is the fixed size (a compile-time property, no parentheses; a row of a grid also has one: `grid[0].length`). `text.length()` is the used length of padded text (up to the last non-space). Containers will use `.size()` for their current element count. | Decided; implemented (`.length`, `.length()`) |
+| R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and later the item count of a container. Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metre_f`). | Decided, conditional on allowing floats |
 
 ---
@@ -402,18 +402,30 @@ available with a declared conversion error. **Open (review):** radians
 for kinematics, turns only for wrapped headings; turns need modular
 arithmetic; 1/360 of a turn is not exact with 2^n counts.
 
-### 5.8 Bit operations (proposed)
+### 5.8 Bit patterns and modular arithmetic (proposed, under discussion)
 
-- Bit operations need an exact layout, so they apply only to types
-  carrying a **`bits` flag**: unsigned, with an explicit width, e.g.
-  `type status_register is range 0 to 65535 { bits 16; }`.
-- No arithmetic on `bits` types. Converting to numbers is explicit.
-- Shifts discard bits by definition. The shift amount must be proven
-  smaller than the width.
-- Syntax is open. Leaning: reuse `and`, `or`, `xor`, `not` per bit on
-  `bits` types (as Ada does), plus `<<` and `>>`.
-- Needed for wrapping timers and hashes (AoC 2015 day 4 is blocked
-  without them).
+Needed for hashes and checksums (MD5 for AoC 2015 day 4, CRC), wrapping
+hardware timers, registers, and turn-based angles.
+
+- **One kind: `bits` types**, unsigned with an exact width: `bits8`,
+  `bits16`, `bits32`, `bits64`. Unit-first naming:
+  `state_a__bits32`, `status__bits16`.
+- **Modular arithmetic by definition:** `+`, `-`, `*` on a `bits` type
+  wrap modulo 2^width. Wrapping is the declared meaning of the type, not
+  overflow. Ada's modular types work the same way. There is no division.
+- **Per-bit logic:** `and`, `or`, `xor`, `not` act per bit on `bits`
+  operands (logical on flags; the operand types decide, and mixing is an
+  error). Shifts are `<<` and `>>`: bits shifted out are discarded, and
+  the amount must be less than the width (proven; checked at run time
+  in stage 0). Rotation is `rotate_left(x, n)` / `rotate_right(x, n)`.
+- **Literals are hex or binary** (`0x67452301`, `0b1010`) wherever a
+  `bits` value is expected. That catches MATLAB's `^`-as-power habit,
+  since `a ^ 2` can't silently mean XOR.
+- **No mixing** with numbers or other widths. Conversions are explicit:
+  `to_bits32(count)` (the count must fit) and `to_count(bits)`.
+- Performance note: brute-forcing MD5 needs about 10^8-10^9 operations,
+  far beyond the stage 0 tree-walking interpreter. Day 4 also depends on
+  the execution-speed work (slot-resolved variables, then bytecode).
 
 ---
 
@@ -652,14 +664,16 @@ variable history__volt[64] := { all 0 };
 - **Proposed (R56):** named dimensions, so rows and columns can't be
   confused: `variable grid__flag[x: 140, y: 140] := { all false };`,
   indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`.
-  - **Storage order (proposed):** the declared order is the storage
-    order (first dimension outermost), under a fixed, documented rule.
-    Index expressions name their dimensions, so swapping the declaration
-    to `[y: 140, x: 140]` changes only the memory layout, not any code
-    that uses the array. The compiler *advises* (it never silently
-    reorders) when loops walk an array against its layout. On cached
-    processors that can be several times slower; on cacheless
-    microcontrollers it matters little.
+  - **Storage order (owner prefers compiler-chosen; proposed):** with
+    named dimensions and no pointers, the program can't observe memory
+    layout, so the compiler may choose the order, as it already reorders
+    record fields (R24). Conditions: a documented, deterministic rule
+    (e.g. the dimension indexed in the innermost loops is stored
+    contiguously); the choice is shown in the layout report and flagged
+    when it changes between builds (it affects timing); the programmer
+    can pin it (`layout [y, x]`); interface types keep their declared
+    layout. Matters most on cached processors (several times faster or
+    slower); little on cacheless microcontrollers.
 - Whole arrays can be assigned and passed. Array results from functions
   are planned (7.2).
 - **Open:** array initializers from function calls, and re-filling an
@@ -694,8 +708,8 @@ variable history__volt[64] := { all 0 };
   constant-length slices (syntax open).
 - A 1-character literal (`"("`) is a character. UTF-8 is handled as byte
   arrays.
-- `text.length` is the capacity; `text.length()` is the used length, up
-  to the last non-space (R58, Java convention).
+- `text.length` is the capacity; `text.size()` is the used length, up to
+  the last non-space (R58).
 
 ---
 
@@ -743,6 +757,36 @@ Read-only and write-only fields are enforced, and reserved bits are
 untouchable. Still to design: read-to-clear and write-1-to-clear fields,
 access width, barriers, and unlock sequences. Startup code, vector
 tables, and interrupt controllers are provided in Lane.
+
+### 11.3a DMA buffers (proposed)
+
+DMA hardware copies data between memory and peripherals (ADC, UART, SPI,
+CAN) without the CPU. The program gives it a buffer address and length,
+and it signals completion with an interrupt. The problems:
+- it needs the buffer's numeric address;
+- the hardware writes memory while the program runs, which is a race
+  exactly like an ISR;
+- cached cores need cache clean/invalidate around transfers, and
+  cache-line alignment;
+- some RAM can't be reached by DMA (e.g. TCM on Cortex-M7, some AURIX
+  regions).
+
+Options:
+- **A. Raw address escape hatch:** `address_of(buffer)`, usable only in a
+  register write and listed in reports. Ownership is managed by hand, as
+  in C.
+- **B. DMA buffers as a storage class with ownership (recommended):**
+  `dma_buffer adc_buffer of sample__volt[64] in region dma_ram;` A
+  built-in `start_transfer` hands the buffer to the hardware. While it
+  is owned by hardware, reading it is a compile error. Completion (via a
+  channel from the DMA interrupt) hands it back. The primitive passes
+  the address and does any cache maintenance internally, so user code
+  never sees an address. Prior art: Rust's embedded DMA traits, where
+  static buffers move into a transfer and come back on completion.
+- **C. Built-in double buffering:** the ADC fills one half while the
+  program processes the other; completion hands over the filled half.
+  A common case of B.
+
 
 ### 11.4 Time (proposed)
 
@@ -982,7 +1026,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 ## 15. Open questions
 
 **Syntax and naming**
-1. **Fractions vs. fixed resolution.** The owner wants a value with
+1. **Fractions vs. fixed resolution.** The owner confirms bounded fractions are
+   the intent, and thinks fixed point also has a place; still deciding. The owner wants a value with
    "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point
    (fixed denominator) can't. Candidate: a **bounded fraction**
    representation (numerator and denominator stored, denominator ≤ a
@@ -999,7 +1044,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
    inheritance. A type word is then needed only where a unit is shared
    by several kinds:
    - torque vs. energy (both N·m; SI writes joule for energy);
-   - temperature vs. temperature change (both °C);
+   - temperature vs. temperature change (both °C). The owner likes
+     separating absolute values from differences and is still thinking
+     about a clean way to integrate it;
    - instant vs. duration (both seconds);
    - angle vs. plain ratio (radian is dimensionless);
    - frame (body vs. NED velocity);

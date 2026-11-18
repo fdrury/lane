@@ -686,7 +686,7 @@ impl<'a> Interp<'a> {
                     return Err(rt(
                         "L1010",
                         base.span,
-                        "`.length()` is for text; use `.length`",
+                        "`.size()` is for text; use `.length`",
                     ));
                 }
                 Ok(Value::Int(n as i128))

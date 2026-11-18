@@ -552,9 +552,16 @@ procedure main(void) {
     }
 
     #[test]
-    fn length_follows_java_convention() {
-        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.length());\n    print(grid__count.length);\n    print(grid__count[0].length);\n    return;\n}\n";
+    fn length_is_capacity_size_is_used() {
+        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.size());\n    print(grid__count.length);\n    print(grid__count[0].length);\n    return;\n}\n";
         assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
+        let mixed = "procedure main(void) {
+    variable t__text[4] := \"ab\";
+    print(t__text.length());
+    return;
+}
+";
+        assert!(codes(mixed).contains(&"L0215"));
     }
 
     #[test]
