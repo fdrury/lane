@@ -1,9 +1,10 @@
-//! Semantic checks for stage 0: names, scopes, control flow, arrays.
+//! Semantic checks for stage 0: names, scopes, control flow, arrays, calls.
 //! Types, units, and proofs need the bakery and are not checked yet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
+use crate::builtins::{self, Builtin};
 use crate::diag::Diagnostic;
 use crate::names;
 use crate::span::Span;
@@ -21,11 +22,27 @@ struct Sym {
     kind: SymKind,
     dims: usize,
     is_global: bool,
-    /// For functions: whether the result is void, and the parameter count.
-    void_result: bool,
-    param_count: usize,
+    /// For functions and procedures.
+    is_procedure: bool,
+    param_modes: Vec<Mode>,
     /// For integer constants: the value (used for array sizes).
     int_value: Option<i128>,
+}
+
+impl Sym {
+    fn value(kind: SymKind, dims: usize, is_global: bool, int_value: Option<i128>) -> Sym {
+        Sym { kind, dims, is_global, is_procedure: false, param_modes: Vec::new(), int_value }
+    }
+    fn callable(is_procedure: bool, param_modes: Vec<Mode>) -> Sym {
+        Sym {
+            kind: SymKind::Function,
+            dims: 0,
+            is_global: true,
+            is_procedure,
+            param_modes,
+            int_value: None,
+        }
+    }
 }
 
 pub struct Checker {
@@ -33,17 +50,25 @@ pub struct Checker {
     scopes: Vec<HashMap<String, Sym>>,
     contexts: Vec<String>,
     /// Inside a function that returns a value (must be side-effect free).
-    in_valued_function: bool,
+    in_function: bool,
+    current: String,
+    calls: HashMap<String, Vec<(String, Span)>>,
     pub diags: Vec<Diagnostic>,
 }
 
 impl Checker {
     pub fn new() -> Self {
+        let mut globals = HashMap::new();
+        for b in builtins::ALL {
+            globals.insert(b.name.to_string(), Sym::callable(b.is_procedure, b.modes.to_vec()));
+        }
         Checker {
-            globals: HashMap::new(),
+            globals,
             scopes: Vec::new(),
             contexts: Vec::new(),
-            in_valued_function: false,
+            in_function: false,
+            current: String::new(),
+            calls: HashMap::new(),
             diags: Vec::new(),
         }
     }
@@ -62,18 +87,22 @@ impl Checker {
     }
 
     fn check_value_name(&mut self, name: &Name, is_constant: bool) {
-        if names::check_shape(&name.text, name.span, &mut self.diags) {
-            if names::is_context_name(&name.norm) || name.norm.starts_with(names::CONTEXT_PREFIX) {
-                self.err("L0402", name.span, format!(
-                    "`{}` uses the `context_` prefix, which is reserved for contexts",
-                    name.text
-                ));
-            }
+        if names::check_shape(&name.text, name.span, &mut self.diags)
+            && name.norm.starts_with(names::CONTEXT_PREFIX)
+        {
+            self.err("L0402", name.span, format!(
+                "`{}` uses the `context_` prefix, which is reserved for contexts",
+                name.text
+            ));
         }
         names::check_case(&name.text, is_constant, name.span, &mut self.diags);
     }
 
     fn declare_global(&mut self, name: &Name, sym: Sym) {
+        if builtins::find(&name.norm).is_some() {
+            self.err("L0604", name.span, format!("`{}` is a built-in name", name.text));
+            return;
+        }
         if self.globals.contains_key(&name.norm) {
             self.err("L0604", name.span, format!("`{}` is already declared", name.text));
             return;
@@ -101,6 +130,13 @@ impl Checker {
         self.scopes.last_mut().expect("scope").insert(name.norm.clone(), sym);
     }
 
+    fn const_int(init: &Init, is_const: bool) -> Option<i128> {
+        match (init, is_const) {
+            (Init::Expr(Expr { kind: ExprKind::Int(s), .. }), true) => s.parse().ok(),
+            _ => None,
+        }
+    }
+
     pub fn check_program(&mut self, program: &Program) {
         // Pass 1: declare all globals so functions can be used before their
         // definition.
@@ -108,18 +144,8 @@ impl Checker {
             match item {
                 Item::Decl(d) => {
                     self.check_value_name(&d.name, d.is_const);
-                    let int_value = match (&d.init, d.is_const) {
-                        (Init::Expr(Expr { kind: ExprKind::Int(s), .. }), true) => s.parse().ok(),
-                        _ => None,
-                    };
-                    let sym = Sym {
-                        kind: if d.is_const { SymKind::Constant } else { SymKind::Variable },
-                        dims: d.dims.len(),
-                        is_global: true,
-                        void_result: false,
-                        param_count: 0,
-                        int_value,
-                    };
+                    let kind = if d.is_const { SymKind::Constant } else { SymKind::Variable };
+                    let sym = Sym::value(kind, d.dims.len(), true, Self::const_int(&d.init, d.is_const));
                     self.declare_global(&d.name, sym);
                 }
                 Item::Function(f) => {
@@ -130,7 +156,7 @@ impl Checker {
                             Diagnostic::error(
                                 "L0405",
                                 f.name.span,
-                                format!("function name `{}` contains a unit", f.name.text),
+                                format!("`{}` contains a unit", f.name.text),
                             )
                             .with_help("put the unit on the result name instead"),
                         );
@@ -138,15 +164,8 @@ impl Checker {
                     if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
                         self.err("L0402", f.name.span, "the `context_` prefix is reserved for contexts");
                     }
-                    let sym = Sym {
-                        kind: SymKind::Function,
-                        dims: 0,
-                        is_global: true,
-                        void_result: f.result.is_none(),
-                        param_count: f.params.len(),
-                        int_value: None,
-                    };
-                    self.declare_global(&f.name, sym);
+                    let modes = f.params.iter().map(|p| p.mode).collect();
+                    self.declare_global(&f.name, Sym::callable(f.result.is_none(), modes));
                 }
             }
         }
@@ -156,6 +175,47 @@ impl Checker {
                 Item::Decl(d) => self.check_decl_body(d),
                 Item::Function(f) => self.check_function(f),
             }
+        }
+        self.check_recursion(program);
+    }
+
+    /// Recursion is not allowed (R5: the stack must be statically bounded).
+    fn check_recursion(&mut self, program: &Program) {
+        fn visit(
+            node: &str,
+            calls: &HashMap<String, Vec<(String, Span)>>,
+            path: &mut Vec<String>,
+            done: &mut HashSet<String>,
+            found: &mut Vec<(String, Span, Vec<String>)>,
+        ) {
+            if done.contains(node) {
+                return;
+            }
+            path.push(node.to_string());
+            for (callee, span) in calls.get(node).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if let Some(pos) = path.iter().position(|p| p == callee) {
+                    let mut cycle: Vec<String> = path[pos..].to_vec();
+                    cycle.push(callee.clone());
+                    found.push((node.to_string(), *span, cycle));
+                } else {
+                    visit(callee, calls, path, done, found);
+                }
+            }
+            path.pop();
+            done.insert(node.to_string());
+        }
+        let mut found = Vec::new();
+        let mut done = HashSet::new();
+        for item in &program.items {
+            if let Item::Function(f) = item {
+                visit(&f.name.norm, &self.calls, &mut Vec::new(), &mut done, &mut found);
+            }
+        }
+        for (_, span, cycle) in found {
+            self.diags.push(
+                Diagnostic::error("L0619", span, format!("recursion: {}", cycle.join(" -> ")))
+                    .with_help("rewrite with a restartable context; recursion is not allowed"),
+            );
         }
     }
 
@@ -182,6 +242,14 @@ impl Checker {
     fn check_init(&mut self, init: &Init, sizes: &[usize]) {
         match (init, sizes.first()) {
             (Init::Expr(e), None) => self.expr(e),
+            // A string literal initializes a one-dimensional character array.
+            (Init::Expr(e @ Expr { kind: ExprKind::Str(s), .. }), Some(&n)) if sizes.len() == 1 => {
+                if s.len() > n {
+                    self.err("L0620", e.span, format!(
+                        "the text is {} characters but the array holds {n}", s.len()
+                    ));
+                }
+            }
             (Init::Expr(e), Some(_)) => {
                 self.err("L0617", e.span, "an array needs a `{ ... }` initializer");
             }
@@ -223,7 +291,8 @@ impl Checker {
 
     fn check_function(&mut self, f: &Function) {
         self.scopes.push(HashMap::new());
-        self.in_valued_function = f.result.is_some();
+        self.in_function = f.result.is_some();
+        self.current = f.name.norm.clone();
         if let Some(r) = &f.result {
             names::check_shape(&r.text, r.span, &mut self.diags);
         }
@@ -234,19 +303,13 @@ impl Checker {
                     Diagnostic::error(
                         "L0613",
                         p.name.span,
-                        "a function with a result cannot have `out` parameters",
+                        "a function's parameters are all passed by value (`in`)",
                     )
-                    .with_help("make the function `void`, or return the value instead"),
+                    .with_help("use a `procedure` to modify parameters"),
                 );
             }
-            let sym = Sym {
-                kind: SymKind::Param(p.mode),
-                dims: 0,
-                is_global: false,
-                void_result: false,
-                param_count: 0,
-                int_value: None,
-            };
+            // Parameters may be whole arrays; stage 0 does not track their dims.
+            let sym = Sym { dims: usize::MAX, ..Sym::value(SymKind::Param(p.mode), 0, false, None) };
             self.declare_local(&p.name, sym);
         }
         for e in f.requires.iter().chain(&f.ensures) {
@@ -256,14 +319,14 @@ impl Checker {
         if !terminates(&f.body) {
             self.diags.push(
                 Diagnostic::error("L0504", f.body.close, format!(
-                    "function `{}` can reach its end without `return`", f.name.text
+                    "`{}` can reach its end without `return`", f.name.text
                 ))
-                .with_help("end every path with `return`, even in `void` functions"),
+                .with_help("end every path with `return`, even in procedures"),
             );
         }
         self.check_returns(&f.body, f.result.is_some());
         self.scopes.pop();
-        self.in_valued_function = false;
+        self.in_function = false;
     }
 
     fn check_returns(&mut self, b: &Block, valued: bool) {
@@ -272,7 +335,7 @@ impl Checker {
                 StmtKind::Return(v) => match (v, valued) {
                     (None, true) => self.err("L0506", s.span, "this function must return a value"),
                     (Some(e), false) => {
-                        self.err("L0507", e.span, "a `void` function returns with a bare `return;`")
+                        self.err("L0507", e.span, "a procedure returns with a bare `return;`")
                     }
                     _ => {}
                 },
@@ -292,18 +355,18 @@ impl Checker {
 
     fn block(&mut self, b: &Block) {
         self.scopes.push(HashMap::new());
-        let mut terminated: Option<Span> = None;
+        let mut terminated = false;
         for s in &b.stmts {
-            if let Some(_) = terminated {
+            if terminated {
                 self.diags.push(
                     Diagnostic::error("L0508", s.span, "unreachable code")
                         .with_help("remove it; nothing after `leave`, `restart`, or `return` runs"),
                 );
-                terminated = None; // report once per run of dead code
+                terminated = false; // report once per run of dead code
             }
             self.stmt(s);
             if is_terminator(s) {
-                terminated = Some(s.span);
+                terminated = true;
             }
         }
         self.scopes.pop();
@@ -327,22 +390,12 @@ impl Checker {
             StmtKind::Decl(d) => {
                 self.check_value_name(&d.name, d.is_const);
                 self.check_decl_body(d);
-                let int_value = match (&d.init, d.is_const) {
-                    (Init::Expr(Expr { kind: ExprKind::Int(v), .. }), true) => v.parse().ok(),
-                    _ => None,
-                };
-                let sym = Sym {
-                    kind: if d.is_const { SymKind::Constant } else { SymKind::Variable },
-                    dims: d.dims.len(),
-                    is_global: false,
-                    void_result: false,
-                    param_count: 0,
-                    int_value,
-                };
+                let kind = if d.is_const { SymKind::Constant } else { SymKind::Variable };
+                let sym = Sym::value(kind, d.dims.len(), false, Self::const_int(&d.init, d.is_const));
                 self.declare_local(&d.name, sym);
             }
             StmtKind::Assign { target, value } => {
-                self.place(target);
+                self.place(target, false);
                 self.expr(value);
             }
             StmtKind::Call(e) => {
@@ -426,12 +479,16 @@ impl Checker {
         }
     }
 
-    /// An assignment target: must be writable.
-    fn place(&mut self, target: &Expr) {
+    /// A writable place: an assignment target or an `out`/`in out` argument.
+    /// `whole_array` allows a bare array name (passing an entire array).
+    fn place(&mut self, target: &Expr, whole_array: bool) {
         let (name, indices) = match &target.kind {
             ExprKind::Name(n) => (n, &[][..]),
             ExprKind::Index { base, indices } => (base, &indices[..]),
-            _ => return,
+            _ => {
+                self.err("L0621", target.span, "this must be a variable or an array element");
+                return;
+            }
         };
         for i in indices {
             self.expr(i);
@@ -449,59 +506,92 @@ impl Checker {
             }
             _ => {}
         }
-        if sym.is_global && self.in_valued_function {
+        if sym.is_global && self.in_function {
             self.diags.push(
                 Diagnostic::error(
                     "L0614",
                     name.span,
-                    format!("a function with a result cannot write global `{}`", name.text),
+                    format!("a function cannot write global `{}`", name.text),
                 )
-                .with_help("make the function `void`, or keep the state local"),
+                .with_help("use a `procedure`, or keep the state local"),
             );
         }
-        self.check_index_count(name, &sym, indices.len());
+        if !(whole_array && indices.is_empty()) {
+            self.check_index_count(name, &sym, indices.len());
+        }
     }
 
     fn check_index_count(&mut self, name: &Name, sym: &Sym, count: usize) {
-        if sym.kind != SymKind::Function && sym.dims != count {
-            if sym.dims == 0 {
-                self.err("L0609", name.span, format!("`{}` is not an array", name.text));
-            } else {
-                self.err("L0609", name.span, format!(
-                    "`{}` has {} dimension(s) but {} index(es) were given",
-                    name.text, sym.dims, count
-                ));
-            }
+        if sym.kind == SymKind::Function || sym.dims == usize::MAX || sym.dims == count {
+            return;
+        }
+        if sym.dims == 0 {
+            self.err("L0609", name.span, format!("`{}` is not an array", name.text));
+        } else {
+            self.err("L0609", name.span, format!(
+                "`{}` has {} dimension(s) but {} index(es) were given",
+                name.text, sym.dims, count
+            ));
         }
     }
 
     fn call(&mut self, callee: &Name, args: &[Expr], span: Span, as_statement: bool) {
-        for a in args {
-            self.expr(a);
-        }
         let Some(sym) = self.lookup(&callee.norm).cloned() else {
-            self.err("L0605", callee.span, format!("function `{}` is not declared", callee.text));
+            for a in args {
+                self.arg(a);
+            }
+            self.err("L0605", callee.span, format!("`{}` is not declared", callee.text));
             return;
         };
         if sym.kind != SymKind::Function {
             self.err("L0608", callee.span, format!("`{}` is not a function", callee.text));
             return;
         }
-        if sym.param_count != args.len() {
+        self.calls
+            .entry(self.current.clone())
+            .or_default()
+            .push((callee.norm.clone(), callee.span));
+        if sym.param_modes.len() != args.len() {
             self.err("L0618", span, format!(
                 "`{}` takes {} argument(s) but {} were given",
-                callee.text, sym.param_count, args.len()
+                callee.text, sym.param_modes.len(), args.len()
             ));
         }
-        if as_statement && !sym.void_result {
+        for (i, a) in args.iter().enumerate() {
+            match sym.param_modes.get(i) {
+                Some(Mode::Out) | Some(Mode::InOut) => self.place(a, true),
+                _ => self.arg(a),
+            }
+        }
+        if sym.is_procedure && self.in_function {
+            self.diags.push(
+                Diagnostic::error("L0622", span, format!(
+                    "a function cannot call procedure `{}`", callee.text
+                ))
+                .with_help("functions are free of side effects; only procedures call procedures"),
+            );
+        }
+        if as_statement && !sym.is_procedure {
             self.diags.push(
                 Diagnostic::error("L0612", span, format!("the result of `{}` is discarded", callee.text))
                     .with_help("assign the result to a variable"),
             );
         }
-        if !as_statement && sym.void_result {
-            self.err("L0611", span, format!("`{}` is `void` and has no value", callee.text));
+        if !as_statement && sym.is_procedure {
+            self.err("L0611", span, format!("procedure `{}` has no value", callee.text));
         }
+    }
+
+    /// A by-value argument: any expression, or a whole array by name.
+    fn arg(&mut self, a: &Expr) {
+        if let ExprKind::Name(n) = &a.kind {
+            if let Some(sym) = self.lookup(&n.norm) {
+                if sym.dims > 0 && sym.kind != SymKind::Function {
+                    return;
+                }
+            }
+        }
+        self.expr(a);
     }
 
     fn expr(&mut self, e: &Expr) {
@@ -512,7 +602,7 @@ impl Checker {
                 Some(sym) if sym.kind == SymKind::Function => {
                     self.err("L0608", n.span, format!("`{}` is a function; call it with `( )`", n.text))
                 }
-                Some(sym) if sym.dims > 0 => {
+                Some(sym) if sym.dims > 0 && sym.dims != usize::MAX => {
                     self.err("L0609", n.span, format!("`{}` is an array; index it", n.text))
                 }
                 Some(_) => {}
@@ -536,7 +626,7 @@ impl Checker {
     }
 }
 
-fn is_terminator(s: &Stmt) -> bool {
+pub fn is_terminator(s: &Stmt) -> bool {
     match &s.kind {
         StmtKind::Return(_) => true,
         StmtKind::Leave { cond: None, .. } | StmtKind::Restart { cond: None, .. } => true,
@@ -548,6 +638,9 @@ fn is_terminator(s: &Stmt) -> bool {
 }
 
 /// Every path through the block ends in `leave`, `restart`, or `return`.
-fn terminates(b: &Block) -> bool {
+pub fn terminates(b: &Block) -> bool {
     b.stmts.last().is_some_and(is_terminator)
 }
+
+#[allow(dead_code)]
+fn _uses(_: Builtin) {}

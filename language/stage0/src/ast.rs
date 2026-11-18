@@ -149,7 +149,7 @@ pub struct Stmt {
 
 #[derive(Debug, Clone)]
 pub struct Function {
-    /// `None` means `void`.
+    /// `None` means a procedure (no result).
     pub result: Option<Name>,
     pub name: Name,
     pub params: Vec<Param>,

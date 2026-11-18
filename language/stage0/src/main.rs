@@ -2,11 +2,14 @@
 //!
 //! Usage:
 //!   lane check <file.lane>... [--format human|json]
+//!   lane run <file.lane>
 //!   lane explain <CODE>
 
 mod ast;
+mod builtins;
 mod check;
 mod diag;
+mod interp;
 mod lexer;
 mod names;
 mod parser;
@@ -17,7 +20,7 @@ use std::process::ExitCode;
 use diag::{Diagnostic, Severity};
 
 /// Run the full front end on one source text.
-pub fn check_source(source: &str) -> Vec<Diagnostic> {
+pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
     let mut diags = Vec::new();
     let tokens = lexer::lex(source, &mut diags);
     let mut p = parser::Parser::new(&tokens);
@@ -27,11 +30,38 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
     c.check_program(&program);
     diags.extend(c.diags);
     diags.sort_by_key(|d| (d.span.line, d.span.col));
-    diags
+    (program, diags)
+}
+
+pub fn check_source(source: &str) -> Vec<Diagnostic> {
+    front_end(source).1
+}
+
+/// Check and run a program, writing its output to `out`.
+/// Ok holds warnings; Err holds the errors that stopped it.
+pub fn run_source(
+    source: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    let (program, diags) = front_end(source);
+    if diags.iter().any(|d| d.severity == Severity::Error) {
+        return Err(diags);
+    }
+    let mut it = match interp::Interp::new(&program, base_dir, out) {
+        Ok(it) => it,
+        Err(e) => return Err(vec![e]),
+    };
+    match it.run_main() {
+        Ok(()) => Ok(diags),
+        Err(e) => Err(vec![e]),
+    }
 }
 
 fn usage() -> ExitCode {
-    eprintln!("usage:\n  lane check <file.lane>... [--format human|json]\n  lane explain <CODE>");
+    eprintln!(
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane>\n  lane explain <CODE>"
+    );
     ExitCode::from(2)
 }
 
@@ -51,6 +81,32 @@ fn main() -> ExitCode {
                     ExitCode::from(2)
                 }
             }
+        }
+        "run" => {
+            let Some(file) = args.get(1) else { return usage() };
+            let source = match std::fs::read_to_string(file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("cannot read `{file}`: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let base = std::path::Path::new(file)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default();
+            let stdout = std::io::stdout();
+            let mut out = std::io::BufWriter::new(stdout.lock());
+            let result = run_source(&source, base, &mut out);
+            drop(out);
+            let (diags, code) = match result {
+                Ok(w) => (w, ExitCode::SUCCESS),
+                Err(e) => (e, ExitCode::from(1)),
+            };
+            for d in &diags {
+                eprint!("{}", diag::render_human(d, file, &source));
+            }
+            code
         }
         "check" => {
             let mut json = false;
@@ -136,7 +192,7 @@ function ground_speed__knot add_wind(
     return true_airspeed__knot + wind_speed__knot;
 }
 
-function void scan(void) {
+procedure scan(void) {
     variable index__each := 0;
     start context_scan {
         when index__each >= SAMPLE_COUNT__EACH {
@@ -160,7 +216,7 @@ function void scan(void) {
 
     #[test]
     fn lone_equals_is_rejected() {
-        assert!(codes("variable x__each := 0;\nfunction void f(void) {\n    x__each = 1;\n    return;\n}\n").contains(&"L0104"));
+        assert!(codes("variable x__each := 0;\nprocedure f(void) {\n    x__each = 1;\n    return;\n}\n").contains(&"L0104"));
     }
 
     #[test]
@@ -183,13 +239,13 @@ function void scan(void) {
 
     #[test]
     fn context_must_terminate() {
-        let src = "function void f(void) {\n    start context_a {\n        return;\n    } end context_a\n    return;\n}\nfunction void g(void) {\n    variable x__each := 0;\n    start context_b {\n        x__each := 1;\n    } end context_b\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n    return;\n}\nprocedure g(void) {\n    variable x__each := 0;\n    start context_b {\n        x__each := 1;\n    } end context_b\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0502"]);
     }
 
     #[test]
     fn context_prefix_rules() {
-        let src = "function void f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__each := 0;\n";
+        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__each := 0;\n";
         let c = codes(src);
         assert!(c.contains(&"L0401"));
         assert!(c.contains(&"L0402"));
@@ -197,7 +253,7 @@ function void scan(void) {
 
     #[test]
     fn leave_must_name_enclosing_context() {
-        let src = "function void f(void) {\n    start context_a {\n        leave context_b;\n    } end context_a\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        leave context_b;\n    } end context_a\n    return;\n}\n";
         assert!(codes(src).contains(&"L0501"));
     }
 
@@ -213,13 +269,13 @@ function void scan(void) {
 
     #[test]
     fn guards_need_otherwise_in_stage0() {
-        let src = "variable x__each := 0;\nfunction void f(void) {\n    when x__each > 0 {\n        return;\n    }\n    return;\n}\n";
+        let src = "variable x__each := 0;\nprocedure f(void) {\n    when x__each > 0 {\n        return;\n    }\n    return;\n}\n";
         assert!(codes(src).contains(&"L0505"));
     }
 
     #[test]
     fn unreachable_code_is_error() {
-        let src = "variable x__each := 0;\nfunction void f(void) {\n    return;\n    x__each := 1;\n}\n";
+        let src = "variable x__each := 0;\nprocedure f(void) {\n    return;\n    x__each := 1;\n}\n";
         assert!(codes(src).contains(&"L0508"));
     }
 
@@ -239,13 +295,85 @@ function void scan(void) {
 
     #[test]
     fn one_statement_per_line() {
-        let src = "variable a__each := 0;\nfunction void f(void) {\n    a__each := 1; a__each := 2;\n    return;\n}\n";
+        let src = "variable a__each := 0;\nprocedure f(void) {\n    a__each := 1; a__each := 2;\n    return;\n}\n";
         assert!(codes(src).contains(&"L0904"));
     }
 
     #[test]
     fn block_comments_rejected() {
         assert!(codes("/* nope */\n").contains(&"L0108"));
+    }
+
+    fn run(src: &str) -> Result<String, Vec<&'static str>> {
+        let mut out = Vec::new();
+        match super::run_source(src, std::path::PathBuf::from("."), &mut out) {
+            Ok(_) => Ok(String::from_utf8(out).unwrap()),
+            Err(d) => Err(d.iter().map(|d| d.code).collect()),
+        }
+    }
+
+    #[test]
+    fn runs_contexts_guards_and_calls() {
+        let src = r#"
+function total__count sum_to(in limit__count) {
+    variable total__count := 0;
+    variable index__count := 1;
+    start context_sum {
+        leave context_sum when index__count > limit__count;
+        total__count := total__count + index__count;
+        index__count := index__count + 1;
+        restart context_sum;
+    } end context_sum
+    return total__count;
+}
+
+procedure double(in out value__count) {
+    value__count := value__count * 2;
+    return;
+}
+
+procedure main(void) {
+    variable result__count := sum_to(10);
+    double(result__count);
+    print(result__count);
+    variable grid__count[2][3] := { all 7 };
+    grid__count[1][2] := 9;
+    print(grid__count[1][2] + grid__count[0][0]);
+    print(modulo(-7, 3));
+    print(floor_divide(-7, 2));
+    variable name__text[8] := "lane";
+    print(name__text);
+    return;
+}
+"#;
+        assert_eq!(run(src).unwrap(), "110\n16\n2\n-4\nlane\n");
+    }
+
+    #[test]
+    fn runtime_checks_stand_in_for_proofs() {
+        let bounds = "procedure main(void) {\n    variable a__count[2] := { all 0 };\n    print(a__count[2]);\n    return;\n}\n";
+        assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
+        let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
+        assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
+        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a {\n        when x__count > 1 {\n            leave context_a;\n        }\n        when x__count > 2 {\n            leave context_a;\n        }\n        otherwise {\n            leave context_a;\n        }\n    } end context_a\n    return;\n}\n";
+        assert_eq!(run(overlap).unwrap_err(), vec!["L1004"]);
+    }
+
+    #[test]
+    fn recursion_is_rejected() {
+        let src = "function r__count f(in a__count) {\n    return g(a__count);\n}\nfunction r__count g(in a__count) {\n    return f(a__count);\n}\n";
+        assert!(codes(src).contains(&"L0619"));
+    }
+
+    #[test]
+    fn function_void_suggests_procedure() {
+        assert!(codes("function void f(void) {\n    return;\n}\n").contains(&"L0208"));
+    }
+
+    #[test]
+    fn functions_cannot_call_procedures() {
+        let src = "procedure p(void) {\n    return;\n}\nfunction r__count f(in a__count) {\n    p();\n    return a__count;\n}\n";
+        assert!(codes(src).contains(&"L0622"));
     }
 
     #[test]

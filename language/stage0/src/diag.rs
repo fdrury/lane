@@ -161,6 +161,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ("L0202", "Unsupported construct in stage 0",
      "This construct is reserved for the language but the stage 0 bootstrap compiler does \
       not implement it yet."),
+    ("L0208", "Use `procedure` for no result",
+     "Lane follows Ada: a `function` returns exactly one value and takes only by-value \
+      (`in`) parameters; a `procedure` returns nothing and may take `in out`/`out` \
+      parameters. Write `procedure name(...)` instead of `function void name(...)`."),
     ("L0207", "`otherwise` without `when`",
      "`otherwise` must directly follow one or more `when` branches."),
     ("L0301", "Mixed operators require parentheses",
@@ -229,16 +233,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "A function was used as a value, or a value was called as a function."),
     ("L0609", "Wrong number of indices",
      "Index an array with one index per dimension, e.g. `grid__each[2][3]`."),
-    ("L0611", "Void function used as a value",
-     "A `void` function produces no value and can only be called as a statement."),
+    ("L0611", "Procedure used as a value",
+     "A procedure produces no value and can only be called as a statement."),
     ("L0612", "Result discarded",
      "A function's result must be used. Assign it or use it in an expression."),
-    ("L0613", "Function with a result has `out` parameters",
-     "Functions that return a value must be free of side effects (R37). Use a `void` \
-      function with `out` parameters instead, or return the value."),
-    ("L0614", "Function with a result writes global state",
-     "Functions that return a value must be free of side effects (R37). Only `void` \
-      functions may write module-level variables."),
+    ("L0613", "Function parameters are by value",
+     "A function takes only `in` (by-value) parameters and returns a single value, which \
+      may be a record (R37). Use a procedure for `in out` or `out` parameters."),
+    ("L0614", "Function writes global state",
+     "Functions are free of side effects (R37). Only procedures may write module-level \
+      variables."),
     ("L0615", "Array size must be constant",
      "Array sizes are compile-time constants (R5): an integer literal or a constant whose \
       value is an integer literal."),
@@ -249,6 +253,47 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `{ all <value> }`."),
     ("L0618", "Wrong number of arguments",
      "A call must pass exactly one argument per declared parameter."),
+    ("L0619", "Recursion is not allowed",
+     "Functions and procedures may not call themselves, directly or through other calls \
+      (R5: the stack must be statically bounded). Use a restartable context instead."),
+    ("L0620", "Text longer than the array",
+     "A text literal must fit in the character array it initializes. Shorter text is \
+      padded with spaces (R21); longer text is never truncated silently."),
+    ("L0621", "Not a writable place",
+     "Arguments for `out` and `in out` parameters, and assignment targets, must be \
+      variables or array elements."),
+    ("L0622", "Function calls a procedure",
+     "Functions are free of side effects (R37), so they may not call procedures."),
+    ("L0623", "No entry point",
+     "`lane run` starts at `procedure main(void)`."),
+    ("L1001", "Index out of bounds (run time)",
+     "An array index was outside the array. The prover will rule this out at compile \
+      time; stage 0 checks it while running."),
+    ("L1002", "Division by zero (run time)",
+     "The divisor was zero. The prover will rule this out at compile time."),
+    ("L1003", "Inexact division (run time)",
+     "`/` must divide exactly; rounding is always explicit. Use `floor_divide(a, b)` and \
+      `modulo(a, b)` for whole-number division."),
+    ("L1004", "Guards overlap (run time)",
+     "Two `when` guards were true at once. Guards must be mutually exclusive (R9). The \
+      prover will check this at compile time; stage 0 checks it while running."),
+    ("L1005", "No guard true (run time)",
+     "No guard was true and there is no `otherwise` branch."),
+    ("L1007", "Input too large (run time)",
+     "The file has more characters than the array can hold. Declare a larger array."),
+    ("L1008", "Cannot read file (run time)",
+     "The file could not be read, or is not ASCII. Paths are relative to the program file."),
+    ("L1009", "Arithmetic overflow (run time)",
+     "A result exceeded the stage 0 interpreter's 128-bit range. Range proofs will rule \
+      this out at compile time."),
+    ("L1010", "Type mismatch (run time)",
+     "Stage 0 has no static types yet, so mismatched values (for example adding a \
+      character to a number) are caught while running."),
+    ("L1011", "Length mismatch (run time)",
+     "Arrays and text must be the same length to compare or assign."),
+    ("L1012", "Decimal numbers not supported yet",
+     "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \
+      the bakery."),
     ("L0901", "Constant casing",
      "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
       is a style rule the formatter enforces."),

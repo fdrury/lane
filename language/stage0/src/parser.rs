@@ -7,7 +7,8 @@
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
-//! function  := "function" ("void" | NAME) NAME "(" params ")" contract* block
+//! function  := "function" NAME NAME "(" params ")" contract* block   -- result name, then function name
+//!            | "procedure" NAME "(" params ")" contract* block
 //! params    := "void" | param ("," param)* ","?
 //! param     := ("in" "out"? | "out") NAME
 //! contract  := ("requires" | "ensures") expr ";"
@@ -158,7 +159,10 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                Tok::Keyword(Kw::Constant) | Tok::Keyword(Kw::Variable) | Tok::Keyword(Kw::Function)
+                Tok::Keyword(Kw::Constant)
+                | Tok::Keyword(Kw::Variable)
+                | Tok::Keyword(Kw::Function)
+                | Tok::Keyword(Kw::Procedure)
                     if self.span().col == 1 =>
                 {
                     return
@@ -187,7 +191,9 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Constant) | Tok::Keyword(Kw::Variable) => {
                     self.decl().map(Item::Decl)
                 }
-                Tok::Keyword(Kw::Function) => self.function().map(Item::Function),
+                Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
+                    self.function().map(Item::Function)
+                }
                 Tok::Keyword(Kw::Use) | Tok::Keyword(Kw::Compare) => {
                     let span = self.span();
                     self.diags.push(Diagnostic::error(
@@ -198,7 +204,7 @@ impl<'a> Parser<'a> {
                     Err(())
                 }
                 _ => {
-                    self.error_expected("`constant`, `variable`, or `function`");
+                    self.error_expected("`constant`, `variable`, `function`, or `procedure`");
                     Err(())
                 }
             };
@@ -271,11 +277,19 @@ impl<'a> Parser<'a> {
     }
 
     fn function(&mut self) -> PResult<Function> {
-        let start = self.bump().span; // `function`
-        let result = if self.eat_kw(Kw::Void) {
+        let is_procedure = self.at_kw(Kw::Procedure);
+        let start = self.bump().span; // `function` or `procedure`
+        let result = if is_procedure {
+            None
+        } else if self.at_kw(Kw::Void) {
+            let span = self.bump().span;
+            self.diags.push(
+                Diagnostic::error("L0208", span, "a function without a result is a `procedure`")
+                    .with_help("write `procedure name(...)` instead of `function void name(...)`"),
+            );
             None
         } else {
-            Some(self.name("a result name or `void`")?)
+            Some(self.name("the result name")?)
         };
         let name = self.name("a function name")?;
         self.expect(Tok::LParen, "`(`")?;
