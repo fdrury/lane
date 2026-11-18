@@ -114,6 +114,13 @@ review-report generator render names visually. For example,
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
 | R35 | No C interoperability for now. The quarantined foreign-interface design is kept for later. | Deferred |
 | R36 | The documentation tool is named Recipe. | Decided |
+| R37 | Functions use C-style syntax. The result's name sits in the return-type position (it carries the type and unit). `void` is explicit for no result and no parameters. Parameter modes are `in`, `out`, `in out`. | Decided in principle; syntax provisional |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value and its status are tied together, so the value can only be read where its status has been checked. | Decided in principle |
+| R39 | Context names must start with `context_`, a prefix reserved for them. Contexts are written `start context_x { ... } end context_x`. `restart`/`leave` always name their target. | Decided; exact form provisional |
+| R40 | Comments are `//` to end of line only, with no block comments. Newlines are otherwise insignificant to the grammar. Layout is enforced by the formatter and linter, not the grammar. | Decided |
+| R41 | Complexity limits (nesting depth, cyclomatic complexity, function length, parameter count) are enforced by the linter, with HIS-style defaults configurable per project. | Proposed |
+| R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. | Decided; fill form proposed |
+| R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -1496,6 +1503,116 @@ generics are a verification burden in safety-critical work.
 - **Qualification note**: a self-hosted compiler raises the "trusting
   trust" problem. Plan for tool qualification (DO-330, ISO 26262-8 §11)
   and consider diverse double-compiling.
+
+## Functions, errors, contexts, comments, arrays (decisions of 2026-11-17)
+
+**Functions (R37).** The owner prefers C-style syntax. Since a name
+carries its type and unit, the **result's name** takes C's return-type
+position, and parameters need no separate type:
+```
+function ground_speed__knot compute_ground_speed(
+    in true_airspeed__knot,
+    in wind_speed__knot,
+) {
+    return true_airspeed__knot + wind_speed__knot;
+}
+
+function void reset_filters(void) {
+    return;
+}
+```
+Considered from other languages:
+- Ada distinguishes **functions** (return a value, no side effects,
+  usable in expressions and proofs) from **procedures** (effects, no
+  value). SPARK relies on this for proofs. Proposed: a `void` function
+  is Lane's procedure, and a non-void function must be free of side
+  effects (no `out` parameters, no writes to module state). The
+  compiler enforces it.
+- Ada's parameter modes (`in`, `out`, `in out`) replace C pointers.
+  Adopted.
+- Contracts go between the signature and the body: `requires ...;`,
+  `ensures ...;`, `within 200 microsecond;`. Syntax provisional.
+- `(void)` is required for an empty parameter list (owner likes C's
+  explicit void).
+
+**Error handling (R38).** Exhaustive outcomes, like `compare`. Nothing
+functional is lost:
+- *Cost:* errors aren't propagated implicitly up the call chain (no
+  exceptions, no Rust-style `?`). Each caller handles or forwards
+  explicitly, which is verbose. An explicit forwarding shorthand could
+  come later.
+- Runtime errors inside Lane code can't occur (AoRTE is proven).
+  Hardware and environment faults (bus fault, watchdog, lockstep
+  mismatch) go to a declared system-level safe-state handler (RTOS),
+  not to exceptions.
+- **No NaN, no null.** In-band sentinels propagate silently. Separate
+  status flags (owner's instinct) are safer, but can be ignored or fall
+  out of sync with the value. **Proposal: outcome types that tie status
+  and value together**, where the value is only accessible inside the
+  branch that checked the status. Domain precedent: ARINC 429's
+  Sign/Status Matrix (normal / no computed data / functional test /
+  failure warning). Sketch:
+  ```
+  outcome airspeed_reading {
+      valid gives airspeed__knot,
+      stale,
+      failed,
+  }
+  ```
+  Consuming it requires exhaustive branches. Depends on the non-numeric
+  types design (deferred).
+- `void` exists only as "no result / no parameters". It is never a value.
+
+**Compare (R20).** It must be exhaustive (reconfirmed).
+
+**Contexts (R39).**
+```
+start context_scan_sensors {
+    leave context_scan_sensors when (count__each == 0);
+    ...
+    restart context_scan_sensors;
+} end context_scan_sensors
+```
+- The `context_` prefix is reserved. Every context name starts with it,
+  and nothing else may.
+- Open: whether both braces *and* `start`/`end` are wanted (belt and
+  braces), or one of them.
+
+**Comments (R40).**
+- `//` only, no block comments. This is the safer choice: block comments
+  can be left unterminated and swallow code, or nest confusingly (MISRA
+  C Rule 3.1 exists because of this). A line comment is always bounded by
+  its newline.
+- The newline that ends a comment is the only place newlines matter.
+- `///` is proposed for Recipe doc comments.
+
+**Complexity limits (R41, proposed).** Lint defaults from the automotive
+HIS metrics, configurable per project in the manifest, and errors (not
+warnings) at the highest criticality levels:
+- Cyclomatic complexity ≤ 10 per function.
+- Nesting depth ≤ 4.
+- ≤ 50 statements per function.
+- ≤ 5 parameters.
+- ISO 26262-6 also recommends low complexity and restricted size.
+
+**Arrays (R42).**
+```
+variable samples__volt[3] := {
+    0,
+    1,
+    2,
+};
+```
+- `:=`, not `=` (R19). Explicit size **and** a complete initializer. The
+  count must match. One item per line, and a trailing comma. Layout is
+  enforced by the linter.
+- Alternatives worth considering:
+  - Large uniform arrays (a 1024-entry buffer of zeros) need a **fill
+    form**, e.g. `{ all 0 }`. Listing 1024 zeros helps nobody.
+  - Ada-style **indexed aggregates** (`[17] 35,`) make long lookup
+    tables self-checking. Optional, later.
+  - Multi-dimensional arrays use nested braces, one row per line:
+    `matrix__metre[3][3]`.
 
 ## Outstanding items (consolidated 2026-11-17)
 
