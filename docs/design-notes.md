@@ -111,6 +111,7 @@ review-report generator render names visually. For example,
 | R31 | Constants are UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case still has no meaning to the compiler. | Decided |
 | R32 | Zero-based indexing everywhere. | Decided |
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries come early. | Decided; design proposed |
+| R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
 
 ### Notes on R10/R11 (braces and formatting)
 
@@ -497,7 +498,7 @@ ambiguity; Lane removes most of the obstacles.
 - Report: WCET per function, longest path highlighted, and margin
   against each budget.
 
-## Build organization (proposed)
+## Build organization (R34: convention plus declarative escape hatches, no scripts; owner approved)
 
 Owner's preference: insanely simple and implicit, without limiting
 complex projects. Proposal: **implicit by convention, declarative
@@ -538,6 +539,95 @@ escape hatches, never scripts.**
 
 Large ecosystems (Go, Cargo; Bazel at the extreme) show
 convention-plus-declarative scales to very large projects.
+
+## Interfaces: spec/body split (proposed)
+
+The owner likes C's header/implementation split: everything public in one
+place, implementation and private parts elsewhere. Options:
+
+- **A. Ada-style spec + body files (recommended).** Each module has a
+  hand-written **spec** (public types, signatures, contracts) and a
+  **body** (implementation and private parts). It keeps what is good
+  about C headers and drops the flaws:
+  - No textual `#include`, no macros, no include guards.
+  - The compiler checks the body matches the spec exactly.
+  - The spec is the reviewed contract. Proofs are modular per spec. It
+    maps directly to interface control documents and certification
+    interface baselines.
+  - Changing a body without changing its spec never forces dependents
+    to recompile or re-verify.
+- **B. Single file with `public` markers**, plus a generated interface
+  view (in the IDE and in docs), as in Rust or Go. Less duplication, but
+  the public surface isn't a separately reviewed artifact.
+- Open: file extensions (e.g. `.lane` body and `.lanespec` spec).
+
+## Documentation generator (proposed)
+
+- Doxygen can be pointed at new languages only through an *input filter*
+  that rewrites source into C-like text. That's workable as a stopgap but
+  loses Lane's semantics.
+- Proposed: a **Lane-native doc generator** (tool name idea: **Recipe**).
+  It understands what Doxygen can't: units and LaTeX rendering from the
+  bakery, ranges, resolution, accuracy, contracts (`requires`/`ensures`),
+  WCET budgets, requirement trace links, and the spec/body split.
+- Doc-comment tags familiar from Doxygen/Javadoc (`@brief`, `@param`),
+  so there's nothing new to learn.
+- **Open: comment syntax is undecided.** Earlier sketches used both `--`
+  and `//`. Pick one.
+
+## Hardware support: CMSIS and RTOS (proposed)
+
+**CMSIS** (Arm's Cortex Microcontroller Software Interface Standard):
+- **CMSIS-SVD** (XML descriptions of every peripheral register on a
+  chip) is the big lever. A tool generates Lane interface types from SVD,
+  like Rust's `svd2rust`. Explicit bit layouts (R22), read-only and
+  write-only fields enforced by the compiler, reserved bits untouchable,
+  and reset values known. Generated once and checked in (R34).
+- CMSIS-Core equivalents in Lane: startup code, vector table, interrupt
+  controller (NVIC), and system timer.
+- CMSIS-DSP: its fixed-point q15/q31 kernels inspire `numerics`.
+- Non-ARM targets (TriCore, PowerPC, RISC-V) use the same approach where
+  vendors publish register descriptions.
+
+**Tasking / RTOS:**
+- **Language-level static tasking model**, like Ada's Ravenscar profile.
+  Tasks are declared statically with fixed priorities and periods.
+  Shared data goes in protected objects with priority-ceiling locking.
+  No dynamic task creation.
+- Combined with the timing tool, the compiler can perform
+  **response-time / schedulability analysis** and *prove every deadline
+  is met*, failing the build if not.
+- A small Lane kernel implements it (tool name idea: **Oven**). It aligns
+  with AUTOSAR OS/OSEK concepts (automotive) and later ARINC 653 time and
+  space partitioning (aerospace IMA).
+- **Open, important:** interoperability with existing C code (vendor
+  drivers, FreeRTOS, Zephyr, VxWorks, PikeOS) needs an ABI-level foreign
+  function interface. R15 keeps C out of Lane's *compilation path*, but
+  should Lane programs be able to *call* existing C libraries? This
+  matters for adoption.
+
+## Showcase projects: Unix tools and an OS (ideas)
+
+- **Core Unix utilities** (`cat`, `wc`, `head`, `tail`, `cut`, `tr`,
+  `uniq`, `grep`, `sort`, ...). Excellent sample projects that stress
+  strings, files, and arguments.
+  - Static memory means streaming with fixed buffers. Arbitrarily long
+    lines are handled explicitly in chunks. `sort` on large inputs needs
+    an external merge sort with temp files. `grep` needs bounded regex
+    automata.
+  - Lane can call the **Linux system-call interface directly**, without
+    libc (as Go does), which keeps it stand-alone.
+- **A Lane operating system:**
+  - Lane userland on the Linux kernel: feasible medium-term.
+  - Natural fit: a **Lane separation kernel / RTOS** for safety
+    systems. Static allocation suits it (seL4, a formally verified
+    microkernel, avoids dynamic allocation in-kernel too). On-brand and
+    valuable.
+  - A full general-purpose Lane Unix: long-term moonshot. General-purpose
+    OSes are inherently dynamic (fork, mmap, unbounded processes), which
+    conflicts with R5. It is possible with fixed-size kernel tables, as
+    early Unix did with its fixed `NPROC` process table, but not a
+    near-term goal.
 
 ## Built-in test framework with MC/DC generation (proposed)
 
