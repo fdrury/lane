@@ -114,12 +114,14 @@ review-report generator render names visually. For example,
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
 | R35 | No C interoperability for now. The quarantined foreign-interface design is kept for later. | Deferred |
 | R36 | The documentation tool is named Recipe. | Decided |
-| R37 | Ada-style split. A **procedure** has no result, and each parameter is by value (`in`) or by mutable reference (`in out`/`out`). A **function** takes only by-value parameters and returns a single value (which may be a record), with no side effects. In a function, the result's name takes C's return-type position. `(void)` marks an empty parameter list. | Decided |
+| R37 | **All parameters are by value and read-only**; there is no `in`/`out`. A **function** returns one value (possibly a record) and has no side effects. A **procedure** returns nothing and exists for effects (I/O, module state). Every change to a variable is a visible assignment (`grid := step(grid);`). The function's result name takes C's return-type position. `(void)` marks an empty parameter list. | Decided |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value and its status are tied together, so the value can only be read where its status has been checked. | Decided in principle |
 | R39 | Context names must start with `context_`, a prefix reserved for them. Contexts are written `start context_x { ... } end context_x`. `restart`/`leave` always name their target. | Decided |
 | R40 | Comments are `//` to end of line only, with no block comments. Newlines are otherwise insignificant to the grammar. Layout is enforced by the formatter and linter, not the grammar. | Decided |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, function length, parameter count) are enforced by the linter, with HIS-style defaults configurable per project. | Proposed |
 | R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. `{ all <value> }` fills every element with any value. | Decided |
+| R45 | No implicit `main`. The build manifest names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>` until manifests exist. | Decided |
+| R46 | A context may have an entry condition, `start context_x when cond {`, checked on every entry including after `restart`. With `restart` it is a while loop; when its body always leaves, it is an if. Without a condition it always runs. Multi-way choices still use exhaustive guards. | Prototyped; owner still considering |
 | R44 | Counts use the dimensionless unit `count`, e.g. `floor__count`. The design for other unitless and non-numeric values is still open. | Decided for counts |
 | R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
@@ -1617,6 +1619,25 @@ variable samples__volt[3] := {
   - Multi-dimensional arrays use nested braces, one row per line:
     `matrix__metre[3][3]`.
 
+## Parameter passing and in-place update (R37 detail)
+
+Owner asked whether `x := f(x)` could simply update in place. **Not as
+a general rule, because it would change results.** Example:
+`grid := step(grid)`, where each new cell depends on its old neighbours.
+Writing new cells straight into `grid` corrupts neighbours that haven't
+been read yet. Instead, a fixed, documented rule with the same meaning
+every time:
+- **Arguments:** passed as read-only references, never copied. This is
+  safe because parameters are read-only. The compiler rejects passing a
+  variable to a procedure that also writes that variable as module
+  state (anti-aliasing, as in SPARK). There are no pointers, so this is
+  checkable statically.
+- **Results:** written directly into the assignment target, unless the
+  target is also one of the arguments. Then the result goes into a
+  temporary and is copied once.
+- So a call costs zero copies in, and zero or one copy out, decided
+  statically. The compiler report lists every such copy.
+
 ## Under discussion (2026-11-17, latest round)
 
 - **Parameters (revisiting R37).** Owner's latest direction: keep
@@ -1630,10 +1651,14 @@ variable samples__volt[3] := {
     remedy is a documented, deterministic rule that `grid := step(grid)`
     updates in place without changing meaning (Ada already leaves
     by-copy vs. by-reference to the compiler for composite types).
-- **Entry point.** `main` for programs vs. the manifest naming the entry
-  function. Libraries have no entry point. Embedded programs' real
-  entry points are RTOS tasks and interrupt handlers, declared
-  statically.
+- **Entry point: decided (R45)**, manifest-named, no `main`.
+- **Name swap?** Owner asked whether to reverse the bakery and Recipe
+  names. Proposal: type/unit files become **`.recipe`** (a recipe *is* a
+  list of quantities with units). The docs tool becomes **Cookbook** (a
+  collection of recipes). Undecided.
+- **Feature comparison** against reference languages (C, C++, Ada/SPARK,
+  Rust, MATLAB), including adversarial reviews that try to break the
+  design. Planned.
 - **Nullability.** Owner: every type is either nullable or non-nullable.
   Outcome types with several statuses (each with its own payload) are
   also attractive. Sizing stays static: tag + largest payload, all
@@ -1660,9 +1685,13 @@ variable samples__volt[3] := {
   space-padded character array.
 - Not yet: bakery, types/units, decimals/fixed-point, records, outcome
   types, `compare`, imports, the prover.
-- **Usability finding (open):** a plain "if" needs a context, an
-  `otherwise`, and a `leave` in every branch (about 7 lines). See
+- **Usability finding:** a plain "if" needed a context, an `otherwise`,
+  and a `leave` in every branch (about 7 lines). With the context entry
+  condition (R46) it takes 4 lines. See
   `projects/advent-of-code/2015/day01.lane`.
+- Parameters are by value only. `read_file(path)` and `file_length(path)`
+  are functions. Assigning shorter text to a longer character array pads
+  with spaces.
 
 ## Outstanding items (consolidated 2026-11-17)
 

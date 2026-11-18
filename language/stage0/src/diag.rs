@@ -225,7 +225,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ("L0605", "Undeclared name",
      "This name is not declared in any enclosing scope."),
     ("L0606", "Assignment to a read-only value",
-     "Constants and `in` parameters cannot be assigned."),
+     "Constants and parameters cannot be assigned. Parameters are read-only copies; \
+      declare a local variable to work on."),
     ("L0607", "Shadowing is not allowed",
      "A local declaration may not reuse a name from an enclosing scope, including global \
       names and parameters."),
@@ -237,9 +238,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "A procedure produces no value and can only be called as a statement."),
     ("L0612", "Result discarded",
      "A function's result must be used. Assign it or use it in an expression."),
-    ("L0613", "Function parameters are by value",
-     "A function takes only `in` (by-value) parameters and returns a single value, which \
-      may be a record (R37). Use a procedure for `in out` or `out` parameters."),
     ("L0614", "Function writes global state",
      "Functions are free of side effects (R37). Only procedures may write module-level \
       variables."),
@@ -260,12 +258,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "A text literal must fit in the character array it initializes. Shorter text is \
       padded with spaces (R21); longer text is never truncated silently."),
     ("L0621", "Not a writable place",
-     "Arguments for `out` and `in out` parameters, and assignment targets, must be \
-      variables or array elements."),
+     "Assignment targets must be variables or array elements."),
     ("L0622", "Function calls a procedure",
      "Functions are free of side effects (R37), so they may not call procedures."),
     ("L0623", "No entry point",
-     "`lane run` starts at `procedure main(void)`."),
+     "There is no `main`: the build names where a program starts. Until manifests exist, \
+      stage 0 takes it on the command line: `lane run file.lane --start solve` runs \
+      `procedure solve(void)`."),
+    ("L0624", "Parameters are passed by value",
+     "Every parameter is a read-only copy (R37). A function returns one value (which may be \
+      a record); a call never changes its arguments, so every change to a variable is \
+      visible as an assignment: `grid := step(grid);`."),
     ("L1001", "Index out of bounds (run time)",
      "An array index was outside the array. The prover will rule this out at compile \
       time; stage 0 checks it while running."),

@@ -9,12 +9,11 @@
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
 //! function  := "function" NAME NAME "(" params ")" contract* block   -- result name, then function name
 //!            | "procedure" NAME "(" params ")" contract* block
-//! params    := "void" | param ("," param)* ","?
-//! param     := ("in" "out"? | "out") NAME
+//! params    := "void" | NAME ("," NAME)* ","?      -- always by value
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
-//!            | "start" NAME block "end" NAME
+//!            | "start" NAME ("when" expr)? block "end" NAME
 //!            | "when" expr block ("when" expr block)* ("otherwise" block)?
 //!            | ("leave" | "restart") NAME ("when" expr)? ";"
 //!            | "return" expr? ";"
@@ -305,20 +304,17 @@ impl<'a> Parser<'a> {
             self.bump();
         } else {
             loop {
-                let mode = if self.eat_kw(Kw::In) {
-                    if self.eat_kw(Kw::Out) {
-                        Mode::InOut
-                    } else {
-                        Mode::In
-                    }
-                } else if self.eat_kw(Kw::Out) {
-                    Mode::Out
-                } else {
-                    self.error_expected("a parameter mode (`in`, `out`, or `in out`)");
-                    return Err(());
-                };
+                if self.at_kw(Kw::In) || self.at_kw(Kw::Out) {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::error("L0624", span, "parameters are always passed by value")
+                            .with_help("remove `in`/`out`; return a value (or a record) instead"),
+                    );
+                    self.bump();
+                    self.eat_kw(Kw::Out);
+                }
                 let pname = self.name("a parameter name")?;
-                params.push(Param { mode, name: pname });
+                params.push(Param { name: pname });
                 if self.eat(&Tok::Comma) {
                     if *self.peek() == Tok::RParen {
                         self.bump();
@@ -402,11 +398,12 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Start) => {
                 self.bump();
                 let name = self.name("a context name")?;
+                let cond = self.opt_when()?;
                 let body = self.block()?;
                 self.expect_kw(Kw::End, "`end` followed by the context name")?;
                 let end_name = self.name("the context name after `end`")?;
                 let span = start.to(end_name.span);
-                Ok(Stmt { kind: StmtKind::Context { name, body, end_name }, span })
+                Ok(Stmt { kind: StmtKind::Context { name, cond, body, end_name }, span })
             }
             Tok::Keyword(Kw::When) => {
                 let mut branches = Vec::new();

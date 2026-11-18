@@ -13,7 +13,7 @@ use crate::span::Span;
 enum SymKind {
     Constant,
     Variable,
-    Param(Mode),
+    Param,
     Function,
 }
 
@@ -24,22 +24,22 @@ struct Sym {
     is_global: bool,
     /// For functions and procedures.
     is_procedure: bool,
-    param_modes: Vec<Mode>,
+    arity: usize,
     /// For integer constants: the value (used for array sizes).
     int_value: Option<i128>,
 }
 
 impl Sym {
     fn value(kind: SymKind, dims: usize, is_global: bool, int_value: Option<i128>) -> Sym {
-        Sym { kind, dims, is_global, is_procedure: false, param_modes: Vec::new(), int_value }
+        Sym { kind, dims, is_global, is_procedure: false, arity: 0, int_value }
     }
-    fn callable(is_procedure: bool, param_modes: Vec<Mode>) -> Sym {
+    fn callable(is_procedure: bool, arity: usize) -> Sym {
         Sym {
             kind: SymKind::Function,
             dims: 0,
             is_global: true,
             is_procedure,
-            param_modes,
+            arity,
             int_value: None,
         }
     }
@@ -60,7 +60,7 @@ impl Checker {
     pub fn new() -> Self {
         let mut globals = HashMap::new();
         for b in builtins::ALL {
-            globals.insert(b.name.to_string(), Sym::callable(b.is_procedure, b.modes.to_vec()));
+            globals.insert(b.name.to_string(), Sym::callable(b.is_procedure, b.arity));
         }
         Checker {
             globals,
@@ -164,8 +164,7 @@ impl Checker {
                     if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
                         self.err("L0402", f.name.span, "the `context_` prefix is reserved for contexts");
                     }
-                    let modes = f.params.iter().map(|p| p.mode).collect();
-                    self.declare_global(&f.name, Sym::callable(f.result.is_none(), modes));
+                    self.declare_global(&f.name, Sym::callable(f.result.is_none(), f.params.len()));
                 }
             }
         }
@@ -298,18 +297,8 @@ impl Checker {
         }
         for p in &f.params {
             self.check_value_name(&p.name, false);
-            if f.result.is_some() && p.mode != Mode::In {
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0613",
-                        p.name.span,
-                        "a function's parameters are all passed by value (`in`)",
-                    )
-                    .with_help("use a `procedure` to modify parameters"),
-                );
-            }
             // Parameters may be whole arrays; stage 0 does not track their dims.
-            let sym = Sym { dims: usize::MAX, ..Sym::value(SymKind::Param(p.mode), 0, false, None) };
+            let sym = Sym { dims: usize::MAX, ..Sym::value(SymKind::Param, 0, false, None) };
             self.declare_local(&p.name, sym);
         }
         for e in f.requires.iter().chain(&f.ensures) {
@@ -395,7 +384,7 @@ impl Checker {
                 self.declare_local(&d.name, sym);
             }
             StmtKind::Assign { target, value } => {
-                self.place(target, false);
+                self.place(target);
                 self.expr(value);
             }
             StmtKind::Call(e) => {
@@ -414,7 +403,10 @@ impl Checker {
                     self.expr(c);
                 }
             }
-            StmtKind::Context { name, body, end_name } => {
+            StmtKind::Context { name, cond, body, end_name } => {
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
                 if !names::is_context_name(&name.norm) {
                     self.diags.push(
                         Diagnostic::error(
@@ -479,9 +471,8 @@ impl Checker {
         }
     }
 
-    /// A writable place: an assignment target or an `out`/`in out` argument.
-    /// `whole_array` allows a bare array name (passing an entire array).
-    fn place(&mut self, target: &Expr, whole_array: bool) {
+    /// A writable place: an assignment target.
+    fn place(&mut self, target: &Expr) {
         let (name, indices) = match &target.kind {
             ExprKind::Name(n) => (n, &[][..]),
             ExprKind::Index { base, indices } => (base, &indices[..]),
@@ -498,8 +489,11 @@ impl Checker {
             return;
         };
         match sym.kind {
-            SymKind::Constant | SymKind::Param(Mode::In) => {
-                self.err("L0606", name.span, format!("`{}` is read-only", name.text));
+            SymKind::Constant | SymKind::Param => {
+                self.diags.push(
+                    Diagnostic::error("L0606", name.span, format!("`{}` is read-only", name.text))
+                        .with_help("parameters are read-only copies; declare a local variable"),
+                );
             }
             SymKind::Function => {
                 self.err("L0608", name.span, format!("`{}` is a function", name.text));
@@ -516,7 +510,8 @@ impl Checker {
                 .with_help("use a `procedure`, or keep the state local"),
             );
         }
-        if !(whole_array && indices.is_empty()) {
+        // Assigning a whole array (`grid := step(grid);`) is allowed.
+        if !indices.is_empty() {
             self.check_index_count(name, &sym, indices.len());
         }
     }
@@ -551,17 +546,14 @@ impl Checker {
             .entry(self.current.clone())
             .or_default()
             .push((callee.norm.clone(), callee.span));
-        if sym.param_modes.len() != args.len() {
+        if sym.arity != args.len() {
             self.err("L0618", span, format!(
                 "`{}` takes {} argument(s) but {} were given",
-                callee.text, sym.param_modes.len(), args.len()
+                callee.text, sym.arity, args.len()
             ));
         }
-        for (i, a) in args.iter().enumerate() {
-            match sym.param_modes.get(i) {
-                Some(Mode::Out) | Some(Mode::InOut) => self.place(a, true),
-                _ => self.arg(a),
-            }
+        for a in args {
+            self.arg(a);
         }
         if sym.is_procedure && self.in_function {
             self.diags.push(

@@ -2,7 +2,7 @@
 //!
 //! Usage:
 //!   lane check <file.lane>... [--format human|json]
-//!   lane run <file.lane>
+//!   lane run <file.lane> --start <procedure>
 //!   lane explain <CODE>
 
 mod ast;
@@ -41,6 +41,7 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
 /// Ok holds warnings; Err holds the errors that stopped it.
 pub fn run_source(
     source: &str,
+    entry: &str,
     base_dir: std::path::PathBuf,
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
@@ -52,7 +53,7 @@ pub fn run_source(
         Ok(it) => it,
         Err(e) => return Err(vec![e]),
     };
-    match it.run_main() {
+    match it.run_entry(entry) {
         Ok(()) => Ok(diags),
         Err(e) => Err(vec![e]),
     }
@@ -60,7 +61,7 @@ pub fn run_source(
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane>\n  lane explain <CODE>"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure>\n  lane explain <CODE>"
     );
     ExitCode::from(2)
 }
@@ -84,6 +85,13 @@ fn main() -> ExitCode {
         }
         "run" => {
             let Some(file) = args.get(1) else { return usage() };
+            let entry = match (args.get(2).map(String::as_str), args.get(3)) {
+                (Some("--start"), Some(e)) => e.clone(),
+                _ => {
+                    eprintln!("lane run needs `--start <procedure>` (there is no implicit `main`)");
+                    return ExitCode::from(2);
+                }
+            };
             let source = match std::fs::read_to_string(file) {
                 Ok(s) => s,
                 Err(e) => {
@@ -97,7 +105,7 @@ fn main() -> ExitCode {
                 .unwrap_or_default();
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
-            let result = run_source(&source, base, &mut out);
+            let result = run_source(&source, &entry, base, &mut out);
             drop(out);
             let (diags, code) = match result {
                 Ok(w) => (w, ExitCode::SUCCESS),
@@ -186,8 +194,8 @@ variable samples__volt[SAMPLE_COUNT__EACH] := {
 variable history__volt[64] := { all 0 };
 
 function ground_speed__knot add_wind(
-    in true_airspeed__knot,
-    in wind_speed__knot,
+    true_airspeed__knot,
+    wind_speed__knot,
 ) {
     return true_airspeed__knot + wind_speed__knot;
 }
@@ -281,10 +289,10 @@ procedure scan(void) {
 
     #[test]
     fn valued_functions_are_pure() {
-        let src = "variable g__each := 0;\nfunction r__each f(in a__each) {\n    g__each := a__each;\n    return a__each;\n}\nfunction r__each h(out b__each) {\n    return 1;\n}\n";
+        let src = "variable g__each := 0;\nfunction r__each f(a__each) {\n    g__each := a__each;\n    return a__each;\n}\nfunction r__each h(out b__each) {\n    return 1;\n}\n";
         let c = codes(src);
         assert!(c.contains(&"L0614"));
-        assert!(c.contains(&"L0613"));
+        assert!(c.contains(&"L0624"));
     }
 
     #[test]
@@ -306,7 +314,7 @@ procedure scan(void) {
 
     fn run(src: &str) -> Result<String, Vec<&'static str>> {
         let mut out = Vec::new();
-        match super::run_source(src, std::path::PathBuf::from("."), &mut out) {
+        match super::run_source(src, "main", std::path::PathBuf::from("."), &mut out) {
             Ok(_) => Ok(String::from_utf8(out).unwrap()),
             Err(d) => Err(d.iter().map(|d| d.code).collect()),
         }
@@ -315,7 +323,7 @@ procedure scan(void) {
     #[test]
     fn runs_contexts_guards_and_calls() {
         let src = r#"
-function total__count sum_to(in limit__count) {
+function total__count sum_to(limit__count) {
     variable total__count := 0;
     variable index__count := 1;
     start context_sum {
@@ -327,14 +335,13 @@ function total__count sum_to(in limit__count) {
     return total__count;
 }
 
-procedure double(in out value__count) {
-    value__count := value__count * 2;
-    return;
+function doubled__count double(value__count) {
+    return value__count * 2;
 }
 
 procedure main(void) {
     variable result__count := sum_to(10);
-    double(result__count);
+    result__count := double(result__count);
     print(result__count);
     variable grid__count[2][3] := { all 7 };
     grid__count[1][2] := 9;
@@ -360,8 +367,40 @@ procedure main(void) {
     }
 
     #[test]
+    fn context_entry_condition_makes_if_and_while() {
+        let src = r#"
+procedure main(void) {
+    variable count__count := 12;
+    start context_clamp when count__count > 10 {
+        count__count := 10;
+        leave context_clamp;
+    } end context_clamp
+    print(count__count);
+    variable total__count := 0;
+    start context_add when total__count < 5 {
+        total__count := total__count + 2;
+        restart context_add;
+    } end context_add
+    print(total__count);
+    start context_skipped when total__count < 0 {
+        print(999);
+        leave context_skipped;
+    } end context_skipped
+    return;
+}
+"#;
+        assert_eq!(run(src).unwrap(), "10\n6\n");
+    }
+
+    #[test]
+    fn parameters_are_read_only() {
+        let src = "function r__count f(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
+        assert!(codes(src).contains(&"L0606"));
+    }
+
+    #[test]
     fn recursion_is_rejected() {
-        let src = "function r__count f(in a__count) {\n    return g(a__count);\n}\nfunction r__count g(in a__count) {\n    return f(a__count);\n}\n";
+        let src = "function r__count f(a__count) {\n    return g(a__count);\n}\nfunction r__count g(a__count) {\n    return f(a__count);\n}\n";
         assert!(codes(src).contains(&"L0619"));
     }
 
@@ -372,7 +411,7 @@ procedure main(void) {
 
     #[test]
     fn functions_cannot_call_procedures() {
-        let src = "procedure p(void) {\n    return;\n}\nfunction r__count f(in a__count) {\n    p();\n    return a__count;\n}\n";
+        let src = "procedure p(void) {\n    return;\n}\nfunction r__count f(a__count) {\n    p();\n    return a__count;\n}\n";
         assert!(codes(src).contains(&"L0622"));
     }
 

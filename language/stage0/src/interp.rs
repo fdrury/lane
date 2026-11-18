@@ -104,15 +104,18 @@ impl<'a> Interp<'a> {
         Ok(it)
     }
 
-    /// Run `procedure main(void)`.
-    pub fn run_main(&mut self) -> R<()> {
-        let Some(main) = self.functions.get("main").copied() else {
-            return Err(rt("L0623", Span::default(), "no `procedure main(void)` to run"));
+    /// Run the named entry procedure, which must take `(void)`.
+    pub fn run_entry(&mut self, entry: &str) -> R<()> {
+        let norm = entry.to_ascii_lowercase();
+        let Some(f) = self.functions.get(&norm).copied() else {
+            return Err(rt("L0623", Span::default(), format!("no procedure `{entry}` to start at")));
         };
-        if main.result.is_some() || !main.params.is_empty() {
-            return Err(rt("L0623", main.name.span, "`main` must be `procedure main(void)`"));
+        if f.result.is_some() || !f.params.is_empty() {
+            return Err(rt("L0623", f.name.span, format!(
+                "the entry point must be `procedure {entry}(void)`"
+            )));
         }
-        self.call_user(main, Vec::new(), main.name.span)?;
+        self.call_user(f, Vec::new(), f.name.span)?;
         let _ = self.out.flush();
         Ok(())
     }
@@ -251,11 +254,18 @@ impl<'a> Interp<'a> {
                 "cannot store a {} where a {} is held", value.kind(), v.kind()
             )));
         }
-        if let (Value::Array(a), Value::Array(b)) = (&*v, &value) {
-            if a.len() != b.len() {
+        let mut value = value;
+        if let (Value::Array(a), Value::Array(b)) = (&*v, &mut value) {
+            let is_text = b.iter().all(|x| matches!(x, Value::Char(_)))
+                && a.iter().all(|x| matches!(x, Value::Char(_)));
+            if is_text && b.len() < a.len() {
+                // Shorter text is padded with spaces (R21).
+                b.resize(a.len(), Value::Char(b' '));
+            } else if a.len() != b.len() {
                 return Err(rt("L1011", span, format!(
                     "cannot store {} items into an array of {}", b.len(), a.len()
-                )));
+                ))
+                .with_help("text longer than its array is never truncated silently"));
             }
         }
         *v = value;
@@ -329,7 +339,15 @@ impl<'a> Interp<'a> {
                     Flow::Restart(target.norm.clone())
                 })
             }
-            StmtKind::Context { name, body, .. } => loop {
+            StmtKind::Context { name, cond, body, .. } => loop {
+                // The entry condition is checked on every entry, including
+                // after `restart`: a context with a condition is a while loop
+                // (or an if, when its body always leaves).
+                if let Some(c) = cond {
+                    if !self.cond(c)? {
+                        return Ok(Flow::Normal);
+                    }
+                }
                 match self.block(body)? {
                     Flow::Leave(n) if n == name.norm => return Ok(Flow::Normal),
                     Flow::Restart(n) if n == name.norm => continue,
@@ -377,22 +395,10 @@ impl<'a> Interp<'a> {
             .get(&callee.norm)
             .ok_or_else(|| rt("L0605", callee.span, format!("`{}` is not declared", callee.text)))?;
         let mut values = Vec::new();
-        let mut writebacks = Vec::new();
-        for (p, a) in f.params.iter().zip(args) {
-            match p.mode {
-                Mode::In => values.push(self.arg_value(a)?),
-                Mode::Out | Mode::InOut => {
-                    let place = self.place(a)?;
-                    values.push(self.read_place(&place)?);
-                    writebacks.push((p.name.norm.clone(), place));
-                }
-            }
+        for a in args {
+            values.push(self.arg_value(a)?);
         }
-        let (result, finals) = self.call_user_with_writeback(f, values, span)?;
-        for ((_, place), v) in writebacks.iter().zip(finals) {
-            self.write_place(place, v)?;
-        }
-        Ok(result)
+        self.call_user(f, values, span)
     }
 
     fn arg_value(&mut self, a: &Expr) -> R<Value> {
@@ -405,32 +411,15 @@ impl<'a> Interp<'a> {
     }
 
     fn call_user(&mut self, f: &Function, values: Vec<Value>, span: Span) -> R<Option<Value>> {
-        Ok(self.call_user_with_writeback(f, values, span)?.0)
-    }
-
-    /// Returns the result and the final values of `out`/`in out` parameters.
-    fn call_user_with_writeback(
-        &mut self,
-        f: &Function,
-        values: Vec<Value>,
-        span: Span,
-    ) -> R<(Option<Value>, Vec<Value>)> {
         let mut scope = HashMap::new();
         for (p, v) in f.params.iter().zip(values) {
             scope.insert(p.name.norm.clone(), v);
         }
         self.frames.push(vec![scope]);
         let flow = self.block(&f.body);
-        let frame = self.frames.pop().expect("frame");
-        let flow = flow?;
-        let mut finals = Vec::new();
-        for p in &f.params {
-            if p.mode != Mode::In {
-                finals.push(frame[0].get(&p.name.norm).cloned().expect("param"));
-            }
-        }
-        match flow {
-            Flow::Return(v) => Ok((v, finals)),
+        self.frames.pop();
+        match flow? {
+            Flow::Return(v) => Ok(v),
             _ => Err(rt("L0504", span, format!("`{}` ended without `return`", f.name.text))),
         }
     }
@@ -443,9 +432,8 @@ impl<'a> Interp<'a> {
                 let _ = writeln!(self.out, "{}", v.display());
                 Ok(None)
             }
-            "read_file" => {
-                let path_v = self.arg_value(&args[0])?;
-                let path = path_v.display();
+            "read_file" | "file_length" => {
+                let path = self.arg_value(&args[0])?.display();
                 let full = self.base_dir.join(&path);
                 let bytes = std::fs::read(&full).map_err(|e| {
                     rt("L1008", args[0].span, format!("cannot read `{}`: {e}", full.display()))
@@ -455,28 +443,10 @@ impl<'a> Interp<'a> {
                         "`{path}` is not ASCII (byte {pos})"
                     )));
                 }
-                let buf_place = self.place(&args[1])?;
-                let capacity = match self.read_place(&buf_place)? {
-                    Value::Array(items) => items.len(),
-                    v => {
-                        return Err(rt("L1010", args[1].span, format!(
-                            "expected a character array, found a {}", v.kind()
-                        )))
-                    }
-                };
-                if bytes.len() > capacity {
-                    return Err(rt("L1007", args[1].span, format!(
-                        "`{path}` has {} characters but the array holds {capacity}", bytes.len()
-                    ))
-                    .with_help("declare a larger array"));
+                if name == "file_length" {
+                    return Ok(Some(Value::Int(bytes.len() as i128)));
                 }
-                let mut chars: Vec<Value> = bytes.iter().map(|b| Value::Char(*b)).collect();
-                let len = chars.len() as i128;
-                chars.resize(capacity, Value::Char(b' '));
-                self.write_place(&buf_place, Value::Array(chars))?;
-                let len_place = self.place(&args[2])?;
-                self.write_place(&len_place, Value::Int(len))?;
-                Ok(None)
+                Ok(Some(Value::Array(bytes.into_iter().map(Value::Char).collect())))
             }
             "character_code" => match self.eval(&args[0])? {
                 Value::Char(c) => Ok(Some(Value::Int(c as i128))),

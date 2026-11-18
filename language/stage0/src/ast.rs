@@ -103,16 +103,9 @@ pub struct Decl {
     pub span: Span,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    In,
-    Out,
-    InOut,
-}
-
+/// Parameters are always passed by value and are read-only (R37).
 #[derive(Debug, Clone)]
 pub struct Param {
-    pub mode: Mode,
     pub name: Name,
 }
 
@@ -137,7 +130,9 @@ pub enum StmtKind {
     Return(Option<Expr>),
     Leave { target: Name, cond: Option<Expr> },
     Restart { target: Name, cond: Option<Expr> },
-    Context { name: Name, body: Block, end_name: Name },
+    /// `start context_x when cond { ... } end context_x`. The optional
+    /// condition is checked on every entry, including after `restart`.
+    Context { name: Name, cond: Option<Expr>, body: Block, end_name: Name },
     Guards { branches: Vec<Branch>, otherwise: Option<Block> },
 }
 

@@ -1,4 +1,4 @@
-# Lane
+﻿# Lane
 
 Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
@@ -37,7 +37,7 @@ cargo test
 ./target/debug/lane check ../examples/mistakes.lane
 ./target/debug/lane check ../examples/mistakes.lane --format json
 ./target/debug/lane explain L0301
-./target/debug/lane run ../../projects/advent-of-code/2015/day01.lane
+./target/debug/lane run ../../projects/advent-of-code/2015/day01.lane --start solve
 ```
 
 Implemented so far: lexer, parser, checker, and a tree-walking
