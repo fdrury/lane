@@ -990,7 +990,12 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 `language/stage0` is Rust with zero dependencies:
 - **Front end and checker:** names, scopes, contexts, arms, terminators,
   arrays, purity, recursion, and layout rules.
-- **Tree-walking interpreter:** `lane run file.lane --start <procedure>`.
+- **Lane IR and VM (default engine):** the compiler resolves every name to
+  a numbered slot and turns contexts into jumps; a stack VM runs the
+  flat instruction list. About 5.5x faster than the tree-walker (MD5:
+  0.265 ms to 0.048 ms per hash). `lane run file.lane --start <procedure>`.
+- **Tree-walking interpreter**, kept as a cross-check (`--engine tree`).
+  Every test runs on both engines and requires identical output.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `minimum`, `maximum`, `absolute_value`, `to_bits8/16/32/64`,

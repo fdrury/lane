@@ -14,6 +14,7 @@ mod lexer;
 mod names;
 mod parser;
 mod span;
+mod vm;
 
 use std::process::ExitCode;
 
@@ -60,9 +61,29 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
     front_end(source).1
 }
 
-/// Check and run a program, writing its output to `out`.
+/// Which execution engine runs a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    /// The Lane IR virtual machine (default).
+    Vm,
+    /// The original tree-walking interpreter, kept for cross-checking.
+    Tree,
+}
+
+/// Check and run a program with the default engine (the VM).
 /// Ok holds warnings; Err holds the errors that stopped it.
 pub fn run_source(
+    source: &str,
+    entry: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    run_source_with(Engine::Vm, source, entry, base_dir, out)
+}
+
+/// Check and run a program with the chosen engine.
+pub fn run_source_with(
+    engine: Engine,
     source: &str,
     entry: &str,
     base_dir: std::path::PathBuf,
@@ -71,6 +92,14 @@ pub fn run_source(
     let (program, diags) = front_end(source);
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
+    }
+    if engine == Engine::Vm {
+        let ir = vm::compile(&program);
+        let mut machine = vm::Vm::new(&ir, base_dir, out);
+        return match machine.run_entry(entry) {
+            Ok(()) => Ok(diags),
+            Err(e) => Err(vec![e]),
+        };
     }
     let mut it = match interp::Interp::new(&program, base_dir, out) {
         Ok(it) => it,
@@ -84,7 +113,7 @@ pub fn run_source(
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure>\n  lane explain <CODE>"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane explain <CODE>"
     );
     ExitCode::from(2)
 }
@@ -114,12 +143,21 @@ fn main() -> ExitCode {
             let Some(file) = args.get(1) else {
                 return usage();
             };
-            let entry = match (args.get(2).map(String::as_str), args.get(3)) {
-                (Some("--start"), Some(e)) => e.clone(),
-                _ => {
-                    eprintln!("lane run needs `--start <procedure>` (there is no implicit `main`)");
-                    return ExitCode::from(2);
+            let mut entry = None;
+            let mut engine = Engine::Vm;
+            let mut k = 2;
+            while k < args.len() {
+                match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
+                    ("--start", Some(e)) => entry = Some(e.to_string()),
+                    ("--engine", Some("vm")) => engine = Engine::Vm,
+                    ("--engine", Some("tree")) => engine = Engine::Tree,
+                    _ => return usage(),
                 }
+                k += 2;
+            }
+            let Some(entry) = entry else {
+                eprintln!("lane run needs `--start <procedure>` (there is no implicit `main`)");
+                return ExitCode::from(2);
             };
             let source = match std::fs::read_to_string(file) {
                 Ok(s) => s,
@@ -134,7 +172,7 @@ fn main() -> ExitCode {
                 .unwrap_or_default();
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
-            let result = run_source(&source, &entry, base, &mut out);
+            let result = run_source_with(engine, &source, &entry, base, &mut out);
             drop(out);
             let (diags, code) = match result {
                 Ok(w) => (w, ExitCode::SUCCESS),
@@ -348,11 +386,29 @@ procedure scan(void) {
         assert!(codes("/* nope */\n").contains(&"L0108"));
     }
 
+    /// Run on both engines; they must agree exactly.
     fn run(src: &str) -> Result<String, Vec<&'static str>> {
-        let mut out = Vec::new();
-        match super::run_source(src, "main", std::path::PathBuf::from("."), &mut out) {
-            Ok(_) => Ok(String::from_utf8(out).unwrap()),
-            Err(d) => Err(d.iter().map(|d| d.code).collect()),
+        let go = |engine| {
+            let mut out = Vec::new();
+            let r = super::run_source_with(
+                engine,
+                src,
+                "main",
+                std::path::PathBuf::from("."),
+                &mut out,
+            );
+            (
+                String::from_utf8(out).unwrap(),
+                r.map(|_| ())
+                    .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>()),
+            )
+        };
+        let vm = go(super::Engine::Vm);
+        let tree = go(super::Engine::Tree);
+        assert_eq!(vm, tree, "VM and tree-walker disagree");
+        match vm.1 {
+            Ok(()) => Ok(vm.0),
+            Err(codes) => Err(codes),
         }
     }
 

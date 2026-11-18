@@ -27,7 +27,7 @@ pub enum Value {
     Array(Vec<Value>),
 }
 
-fn mask(width: u8) -> u64 {
+pub(crate) fn mask(width: u8) -> u64 {
     if width >= 64 {
         u64::MAX
     } else {
@@ -36,7 +36,7 @@ fn mask(width: u8) -> u64 {
 }
 
 /// The bit width a name declares through its unit (`state__bits32`).
-fn bits_width(norm: &str) -> Option<u8> {
+pub(crate) fn bits_width(norm: &str) -> Option<u8> {
     match norm.rsplit_once("__")?.1 {
         "bits8" => Some(8),
         "bits16" => Some(16),
@@ -47,7 +47,7 @@ fn bits_width(norm: &str) -> Option<u8> {
 }
 
 impl Value {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Value::Int(_) => "number",
             Value::Char(_) => "character",
@@ -93,7 +93,7 @@ impl Value {
     }
 }
 
-type R<T> = Result<T, Diagnostic>;
+pub(crate) type R<T> = Result<T, Diagnostic>;
 
 enum Flow {
     Normal,
@@ -117,7 +117,7 @@ pub struct Interp<'a> {
     out: &'a mut dyn Write,
 }
 
-fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diagnostic {
+pub(crate) fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diagnostic {
     Diagnostic::error(code, span, msg)
 }
 
@@ -209,7 +209,7 @@ impl<'a> Interp<'a> {
     }
 
     /// Give bit-pattern literals the width of where they are stored.
-    fn size_bits(v: Value, width: u8, span: Span) -> R<Value> {
+    pub(crate) fn size_bits(v: Value, width: u8, span: Span) -> R<Value> {
         match v {
             Value::Bits { value, width: 0 } if value <= mask(width) => {
                 Ok(Value::Bits { value, width })
@@ -283,7 +283,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn filled(v: &Value, sizes: &[usize]) -> Value {
+    pub(crate) fn filled(v: &Value, sizes: &[usize]) -> Value {
         match sizes.split_first() {
             None => v.clone(),
             Some((&n, rest)) => Value::Array(vec![Self::filled(v, rest); n]),
@@ -312,7 +312,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn index_into<'v>(mut v: &'v Value, indices: &[i128], span: Span) -> R<&'v Value> {
+    pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i128], span: Span) -> R<&'v Value> {
         for &i in indices {
             match v {
                 Value::Array(items) => {
@@ -352,6 +352,12 @@ impl<'a> Interp<'a> {
                 _ => return Err(rt("L1010", span, "indexing something that is not an array")),
             }
         }
+        Self::store_into(v, value, span)
+    }
+
+    /// Store `value` into an existing slot, with Lane's assignment rules:
+    /// bit-pattern width, matching kind, and text padding (R21).
+    pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
         let value = match (&*v, value) {
             (Value::Bits { width, .. }, b @ Value::Bits { .. }) => {
                 Self::size_bits(b, *width, span)?
@@ -681,7 +687,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
+    pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
         match (a, b) {
             (Value::Int(x), Value::Int(y)) => Ok(x < y),
             (Value::Char(x), Value::Char(y)) => Ok(x < y),
@@ -693,7 +699,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
+    pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
         match (a, b) {
             (Value::Array(x), Value::Array(y)) => {
                 if x.len() != y.len() {
@@ -745,7 +751,7 @@ impl<'a> Interp<'a> {
 
     /// Operations on bit patterns (R63): per-bit logic, shifts and rotations
     /// (`<<%`/`>>%`), and wrapping arithmetic (`+%`, `-%`, `*%`).
-    fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+    pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
         let Value::Bits {
             value: a,
             width: wa,
@@ -973,83 +979,89 @@ impl<'a> Interp<'a> {
                 }
                 let l = self.eval(lhs)?;
                 let r = self.eval(rhs)?;
-                let span = e.span;
-                if let Value::Bits { .. } = l {
-                    if !matches!(op, BinOp::Eq | BinOp::Ne) {
-                        return Self::bits_op(*op, l, r, span);
-                    }
-                }
-                match op {
-                    BinOp::Eq => Ok(Value::Bool(Self::equal(&l, &r, span)?)),
-                    BinOp::Ne => Ok(Value::Bool(!Self::equal(&l, &r, span)?)),
-                    BinOp::Lt => Ok(Value::Bool(Self::less(&l, &r, span)?)),
-                    BinOp::Ge => Ok(Value::Bool(!Self::less(&l, &r, span)?)),
-                    BinOp::Gt => Ok(Value::Bool(Self::less(&r, &l, span)?)),
-                    BinOp::Le => Ok(Value::Bool(!Self::less(&r, &l, span)?)),
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
-                        let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
-                            return Err(rt(
-                                "L1010",
-                                span,
-                                format!(
-                                    "arithmetic needs numbers, found a {} and a {}",
-                                    l.kind(),
-                                    r.kind()
-                                ),
-                            ));
-                        };
-                        let (a, b) = (*a, *b);
-                        let v = match op {
-                            BinOp::Add => a.checked_add(b),
-                            BinOp::Sub => a.checked_sub(b),
-                            BinOp::Mul => a.checked_mul(b),
-                            _ => {
-                                if b == 0 {
-                                    return Err(rt("L1002", rhs.span, "division by zero"));
-                                }
-                                // Whole-number division truncates toward zero,
-                                // as in C, Ada, Java, and Rust (R65).
-                                a.checked_div(b)
-                            }
-                        };
-                        v.map(Value::Int)
-                            .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
-                    }
-                    BinOp::Rem | BinOp::Mod => {
-                        let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
-                            return Err(rt(
-                                "L1010",
-                                span,
-                                format!("`{}` needs numbers", op.symbol()),
-                            ));
-                        };
-                        if *b == 0 {
-                            return Err(rt("L1002", rhs.span, "division by zero"));
-                        }
-                        let r = a % b; // remainder: sign of a
-                        let v = if *op == BinOp::Mod && r != 0 && ((r < 0) != (*b < 0)) {
-                            r + b // modulo: sign of b
-                        } else {
-                            r
-                        };
-                        Ok(Value::Int(v))
-                    }
-                    BinOp::Xor
-                    | BinOp::ShiftLeft
-                    | BinOp::ShiftRight
-                    | BinOp::RotateLeft
-                    | BinOp::RotateRight
-                    | BinOp::WrapAdd
-                    | BinOp::WrapSub
-                    | BinOp::WrapMul => Err(rt(
+                Self::binary(*op, l, r, e.span)
+            }
+        }
+    }
+
+    /// Every binary operator except the short-circuiting `and`/`or` on
+    /// conditions. Shared by the tree-walker and the VM.
+    pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+        let op = &op;
+        if let Value::Bits { .. } = l {
+            if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                return Self::bits_op(*op, l, r, span);
+            }
+        }
+        match &op {
+            BinOp::Eq => Ok(Value::Bool(Self::equal(&l, &r, span)?)),
+            BinOp::Ne => Ok(Value::Bool(!Self::equal(&l, &r, span)?)),
+            BinOp::Lt => Ok(Value::Bool(Self::less(&l, &r, span)?)),
+            BinOp::Ge => Ok(Value::Bool(!Self::less(&l, &r, span)?)),
+            BinOp::Gt => Ok(Value::Bool(Self::less(&r, &l, span)?)),
+            BinOp::Le => Ok(Value::Bool(!Self::less(&r, &l, span)?)),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                    return Err(rt(
                         "L1010",
                         span,
-                        format!("`{}` needs bit patterns, found a {}", op.symbol(), l.kind()),
-                    )
-                    .with_help("bit operations work on `__bits8/16/32/64` values")),
-                    BinOp::And | BinOp::Or => unreachable!(),
-                }
+                        format!(
+                            "arithmetic needs numbers, found a {} and a {}",
+                            l.kind(),
+                            r.kind()
+                        ),
+                    ));
+                };
+                let (a, b) = (*a, *b);
+                let v = match op {
+                    BinOp::Add => a.checked_add(b),
+                    BinOp::Sub => a.checked_sub(b),
+                    BinOp::Mul => a.checked_mul(b),
+                    _ => {
+                        if b == 0 {
+                            return Err(rt("L1002", span, "division by zero"));
+                        }
+                        // Whole-number division truncates toward zero,
+                        // as in C, Ada, Java, and Rust (R65).
+                        a.checked_div(b)
+                    }
+                };
+                v.map(Value::Int)
+                    .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
             }
+            BinOp::Rem | BinOp::Mod => {
+                let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("`{}` needs numbers", op.symbol()),
+                    ));
+                };
+                if *b == 0 {
+                    return Err(rt("L1002", span, "division by zero"));
+                }
+                let r = a % b; // remainder: sign of a
+                let v = if *op == BinOp::Mod && r != 0 && ((r < 0) != (*b < 0)) {
+                    r + b // modulo: sign of b
+                } else {
+                    r
+                };
+                Ok(Value::Int(v))
+            }
+            BinOp::Xor
+            | BinOp::ShiftLeft
+            | BinOp::ShiftRight
+            | BinOp::RotateLeft
+            | BinOp::RotateRight
+            | BinOp::WrapAdd
+            | BinOp::WrapSub
+            | BinOp::WrapMul => Err(rt(
+                "L1010",
+                span,
+                format!("`{}` needs bit patterns, found a {}", op.symbol(), l.kind()),
+            )
+            .with_help("bit operations work on `__bits8/16/32/64` values")),
+            BinOp::And | BinOp::Or => unreachable!(),
         }
     }
 }
