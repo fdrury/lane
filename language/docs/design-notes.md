@@ -120,20 +120,22 @@ meaning.
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and later the item count of a container. Mixing them up is an error (L0215). | Decided; implemented |
-| R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metre_f`). | Decided, conditional on allowing floats |
+| R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metres_f`). | Decided, conditional on allowing floats |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
-| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knot_q(...)`. Procedures carry no unit. | Decided; implemented |
+| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. Procedures carry no unit. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 | R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, and bit patterns take none (L0409). | Decided; implemented |
-| R71 | `here.` may optionally qualify a call to a function in the same module. (Caveat: optional means two spellings; the formatter's treatment is to be decided.) | Decided; not yet implemented |
+| R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
 | R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; waits on the import system |
+| R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
+| R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 
 ---
 
@@ -145,7 +147,7 @@ A value name is `description_words_type__unit`:
 - Everything after the single `__` is the **unit**, e.g.
   `metre_per_second`.
 - The word before `__` is the **type**, e.g. `airspeed` in
-  `indicated_airspeed__knot_q`, or `count` in `first__count_i`.
+  `indicated_airspeed__knots_q`, or `count` in `first__count_i`.
 - Earlier words are free **description** (`indicated`, `first`).
 - Values without a unit (choices, text, records) have no `__` part.
 
@@ -160,7 +162,7 @@ showed the rule is fragile, e.g. `line_length__count_i` (is the type
 ### 4.2 Case and spelling (R28, R30, R31)
 
 - Identifiers and keywords are case-insensitive, as in Ada, Fortran, and
-  Pascal. `Airspeed__KNOT_q` and `airspeed__knot_q` are the same name, and
+  Pascal. `Airspeed__KNOTS_q` and `airspeed__knots_q` are the same name, and
   the formatter writes one canonical form.
 - Case-insensitivity makes symbol pairs such as `MW` (megawatt) and `mW`
   (milliwatt) collide, which is why units are spelled out (R29) and why a
@@ -276,8 +278,8 @@ SVG, showing the raw text on the cursor's line; plain Unicode
 ### 4.7 Declarations
 
 ```
-constant VNE_AIRSPEED__KNOT_Q := 250;
-variable indicated_airspeed__knot_q := 0;
+constant VNE_AIRSPEED__KNOTS_Q := 250;
+variable indicated_airspeed__knots_q := 0;
 variable main_engine_state := stopped;
 ```
 - `constant` or `variable`, then the name, then `:=` and a mandatory
@@ -395,7 +397,7 @@ approximations, as in every finite number system.
   comparison.
 - Sketch (syntax open):
   ```
-  compare context_overspeed (airspeed__knot_q, VNE__KNOT_Q) {
+  compare context_overspeed (airspeed__knots_q, VNE__KNOTS_Q) {
       above, overlap {
           overspeed_warning__flag := true;
           leave context_overspeed;
@@ -563,21 +565,21 @@ or `sum of ...`, compiled to plain loops.
 ### 7.1 Functions and procedures (R37, R57)
 
 ```
-function ground_speed__knot_q(true_airspeed__knot_q, wind_speed__knot_q)
-requires wind_speed__knot_q <= 100;
-ensures ground_speed__knot_q >= true_airspeed__knot_q;
+function ground_speed__knots_q(true_airspeed__knots_q, wind_speed__knots_q)
+requires wind_speed__knots_q <= 100;
+ensures ground_speed__knots_q >= true_airspeed__knots_q;
 {
-    return true_airspeed__knot_q + wind_speed__knot_q;
+    return true_airspeed__knots_q + wind_speed__knots_q;
 }
 
 procedure report(void) {
-    print(VNE_AIRSPEED__KNOT_Q);
+    print(VNE_AIRSPEED__KNOTS_Q);
     return;
 }
 ```
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
-  `speed__knot_q := ground_speed__knot_q(...)`. The old two-name form gets a
+  `speed__knots_q := ground_speed__knots_q(...)`. The old two-name form gets a
   targeted error (L0407). It returns exactly one value, writes nothing
   outside itself, and can't call procedures (L0614, L0622).
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
@@ -657,8 +659,8 @@ One family, each a generalization of the last:
    plus the largest payload, so it is static.
    ```
    outcome airspeed_reading {
-       valid gives airspeed__knot_q,
-       stale gives age__millisecond_q,
+       valid gives airspeed__knots_q,
+       stale gives age__milliseconds_q,
        failed,
    }
    ```
@@ -669,14 +671,14 @@ One family, each a generalization of the last:
 ```
 // in a .recipe file
 record wheel {
-    speed__metre_per_second_q;
-    brake_pressure__pascal_q;
+    speed__metres_per_second_q;
+    brake_pressure__pascals_q;
 }
 
 // in code
 variable front_left_wheel := wheel {
-    speed__metre_per_second_q := 0,
-    brake_pressure__pascal_q := 0,
+    speed__metres_per_second_q := 0,
+    brake_pressure__pascals_q := 0,
 };
 front_left_wheel := apply_brake(front_left_wheel, 2000);
 ```
@@ -715,19 +717,19 @@ Algorithms over different record types are written per type.
 ### 10.1 Arrays (R32, R42, R56)
 
 ```
-variable samples__volt_q[3] := {
+variable samples__volts_q[3] := {
     1,
     2,
     3,
 };
-variable history__volt_q[64] := { all 0 };
+variable history__volts_q[64] := { all 0 };
 ```
 - Explicit size, plus a complete initializer or the fill form `{ all v }`
   with any value. The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
-- `samples__volt_q.length` is a compile-time property, written without
+- `samples__volts_q.length` is a compile-time property, written without
   parentheses (R58). A row has one too: `grid[0].length`.
 - **Proposed (R56):** named dimensions, so rows and columns can't be
   confused: `variable grid__flag[x: 140, y: 140] := { all false };`,
@@ -844,7 +846,7 @@ Options:
   register write and listed in reports. Ownership is managed by hand, as
   in C.
 - **B. DMA buffers as a storage class with ownership (recommended):**
-  `dma_buffer adc_buffer of sample__volt_q[64] in region dma_ram;` A
+  `dma_buffer adc_buffer of sample__volts_q[64] in region dma_ram;` A
   built-in `start_transfer` hands the buffer to the hardware. While it
   is owned by hardware, reading it is a compile error. Completion (via a
   channel from the DMA interrupt) hands it back. The primitive passes

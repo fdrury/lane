@@ -137,6 +137,9 @@ impl Checker {
             );
             return;
         }
+        if sym.kind != SymKind::Function && self.function_name_clash(name) {
+            return;
+        }
         if self.globals.contains_key(&name.norm) {
             self.err(
                 "L0604",
@@ -148,7 +151,33 @@ impl Checker {
         self.globals.insert(name.norm.clone(), sym);
     }
 
+    /// R73: a value may not share a name with a function, even though the
+    /// compiler could tell them apart by the `( )`.
+    fn function_name_clash(&mut self, name: &Name) -> bool {
+        let is_function = self
+            .globals
+            .get(&name.norm)
+            .is_some_and(|s| s.kind == SymKind::Function);
+        if is_function {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0410",
+                    name.span,
+                    format!(
+                        "`{}` has the same name as a function (names ignore case)",
+                        name.text
+                    ),
+                )
+                .with_help("name the value after what it holds, e.g. `move_x__count_i` for the result of `step_x__count_i(...)`"),
+            );
+        }
+        is_function
+    }
+
     fn declare_local(&mut self, name: &Name, sym: Sym) {
+        if self.function_name_clash(name) {
+            return;
+        }
         if self.lookup(&name.norm).is_some() {
             let in_same = self
                 .scopes

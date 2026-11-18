@@ -273,6 +273,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       not numbers and take no letter.",
     ),
     (
+        "L0410",
+        "Value named like a function",
+        "A variable, constant, or parameter may not have the same name as a function, even \
+      though the `( )` of a call would tell them apart (R73). Names ignore case, so \
+      `STEP_X__COUNT_I` and `step_x__count_i` are the same name. Name the value after what \
+      it holds.",
+    ),
+    (
         "L0407",
         "One name per function",
         "Functions no longer have a separate result name: write `function name__unit_i(...)` \
@@ -335,7 +343,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0403",
         "Malformed name",
         "Names are snake_case words separated by single underscores, with at most one \
-      double underscore `__` separating the unit: `left_wheel_speed__metre_per_second_i`. \
+      double underscore `__` separating the unit: `left_wheel_speed__metres_per_second_i`. \
       Names may not start or end with `_` or contain `___`.",
     ),
     (
@@ -408,7 +416,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0604",
         "Duplicate declaration",
         "This name is already declared in the same scope. Names are case-insensitive (R28), \
-      so `Speed__knot_i` and `speed__knot_i` are the same name.",
+      so `Speed__knots_i` and `speed__knots_i` are the same name.",
     ),
     (
         "L0605",

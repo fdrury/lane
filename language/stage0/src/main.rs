@@ -267,20 +267,20 @@ mod tests {
 
     const GOOD: &str = r#"
 // A valid stage 0 program.
-constant VNE_AIRSPEED__KNOT_I := 250;
+constant VNE_AIRSPEED__KNOTS_I := 250;
 constant SAMPLE_COUNT__EACH_I := 3;
-variable samples__volt_i[SAMPLE_COUNT__EACH_I] := {
+variable samples__volts_i[SAMPLE_COUNT__EACH_I] := {
     1,
     2,
     3,
 };
-variable history__volt_i[64] := { all 0 };
+variable history__volts_i[64] := { all 0 };
 
-function add_wind__knot_i(
-    true_airspeed__knot_i,
-    wind_speed__knot_i,
+function add_wind__knots_i(
+    true_airspeed__knots_i,
+    wind_speed__knots_i,
 ) {
-    return true_airspeed__knot_i + wind_speed__knot_i;
+    return true_airspeed__knots_i + wind_speed__knots_i;
 }
 
 procedure scan(void) {
@@ -288,7 +288,7 @@ procedure scan(void) {
     start context_scan if index__each_i >= SAMPLE_COUNT__EACH_I {
         leave context_scan;
     } else {
-        samples__volt_i[index__each_i] := 0;
+        samples__volts_i[index__each_i] := 0;
         index__each_i := index__each_i + 1;
         restart context_scan;
     } end context_scan
@@ -381,7 +381,7 @@ procedure scan(void) {
 
     #[test]
     fn names_are_case_insensitive() {
-        let src = "variable speed__knot_i := 0;\nvariable SPEED__KNOT_I := 1;\n";
+        let src = "variable speed__knots_i := 0;\nvariable SPEED__KNOTS_I := 1;\n";
         assert!(codes(src).contains(&"L0604"));
     }
 
@@ -748,6 +748,20 @@ variable letter__character := \"a\";
 "
         )
         .contains(&"L0409"));
+    }
+
+    #[test]
+    fn values_cannot_share_a_function_name() {
+        let src = "function step__count_i(a__count_i) {
+    return a__count_i;
+}
+procedure main(void) {
+    constant STEP__COUNT_I := step__count_i(1);
+    print(STEP__COUNT_I);
+    return;
+}
+";
+        assert!(codes(src).contains(&"L0410"));
     }
 
     #[test]
