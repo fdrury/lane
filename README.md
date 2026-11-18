@@ -1,4 +1,4 @@
-﻿# Lane
+# Lane
 
 Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
