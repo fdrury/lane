@@ -1745,6 +1745,18 @@ from {
   be targets (only those listed under `from`) and whether one context may
   serve several conditions.
 - Open: keywords (`choose`/`enter`/`from` are placeholders).
+- **Owner is torn** between this form and arms on the start line, and
+  doesn't want two ways to do the same thing. Recommendation: keep
+  **one** syntax (arms on the start line) and get the dispatch form's
+  benefits from tooling instead:
+  - Icing and Cookbook render any multi-arm context as a decision table
+    (conditions in one column, actions in the other).
+  - Taster's MC/DC reports present the same table.
+  - A lint limit on arm length (e.g. 10 lines) pushes large actions into
+    named functions or procedures, so the context reads as a dispatch:
+    `} else if a { state := handle_a(state); leave ...; }`.
+  - Decide using evidence: write several more AoC solutions with the
+    current form before the external review.
 
 ## Unit test framework with test doubles (proposed)
 
