@@ -165,8 +165,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "Lane follows Ada: a `function` returns exactly one value and takes only by-value \
       (`in`) parameters; a `procedure` returns nothing and may take `in out`/`out` \
       parameters. Write `procedure name(...)` instead of `function void name(...)`."),
-    ("L0207", "`otherwise` without `when`",
-     "`otherwise` must directly follow one or more `when` branches."),
+    ("L0207", "`else` without `if`",
+     "`else` must directly follow the closing brace of an `if` or `else if` branch."),
     ("L0301", "Mixed operators require parentheses",
      "Lane has no operator precedence (R14). An expression may chain only the same \
       associative operator (`a + b + c`, `a * b * c`, `p and q and r`). Anything else \
@@ -199,12 +199,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "Every path through a context must end in an explicit `leave` or `restart` (R7). \
       Falling off the end is not allowed."),
     ("L0503", "Branch can fall off its end",
-     "Every `when`/`otherwise` branch must end in `leave`, `restart`, or `return` (R9)."),
+     "Every `if`/`else if`/`else` branch must end in `leave`, `restart`, or `return` (R9)."),
     ("L0504", "Function can fall off its end",
      "Every path through a function must end in `return` (explicitly, even for `void`)."),
     ("L0505", "Guards not proven exhaustive",
-     "Guards must be exhaustive (R9). Stage 0 has no prover yet, so a group of `when` \
-      branches must end with an explicit `otherwise` branch."),
+     "The branches of an `if` must cover every case (R9). Stage 0 has no prover yet, so \
+      an `if` used as a choice must end with an explicit `else` branch."),
     ("L0506", "Missing return value",
      "A function with a result must return a value: `return <expression>;`."),
     ("L0507", "Void function returns a value",
@@ -278,10 +278,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
      "`/` must divide exactly; rounding is always explicit. Use `floor_divide(a, b)` and \
       `modulo(a, b)` for whole-number division."),
     ("L1004", "Guards overlap (run time)",
-     "Two `when` guards were true at once. Guards must be mutually exclusive (R9). The \
+     "Two branch conditions of one `if` were true at once. They must be mutually \
+      exclusive (R9), so their order never matters. The \
       prover will check this at compile time; stage 0 checks it while running."),
     ("L1005", "No guard true (run time)",
-     "No guard was true and there is no `otherwise` branch."),
+     "No branch condition was true and there is no `else` branch."),
     ("L1007", "Input too large (run time)",
      "The file has more characters than the array can hold. Declare a larger array."),
     ("L1008", "Cannot read file (run time)",

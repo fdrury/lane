@@ -378,7 +378,7 @@ impl<'a> Interp<'a> {
                 }
                 match otherwise {
                     Some(o) => self.block(o),
-                    None => Err(rt("L1005", s.span, "no guard is true")),
+                    None => Err(rt("L1005", s.span, "no branch condition is true")),
                 }
             }
         }

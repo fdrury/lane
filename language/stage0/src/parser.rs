@@ -13,9 +13,9 @@
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
-//!            | "start" NAME ("when" expr)? block "end" NAME
-//!            | "when" expr block ("when" expr block)* ("otherwise" block)?
-//!            | ("leave" | "restart") NAME ("when" expr)? ";"
+//!            | "start" NAME ("if" expr)? block "end" NAME
+//!            | "if" expr block ("else" "if" expr block)* ("else" block)?
+//!            | ("leave" | "restart") NAME ("if" expr)? ";"
 //!            | "return" expr? ";"
 //!            | place ":=" expr ";"
 //!            | call ";"
@@ -379,8 +379,8 @@ impl<'a> Parser<'a> {
         Ok(Block { stmts, open, close })
     }
 
-    fn opt_when(&mut self) -> PResult<Option<Expr>> {
-        if self.eat_kw(Kw::When) {
+    fn opt_if(&mut self) -> PResult<Option<Expr>> {
+        if self.eat_kw(Kw::If) {
             Ok(Some(self.expr()?))
         } else {
             Ok(None)
@@ -398,33 +398,40 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Start) => {
                 self.bump();
                 let name = self.name("a context name")?;
-                let cond = self.opt_when()?;
+                let cond = self.opt_if()?;
                 let body = self.block()?;
                 self.expect_kw(Kw::End, "`end` followed by the context name")?;
                 let end_name = self.name("the context name after `end`")?;
                 let span = start.to(end_name.span);
                 Ok(Stmt { kind: StmtKind::Context { name, cond, body, end_name }, span })
             }
-            Tok::Keyword(Kw::When) => {
+            Tok::Keyword(Kw::If) => {
+                // `if ... else if ... else`: guards are mutually exclusive
+                // and exhaustive (R9), so their order never matters.
+                self.bump();
                 let mut branches = Vec::new();
-                while self.eat_kw(Kw::When) {
-                    let cond = self.expr()?;
-                    let body = self.block()?;
-                    branches.push(Branch { cond, body });
+                let cond = self.expr()?;
+                let body = self.block()?;
+                branches.push(Branch { cond, body });
+                let mut otherwise = None;
+                while self.eat_kw(Kw::Else) {
+                    if self.eat_kw(Kw::If) {
+                        let cond = self.expr()?;
+                        let body = self.block()?;
+                        branches.push(Branch { cond, body });
+                    } else {
+                        otherwise = Some(self.block()?);
+                        break;
+                    }
                 }
-                let otherwise = if self.eat_kw(Kw::Otherwise) {
-                    Some(self.block()?)
-                } else {
-                    None
-                };
                 let end = self.prev_span();
                 Ok(Stmt { kind: StmtKind::Guards { branches, otherwise }, span: start.to(end) })
             }
-            Tok::Keyword(Kw::Otherwise) => {
+            Tok::Keyword(Kw::Else) => {
                 self.diags.push(Diagnostic::error(
                     "L0207",
                     start,
-                    "`otherwise` must directly follow `when` branches",
+                    "`else` must directly follow the `}` of an `if` branch",
                 ));
                 self.bump();
                 let _ = self.block();
@@ -434,7 +441,7 @@ impl<'a> Parser<'a> {
                 let is_leave = self.at_kw(Kw::Leave);
                 self.bump();
                 let target = self.name("the name of the context")?;
-                let cond = self.opt_when()?;
+                let cond = self.opt_if()?;
                 let end = self.expect(Tok::Semi, "`;`")?;
                 let kind = if is_leave {
                     StmtKind::Leave { target, cond }

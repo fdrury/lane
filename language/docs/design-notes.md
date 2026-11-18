@@ -121,7 +121,8 @@ review-report generator render names visually. For example,
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, function length, parameter count) are enforced by the linter, with HIS-style defaults configurable per project. | Proposed |
 | R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. `{ all <value> }` fills every element with any value. | Decided |
 | R45 | No implicit `main`. The build manifest names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>` until manifests exist. | Decided |
-| R46 | A context may have an entry condition, `start context_x when cond {`, checked on every entry including after `restart`. With `restart` it is a while loop; when its body always leaves, it is an if. Without a condition it always runs. Multi-way choices still use exhaustive guards. | Prototyped; owner still considering |
+| R46 | A context may have an entry condition, `start context_x if cond {`, checked on every entry including after `restart`. With `restart` it is a while loop; when its body always leaves, it is an if. Without a condition it always runs. Multi-way choices still use exhaustive guards. | Prototyped; owner still considering |
+| R47 | Conditions use `if` (owner: `when` sounds like waiting). Choices are written `if … else if … else`. The branches must be mutually exclusive and exhaustive (R9), so order never matters, and C's first-match reading gives the same result. `leave`/`restart` take `if cond`. | Decided (`else if` form proposed) |
 | R44 | Counts use the dimensionless unit `count`, e.g. `floor__count`. The design for other unitless and non-numeric values is still open. | Decided for counts |
 | R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
@@ -1652,10 +1653,18 @@ every time:
     updates in place without changing meaning (Ada already leaves
     by-copy vs. by-reference to the compiler for composite types).
 - **Entry point: decided (R45)**, manifest-named, no `main`.
-- **Name swap?** Owner asked whether to reverse the bakery and Recipe
-  names. Proposal: type/unit files become **`.recipe`** (a recipe *is* a
-  list of quantities with units). The docs tool becomes **Cookbook** (a
-  collection of recipes). Undecided.
+- **Naming (proposed):** the **build file/manifest is the bakery**
+  (where everything is produced). Type/unit registry files become
+  **`.recipe`** (a recipe *is* a list of quantities with units). The docs
+  tool, previously Recipe, needs a new name: **Cookbook** proposed.
+- **Context exits are not atomic (owner question).** A context can be
+  left part-way, so earlier assignments in it stay done. This is the
+  same as break/return in C, Ada, and Rust; all-or-nothing (transactional)
+  contexts would need rollback copies, unusual in safety-critical code.
+  Mitigations: the prover checks every exit point against the context's
+  invariants or `ensures` (proposed: optional per-context contracts), and
+  a lint limit on exits per context (MISRA C 15.4/15.5 are similar
+  advisory rules). Concurrency atomicity is separate (protected objects).
 - **Feature comparison** against reference languages (C, C++, Ada/SPARK,
   Rust, MATLAB), including adversarial reviews that try to break the
   design. Planned.

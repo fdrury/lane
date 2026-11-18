@@ -463,7 +463,7 @@ impl Checker {
                     None => {
                         self.diags.push(
                             Diagnostic::error("L0505", s.span, "these guards are not proven exhaustive")
-                                .with_help("stage 0 has no prover yet: add an `otherwise` branch"),
+                                .with_help("stage 0 has no prover yet: add an `else` branch"),
                         );
                     }
                 }

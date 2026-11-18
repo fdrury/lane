@@ -203,10 +203,9 @@ function ground_speed__knot add_wind(
 procedure scan(void) {
     variable index__each := 0;
     start context_scan {
-        when index__each >= SAMPLE_COUNT__EACH {
+        if index__each >= SAMPLE_COUNT__EACH {
             leave context_scan;
-        }
-        otherwise {
+        } else {
             samples__volt[index__each] := 0;
             index__each := index__each + 1;
             restart context_scan;
@@ -277,7 +276,7 @@ procedure scan(void) {
 
     #[test]
     fn guards_need_otherwise_in_stage0() {
-        let src = "variable x__each := 0;\nprocedure f(void) {\n    when x__each > 0 {\n        return;\n    }\n    return;\n}\n";
+        let src = "variable x__each := 0;\nprocedure f(void) {\n    if x__each > 0 {\n        return;\n    }\n    return;\n}\n";
         assert!(codes(src).contains(&"L0505"));
     }
 
@@ -327,7 +326,7 @@ function total__count sum_to(limit__count) {
     variable total__count := 0;
     variable index__count := 1;
     start context_sum {
-        leave context_sum when index__count > limit__count;
+        leave context_sum if index__count > limit__count;
         total__count := total__count + index__count;
         index__count := index__count + 1;
         restart context_sum;
@@ -362,7 +361,7 @@ procedure main(void) {
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
         let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
         assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
-        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a {\n        when x__count > 1 {\n            leave context_a;\n        }\n        when x__count > 2 {\n            leave context_a;\n        }\n        otherwise {\n            leave context_a;\n        }\n    } end context_a\n    return;\n}\n";
+        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a {\n        if x__count > 1 {\n            leave context_a;\n        } else if x__count > 2 {\n            leave context_a;\n        } else {\n            leave context_a;\n        }\n    } end context_a\n    return;\n}\n";
         assert_eq!(run(overlap).unwrap_err(), vec!["L1004"]);
     }
 
@@ -371,18 +370,18 @@ procedure main(void) {
         let src = r#"
 procedure main(void) {
     variable count__count := 12;
-    start context_clamp when count__count > 10 {
+    start context_clamp if count__count > 10 {
         count__count := 10;
         leave context_clamp;
     } end context_clamp
     print(count__count);
     variable total__count := 0;
-    start context_add when total__count < 5 {
+    start context_add if total__count < 5 {
         total__count := total__count + 2;
         restart context_add;
     } end context_add
     print(total__count);
-    start context_skipped when total__count < 0 {
+    start context_skipped if total__count < 0 {
         print(999);
         leave context_skipped;
     } end context_skipped

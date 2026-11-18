@@ -3,9 +3,9 @@ constant VNE_AIRSPEED__KNOT := 250;
 variable airspeed__knot := 0;
 variable margin__knot := 10;
 
-function void check_speed(void) {
+procedure check_speed(void) {
     airspeed__knot = 120;
-    when airspeed__knot > VNE_AIRSPEED__KNOT - margin__knot * 2 {
+    if airspeed__knot > VNE_AIRSPEED__KNOT - margin__knot * 2 {
         return;
     }
     start scan {
