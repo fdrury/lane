@@ -491,6 +491,54 @@ start context_walk if position__count < INPUT_LENGTH__COUNT {
   then the named action contexts, like Simulink's If/Switch Case Action
   Subsystems). The owner doesn't want two ways to do the same thing.
 
+### 6.1a Counted and for-each loops (proposed)
+
+Off-by-one errors come from writing bounds by hand. Proposal: two loop
+forms of a context, where restart means "next" and leave means "stop
+early":
+```
+start context_each for symbol__character in line__text {
+    ...
+    restart context_each;
+} end context_each
+
+start context_count for row__count from 0 below 10 {
+    ...
+    restart context_count;
+} end context_count
+```
+- `for x in array` visits each element (a read-only copy). No index is
+  needed, so there's no off-by-one.
+- Counted ranges use words, not symbols: `from 0 below 10` (stops
+  before 10) or `from 0 through 9` (includes 9), so which bound is
+  included is never ambiguous.
+- `for i in array.indices` (or similar) yields exactly the valid indices,
+  so the prover knows `i < length` and indexing needs no proof effort.
+- The bound is the loop's termination proof and WCET bound for free.
+
+**Lambdas** (anonymous functions passed as values, as in
+`list.filter(x => x > 3)`) aren't proposed. They need functions as
+values, and capturing variables needs hidden storage, which is hard to
+analyse statically. Alternative later: built-in collection operations
+with an inline condition, e.g. `count of x in values__count where x > 3`
+or `sum of ...`, compiled to plain loops.
+
+### 6.1b Problems that are usually recursive (no recursion, R5)
+
+- **Explicit stack:** depth-first search, flood fill, tree walks, and
+  backtracking use a fixed-capacity stack (built-in container) and a
+  loop. A mechanical transformation.
+- **Iterative algorithms:** breadth-first search (queue), bottom-up
+  dynamic programming instead of memoized recursion, bottom-up merge
+  sort or heap sort instead of quicksort, next-permutation instead of
+  recursive permutations.
+- **Filter/map/reduce** need no recursion at all: they are loops (a
+  for-each with a condition).
+- **Option (open): bounded recursion.** Allow recursion with a declared
+  maximum depth that the prover must establish (a variant), so stack use
+  stays statically bounded (depth × frame). SPARK allows recursion;
+  MISRA and JSF forbid it.
+
 ### 6.2 Statements (R13, R19, R51)
 
 - `x := expression;` assigns. A lone `=` is an error.
@@ -1071,9 +1119,51 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 
 ---
 
+### 13.9 Debugging (owner: "a huge value add")
+
+- Debug information for every target (DWARF; PDB/CodeView on Windows),
+  so standard debuggers step through Lane source.
+- Values shown with units and rendered names (Icing), and fixed-point
+  values shown as their real values, not raw integers.
+- **Deterministic record and replay (idea):** static memory, no heap,
+  and deterministic execution make snapshots small and replays exact,
+  so stepping *backwards* through a run is realistic.
+
 ## 15. Open questions
 
+**From the AoC 2015 samples** (full list with code examples:
+`projects/advent-of-code/2015/README.md`, "Findings for the language
+design", to be addressed together):
+- records and text-keyed maps;
+- text slices and partial comparison;
+- several results per function (records);
+- copying of large arrays through calls;
+- shared parsing helpers (imports / standard library);
+- counted and for-each loops (proposal in 6.1);
+- choice types;
+- hand-sized stacks replacing recursion;
+- case-insensitive collisions (better error);
+- `return … if`;
+- `read_file` treated as pure;
+- a result name equal to a parameter name.
+
 **Syntax and naming**
+
+0. **Function naming (owner's expectation):** the function name carries
+   its result's unit, with no separate result name:
+   `function ground_speed__knots(airspeed__knots, wind__knots) {`.
+   Call sites then show the unit (`x__knots := ground_speed__knots(...)`),
+   `ensures` refers to the function name, and the result-vs-parameter
+   name clash disappears. Procedures have no unit.
+0a. **Comments must not repeat what the code states** (owner rule).
+    Proposed tooling: a lint for numbers in comments that match nearby
+    literals or constants ("this comment repeats 32; refer to
+    LINE_CAPACITY__COUNT"); and doc comments that reference names
+    (`@{LINE_CAPACITY__COUNT}`), which Cookbook checks and renders with
+    the current value, so documentation can't drift.
+0b. **Tool name for `lane doctor`:** keep the familiar `doctor` (Flutter,
+    Homebrew, npm) or a bakery word such as `lane preheat` ("is the oven
+    ready?").
 1. **Fractions vs. fixed resolution.** The owner confirms bounded fractions are
    the intent, and thinks fixed point also has a place; still deciding. The owner wants a value with
    "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point
@@ -1103,7 +1193,12 @@ Zephyr-in-VS-Code configuration. Proposed principles:
    Open: distinct unit spellings vs. an optional type word, and whether
    ranges then move to individual declarations (which the reviewers also
    recommend).
-4. Singular vs. plural unit names; whether prefixed units need explicit
+4. **Plural unit names (owner leaning yes):** proposal: plural is the one
+   canonical spelling (`altitude__feet`, `__metres_per_second`,
+   `__newton_metres`), declared in the recipe, including irregular
+   plurals (foot → feet) and invariant ones (hertz). Singular is never
+   accepted, so there is still one way to write each unit. Also open:
+   whether prefixed units need explicit
    renderings.
 6. Syntax for records, choices, outcomes, `compare` labels, bit
    operations, array operations, slices, variants, and test doubles.
@@ -1130,7 +1225,14 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 13b. **Types and representation in `.recipe` files** (syntax not yet
     confirmed): ranges, whole/fixed/fraction/float representation, bits
     width, records, choices.
-14. Integer width rule. Direction: width follows from the declared range
+14. **Wide integers on small processors:** a 64-bit (or 128-bit) value on
+    an 8- or 16-bit microcontroller is compiled into multi-word
+    arithmetic (add-with-carry chains, multiplication and division
+    routines), as C compilers do for `uint64_t` on AVR. Slower, but the
+    results are identical on every target. Ranges keep most values
+    narrow. 128-bit math on x86-64 uses register pairs (`add`/`adc`;
+    `mul` gives a 128-bit product).
+14x. Integer width rule. Direction: width follows from the declared range
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
     Until ranges exist, stage 0 and the first native back end default to
