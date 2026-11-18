@@ -124,8 +124,9 @@ meaning.
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
-| R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. The shift amount must be less than the width. | Decided; implemented |
-| R64 | `%` is the remainder only for a non-negative left side and a positive right side, where C and Python agree (proven; run-time checked in stage 0). `modulo(a, b)` stays for values that can be negative (e.g. wrapping a negative grid coordinate). | Decided; implemented |
+| R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
+| R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
+| R65 | `/` on whole numbers truncates toward zero, silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
 
 ---
 
@@ -327,8 +328,10 @@ A fraction with a fixed denominator is fixed point.
   omit parentheses: `a + b + c`, `p and q and r`. Mixed operators
   (`(a * b) / c`, `(x > 0) and (y > 0)`) and non-associative chains
   (`(a - b) - c`) need parentheses (L0301, L0302).
-- `/` must divide exactly. Rounding is explicit, through `floor_divide`
-  and `modulo` (stage 0, L1003).
+- `/` on whole numbers truncates toward zero (R65); `rem` and `mod`
+  (R64) give the matching remainder and the modulo. Division by zero
+  must be proven impossible. Fixed-point division rounds to the
+  destination's resolution (rounding rule for fixed point still open).
 - **Open:** whether units of intermediate results (m² inside
   `(d * d) / t`) need declared operations, and whether comparisons
   inside `and`/`or` may drop their parentheses.
@@ -429,7 +432,7 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   are used and must fit.
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
-- The shift amount must be less than the width (L1015).
+- Every shift amount is defined: by the width or more gives 0, and rotations use the amount mod width. Only a negative amount is an error (L1015), since amounts are counts.
 
 ---
 
@@ -990,7 +993,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Tree-walking interpreter:** `lane run file.lane --start <procedure>`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
-  `floor_divide`, `modulo`, `minimum`, `maximum`, `absolute_value`.
+  `minimum`, `maximum`, `absolute_value`, `to_bits8/16/32/64`,
+  `to_count`.
 - **Value model:** integers (128-bit), characters, flags, and nested
   arrays.
 - **Not yet:** recipes, types and units, fixed point, records, outcomes,

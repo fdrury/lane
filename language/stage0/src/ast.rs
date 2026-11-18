@@ -34,8 +34,10 @@ pub enum BinOp {
     WrapAdd,
     WrapSub,
     WrapMul,
-    // Remainder for non-negative operands (R64).
+    // `rem` (sign of the left side, pairs with `/`) and `mod` (sign of the
+    // right side), as in Ada (R64).
     Rem,
+    Mod,
 }
 
 impl BinOp {
@@ -75,7 +77,8 @@ impl BinOp {
             BinOp::WrapAdd => "+%",
             BinOp::WrapSub => "-%",
             BinOp::WrapMul => "*%",
-            BinOp::Rem => "%",
+            BinOp::Rem => "rem",
+            BinOp::Mod => "mod",
         }
     }
 }

@@ -28,6 +28,8 @@ pub enum Kw {
     Ensures,
     All,
     Xor,
+    Rem,
+    Mod,
     True,
     False,
     // Reserved for constructs not yet implemented in stage 0.
@@ -59,6 +61,8 @@ impl Kw {
             "ensures" => Kw::Ensures,
             "all" => Kw::All,
             "xor" => Kw::Xor,
+            "rem" => Kw::Rem,
+            "mod" => Kw::Mod,
             "true" => Kw::True,
             "false" => Kw::False,
             "compare" => Kw::Compare,
@@ -490,7 +494,14 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     Tok::Gt
                 }
             }
-            b'%' => Tok::Percent,
+            b'%' => {
+                let t = make(&c, Tok::Percent);
+                diags.push(
+                    Diagnostic::error("L0116", t.span, "Lane has no `%` operator")
+                        .with_help("write `a mod b` (sign of b) or `a rem b` (sign of a)"),
+                );
+                Tok::Percent
+            }
             b'/' => {
                 if c.peek() == Some(b'*') {
                     c.bump();

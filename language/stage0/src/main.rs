@@ -382,22 +382,24 @@ procedure main(void) {
     variable grid__count[2][3] := { all 7 };
     grid__count[1][2] := 9;
     print(grid__count[1][2] + grid__count[0][0]);
-    print(modulo(-7, 3));
-    print(floor_divide(-7, 2));
+    print(-7 mod 3);
+    print(-7 / 2);
     variable name__text[8] := "lane";
     print(name__text);
     return;
 }
 "#;
-        assert_eq!(run(src).unwrap(), "110\n16\n2\n-4\nlane\n");
+        assert_eq!(run(src).unwrap(), "110\n16\n2\n-3\nlane\n");
     }
 
     #[test]
     fn runtime_checks_stand_in_for_proofs() {
         let bounds = "procedure main(void) {\n    variable a__count[2] := { all 0 };\n    print(a__count[2]);\n    return;\n}\n";
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
-        let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
-        assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
+        let divide = "procedure main(void) {\n    print(7 / 2);\n    print(7 rem 3);\n    print(-7 rem 3);\n    print(7 mod 3);\n    print(-7 mod 3);\n    return;\n}\n";
+        assert_eq!(run(divide).unwrap(), "3\n1\n-1\n1\n2\n");
+        let zero = "procedure main(void) {\n    variable z__count := 0;\n    print(7 / z__count);\n    return;\n}\n";
+        assert_eq!(run(zero).unwrap_err(), vec!["L1002"]);
         // R55: first match wins, and later conditions are not evaluated.
         let ordered = "procedure main(void) {
     variable n__count := 5;
@@ -485,7 +487,7 @@ ensures (sign__count >= -1) and (sign__count <= 1);
 }
 
 function half__count half(value__count)
-requires modulo(value__count, 2) == 0;
+requires (value__count mod 2) == 0;
 {
     return value__count / 2;
 }
@@ -579,7 +581,7 @@ procedure main(void) {
     print(to_count(0x10 +% b__bits32));
     variable c__bits8 := to_bits8(200);
     print(c__bits8 *% 0x02);
-    print(17 % 5);
+    print(17 mod 5);
     return;
 }
 "#;
@@ -589,10 +591,10 @@ procedure main(void) {
         );
         let plus = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n    return;\n}\n";
         assert_eq!(run(plus).unwrap_err(), vec!["L1010"]);
-        let shift = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 << 32);\n    return;\n}\n";
-        assert_eq!(run(shift).unwrap_err(), vec!["L1015"]);
-        let rem = "procedure main(void) {\n    print(-7 % 3);\n    return;\n}\n";
-        assert_eq!(run(rem).unwrap_err(), vec!["L1016"]);
+        let shift = "procedure main(void) {\n    variable a__bits32 := 0x80000001;\n    print(a__bits32 << 32);\n    print(a__bits32 >> 40);\n    print(a__bits32 <<% 33);\n    return;\n}\n";
+        assert_eq!(run(shift).unwrap(), "0x00000000\n0x00000000\n0x00000003\n");
+        let percent = "procedure main(void) {\n    print(7 % 3);\n    return;\n}\n";
+        assert!(codes(percent).contains(&"L0116"));
     }
 
     #[test]

@@ -236,21 +236,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0215",
         "`.length` vs `.size()`",
-        "`.length` (no parentheses) is a fixed capacity that never changes. `.size()` (with       parentheses) is how much is currently in use: the used length of padded text, or later       the number of items in a container.",
+        "`.length` (no parentheses) is a fixed capacity that never changes. `.size()` (with \
+      parentheses) is how much is currently in use: the used length of padded text, or later \
+      the number of items in a container.",
     ),
     (
         "L1015",
-        "Shift amount out of range (run time)",
-        "A shift or rotation by n bits needs 0 <= n < width. (In C, shifting a 32-bit value by \
-      32 is undefined behaviour; Lane rejects it.) The prover will check this at compile \
-      time.",
-    ),
-    (
-        "L1016",
-        "`%` operands (run time)",
-        "`%` is the remainder for a non-negative left side and a positive right side, where \
-      C and Python agree. For values that can be negative use `modulo(a, b)` (the result has \
-      the sign of b, as in Python and MATLAB's mod).",
+        "Negative shift amount",
+        "Shift and rotation amounts are counts of bits, so they can't be negative. Every \
+      non-negative amount is defined (R63): shifting by the width or more gives 0, and \
+      rotating by n rotates by n mod width. (In C, shifting a 32-bit value by 32 is undefined \
+      behaviour.)",
     ),
     (
         "L1017",
@@ -258,6 +254,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bit patterns have an exact width (`__bits8/16/32/64`). Literals take the width of \
       where they are used and must fit; patterns of different widths can't be combined \
       without an explicit conversion.",
+    ),
+    (
+        "L0116",
+        "No `%` operator",
+        "Lane writes the remainder as `a rem b` (sign of a, pairs with `/`, which truncates \
+      toward zero) and the modulo as `a mod b` (sign of b, so `-7 mod 3` is 2). The `%` \
+      suffix means wrapping on bit patterns (`+%`, `<<%`).",
     ),
     (
         "L0111",
@@ -501,12 +504,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1002",
         "Division by zero (run time)",
         "The divisor was zero. The prover will rule this out at compile time.",
-    ),
-    (
-        "L1003",
-        "Inexact division (run time)",
-        "`/` must divide exactly; rounding is always explicit. Use `floor_divide(a, b)` and \
-      `modulo(a, b)` for whole-number division.",
     ),
     (
         "L1005",

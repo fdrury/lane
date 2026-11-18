@@ -629,19 +629,6 @@ impl<'a> Interp<'a> {
                     format!("expected a character, found a {}", v.kind()),
                 )),
             },
-            "floor_divide" | "modulo" => {
-                let a = int_arg(self, 0)?;
-                let b = int_arg(self, 1)?;
-                if b == 0 {
-                    return Err(rt("L1002", args[1].span, "division by zero"));
-                }
-                let mut q = a / b;
-                if (a % b != 0) && ((a < 0) != (b < 0)) {
-                    q -= 1;
-                }
-                let v = if name == "floor_divide" { q } else { a - b * q };
-                Ok(Some(Value::Int(v)))
-            }
             "minimum" | "maximum" => {
                 let a = self.eval(&args[0])?;
                 let b = self.eval(&args[1])?;
@@ -788,15 +775,20 @@ impl<'a> Interp<'a> {
                     "store the literal in a `__bitsN` value before shifting it",
                 ));
             }
-            if n < 0 || n >= wa as i128 {
-                return Err(rt(
-                    "L1015",
-                    span,
-                    format!("shift amount {n} is outside 0..{} for {wa} bits", wa - 1),
-                ));
+            if n < 0 {
+                return Err(rt("L1015", span, format!("shift amount {n} is negative")));
             }
-            let n = n as u32;
+            // Defined for every amount (R63): shifting by the width or more
+            // gives 0 (every bit falls off); rotating by n is rotating by
+            // n mod width.
             let m = mask(wa);
+            if n >= wa as i128 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
+                return Ok(Value::Bits {
+                    value: 0,
+                    width: wa,
+                });
+            }
+            let n = (n % wa as i128) as u32;
             let value = match op {
                 BinOp::ShiftLeft => (a << n) & m,
                 BinOp::ShiftRight => a >> n,
@@ -1015,35 +1007,32 @@ impl<'a> Interp<'a> {
                                 if b == 0 {
                                     return Err(rt("L1002", rhs.span, "division by zero"));
                                 }
-                                if a % b != 0 {
-                                    return Err(rt(
-                                        "L1003",
-                                        span,
-                                        format!("{a} / {b} is not a whole number"),
-                                    )
-                                    .with_help(
-                                        "rounding must be explicit: use `floor_divide` or `modulo`",
-                                    ));
-                                }
-                                Some(a / b)
+                                // Whole-number division truncates toward zero,
+                                // as in C, Ada, Java, and Rust (R65).
+                                a.checked_div(b)
                             }
                         };
                         v.map(Value::Int)
                             .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
                     }
-                    BinOp::Rem => {
+                    BinOp::Rem | BinOp::Mod => {
                         let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
-                            return Err(rt("L1010", span, "`%` needs numbers"));
-                        };
-                        if *a < 0 || *b <= 0 {
                             return Err(rt(
-                                "L1016",
+                                "L1010",
                                 span,
-                                format!("`{a} % {b}`: `%` needs a non-negative left side and a positive right side"),
-                            )
-                            .with_help("use `modulo(a, b)` when values can be negative"));
+                                format!("`{}` needs numbers", op.symbol()),
+                            ));
+                        };
+                        if *b == 0 {
+                            return Err(rt("L1002", rhs.span, "division by zero"));
                         }
-                        Ok(Value::Int(a % b))
+                        let r = a % b; // remainder: sign of a
+                        let v = if *op == BinOp::Mod && r != 0 && ((r < 0) != (*b < 0)) {
+                            r + b // modulo: sign of b
+                        } else {
+                            r
+                        };
+                        Ok(Value::Int(v))
                     }
                     BinOp::Xor
                     | BinOp::ShiftLeft

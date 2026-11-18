@@ -38,18 +38,6 @@ pub const ALL: &[Builtin] = &[
         summary: "character_code(character): ASCII code of a character",
     },
     Builtin {
-        name: "floor_divide",
-        is_procedure: false,
-        arity: 2,
-        summary: "floor_divide(a, b): a / b rounded toward negative infinity",
-    },
-    Builtin {
-        name: "modulo",
-        is_procedure: false,
-        arity: 2,
-        summary: "modulo(a, b): remainder with the sign of b",
-    },
-    Builtin {
         name: "minimum",
         is_procedure: false,
         arity: 2,

@@ -741,7 +741,9 @@ impl<'a> Parser<'a> {
             Tok::WrapAdd => BinOp::WrapAdd,
             Tok::WrapSub => BinOp::WrapSub,
             Tok::WrapMul => BinOp::WrapMul,
-            Tok::Percent => BinOp::Rem,
+            Tok::Percent => BinOp::Mod,
+            Tok::Keyword(Kw::Rem) => BinOp::Rem,
+            Tok::Keyword(Kw::Mod) => BinOp::Mod,
             _ => return None,
         })
     }
