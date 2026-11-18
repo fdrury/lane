@@ -398,8 +398,40 @@ procedure main(void) {
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
         let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
         assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
-        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a if x__count > 1 {\n        leave context_a;\n    } else if x__count > 2 {\n        leave context_a;\n    } else {\n        // neither\n        leave context_a;\n    } end context_a\n    return;\n}\n";
-        assert_eq!(run(overlap).unwrap_err(), vec!["L1004"]);
+        // R55: first match wins, and later conditions are not evaluated.
+        let ordered = "procedure main(void) {
+    variable n__count := 5;
+    variable a__count[2] := { all 0 };
+    variable i__count := 2;
+    start context_a if n__count > 3 {
+        print(1);
+        leave context_a;
+    } else if n__count > 4 {
+        print(2);
+        leave context_a;
+    } else {
+        print(3);
+        leave context_a;
+    } end context_a
+    start context_b if i__count >= 2 {
+        print(4);
+        leave context_b;
+    } else if a__count[i__count] == 0 {
+        print(5);
+        leave context_b;
+    } else {
+        print(6);
+        leave context_b;
+    } end context_b
+    return;
+}
+";
+        assert_eq!(
+            run(ordered).unwrap(),
+            "1
+4
+"
+        );
     }
 
     #[test]

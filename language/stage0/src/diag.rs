@@ -475,13 +475,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `modulo(a, b)` for whole-number division.",
     ),
     (
-        "L1004",
-        "Guards overlap (run time)",
-        "Two arm conditions of one context were true at once. They must be mutually \
-      exclusive (R9), so their order never matters. The \
-      prover will check this at compile time; stage 0 checks it while running.",
-    ),
-    (
         "L1005",
         "No guard true (run time)",
         "No branch condition was true and there is no `else` branch.",

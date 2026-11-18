@@ -396,23 +396,12 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// Pick the arm whose condition is true. Arms must be mutually exclusive
-    /// (R9); until the prover exists, the remaining arms are checked at run
-    /// time. Errors in later conditions are ignored, since they may depend
-    /// on the chosen condition being false.
+    /// Pick the first arm whose condition is true (R55: C-style first match).
+    /// Later conditions are not evaluated, so `if i >= n ... else if a[i] == 0`
+    /// is safe.
     fn choose_arm(&mut self, arms: &[Branch]) -> R<Option<usize>> {
         for (i, arm) in arms.iter().enumerate() {
             if self.cond(&arm.cond)? {
-                for later in &arms[i + 1..] {
-                    if let Ok(true) = self.cond(&later.cond) {
-                        return Err(rt(
-                            "L1004",
-                            later.cond.span,
-                            "two conditions are true at once",
-                        )
-                        .with_help("conditions in one context must be mutually exclusive"));
-                    }
-                }
                 return Ok(Some(i));
             }
         }
