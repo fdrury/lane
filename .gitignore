@@ -8,3 +8,7 @@
 *.swp
 .DS_Store
 Thumbs.db
+
+# Advent of Code: puzzle inputs are personal and must not be redistributed
+# (see adventofcode.com/about). Keep them local only.
+projects/advent-of-code/**/input*

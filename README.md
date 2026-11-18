@@ -4,7 +4,7 @@ Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
 
 Status: **early design**. No compiler exists yet. Decisions and open
-questions are recorded in [docs/design-notes.md](docs/design-notes.md).
+questions are recorded in [language/docs/design-notes.md](language/docs/design-notes.md).
 
 ## Principles
 
@@ -17,6 +17,30 @@ questions are recorded in [docs/design-notes.md](docs/design-notes.md).
 - Nothing happens behind the scenes: no implicit conversions, no
   precedence rules, no hidden optimizations.
 - Stand-alone native compiler, designed to compile itself.
+
+## Repository layout
+
+| Path | Contents |
+|------|----------|
+| `language/docs/` | Design notes and, later, the language reference |
+| `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
+| `language/examples/` | Small example programs |
+| `projects/` | Programs written in Lane (Advent of Code, and later coreutils) |
+
+## Stage 0 compiler
+
+```
+cd language/stage0
+cargo build
+cargo test
+./target/debug/lane check ../examples/mistakes.lane
+./target/debug/lane check ../examples/mistakes.lane --format json
+./target/debug/lane explain L0301
+```
+
+Implemented so far: lexer, parser, and checks for names, scopes, contexts,
+arrays, and the no-precedence rule. Types, units, the bakery, and proofs
+are not implemented yet.
 
 ## Contributing
 

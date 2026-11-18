@@ -1,0 +1,553 @@
+//! Semantic checks for stage 0: names, scopes, control flow, arrays.
+//! Types, units, and proofs need the bakery and are not checked yet.
+
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use crate::names;
+use crate::span::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SymKind {
+    Constant,
+    Variable,
+    Param(Mode),
+    Function,
+}
+
+#[derive(Debug, Clone)]
+struct Sym {
+    kind: SymKind,
+    dims: usize,
+    is_global: bool,
+    /// For functions: whether the result is void, and the parameter count.
+    void_result: bool,
+    param_count: usize,
+    /// For integer constants: the value (used for array sizes).
+    int_value: Option<i128>,
+}
+
+pub struct Checker {
+    globals: HashMap<String, Sym>,
+    scopes: Vec<HashMap<String, Sym>>,
+    contexts: Vec<String>,
+    /// Inside a function that returns a value (must be side-effect free).
+    in_valued_function: bool,
+    pub diags: Vec<Diagnostic>,
+}
+
+impl Checker {
+    pub fn new() -> Self {
+        Checker {
+            globals: HashMap::new(),
+            scopes: Vec::new(),
+            contexts: Vec::new(),
+            in_valued_function: false,
+            diags: Vec::new(),
+        }
+    }
+
+    fn err(&mut self, code: &'static str, span: Span, msg: impl Into<String>) {
+        self.diags.push(Diagnostic::error(code, span, msg));
+    }
+
+    fn lookup(&self, norm: &str) -> Option<&Sym> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(s) = scope.get(norm) {
+                return Some(s);
+            }
+        }
+        self.globals.get(norm)
+    }
+
+    fn check_value_name(&mut self, name: &Name, is_constant: bool) {
+        if names::check_shape(&name.text, name.span, &mut self.diags) {
+            if names::is_context_name(&name.norm) || name.norm.starts_with(names::CONTEXT_PREFIX) {
+                self.err("L0402", name.span, format!(
+                    "`{}` uses the `context_` prefix, which is reserved for contexts",
+                    name.text
+                ));
+            }
+        }
+        names::check_case(&name.text, is_constant, name.span, &mut self.diags);
+    }
+
+    fn declare_global(&mut self, name: &Name, sym: Sym) {
+        if self.globals.contains_key(&name.norm) {
+            self.err("L0604", name.span, format!("`{}` is already declared", name.text));
+            return;
+        }
+        self.globals.insert(name.norm.clone(), sym);
+    }
+
+    fn declare_local(&mut self, name: &Name, sym: Sym) {
+        if self.lookup(&name.norm).is_some() {
+            let in_same = self.scopes.last().is_some_and(|s| s.contains_key(&name.norm));
+            if in_same {
+                self.err("L0604", name.span, format!("`{}` is already declared", name.text));
+            } else {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0607",
+                        name.span,
+                        format!("`{}` shadows a name from an enclosing scope", name.text),
+                    )
+                    .with_help("choose a different name"),
+                );
+            }
+            return;
+        }
+        self.scopes.last_mut().expect("scope").insert(name.norm.clone(), sym);
+    }
+
+    pub fn check_program(&mut self, program: &Program) {
+        // Pass 1: declare all globals so functions can be used before their
+        // definition.
+        for item in &program.items {
+            match item {
+                Item::Decl(d) => {
+                    self.check_value_name(&d.name, d.is_const);
+                    let int_value = match (&d.init, d.is_const) {
+                        (Init::Expr(Expr { kind: ExprKind::Int(s), .. }), true) => s.parse().ok(),
+                        _ => None,
+                    };
+                    let sym = Sym {
+                        kind: if d.is_const { SymKind::Constant } else { SymKind::Variable },
+                        dims: d.dims.len(),
+                        is_global: true,
+                        void_result: false,
+                        param_count: 0,
+                        int_value,
+                    };
+                    self.declare_global(&d.name, sym);
+                }
+                Item::Function(f) => {
+                    names::check_shape(&f.name.text, f.name.span, &mut self.diags);
+                    names::check_case(&f.name.text, false, f.name.span, &mut self.diags);
+                    if f.name.norm.contains("__") {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0405",
+                                f.name.span,
+                                format!("function name `{}` contains a unit", f.name.text),
+                            )
+                            .with_help("put the unit on the result name instead"),
+                        );
+                    }
+                    if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
+                        self.err("L0402", f.name.span, "the `context_` prefix is reserved for contexts");
+                    }
+                    let sym = Sym {
+                        kind: SymKind::Function,
+                        dims: 0,
+                        is_global: true,
+                        void_result: f.result.is_none(),
+                        param_count: f.params.len(),
+                        int_value: None,
+                    };
+                    self.declare_global(&f.name, sym);
+                }
+            }
+        }
+        // Pass 2: check bodies and initializers.
+        for item in &program.items {
+            match item {
+                Item::Decl(d) => self.check_decl_body(d),
+                Item::Function(f) => self.check_function(f),
+            }
+        }
+    }
+
+    fn check_decl_body(&mut self, d: &Decl) {
+        let mut sizes = Vec::new();
+        for dim in &d.dims {
+            self.expr(dim);
+            let size = match &dim.kind {
+                ExprKind::Int(s) => s.parse::<i128>().ok(),
+                ExprKind::Name(n) => self.lookup(&n.norm).and_then(|s| s.int_value),
+                _ => None,
+            };
+            match size {
+                Some(v) if v > 0 => sizes.push(v as usize),
+                _ => {
+                    self.err("L0615", dim.span, "array size must be a positive constant");
+                    return;
+                }
+            }
+        }
+        self.check_init(&d.init, &sizes);
+    }
+
+    fn check_init(&mut self, init: &Init, sizes: &[usize]) {
+        match (init, sizes.first()) {
+            (Init::Expr(e), None) => self.expr(e),
+            (Init::Expr(e), Some(_)) => {
+                self.err("L0617", e.span, "an array needs a `{ ... }` initializer");
+            }
+            (Init::Fill { value, .. }, Some(_)) => self.expr(value),
+            (Init::Fill { span, .. }, None) | (Init::List { open: span, .. }, None) => {
+                self.err("L0616", *span, "only arrays take `{ ... }` initializers");
+            }
+            (Init::List { items, open, close }, Some(&n)) => {
+                if items.len() != n {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0601",
+                            open.to(*close),
+                            format!("declared size is {n} but the initializer has {} items", items.len()),
+                        )
+                        .with_help("list every item, or use a fill form such as `{ all 0 }`"),
+                    );
+                }
+                // Layout (R42): one item per line, closing brace on its own line.
+                let mut prev_line = open.line;
+                for item in items {
+                    let s = item.span();
+                    if s.line == prev_line {
+                        self.diags.push(
+                            Diagnostic::error("L0603", s, "each array item goes on its own line"),
+                        );
+                    }
+                    prev_line = s.end_line;
+                }
+                if !items.is_empty() && close.line == prev_line {
+                    self.err("L0603", *close, "the closing `}` goes on its own line");
+                }
+                for item in items {
+                    self.check_init(item, &sizes[1..]);
+                }
+            }
+        }
+    }
+
+    fn check_function(&mut self, f: &Function) {
+        self.scopes.push(HashMap::new());
+        self.in_valued_function = f.result.is_some();
+        if let Some(r) = &f.result {
+            names::check_shape(&r.text, r.span, &mut self.diags);
+        }
+        for p in &f.params {
+            self.check_value_name(&p.name, false);
+            if f.result.is_some() && p.mode != Mode::In {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0613",
+                        p.name.span,
+                        "a function with a result cannot have `out` parameters",
+                    )
+                    .with_help("make the function `void`, or return the value instead"),
+                );
+            }
+            let sym = Sym {
+                kind: SymKind::Param(p.mode),
+                dims: 0,
+                is_global: false,
+                void_result: false,
+                param_count: 0,
+                int_value: None,
+            };
+            self.declare_local(&p.name, sym);
+        }
+        for e in f.requires.iter().chain(&f.ensures) {
+            self.expr(e);
+        }
+        self.block(&f.body);
+        if !terminates(&f.body) {
+            self.diags.push(
+                Diagnostic::error("L0504", f.body.close, format!(
+                    "function `{}` can reach its end without `return`", f.name.text
+                ))
+                .with_help("end every path with `return`, even in `void` functions"),
+            );
+        }
+        self.check_returns(&f.body, f.result.is_some());
+        self.scopes.pop();
+        self.in_valued_function = false;
+    }
+
+    fn check_returns(&mut self, b: &Block, valued: bool) {
+        for s in &b.stmts {
+            match &s.kind {
+                StmtKind::Return(v) => match (v, valued) {
+                    (None, true) => self.err("L0506", s.span, "this function must return a value"),
+                    (Some(e), false) => {
+                        self.err("L0507", e.span, "a `void` function returns with a bare `return;`")
+                    }
+                    _ => {}
+                },
+                StmtKind::Context { body, .. } => self.check_returns(body, valued),
+                StmtKind::Guards { branches, otherwise } => {
+                    for br in branches {
+                        self.check_returns(&br.body, valued);
+                    }
+                    if let Some(o) = otherwise {
+                        self.check_returns(o, valued);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        self.scopes.push(HashMap::new());
+        let mut terminated: Option<Span> = None;
+        for s in &b.stmts {
+            if let Some(_) = terminated {
+                self.diags.push(
+                    Diagnostic::error("L0508", s.span, "unreachable code")
+                        .with_help("remove it; nothing after `leave`, `restart`, or `return` runs"),
+                );
+                terminated = None; // report once per run of dead code
+            }
+            self.stmt(s);
+            if is_terminator(s) {
+                terminated = Some(s.span);
+            }
+        }
+        self.scopes.pop();
+    }
+
+    fn check_target(&mut self, target: &Name) {
+        if !self.contexts.iter().any(|c| *c == target.norm) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0501",
+                    target.span,
+                    format!("`{}` is not an enclosing context", target.text),
+                )
+                .with_help("`leave`/`restart` must name a context this statement is inside"),
+            );
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                self.check_value_name(&d.name, d.is_const);
+                self.check_decl_body(d);
+                let int_value = match (&d.init, d.is_const) {
+                    (Init::Expr(Expr { kind: ExprKind::Int(v), .. }), true) => v.parse().ok(),
+                    _ => None,
+                };
+                let sym = Sym {
+                    kind: if d.is_const { SymKind::Constant } else { SymKind::Variable },
+                    dims: d.dims.len(),
+                    is_global: false,
+                    void_result: false,
+                    param_count: 0,
+                    int_value,
+                };
+                self.declare_local(&d.name, sym);
+            }
+            StmtKind::Assign { target, value } => {
+                self.place(target);
+                self.expr(value);
+            }
+            StmtKind::Call(e) => {
+                if let ExprKind::Call { callee, args } = &e.kind {
+                    self.call(callee, args, e.span, true);
+                }
+            }
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    self.expr(e);
+                }
+            }
+            StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
+                self.check_target(target);
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+            }
+            StmtKind::Context { name, body, end_name } => {
+                if !names::is_context_name(&name.norm) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0401",
+                            name.span,
+                            format!("context name `{}` must start with `context_`", name.text),
+                        )
+                        .with_help(format!("rename it `context_{}`", name.text)),
+                    );
+                } else {
+                    names::check_shape(&name.text, name.span, &mut self.diags);
+                }
+                if end_name.norm != name.norm {
+                    self.err("L0404", end_name.span, format!(
+                        "`end {}` does not match `start {}`", end_name.text, name.text
+                    ));
+                }
+                if self.contexts.contains(&name.norm) || self.lookup(&name.norm).is_some() {
+                    self.err("L0607", name.span, format!(
+                        "`{}` reuses a name from an enclosing scope", name.text
+                    ));
+                }
+                self.contexts.push(name.norm.clone());
+                self.block(body);
+                self.contexts.pop();
+                if !terminates(body) {
+                    self.diags.push(
+                        Diagnostic::error("L0502", body.close, format!(
+                            "context `{}` can reach its end without `leave` or `restart`",
+                            name.text
+                        ))
+                        .with_help(format!(
+                            "end every path with `leave {0};` or `restart {0};`",
+                            name.text
+                        )),
+                    );
+                }
+            }
+            StmtKind::Guards { branches, otherwise } => {
+                for br in branches {
+                    self.expr(&br.cond);
+                    self.block(&br.body);
+                    if !terminates(&br.body) {
+                        self.err("L0503", br.body.close, "this branch can reach its end without `leave`, `restart`, or `return`");
+                    }
+                }
+                match otherwise {
+                    Some(o) => {
+                        self.block(o);
+                        if !terminates(o) {
+                            self.err("L0503", o.close, "this branch can reach its end without `leave`, `restart`, or `return`");
+                        }
+                    }
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error("L0505", s.span, "these guards are not proven exhaustive")
+                                .with_help("stage 0 has no prover yet: add an `otherwise` branch"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// An assignment target: must be writable.
+    fn place(&mut self, target: &Expr) {
+        let (name, indices) = match &target.kind {
+            ExprKind::Name(n) => (n, &[][..]),
+            ExprKind::Index { base, indices } => (base, &indices[..]),
+            _ => return,
+        };
+        for i in indices {
+            self.expr(i);
+        }
+        let Some(sym) = self.lookup(&name.norm).cloned() else {
+            self.err("L0605", name.span, format!("`{}` is not declared", name.text));
+            return;
+        };
+        match sym.kind {
+            SymKind::Constant | SymKind::Param(Mode::In) => {
+                self.err("L0606", name.span, format!("`{}` is read-only", name.text));
+            }
+            SymKind::Function => {
+                self.err("L0608", name.span, format!("`{}` is a function", name.text));
+            }
+            _ => {}
+        }
+        if sym.is_global && self.in_valued_function {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0614",
+                    name.span,
+                    format!("a function with a result cannot write global `{}`", name.text),
+                )
+                .with_help("make the function `void`, or keep the state local"),
+            );
+        }
+        self.check_index_count(name, &sym, indices.len());
+    }
+
+    fn check_index_count(&mut self, name: &Name, sym: &Sym, count: usize) {
+        if sym.kind != SymKind::Function && sym.dims != count {
+            if sym.dims == 0 {
+                self.err("L0609", name.span, format!("`{}` is not an array", name.text));
+            } else {
+                self.err("L0609", name.span, format!(
+                    "`{}` has {} dimension(s) but {} index(es) were given",
+                    name.text, sym.dims, count
+                ));
+            }
+        }
+    }
+
+    fn call(&mut self, callee: &Name, args: &[Expr], span: Span, as_statement: bool) {
+        for a in args {
+            self.expr(a);
+        }
+        let Some(sym) = self.lookup(&callee.norm).cloned() else {
+            self.err("L0605", callee.span, format!("function `{}` is not declared", callee.text));
+            return;
+        };
+        if sym.kind != SymKind::Function {
+            self.err("L0608", callee.span, format!("`{}` is not a function", callee.text));
+            return;
+        }
+        if sym.param_count != args.len() {
+            self.err("L0618", span, format!(
+                "`{}` takes {} argument(s) but {} were given",
+                callee.text, sym.param_count, args.len()
+            ));
+        }
+        if as_statement && !sym.void_result {
+            self.diags.push(
+                Diagnostic::error("L0612", span, format!("the result of `{}` is discarded", callee.text))
+                    .with_help("assign the result to a variable"),
+            );
+        }
+        if !as_statement && sym.void_result {
+            self.err("L0611", span, format!("`{}` is `void` and has no value", callee.text));
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Str(_) => {}
+            ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
+                None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                Some(sym) if sym.kind == SymKind::Function => {
+                    self.err("L0608", n.span, format!("`{}` is a function; call it with `( )`", n.text))
+                }
+                Some(sym) if sym.dims > 0 => {
+                    self.err("L0609", n.span, format!("`{}` is an array; index it", n.text))
+                }
+                Some(_) => {}
+            },
+            ExprKind::Index { base, indices } => {
+                for i in indices {
+                    self.expr(i);
+                }
+                match self.lookup(&base.norm).cloned() {
+                    None => self.err("L0605", base.span, format!("`{}` is not declared", base.text)),
+                    Some(sym) => self.check_index_count(base, &sym, indices.len()),
+                }
+            }
+            ExprKind::Call { callee, args } => self.call(callee, args, e.span, false),
+            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+        }
+    }
+}
+
+fn is_terminator(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Return(_) => true,
+        StmtKind::Leave { cond: None, .. } | StmtKind::Restart { cond: None, .. } => true,
+        StmtKind::Guards { branches, otherwise: Some(o) } => {
+            branches.iter().all(|b| terminates(&b.body)) && terminates(o)
+        }
+        _ => false,
+    }
+}
+
+/// Every path through the block ends in `leave`, `restart`, or `return`.
+fn terminates(b: &Block) -> bool {
+    b.stmts.last().is_some_and(is_terminator)
+}

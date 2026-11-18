@@ -1,0 +1,267 @@
+//! Diagnostics: stable error codes, human and JSON rendering, and the
+//! `lane explain` registry.
+
+use crate::span::Span;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+impl Severity {
+    fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub severity: Severity,
+    pub message: String,
+    pub span: Span,
+    pub help: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn error(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            code,
+            severity: Severity::Error,
+            message: message.into(),
+            span,
+            help: None,
+        }
+    }
+
+    pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+        Diagnostic {
+            code,
+            severity: Severity::Warning,
+            message: message.into(),
+            span,
+            help: None,
+        }
+    }
+
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
+}
+
+/// Render one diagnostic for a terminal, with the offending source line.
+pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
+    let mut out = format!(
+        "{}[{}]: {}\n  --> {}:{}:{}\n",
+        d.severity.as_str(),
+        d.code,
+        d.message,
+        file,
+        d.span.line,
+        d.span.col
+    );
+    if let Some(text) = source.lines().nth(d.span.line.saturating_sub(1) as usize) {
+        let gutter = d.span.line.to_string();
+        let pad = " ".repeat(gutter.len());
+        let start = d.span.col.max(1) as usize;
+        let width = if d.span.end_line == d.span.line && d.span.end_col > d.span.col {
+            (d.span.end_col - d.span.col) as usize
+        } else {
+            1
+        };
+        out.push_str(&format!("{pad} |\n{gutter} | {text}\n{pad} | "));
+        out.push_str(&" ".repeat(start - 1));
+        out.push_str(&"^".repeat(width));
+        out.push('\n');
+    }
+    if let Some(h) = &d.help {
+        out.push_str(&format!("  = help: {h}\n"));
+    }
+    out.push_str(&format!("  = explain: lane explain {}\n", d.code));
+    out
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Render diagnostics as a single JSON document (stable, machine-readable).
+pub fn render_json(items: &[(String, Diagnostic)]) -> String {
+    let mut out = String::from("{\"diagnostics\":[");
+    for (i, (file, d)) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"code\":\"{}\",\"severity\":\"{}\",\"message\":\"{}\",\"file\":\"{}\",\
+             \"line\":{},\"column\":{},\"end_line\":{},\"end_column\":{},\"help\":{}}}",
+            d.code,
+            d.severity.as_str(),
+            json_escape(&d.message),
+            json_escape(file),
+            d.span.line,
+            d.span.col,
+            d.span.end_line,
+            d.span.end_col,
+            match &d.help {
+                Some(h) => format!("\"{}\"", json_escape(h)),
+                None => "null".to_string(),
+            }
+        ));
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Registry for `lane explain`: (code, title, explanation).
+pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
+    ("L0101", "Invalid character",
+     "Lane source files are 7-bit ASCII. Characters outside ASCII (and most control \
+      characters) are not allowed anywhere, including comments and strings.\n\
+      Units such as degree or micro are spelled out in names (e.g. `__microsecond`) and \
+      rendered as symbols by the editor."),
+    ("L0102", "Unterminated string",
+     "A string literal must close with `\"` on the same line."),
+    ("L0103", "Invalid escape sequence",
+     "Strings support only these escapes: \\\\  \\\"  \\n  \\t"),
+    ("L0104", "A lone `=` is not an operator",
+     "Lane uses `:=` for assignment and `==` for equality (R19). A single `=` is always \
+      an error, so C's `if (a = b)` bug cannot happen.\n\
+      Fix: write `x := 5;` to assign or `x == 5` to compare."),
+    ("L0105", "A lone `!` is not an operator",
+     "Lane writes logical negation as `not`. `!` only appears in `!=`."),
+    ("L0106", "Malformed number",
+     "Numbers are written as digits, optionally followed by `.` and more digits \
+      (e.g. `42`, `0.05`). Exponents and suffixes are not supported."),
+    ("L0108", "Block comments are not supported",
+     "Lane has only `//` line comments (R40). Block comments can be left unterminated \
+      and swallow code, or nest confusingly. Start every comment line with `//`."),
+    ("L0109", "Expected `:=`",
+     "A lone `:` is not an operator. Assignment is written `:=`."),
+    ("L0201", "Syntax error",
+     "The parser expected something different at this point. The message names what was \
+      expected."),
+    ("L0202", "Unsupported construct in stage 0",
+     "This construct is reserved for the language but the stage 0 bootstrap compiler does \
+      not implement it yet."),
+    ("L0207", "`otherwise` without `when`",
+     "`otherwise` must directly follow one or more `when` branches."),
+    ("L0301", "Mixed operators require parentheses",
+     "Lane has no operator precedence (R14). An expression may chain only the same \
+      associative operator (`a + b + c`, `a * b * c`, `p and q and r`). Anything else \
+      must be parenthesized.\n\
+      Fix: write `(a * b) / c` instead of `a * b / c`, and `(x > 0) and (y > 0)` instead \
+      of `x > 0 and y > 0`."),
+    ("L0302", "Operator cannot be chained",
+     "Non-associative operators (`-`, `/`, comparisons) cannot be chained, because the \
+      grouping changes the meaning.\n\
+      Fix: write `(a - b) - c`, or use `and` to combine comparisons: \
+      `(a < b) and (b < c)`."),
+    ("L0401", "Context name must start with `context_`",
+     "Every context name starts with the reserved prefix `context_` (R39), e.g. \
+      `start context_scan_sensors {`."),
+    ("L0402", "`context_` prefix is reserved",
+     "Only contexts may use names beginning with `context_` (R39). Rename this item."),
+    ("L0403", "Malformed name",
+     "Names are snake_case words separated by single underscores, with at most one \
+      double underscore `__` separating the unit: `left_wheel_speed__metre_per_second`. \
+      Names may not start or end with `_` or contain `___`."),
+    ("L0404", "Mismatched context end",
+     "The name after `end` must match the name after `start`."),
+    ("L0405", "Function names carry no unit",
+     "Only values have units. Function names may not contain `__`. The unit belongs to \
+      the result name in the return position."),
+    ("L0501", "Unknown context target",
+     "`leave` and `restart` must name a context that encloses this statement within the \
+      same function."),
+    ("L0502", "Context can fall off its end",
+     "Every path through a context must end in an explicit `leave` or `restart` (R7). \
+      Falling off the end is not allowed."),
+    ("L0503", "Branch can fall off its end",
+     "Every `when`/`otherwise` branch must end in `leave`, `restart`, or `return` (R9)."),
+    ("L0504", "Function can fall off its end",
+     "Every path through a function must end in `return` (explicitly, even for `void`)."),
+    ("L0505", "Guards not proven exhaustive",
+     "Guards must be exhaustive (R9). Stage 0 has no prover yet, so a group of `when` \
+      branches must end with an explicit `otherwise` branch."),
+    ("L0506", "Missing return value",
+     "A function with a result must return a value: `return <expression>;`."),
+    ("L0507", "Void function returns a value",
+     "A `void` function returns with a bare `return;`."),
+    ("L0508", "Unreachable code",
+     "Code after `leave`, `restart`, or `return` can never run. Dead code is a compile \
+      error (DO-178C requires dead code to be removed from source)."),
+    ("L0601", "Array initializer size mismatch",
+     "The number of items in an array initializer must equal the declared size (R42)."),
+    ("L0602", "Missing trailing comma",
+     "Every item in an array initializer ends with a comma, including the last (R42)."),
+    ("L0603", "One item per line",
+     "Array initializer items each go on their own line, with the closing brace on its \
+      own line (R42). Fill forms such as `{ all 0 }` may stay on one line."),
+    ("L0604", "Duplicate declaration",
+     "This name is already declared in the same scope. Names are case-insensitive (R28), \
+      so `Speed__knot` and `speed__knot` are the same name."),
+    ("L0605", "Undeclared name",
+     "This name is not declared in any enclosing scope."),
+    ("L0606", "Assignment to a read-only value",
+     "Constants and `in` parameters cannot be assigned."),
+    ("L0607", "Shadowing is not allowed",
+     "A local declaration may not reuse a name from an enclosing scope, including global \
+      names and parameters."),
+    ("L0608", "Wrong kind of name",
+     "A function was used as a value, or a value was called as a function."),
+    ("L0609", "Wrong number of indices",
+     "Index an array with one index per dimension, e.g. `grid__each[2][3]`."),
+    ("L0611", "Void function used as a value",
+     "A `void` function produces no value and can only be called as a statement."),
+    ("L0612", "Result discarded",
+     "A function's result must be used. Assign it or use it in an expression."),
+    ("L0613", "Function with a result has `out` parameters",
+     "Functions that return a value must be free of side effects (R37). Use a `void` \
+      function with `out` parameters instead, or return the value."),
+    ("L0614", "Function with a result writes global state",
+     "Functions that return a value must be free of side effects (R37). Only `void` \
+      functions may write module-level variables."),
+    ("L0615", "Array size must be constant",
+     "Array sizes are compile-time constants (R5): an integer literal or a constant whose \
+      value is an integer literal."),
+    ("L0616", "Scalar initialized with a list",
+     "Only arrays take `{ ... }` initializers."),
+    ("L0617", "Array needs a list initializer",
+     "Arrays are initialized with `{ ... }` listing every item, or a fill form \
+      `{ all <value> }`."),
+    ("L0618", "Wrong number of arguments",
+     "A call must pass exactly one argument per declared parameter."),
+    ("L0901", "Constant casing",
+     "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
+      is a style rule the formatter enforces."),
+    ("L0902", "Name casing",
+     "Variables, functions, and parameters are written in lower snake_case (R31)."),
+    ("L0904", "One statement per line",
+     "Each statement goes on its own line (R13)."),
+];
+
+pub fn explain(code: &str) -> Option<String> {
+    let code_upper = code.to_ascii_uppercase();
+    EXPLANATIONS
+        .iter()
+        .find(|(c, _, _)| *c == code_upper)
+        .map(|(c, title, text)| format!("{c}: {title}\n\n{text}\n"))
+}

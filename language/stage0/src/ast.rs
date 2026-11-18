@@ -1,0 +1,171 @@
+//! Abstract syntax tree for the stage 0 subset of Lane.
+
+use crate::span::Span;
+
+#[derive(Debug, Clone)]
+pub struct Name {
+    /// As written in the source.
+    pub text: String,
+    /// Lowercased. Names are case-insensitive (R28).
+    pub norm: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+}
+
+impl BinOp {
+    /// Operators that may be chained without parentheses (R14).
+    pub fn is_associative(self) -> bool {
+        matches!(self, BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or)
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::And => "and",
+            BinOp::Or => "or",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprKind {
+    Int(String),
+    Decimal(String),
+    Str(String),
+    Name(Name),
+    Index { base: Name, indices: Vec<Expr> },
+    Call { callee: Name, args: Vec<Expr> },
+    Unary { op: UnOp, operand: Box<Expr> },
+    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Init {
+    Expr(Expr),
+    /// `{ item, item, }`; nested for multi-dimensional arrays.
+    List { items: Vec<Init>, open: Span, close: Span },
+    /// `{ all value }`
+    Fill { value: Expr, span: Span },
+}
+
+impl Init {
+    pub fn span(&self) -> Span {
+        match self {
+            Init::Expr(e) => e.span,
+            Init::List { open, close, .. } => open.to(*close),
+            Init::Fill { span, .. } => *span,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Decl {
+    pub is_const: bool,
+    pub name: Name,
+    pub dims: Vec<Expr>,
+    pub init: Init,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    In,
+    Out,
+    InOut,
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub mode: Mode,
+    pub name: Name,
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub open: Span,
+    pub close: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Branch {
+    pub cond: Expr,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone)]
+pub enum StmtKind {
+    Decl(Decl),
+    Assign { target: Expr, value: Expr },
+    Call(Expr),
+    Return(Option<Expr>),
+    Leave { target: Name, cond: Option<Expr> },
+    Restart { target: Name, cond: Option<Expr> },
+    Context { name: Name, body: Block, end_name: Name },
+    Guards { branches: Vec<Branch>, otherwise: Option<Block> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct Function {
+    /// `None` means `void`.
+    pub result: Option<Name>,
+    pub name: Name,
+    pub params: Vec<Param>,
+    pub requires: Vec<Expr>,
+    pub ensures: Vec<Expr>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum Item {
+    Decl(Decl),
+    Function(Function),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Program {
+    pub items: Vec<Item>,
+}

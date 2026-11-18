@@ -1,0 +1,10 @@
+[package]
+name = "lane"
+version = "0.0.1"
+edition = "2021"
+description = "Stage 0 bootstrap compiler for the Lane programming language"
+publish = false
+
+# Deliberately zero dependencies: smaller supply-chain surface and less to
+# qualify. Keep it that way unless there is a strong reason.
+[dependencies]
