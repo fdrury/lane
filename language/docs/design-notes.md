@@ -1617,6 +1617,33 @@ variable samples__volt[3] := {
   - Multi-dimensional arrays use nested braces, one row per line:
     `matrix__metre[3][3]`.
 
+## Under discussion (2026-11-17, latest round)
+
+- **Parameters (revisiting R37).** Owner's latest direction: keep
+  functions and procedures, but **all parameters are by value**, with no
+  `out` or `in out`. A line then changes at most one variable, visibly:
+  `x := f(x);`.
+  - Functions return one value (possibly a record).
+  - Procedures return nothing and exist for effects (I/O, module state).
+  - Several outputs come back as a record.
+  - Cost: large arrays and records are copied in and out. The likely
+    remedy is a documented, deterministic rule that `grid := step(grid)`
+    updates in place without changing meaning (Ada already leaves
+    by-copy vs. by-reference to the compiler for composite types).
+- **Entry point.** `main` for programs vs. the manifest naming the entry
+  function. Libraries have no entry point. Embedded programs' real
+  entry points are RTOS tasks and interrupt handlers, declared
+  statically.
+- **Nullability.** Owner: every type is either nullable or non-nullable.
+  Outcome types with several statuses (each with its own payload) are
+  also attractive. Sizing stays static: tag + largest payload, all
+  ranges known. Proposal: non-nullable by default; nullable types
+  declared in the bakery as distinct types, so the name shows it (e.g.
+  `left_airspeed_reading__knot`).
+- **The "if" question.** Owner noticed that `leave context_x when cond;`
+  already acts as a one-armed if (a conditional jump with no else). That
+  could inform a general answer.
+
 ## Stage 0 status (2026-11-17)
 
 `language/stage0` (Rust, zero dependencies):
