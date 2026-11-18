@@ -13,15 +13,15 @@
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
-//!            | "start" NAME ("if" expr)? block "end" NAME
-//!            | "if" expr block ("else" "if" expr block)* ("else" block)?
+//!            | "start" NAME (block | arms) "end" NAME
+//! arms      := "if" expr block ("else" "if" expr block)* ("else" block)?
 //!            | ("leave" | "restart") NAME ("if" expr)? ";"
 //!            | "return" expr? ";"
 //!            | place ":=" expr ";"
 //!            | call ";"
 //! expr      := unary (BINOP unary)*      -- no precedence: see R14
 //! unary     := "-" primary | "not" primary | primary
-//! primary   := INT | DECIMAL | STRING | "(" expr ")"
+//! primary   := INT | DECIMAL | STRING | "true" | "false" | "(" expr ")"
 //!            | NAME ("(" args ")" | ("[" expr "]")+)?
 //! ```
 
@@ -40,7 +40,11 @@ type PResult<T> = Result<T, ()>;
 
 impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Token]) -> Self {
-        Parser { toks, pos: 0, diags: Vec::new() }
+        Parser {
+            toks,
+            pos: 0,
+            diags: Vec::new(),
+        }
     }
 
     fn peek(&self) -> &Tok {
@@ -88,8 +92,11 @@ impl<'a> Parser<'a> {
     fn error_expected(&mut self, what: &str) {
         let found = self.peek().describe();
         let span = self.span();
-        self.diags
-            .push(Diagnostic::error("L0201", span, format!("expected {what}, found {found}")));
+        self.diags.push(Diagnostic::error(
+            "L0201",
+            span,
+            format!("expected {what}, found {found}"),
+        ));
     }
 
     fn expect(&mut self, t: Tok, what: &str) -> PResult<Span> {
@@ -108,7 +115,11 @@ impl<'a> Parser<'a> {
     fn name(&mut self, what: &str) -> PResult<Name> {
         if let Tok::Ident(text) = self.peek().clone() {
             let span = self.bump().span;
-            Ok(Name { norm: text.to_ascii_lowercase(), text, span })
+            Ok(Name {
+                norm: text.to_ascii_lowercase(),
+                text,
+                span,
+            })
         } else {
             self.error_expected(what);
             Err(())
@@ -238,7 +249,13 @@ impl<'a> Parser<'a> {
         }
         let init = self.init()?;
         let end = self.expect(Tok::Semi, "`;`")?;
-        Ok(Decl { is_const, name, dims, init, span: start.to(end) })
+        Ok(Decl {
+            is_const,
+            name,
+            dims,
+            init,
+            span: start.to(end),
+        })
     }
 
     fn init(&mut self) -> PResult<Init> {
@@ -249,7 +266,10 @@ impl<'a> Parser<'a> {
         if self.eat_kw(Kw::All) {
             let value = self.expr()?;
             let close = self.expect(Tok::RBrace, "`}`")?;
-            return Ok(Init::Fill { value, span: open.to(close) });
+            return Ok(Init::Fill {
+                value,
+                span: open.to(close),
+            });
         }
         let mut items = Vec::new();
         loop {
@@ -283,8 +303,12 @@ impl<'a> Parser<'a> {
         } else if self.at_kw(Kw::Void) {
             let span = self.bump().span;
             self.diags.push(
-                Diagnostic::error("L0208", span, "a function without a result is a `procedure`")
-                    .with_help("write `procedure name(...)` instead of `function void name(...)`"),
+                Diagnostic::error(
+                    "L0208",
+                    span,
+                    "a function without a result is a `procedure`",
+                )
+                .with_help("write `procedure name(...)` instead of `function void name(...)`"),
             );
             None
         } else {
@@ -341,7 +365,15 @@ impl<'a> Parser<'a> {
         }
         let body = self.block()?;
         let span = start.to(body.close);
-        Ok(Function { result, name, params, requires, ensures, body, span })
+        Ok(Function {
+            result,
+            name,
+            params,
+            requires,
+            ensures,
+            body,
+            span,
+        })
     }
 
     fn block(&mut self) -> PResult<Block> {
@@ -393,45 +425,60 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Constant) | Tok::Keyword(Kw::Variable) => {
                 let d = self.decl()?;
                 let span = d.span;
-                Ok(Stmt { kind: StmtKind::Decl(d), span })
+                Ok(Stmt {
+                    kind: StmtKind::Decl(d),
+                    span,
+                })
             }
             Tok::Keyword(Kw::Start) => {
                 self.bump();
                 let name = self.name("a context name")?;
-                let cond = self.opt_if()?;
-                let body = self.block()?;
+                let mut arms = Vec::new();
+                let mut default = None;
+                if self.eat_kw(Kw::If) {
+                    let cond = self.expr()?;
+                    let body = self.block()?;
+                    arms.push(Branch { cond, body });
+                    while self.eat_kw(Kw::Else) {
+                        if self.eat_kw(Kw::If) {
+                            let cond = self.expr()?;
+                            let body = self.block()?;
+                            arms.push(Branch { cond, body });
+                        } else {
+                            default = Some(self.block()?);
+                            break;
+                        }
+                    }
+                } else {
+                    default = Some(self.block()?);
+                }
                 self.expect_kw(Kw::End, "`end` followed by the context name")?;
                 let end_name = self.name("the context name after `end`")?;
                 let span = start.to(end_name.span);
-                Ok(Stmt { kind: StmtKind::Context { name, cond, body, end_name }, span })
+                Ok(Stmt {
+                    kind: StmtKind::Context {
+                        name,
+                        arms,
+                        default,
+                        end_name,
+                    },
+                    span,
+                })
             }
             Tok::Keyword(Kw::If) => {
-                // `if ... else if ... else`: guards are mutually exclusive
-                // and exhaustive (R9), so their order never matters.
-                self.bump();
-                let mut branches = Vec::new();
-                let cond = self.expr()?;
-                let body = self.block()?;
-                branches.push(Branch { cond, body });
-                let mut otherwise = None;
-                while self.eat_kw(Kw::Else) {
-                    if self.eat_kw(Kw::If) {
-                        let cond = self.expr()?;
-                        let body = self.block()?;
-                        branches.push(Branch { cond, body });
-                    } else {
-                        otherwise = Some(self.block()?);
-                        break;
-                    }
-                }
-                let end = self.prev_span();
-                Ok(Stmt { kind: StmtKind::Guards { branches, otherwise }, span: start.to(end) })
+                self.diags.push(
+                    Diagnostic::error("L0209", start, "a condition must belong to a named context")
+                        .with_help(
+                            "write `start context_name if condition { ... } end context_name`",
+                        ),
+                );
+                Err(())
             }
             Tok::Keyword(Kw::Else) => {
                 self.diags.push(Diagnostic::error(
                     "L0207",
                     start,
-                    "`else` must directly follow the `}` of an `if` branch",
+                    "`else` must directly follow the `}` of an `if` arm in a `start` line",
                 ));
                 self.bump();
                 let _ = self.block();
@@ -448,13 +495,23 @@ impl<'a> Parser<'a> {
                 } else {
                     StmtKind::Restart { target, cond }
                 };
-                Ok(Stmt { kind, span: start.to(end) })
+                Ok(Stmt {
+                    kind,
+                    span: start.to(end),
+                })
             }
             Tok::Keyword(Kw::Return) => {
                 self.bump();
-                let value = if *self.peek() == Tok::Semi { None } else { Some(self.expr()?) };
+                let value = if *self.peek() == Tok::Semi {
+                    None
+                } else {
+                    Some(self.expr()?)
+                };
                 let end = self.expect(Tok::Semi, "`;`")?;
-                Ok(Stmt { kind: StmtKind::Return(value), span: start.to(end) })
+                Ok(Stmt {
+                    kind: StmtKind::Return(value),
+                    span: start.to(end),
+                })
             }
             Tok::Keyword(Kw::Compare) | Tok::Keyword(Kw::Use) => {
                 self.diags.push(Diagnostic::error(
@@ -477,13 +534,19 @@ impl<'a> Parser<'a> {
                     let value = self.expr()?;
                     let end = self.expect(Tok::Semi, "`;`")?;
                     return Ok(Stmt {
-                        kind: StmtKind::Assign { target: place, value },
+                        kind: StmtKind::Assign {
+                            target: place,
+                            value,
+                        },
                         span: start.to(end),
                     });
                 }
                 if matches!(place.kind, ExprKind::Call { .. }) {
                     let end = self.expect(Tok::Semi, "`;`")?;
-                    return Ok(Stmt { kind: StmtKind::Call(place), span: start.to(end) });
+                    return Ok(Stmt {
+                        kind: StmtKind::Call(place),
+                        span: start.to(end),
+                    });
                 }
                 self.error_expected("`:=` or a function call");
                 Err(())
@@ -556,7 +619,11 @@ impl<'a> Parser<'a> {
         for ((op, _), rhs) in ops.into_iter().zip(iter) {
             let span = acc.span.to(rhs.span);
             acc = Expr {
-                kind: ExprKind::Binary { op, lhs: Box::new(acc), rhs: Box::new(rhs) },
+                kind: ExprKind::Binary {
+                    op,
+                    lhs: Box::new(acc),
+                    rhs: Box::new(rhs),
+                },
                 span,
             };
         }
@@ -574,7 +641,13 @@ impl<'a> Parser<'a> {
             self.bump();
             let operand = self.primary()?;
             let span = start.to(operand.span);
-            return Ok(Expr { kind: ExprKind::Unary { op, operand: Box::new(operand) }, span });
+            return Ok(Expr {
+                kind: ExprKind::Unary {
+                    op,
+                    operand: Box::new(operand),
+                },
+                span,
+            });
         }
         self.primary()
     }
@@ -584,21 +657,41 @@ impl<'a> Parser<'a> {
         match self.peek().clone() {
             Tok::Int(s) => {
                 self.bump();
-                Ok(Expr { kind: ExprKind::Int(s), span: start })
+                Ok(Expr {
+                    kind: ExprKind::Int(s),
+                    span: start,
+                })
+            }
+            Tok::Keyword(Kw::True) | Tok::Keyword(Kw::False) => {
+                let value = self.at_kw(Kw::True);
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::Bool(value),
+                    span: start,
+                })
             }
             Tok::Decimal(s) => {
                 self.bump();
-                Ok(Expr { kind: ExprKind::Decimal(s), span: start })
+                Ok(Expr {
+                    kind: ExprKind::Decimal(s),
+                    span: start,
+                })
             }
             Tok::Str(s) => {
                 self.bump();
-                Ok(Expr { kind: ExprKind::Str(s), span: start })
+                Ok(Expr {
+                    kind: ExprKind::Str(s),
+                    span: start,
+                })
             }
             Tok::LParen => {
                 self.bump();
                 let inner = self.expr()?;
                 let end = self.expect(Tok::RParen, "`)`")?;
-                Ok(Expr { kind: inner.kind, span: start.to(end) })
+                Ok(Expr {
+                    kind: inner.kind,
+                    span: start.to(end),
+                })
             }
             Tok::Ident(_) => {
                 let name = self.name("a name")?;
@@ -631,11 +724,17 @@ impl<'a> Parser<'a> {
                     }
                     let end = self.prev_span();
                     return Ok(Expr {
-                        kind: ExprKind::Index { base: name, indices },
+                        kind: ExprKind::Index {
+                            base: name,
+                            indices,
+                        },
                         span: start.to(end),
                     });
                 }
-                Ok(Expr { span: name.span, kind: ExprKind::Name(name) })
+                Ok(Expr {
+                    span: name.span,
+                    kind: ExprKind::Name(name),
+                })
             }
             _ => {
                 self.error_expected("an expression");

@@ -102,10 +102,10 @@ review-report generator render names visually. For example,
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec, except interface types, which declare their bit layout explicitly. | Decided |
 | R23 | No bit packing for now. Every value uses its standard width (R22). The packing analysis is kept for a possible future version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, using a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions and SI prefixes are declared in `.bakery` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. | Decided |
+| R25 | Unit conversions and SI prefixes are declared in `.recipe` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. | Decided |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle |
 | R27 | English keywords preferred over symbols and shorthand, each with exactly one meaning and no false friends. | Decided |
-| R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The bakery rejects unit tokens that collide case-insensitively. | Decided |
+| R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalization. The recipe rejects unit tokens that collide case-insensitively. | Decided |
 | R29 | Units are spelled out in names (`metre_per_second`, `megawatt`). `__` separates the unit from the rest of the name. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. | Decided |
 | R31 | Constants are UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case still has no meaning to the compiler. | Decided |
@@ -113,7 +113,7 @@ review-report generator render names visually. For example,
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries come early. | Decided; design proposed |
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts and no conditional compilation. Builds are reproducible. | Decided |
 | R35 | No C interoperability for now. The quarantined foreign-interface design is kept for later. | Deferred |
-| R36 | The documentation tool is named Recipe. | Decided |
+| R36 | The documentation tool is named Cookbook (renamed from Recipe). | Decided |
 | R37 | **All parameters are by value and read-only**; there is no `in`/`out`. A **function** returns one value (possibly a record) and has no side effects. A **procedure** returns nothing and exists for effects (I/O, module state). Every change to a variable is a visible assignment (`grid := step(grid);`). The function's result name takes C's return-type position. `(void)` marks an empty parameter list. | Decided |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value and its status are tied together, so the value can only be read where its status has been checked. | Decided in principle |
 | R39 | Context names must start with `context_`, a prefix reserved for them. Contexts are written `start context_x { ... } end context_x`. `restart`/`leave` always name their target. | Decided |
@@ -122,7 +122,8 @@ review-report generator render names visually. For example,
 | R42 | Arrays use C-style declarations: an explicit size plus a complete initializer, one item per line, and a trailing comma. `{ all <value> }` fills every element with any value. | Decided |
 | R45 | No implicit `main`. The build manifest names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>` until manifests exist. | Decided |
 | R46 | A context may have an entry condition, `start context_x if cond {`, checked on every entry including after `restart`. With `restart` it is a while loop; when its body always leaves, it is an if. Without a condition it always runs. Multi-way choices still use exhaustive guards. | Prototyped; owner still considering |
-| R47 | Conditions use `if` (owner: `when` sounds like waiting). Choices are written `if … else if … else`. The branches must be mutually exclusive and exhaustive (R9), so order never matters, and C's first-match reading gives the same result. `leave`/`restart` take `if cond`. | Decided (`else if` form proposed) |
+| R47 | Conditions use `if` (owner: `when` sounds like waiting). **Every condition belongs to a named context:** `start context_x if a { ... } else if b { ... } else { ... } end context_x`. Arms are mutually exclusive (order never matters) and are re-checked on `restart`. With no true arm and no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`/`restart` take `if cond`. | Prototyped; owner still considering |
+| R48 | Bakery names, swapped: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, and **Cookbook** is the documentation tool. | Decided |
 | R44 | Counts use the dimensionless unit `count`, e.g. `floor__count`. The design for other unitless and non-numeric values is still open. | Decided for counts |
 | R43 | `.liner` spec files plus `.lane` bodies. Implementation substitution is configured through optional manifest variants (R34). | Decided |
 
@@ -519,7 +520,7 @@ escape hatches, never scripts.**
 
 **Default (zero configuration):**
 - A project is a folder with a manifest at its root (the same manifest as
-  imports, R26) and its `.bakery` files.
+  imports, R26) and its `.recipe` files.
 - `lane build`: the module graph comes from the explicit imports (a DAG),
   so build order and incremental rebuilds are automatic.
 - No header files. The compiler reads module interfaces directly, so
@@ -548,7 +549,7 @@ escape hatches, never scripts.**
   timing model. Declarative.
 - **Generated sources** (e.g. from CAN DBC or requirement tables):
   generated by a separate, explicit tool step and checked in. Or, later,
-  imported natively (e.g. the bakery reading DBC signal definitions).
+  imported natively (e.g. the recipe reading DBC signal definitions).
 
 Large ecosystems (Go, Cargo; Bazel at the extreme) show
 convention-plus-declarative scales to very large projects.
@@ -588,9 +589,9 @@ place, implementation and private parts elsewhere. Options:
 - Doxygen can be pointed at new languages only through an *input filter*
   that rewrites source into C-like text. That's workable as a stopgap but
   loses Lane's semantics.
-- **Decided: a Lane-native doc generator named Recipe.**
+- **Decided: a Lane-native doc generator named Cookbook.**
   It understands what Doxygen can't: units and LaTeX rendering from the
-  bakery, ranges, resolution, accuracy, contracts (`requires`/`ensures`),
+  recipe, ranges, resolution, accuracy, contracts (`requires`/`ensures`),
   WCET budgets, requirement trace links, and the spec/body split.
 - Doc-comment tags familiar from Doxygen/Javadoc (`@brief`, `@param`),
   so there's nothing new to learn.
@@ -705,16 +706,16 @@ year or more. These steps work **immediately**, with no training data:
 - **MCP server (`lane mcp`):** a thin wrapper over the CLI.
   - Tools: check/compile, prove (with counterexamples), explain error
     code, format, run tests, generate MC/DC cases, WCET/stack report.
-  - Lookups: query the bakery (available types, units, operations,
-    conversions), search the standard library, and look up Recipe docs.
+  - Lookups: query the recipe (available types, units, operations,
+    conversions), search the standard library, and look up Cookbook docs.
   - Resources: the language reference, the project manifest, and the
-    bakery contents.
+    recipe contents.
 - **Agent instructions:** `lane new` generates an `AGENTS.md`/`CLAUDE.md`
   with the project's conventions. Publish a Claude Code skill or plugin
   and equivalents for other agents.
 
 **4. AI-readable documentation**
-- `llms.txt` / `llms-full.txt` on the docs site (Recipe can generate
+- `llms.txt` / `llms-full.txt` on the docs site (Cookbook can generate
   them).
 - Translation guides: "Lane for C / Ada / MATLAB / Python programmers",
   covering false friends explicitly.
@@ -731,7 +732,7 @@ year or more. These steps work **immediately**, with no training data:
 
 **6. Errors that link to fixes (owner approved)**
 - Every diagnostic has a stable error code, and every code has a docs
-  page generated by Recipe (like Rust's error index and
+  page generated by Cookbook (like Rust's error index and
   `rustc --explain`). CLI: `lane explain <code>`.
 - The VS Code extension uses LSP's per-diagnostic documentation link
   (`codeDescription.href`), so each error code is clickable and opens its
@@ -957,7 +958,7 @@ bugs:
   Formatting buffers are sized at compile time, and formatting can't
   overflow.
 
-## Type and unit registry: `.bakery` files (owner's idea, proposed)
+## Type and unit registry: `.recipe` files (owner's idea, proposed)
 
 One file (or a few) defines the types for a whole project or folder
 scope, instead of scattering type definitions through the code. Contents:
@@ -978,29 +979,29 @@ scope, instead of scattering type definitions through the code. Contents:
 
 Proposed rules:
 - Written in a **declarative subset of Lane**, using the same parser, so
-  there is only one grammar to qualify. The `.bakery` extension marks the
+  there is only one grammar to qualify. The `.recipe` extension marks the
   file's role.
-- **Scoping:** a `.bakery` applies to its folder and every subfolder.
+- **Scoping:** a `.recipe` applies to its folder and every subfolder.
   Subfolders may **add** types but never **redefine** or shadow inherited
   ones. Strict and predictable.
-- A **standard bakery** ships with the language: SI dimensions and units
+- A **standard recipe** ships with the language: SI dimensions and units
   plus common aerospace and automotive units. It is verified once, so
   projects don't start from scratch.
 - The Icing renderer and the MC/DC test generator read the same registry,
   for display and for unit-aware test values.
-- Open: libraries bring their own `.bakery`. How are conflicts between
+- Open: libraries bring their own `.recipe`. How are conflicts between
   two libraries' types resolved? Probably all libraries must share the
-  standard bakery's dimensions, and library-specific types are namespaced
+  standard recipe's dimensions, and library-specific types are namespaced
   by library.
 
 ### Automatic unit conversion (R25, decided by owner)
 
-Conversions declared in the bakery are applied **implicitly**. This is a
+Conversions declared in the recipe are applied **implicitly**. This is a
 deliberate, bounded exception to "nothing behind the scenes", made safe
 by these rules (proposed):
 - **Same quantity kind only.** ft ↔ m and kt ↔ m/s convert. Torque ↔
   energy never converts, and length ↔ time is a type error as before.
-- **Exact factors:** factors are exact rationals from the bakery. Thanks
+- **Exact factors:** factors are exact rationals from the recipe. Thanks
   to exact intermediate semantics, conversion inside an expression is
   exact. Rounding happens only once, at the final store into the
   destination type (consistent with R12). The error tracker includes it.
@@ -1010,7 +1011,7 @@ by these rules (proposed):
   exactly and rounded once into the target.
 - **Absolute vs. relative quantities:** affine conversions (°C ↔ °F, K)
   apply offsets only to absolute values. Temperature differences convert
-  by scale only. The bakery must mark which is which.
+  by scale only. The recipe must mark which is which.
 - **Visible in tools:** every implicit conversion is listed in the
   compiler report, and Icing can mark it in the editor. Implicit in the
   source, but never invisible.
@@ -1026,7 +1027,7 @@ by these rules (proposed):
     - `Mm` megametre vs `mm` millimetre.
     - `Pa` pascal vs `pA` picoampere.
     - `T` tesla vs `t` tonne.
-  - **The bakery must reject any case-insensitive collision** between
+  - **The recipe must reject any case-insensitive collision** between
     unit tokens, prefixed or not. The registry is then guaranteed
     unambiguous.
   - Name tokens therefore need case-independent spellings. Options:
@@ -1037,10 +1038,10 @@ by these rules (proposed):
     mm, µs) in the editor either way.
 - **Decided (R29): units are spelled out in names** (`metre`, `knot`,
   `megawatt`), per the English-word philosophy. Single canonical spelling
-  per unit, from the bakery.
+  per unit, from the recipe.
   - **Spelling (R30, decided):** Canadian spelling (metre, litre, colour,
     centre). Where Canadian usage doesn't specify, use US spelling. This
-    applies to keywords, the standard bakery, and documentation.
+    applies to keywords, the standard recipe, and documentation.
   - Singular vs. plural unit names (`knot` vs. `knots`): **deferred**.
   - **Problem with "unit = everything after the last underscore":** spelled-out
     compound units contain underscores themselves (`metre_per_second`,
@@ -1048,16 +1049,16 @@ by these rules (proposed):
     `second`.
   - **Decided: double underscore separates the unit:**
     `left_wheel_speed__metre_per_second`, `vne_airspeed__knot`. Everything
-    after `__` is the unit expression, parsed with the bakery grammar
+    after `__` is the unit expression, parsed with the recipe grammar
     (`per`, products by `_`, `squared`/`cubed`). Explicit and unambiguous,
     with no guessing.
   - Rejected alternative: greedy longest suffix that matches a known
     unit. It works mostly, but it's implicit and fragile when
     descriptive words are also unit names (`second_stage_thrust...`).
   - Open: where the *type* sits (R1). Proposed: the last word before
-    `__` is the bakery type (`..._airspeed__knot` → type `airspeed`),
+    `__` is the recipe type (`..._airspeed__knot` → type `airspeed`),
     and words before it are free description.
-- **Rendering (Icing), decided:** the bakery gives the **complete** LaTeX
+- **Rendering (Icing), decided:** the recipe gives the **complete** LaTeX
   rendering for every unit it declares, compound units included. Nothing
   is generated from unit structure; the owner wants no rendering
   assumptions. (Open: whether prefixed forms such as kilometre also need
@@ -1081,10 +1082,10 @@ by these rules (proposed):
 ## Declarations (first draft, for discussion)
 
 Everything here follows the decided rules: types and units come from the
-name (R1, R3, R29), the bakery defines them (R25), English keywords
+name (R1, R3, R29), the recipe defines them (R25), English keywords
 (R27), K&R braces, `;`, `:=`.
 
-**Bakery file (`flight.bakery`):**
+**Recipe file (`flight.recipe`):**
 ```
 dimension length;
 dimension time;
@@ -1129,7 +1130,7 @@ variable indicated_airspeed__metre_per_second := 0;
 ```
 - The keyword says constant or variable. The **name says everything
   else**:
-  - the last word before `__` is the bakery type (`airspeed`);
+  - the last word before `__` is the recipe type (`airspeed`);
   - after `__` is the unit (`knot`);
   - the words before the type are free description (`vne`,
     `indicated`).
@@ -1139,17 +1140,17 @@ variable indicated_airspeed__metre_per_second := 0;
   no meaning for the compiler. The formatter enforces it from the
   declaration, for readers. Because of that, the `constant` keyword is
   still required; capitalization alone can't make something constant.
-- **Ranges only in the bakery (owner leaning toward this; it answers open
+- **Ranges only in the recipe (owner leaning toward this; it answers open
   question 2).** Effect on overflow proofs: the prover starts from the
   type's range, which may be wider than a particular variable ever
   needs. Mitigations, none of which need per-variable ranges:
   - Flow-sensitive range analysis: inside `when x < 250 { ... }` or a
     `compare` branch, the prover already knows the narrower bound.
   - Function contracts (`requires`) narrow parameter ranges.
-  - Declare a narrower bakery type when a quantity really has a
+  - Declare a narrower recipe type when a quantity really has a
     narrower range.
   - Cost: intermediate widths are chosen from type ranges, so they are
-    occasionally wider than strictly needed. There are also more bakery
+    occasionally wider than strictly needed. There are also more recipe
     types to declare. Benefit: every range is in one reviewed place, and
     consistent across the project.
 - A variable stores values in the unit its name gives. The type's range,
@@ -1158,7 +1159,7 @@ variable indicated_airspeed__metre_per_second := 0;
 - Types without a unit (choices/enumerations, strings, records) have no
   `__` part. Their type is the last word:
   ```
-  -- bakery
+  -- recipe
   type engine_state is choice of stopped, starting, running;
   -- code
   variable main_engine_state := stopped;
@@ -1167,15 +1168,15 @@ variable indicated_airspeed__metre_per_second := 0;
   value is a declared choice type.
 
 **Open questions on this draft**
-1. Must bakery type names be **single words** (no underscores)? Then
+1. Must recipe type names be **single words** (no underscores)? Then
    "last word before `__`" is unambiguous. Otherwise `ground_speed__knot`
    could be description `ground` + type `speed`, or type `ground_speed`.
    Proposed: single words.
 2. Per-variable range narrowing (e.g. a variable restricted to 0..250 kt
-   inside the 0..400 kt type)? Or only through new bakery types?
+   inside the 0..400 kt type)? Or only through new recipe types?
 3. Dimensionless numbers (counts, ratios, percentages): `retry_count`
    with `__each`? `__percent`? Or a unit-less numeric type?
-4. Keyword choice: `constant`/`variable`, and bakery words `measures`,
+4. Keyword choice: `constant`/`variable`, and recipe words `measures`,
    `equals`, `render`, `gives`.
 
 ## Imports and modules (R26: combine A + B + C, decided in principle)
@@ -1286,7 +1287,7 @@ The owner wants NumPy-like and Matplotlib-like capabilities early.
   and integration.
 - **Plotting library:** host-side. It writes **SVG** directly (plain
   text, bounded size, so fixed buffers work). **Axis labels and units
-  come from the types automatically**, rendered with the bakery's LaTeX.
+  come from the types automatically**, rendered with the recipe's LaTeX.
   Alternatively, it plots in the browser via the Wasm target.
 - Roadmap: as soon as the interpreter runs real programs, before
   self-hosting. Plotting also needs file output.
@@ -1590,7 +1591,7 @@ start context_scan_sensors {
   C Rule 3.1 exists because of this). A line comment is always bounded by
   its newline.
 - The newline that ends a comment is the only place newlines matter.
-- `///` is proposed for Recipe doc comments.
+- `///` is proposed for Cookbook doc comments.
 
 **Complexity limits (R41, proposed).** Lint defaults from the automotive
 HIS metrics, configurable per project in the manifest, and errors (not
@@ -1653,10 +1654,10 @@ every time:
     updates in place without changing meaning (Ada already leaves
     by-copy vs. by-reference to the compiler for composite types).
 - **Entry point: decided (R45)**, manifest-named, no `main`.
-- **Naming (proposed):** the **build file/manifest is the bakery**
+- **Naming (decided, R48):** the **build file/manifest is the bakery**
   (where everything is produced). Type/unit registry files become
   **`.recipe`** (a recipe *is* a list of quantities with units). The docs
-  tool, previously Recipe, needs a new name: **Cookbook** proposed.
+  tool, previously Recipe, is renamed **Cookbook**.
 - **Context exits are not atomic (owner question).** A context can be
   left part-way, so earlier assignments in it stay done. This is the
   same as break/return in C, Ada, and Rust; all-or-nothing (transactional)
@@ -1672,11 +1673,244 @@ every time:
   Outcome types with several statuses (each with its own payload) are
   also attractive. Sizing stays static: tag + largest payload, all
   ranges known. Proposal: non-nullable by default; nullable types
-  declared in the bakery as distinct types, so the name shows it (e.g.
+  declared in the recipe as distinct types, so the name shows it (e.g.
   `left_airspeed_reading__knot`).
 - **The "if" question.** Owner noticed that `leave context_x when cond;`
   already acts as a one-armed if (a conditional jump with no else). That
   could inform a general answer.
+
+## Conditional contexts: arms on the start line (R47 prototype)
+
+Owner's objection to the previous form: a free-standing `if ... else if`
+inside a context meant the branches were never *started* as a context.
+They needed a wrapper context, adding a level of nesting. Revised:
+**the condition arms are part of the context's `start`.**
+
+```
+start context_move if symbol__character == "(" {
+    floor__count := floor__count + 1;
+    leave context_move;
+} else if symbol__character == ")" {
+    floor__count := floor__count - 1;
+    leave context_move;
+} end context_move
+```
+
+- `start context_x { ... }`: always runs (no condition).
+- `start context_x if a { ... }`: a one-armed if. With `restart`, a while
+  loop.
+- `start context_x if a { ... } else if b { ... } else { ... }`: a choice.
+  With `restart`, a multi-armed loop: Dijkstra's guarded `do ... od`.
+- On every entry, including `restart`, the arms are evaluated. At most
+  one may be true (checked at run time in stage 0, proven later). If none
+  is true: the `else` arm runs, or the context is skipped.
+- Every arm ends in `leave`, `restart`, or `return`.
+
+## Records (proposed)
+
+```
+// in a .recipe file
+record wheel {
+    speed__metre_per_second;
+    slip__ratio;
+    brake_pressure__pascal;
+}
+
+// in code
+variable front_left_wheel := wheel {
+    speed__metre_per_second := 0,
+    slip__ratio := 0,
+    brake_pressure__pascal := 0,
+};
+front_left_wheel.speed__metre_per_second := 12;
+front_left_wheel := apply_brake(front_left_wheel, 2000);
+```
+- Records are types, so they're declared in `.recipe` files. Fields carry
+  type and unit in their names, like variables.
+- A variable's type word is the record name: `front_left_wheel` is a
+  `wheel`. This works cleanly only if **type names are single words**
+  (outstanding item 6), which is a reason to adopt that rule.
+- Record literals list every field (no defaults, R: every value
+  initialized), one per line, with a trailing comma, using `:=` (the same
+  rules as arrays).
+- Field access uses `.`. Records nest, and arrays of records are allowed.
+- "Methods" are ordinary functions taking the record by value (R37):
+  `wheel := apply_brake(wheel, pressure)`. No inheritance, no dynamic
+  dispatch (DO-332 analysis earlier).
+- Encapsulation: fields omitted from the module's `.liner` spec are
+  private to its body.
+- Size is static: the sum of field sizes, reordered to remove padding
+  (R24).
+
+## Flags, choices (enums), and outcomes: one integration path (proposed)
+
+Owner wants booleans and enums with a homogeneous design. Proposal: a
+single family, each level a generalization of the previous one.
+
+1. **Choice (enum):** a finite, ordered set of named values.
+   ```
+   choice engine_state {
+       stopped,
+       starting,
+       running,
+   }
+   ```
+   Stored as 0..n−1, with width chosen by R22. No arithmetic: R4 means
+   only declared operations exist, so `stopped + 1` is an error. `==` and
+   `!=` are allowed; ordering is allowed only if declared `ordered`.
+   Conversion to and from position numbers is explicit. Choices can
+   **index arrays** (`pressure__pascal[wheel_position]`), so indices can
+   never be out of range.
+2. **Flag (boolean):** the standard choice `choice flag { false, true, }`,
+   with keywords `true`/`false`. Comparisons produce flags; `and`, `or`,
+   `not` operate on flags. Owner suggested range 0-1 step 1. Making it a
+   choice instead of a number gives the same storage without allowing
+   `true + true`. Variables: `door_open__flag`. **Implemented in stage 0**
+   as `true`/`false` values.
+3. **Outcome:** a choice whose values may carry data:
+   ```
+   outcome airspeed_reading {
+       valid gives airspeed__knot,
+       stale gives age__millisecond,
+       failed,
+   }
+   ```
+   Size = tag + largest payload. All are statically known, so this fits
+   R5.
+4. **Nullable:** the two-valued outcome (`present gives T`, `absent`).
+   Non-nullable is the default (owner: every type is nullable or not).
+   Using a nullable or outcome value requires a context with an arm per
+   value, and payloads are only readable inside their arm.
+
+## Bit operations (proposed)
+
+Bit operations need an exact bit layout, which ordinary numbers don't
+have: R22 lets the compiler choose width and signedness. So:
+- They work only on types carrying the **`bits` flag** (owner prefers a
+  flag over a special type): `type status_register is range 0 to 65535 { bits 16; }`.
+  This means unsigned, an explicit width, and an exact layout.
+- Operations are English words (R27): `bit_and`, `bit_or`, `bit_xor`,
+  `bit_not`, `shift_left`, `shift_right`, `rotate_left`, `rotate_right`.
+- **No arithmetic on bits types** (it mixes two meanings). Conversion to
+  numbers is explicit.
+- **Shifts:** bits shifted out are discarded *by definition* (it's a
+  bit-vector operation, not arithmetic, so it is not overflow). The shift
+  amount must be proven less than the width. C makes `x << 32` on a
+  32-bit value undefined behaviour; Lane rejects it. Multiplying by
+  powers of two on numbers uses `*`, with overflow proven absent.
+- Hardware registers (`.liner` interface types with an explicit layout,
+  R22) use the same flag.
+- Needed for AoC 2015 day 7 (16-bit AND/OR/NOT/shifts).
+
+## Time from the type system (proposed)
+
+Yes, almost all of it can be built in recipe files:
+- Units: second, millisecond, microsecond, nanosecond, minute, hour,
+  hertz (= 1/second).
+- **Instant vs. duration** (affine quantities, like absolute vs. delta
+  temperature): instant − instant = duration; instant + duration =
+  instant; instant + instant is an error.
+- **Time scales as distinct kinds:** monotonic, UTC, TAI, GPS time.
+  Conversions are declared, including leap seconds, so GPS and UTC can
+  never be mixed (a classic aerospace bug).
+- **Wrapping hardware counters** (e.g. a 32-bit tick timer) are `bits`
+  types, with a defined wrap-aware difference.
+- Built in: only reading the clock (a hardware/OS boundary). Timing
+  budgets (`within 200 microsecond`) use the same units. Calendars and
+  time zones are a library.
+
+## Concurrency and parallelism: research directions (proposed)
+
+Ideas old languages can't adopt without breaking compatibility, which
+Lane's rules (static memory, pure functions, by-value parameters, no
+pointers) make natural:
+- **Synchronous languages** (Esterel, Lustre; SCADE, used for Airbus
+  flight controls): logical time ticks. Concurrent components react
+  "instantaneously" per tick, and are compiled to deterministic
+  sequential code. No races by construction.
+- **Logical Execution Time (LET)** (Giotto: Henzinger, Horowitz, Kirsch,
+  ~2001-2003; now in AUTOSAR for multicore): inputs are read at period
+  start and outputs written at period end, so I/O timing is
+  deterministic regardless of actual execution time.
+- **Lingua Franca / reactors** (Lohstroh, Lee et al., UC Berkeley,
+  ~2019-): deterministic concurrency with explicit logical time and
+  deadlines.
+- **Synchronous dataflow** (Lee & Messerschmitt, 1987) and Kahn process
+  networks (1974): static schedules with **bounded, statically sized
+  buffers**. A perfect fit for R5 and for signal processing.
+- **Structured concurrency** (Sústrik 2016; N. J. Smith, "Go statement
+  considered harmful", 2018; now in Swift, Kotlin, Java): parallel work
+  is scoped and must finish before the scope exits. It maps directly onto
+  contexts: a context's parallel arms all join before `leave`.
+- **Deterministic parallelism with effect tracking** (Deterministic
+  Parallel Java, Bocchino et al. 2009): Lane functions are pure, so
+  array operations and independent function calls can run in parallel
+  with guaranteed identical results.
+- **Mixed-criticality scheduling** (Vestal, 2007) and **multicore
+  interference** analysis (CAST-32A / AMC 20-193 for aerospace
+  multicore certification): partitioning and timing budgets as
+  first-class, checked declarations.
+- **Precision-timed (PRET) execution** (Edwards & Lee, 2007): timing as
+  part of the semantics. Related to Lane's timing contracts.
+
+Candidate direction: tasks with **logical execution time** (deterministic
+I/O), **structured parallel contexts** for data parallelism, and
+**synchronous dataflow** for streams. All are statically scheduled and
+statically sized. No threads, locks, or shared mutable memory in user
+code.
+
+## Contracts and proofs: scaffolding (proposed; owner new to formal methods)
+
+Layered, so most code needs nothing extra:
+- **Level 0, automatic (write nothing):** absence of runtime errors
+  (overflow, division by zero, out-of-range values, bad indices), proven
+  from declared ranges.
+- **Level 1, `requires` / `ensures`:**
+  - `requires`: what the caller must guarantee.
+  - `ensures`: what the function promises, naming its result.
+  ```
+  function half__count half(value__count)
+  requires modulo(value__count, 2) == 0;
+  ensures (half__count * 2) == value__count;
+  {
+      return value__count / 2;
+  }
+  ```
+  The prover checks every call site against `requires`, and the body
+  against `ensures`.
+- **Level 2, contexts:** `variant` (a value that shrinks on every
+  `restart`, proving termination) and invariants (true at every
+  `restart`/`leave`).
+- **Level 3, ghost code:** variables and functions that exist only for
+  proofs and are erased from the binary.
+- **Path:** stage 0 checks `requires`/`ensures` **at run time now**
+  (implemented, L1013/L1014), as Ada 2012 and Eiffel do. Later the same
+  contracts are proven statically: verification conditions are generated
+  and sent to SMT solvers (Z3, CVC5). Code written today needs no
+  changes.
+
+## Project presentation: GitHub and website (proposed)
+
+- **CI (added):** GitHub Actions builds and tests stage 0 on Linux,
+  Windows, and macOS, checks formatting, runs clippy (advisory), and
+  checks that the diagnostics example reports errors.
+- **Templates (added):** bug report, design proposal, PR checklist.
+- **Still to do (needs owner decisions):**
+  - Choose a license (Apache-2.0 recommended: permissive with a patent
+    grant, common for compilers; or MIT/Apache-2.0 dual like Rust).
+  - Create the GitHub repository and push.
+  - Add README badges, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, and
+    CHANGELOG.
+  - Release workflow with binaries per OS (GitHub Releases), branch
+    protection, and required checks.
+- **Versioning:** semantic versioning for the toolchain, plus **language
+  editions** (e.g. "Lane 2027"), as in Rust. Certified code pins an
+  edition for decades; new editions never change old code's meaning.
+- **Website:** GitHub Pages first. Docs built with a static site
+  generator (mdBook fits a Rust-based toolchain; Astro Starlight looks
+  more polished), later generated by Cookbook. Downloads link to GitHub
+  Releases. A browser playground once the Wasm target exists. A domain
+  name is to be chosen.
 
 ## Stage 0 status (2026-11-17)
 
@@ -1692,7 +1926,7 @@ every time:
 - **Value model:** integers, characters (a 1-character literal such as
   `"("` is a character), conditions, and nested arrays. Text is a
   space-padded character array.
-- Not yet: bakery, types/units, decimals/fixed-point, records, outcome
+- Not yet: recipe, types/units, decimals/fixed-point, records, outcome
   types, `compare`, imports, the prover.
 - **Usability finding:** a plain "if" needed a context, an `otherwise`,
   and a `leave` in every branch (about 7 lines). With the context entry
@@ -1713,12 +1947,12 @@ every time:
 3. Comment syntax: `//` vs. `--`.
 4. Keywords: the context construct, restart/leave, `compare` outcome
    labels (words vs. symbols), array operations, `constant`/`variable`,
-   and bakery words (`measures`, `equals`, `render`, `gives`).
+   and recipe words (`measures`, `equals`, `render`, `gives`).
 5. Record, choice (enumeration), and array declaration syntax; slice
    syntax.
 
-**B. Naming and bakery details**
-6. Must bakery type names be single words?
+**B. Naming and recipe details**
+6. Must recipe type names be single words?
 7. Dimensionless numbers (counts, ratios, percent).
 8. Singular vs. plural unit names (deferred).
 9. Do intermediate units (m² inside `(d*d)/t`) need declared operations?

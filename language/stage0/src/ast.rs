@@ -60,13 +60,27 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(String),
+    Bool(bool),
     Decimal(String),
     Str(String),
     Name(Name),
-    Index { base: Name, indices: Vec<Expr> },
-    Call { callee: Name, args: Vec<Expr> },
-    Unary { op: UnOp, operand: Box<Expr> },
-    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    Index {
+        base: Name,
+        indices: Vec<Expr>,
+    },
+    Call {
+        callee: Name,
+        args: Vec<Expr>,
+    },
+    Unary {
+        op: UnOp,
+        operand: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -79,9 +93,16 @@ pub struct Expr {
 pub enum Init {
     Expr(Expr),
     /// `{ item, item, }`; nested for multi-dimensional arrays.
-    List { items: Vec<Init>, open: Span, close: Span },
+    List {
+        items: Vec<Init>,
+        open: Span,
+        close: Span,
+    },
     /// `{ all value }`
-    Fill { value: Expr, span: Span },
+    Fill {
+        value: Expr,
+        span: Span,
+    },
 }
 
 impl Init {
@@ -125,15 +146,30 @@ pub struct Branch {
 #[derive(Debug, Clone)]
 pub enum StmtKind {
     Decl(Decl),
-    Assign { target: Expr, value: Expr },
+    Assign {
+        target: Expr,
+        value: Expr,
+    },
     Call(Expr),
     Return(Option<Expr>),
-    Leave { target: Name, cond: Option<Expr> },
-    Restart { target: Name, cond: Option<Expr> },
-    /// `start context_x when cond { ... } end context_x`. The optional
-    /// condition is checked on every entry, including after `restart`.
-    Context { name: Name, cond: Option<Expr>, body: Block, end_name: Name },
-    Guards { branches: Vec<Branch>, otherwise: Option<Block> },
+    Leave {
+        target: Name,
+        cond: Option<Expr>,
+    },
+    Restart {
+        target: Name,
+        cond: Option<Expr>,
+    },
+    /// `start context_x { ... } end context_x`, or with conditional arms:
+    /// `start context_x if a { ... } else if b { ... } else { ... } end context_x`.
+    /// Arms are checked on every entry, including after `restart`. If no arm
+    /// is true and there is no `else`, the context is skipped.
+    Context {
+        name: Name,
+        arms: Vec<Branch>,
+        default: Option<Block>,
+        end_name: Name,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +184,7 @@ pub struct Function {
     pub result: Option<Name>,
     pub name: Name,
     pub params: Vec<Param>,
+    /// Contracts (checked at run time in stage 0; proven later).
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     pub body: Block,

@@ -132,179 +132,382 @@ pub fn render_json(items: &[(String, Diagnostic)]) -> String {
 
 /// Registry for `lane explain`: (code, title, explanation).
 pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
-    ("L0101", "Invalid character",
-     "Lane source files are 7-bit ASCII. Characters outside ASCII (and most control \
+    (
+        "L0101",
+        "Invalid character",
+        "Lane source files are 7-bit ASCII. Characters outside ASCII (and most control \
       characters) are not allowed anywhere, including comments and strings.\n\
       Units such as degree or micro are spelled out in names (e.g. `__microsecond`) and \
-      rendered as symbols by the editor."),
-    ("L0102", "Unterminated string",
-     "A string literal must close with `\"` on the same line."),
-    ("L0103", "Invalid escape sequence",
-     "Strings support only these escapes: \\\\  \\\"  \\n  \\t"),
-    ("L0104", "A lone `=` is not an operator",
-     "Lane uses `:=` for assignment and `==` for equality (R19). A single `=` is always \
+      rendered as symbols by the editor.",
+    ),
+    (
+        "L0102",
+        "Unterminated string",
+        "A string literal must close with `\"` on the same line.",
+    ),
+    (
+        "L0103",
+        "Invalid escape sequence",
+        "Strings support only these escapes: \\\\  \\\"  \\n  \\t",
+    ),
+    (
+        "L0104",
+        "A lone `=` is not an operator",
+        "Lane uses `:=` for assignment and `==` for equality (R19). A single `=` is always \
       an error, so C's `if (a = b)` bug cannot happen.\n\
-      Fix: write `x := 5;` to assign or `x == 5` to compare."),
-    ("L0105", "A lone `!` is not an operator",
-     "Lane writes logical negation as `not`. `!` only appears in `!=`."),
-    ("L0106", "Malformed number",
-     "Numbers are written as digits, optionally followed by `.` and more digits \
-      (e.g. `42`, `0.05`). Exponents and suffixes are not supported."),
-    ("L0108", "Block comments are not supported",
-     "Lane has only `//` line comments (R40). Block comments can be left unterminated \
-      and swallow code, or nest confusingly. Start every comment line with `//`."),
-    ("L0109", "Expected `:=`",
-     "A lone `:` is not an operator. Assignment is written `:=`."),
-    ("L0201", "Syntax error",
-     "The parser expected something different at this point. The message names what was \
-      expected."),
-    ("L0202", "Unsupported construct in stage 0",
-     "This construct is reserved for the language but the stage 0 bootstrap compiler does \
-      not implement it yet."),
-    ("L0208", "Use `procedure` for no result",
-     "Lane follows Ada: a `function` returns exactly one value and takes only by-value \
+      Fix: write `x := 5;` to assign or `x == 5` to compare.",
+    ),
+    (
+        "L0105",
+        "A lone `!` is not an operator",
+        "Lane writes logical negation as `not`. `!` only appears in `!=`.",
+    ),
+    (
+        "L0106",
+        "Malformed number",
+        "Numbers are written as digits, optionally followed by `.` and more digits \
+      (e.g. `42`, `0.05`). Exponents and suffixes are not supported.",
+    ),
+    (
+        "L0108",
+        "Block comments are not supported",
+        "Lane has only `//` line comments (R40). Block comments can be left unterminated \
+      and swallow code, or nest confusingly. Start every comment line with `//`.",
+    ),
+    (
+        "L0109",
+        "Expected `:=`",
+        "A lone `:` is not an operator. Assignment is written `:=`.",
+    ),
+    (
+        "L0201",
+        "Syntax error",
+        "The parser expected something different at this point. The message names what was \
+      expected.",
+    ),
+    (
+        "L0202",
+        "Unsupported construct in stage 0",
+        "This construct is reserved for the language but the stage 0 bootstrap compiler does \
+      not implement it yet.",
+    ),
+    (
+        "L0208",
+        "Use `procedure` for no result",
+        "Lane follows Ada: a `function` returns exactly one value and takes only by-value \
       (`in`) parameters; a `procedure` returns nothing and may take `in out`/`out` \
-      parameters. Write `procedure name(...)` instead of `function void name(...)`."),
-    ("L0207", "`else` without `if`",
-     "`else` must directly follow the closing brace of an `if` or `else if` branch."),
-    ("L0301", "Mixed operators require parentheses",
-     "Lane has no operator precedence (R14). An expression may chain only the same \
+      parameters. Write `procedure name(...)` instead of `function void name(...)`.",
+    ),
+    (
+        "L0209",
+        "Conditions belong to contexts",
+        "Every conditional is a named context: `start context_name if condition { ... } \
+      end context_name`. Choices add arms on the start line: \
+      `start context_x if a { ... } else if b { ... } else { ... } end context_x`.",
+    ),
+    (
+        "L0207",
+        "`else` without `if`",
+        "`else` must directly follow the closing brace of an `if` or `else if` branch.",
+    ),
+    (
+        "L0301",
+        "Mixed operators require parentheses",
+        "Lane has no operator precedence (R14). An expression may chain only the same \
       associative operator (`a + b + c`, `a * b * c`, `p and q and r`). Anything else \
       must be parenthesized.\n\
       Fix: write `(a * b) / c` instead of `a * b / c`, and `(x > 0) and (y > 0)` instead \
-      of `x > 0 and y > 0`."),
-    ("L0302", "Operator cannot be chained",
-     "Non-associative operators (`-`, `/`, comparisons) cannot be chained, because the \
+      of `x > 0 and y > 0`.",
+    ),
+    (
+        "L0302",
+        "Operator cannot be chained",
+        "Non-associative operators (`-`, `/`, comparisons) cannot be chained, because the \
       grouping changes the meaning.\n\
       Fix: write `(a - b) - c`, or use `and` to combine comparisons: \
-      `(a < b) and (b < c)`."),
-    ("L0401", "Context name must start with `context_`",
-     "Every context name starts with the reserved prefix `context_` (R39), e.g. \
-      `start context_scan_sensors {`."),
-    ("L0402", "`context_` prefix is reserved",
-     "Only contexts may use names beginning with `context_` (R39). Rename this item."),
-    ("L0403", "Malformed name",
-     "Names are snake_case words separated by single underscores, with at most one \
+      `(a < b) and (b < c)`.",
+    ),
+    (
+        "L0401",
+        "Context name must start with `context_`",
+        "Every context name starts with the reserved prefix `context_` (R39), e.g. \
+      `start context_scan_sensors {`.",
+    ),
+    (
+        "L0402",
+        "`context_` prefix is reserved",
+        "Only contexts may use names beginning with `context_` (R39). Rename this item.",
+    ),
+    (
+        "L0403",
+        "Malformed name",
+        "Names are snake_case words separated by single underscores, with at most one \
       double underscore `__` separating the unit: `left_wheel_speed__metre_per_second`. \
-      Names may not start or end with `_` or contain `___`."),
-    ("L0404", "Mismatched context end",
-     "The name after `end` must match the name after `start`."),
-    ("L0405", "Function names carry no unit",
-     "Only values have units. Function names may not contain `__`. The unit belongs to \
-      the result name in the return position."),
-    ("L0501", "Unknown context target",
-     "`leave` and `restart` must name a context that encloses this statement within the \
-      same function."),
-    ("L0502", "Context can fall off its end",
-     "Every path through a context must end in an explicit `leave` or `restart` (R7). \
-      Falling off the end is not allowed."),
-    ("L0503", "Branch can fall off its end",
-     "Every `if`/`else if`/`else` branch must end in `leave`, `restart`, or `return` (R9)."),
-    ("L0504", "Function can fall off its end",
-     "Every path through a function must end in `return` (explicitly, even for `void`)."),
-    ("L0505", "Guards not proven exhaustive",
-     "The branches of an `if` must cover every case (R9). Stage 0 has no prover yet, so \
-      an `if` used as a choice must end with an explicit `else` branch."),
-    ("L0506", "Missing return value",
-     "A function with a result must return a value: `return <expression>;`."),
-    ("L0507", "Void function returns a value",
-     "A `void` function returns with a bare `return;`."),
-    ("L0508", "Unreachable code",
-     "Code after `leave`, `restart`, or `return` can never run. Dead code is a compile \
-      error (DO-178C requires dead code to be removed from source)."),
-    ("L0601", "Array initializer size mismatch",
-     "The number of items in an array initializer must equal the declared size (R42)."),
-    ("L0602", "Missing trailing comma",
-     "Every item in an array initializer ends with a comma, including the last (R42)."),
-    ("L0603", "One item per line",
-     "Array initializer items each go on their own line, with the closing brace on its \
-      own line (R42). Fill forms such as `{ all 0 }` may stay on one line."),
-    ("L0604", "Duplicate declaration",
-     "This name is already declared in the same scope. Names are case-insensitive (R28), \
-      so `Speed__knot` and `speed__knot` are the same name."),
-    ("L0605", "Undeclared name",
-     "This name is not declared in any enclosing scope."),
-    ("L0606", "Assignment to a read-only value",
-     "Constants and parameters cannot be assigned. Parameters are read-only copies; \
-      declare a local variable to work on."),
-    ("L0607", "Shadowing is not allowed",
-     "A local declaration may not reuse a name from an enclosing scope, including global \
-      names and parameters."),
-    ("L0608", "Wrong kind of name",
-     "A function was used as a value, or a value was called as a function."),
-    ("L0609", "Wrong number of indices",
-     "Index an array with one index per dimension, e.g. `grid__each[2][3]`."),
-    ("L0611", "Procedure used as a value",
-     "A procedure produces no value and can only be called as a statement."),
-    ("L0612", "Result discarded",
-     "A function's result must be used. Assign it or use it in an expression."),
-    ("L0614", "Function writes global state",
-     "Functions are free of side effects (R37). Only procedures may write module-level \
-      variables."),
-    ("L0615", "Array size must be constant",
-     "Array sizes are compile-time constants (R5): an integer literal or a constant whose \
-      value is an integer literal."),
-    ("L0616", "Scalar initialized with a list",
-     "Only arrays take `{ ... }` initializers."),
-    ("L0617", "Array needs a list initializer",
-     "Arrays are initialized with `{ ... }` listing every item, or a fill form \
-      `{ all <value> }`."),
-    ("L0618", "Wrong number of arguments",
-     "A call must pass exactly one argument per declared parameter."),
-    ("L0619", "Recursion is not allowed",
-     "Functions and procedures may not call themselves, directly or through other calls \
-      (R5: the stack must be statically bounded). Use a restartable context instead."),
-    ("L0620", "Text longer than the array",
-     "A text literal must fit in the character array it initializes. Shorter text is \
-      padded with spaces (R21); longer text is never truncated silently."),
-    ("L0621", "Not a writable place",
-     "Assignment targets must be variables or array elements."),
-    ("L0622", "Function calls a procedure",
-     "Functions are free of side effects (R37), so they may not call procedures."),
-    ("L0623", "No entry point",
-     "There is no `main`: the build names where a program starts. Until manifests exist, \
+      Names may not start or end with `_` or contain `___`.",
+    ),
+    (
+        "L0404",
+        "Mismatched context end",
+        "The name after `end` must match the name after `start`.",
+    ),
+    (
+        "L0405",
+        "Function names carry no unit",
+        "Only values have units. Function names may not contain `__`. The unit belongs to \
+      the result name in the return position.",
+    ),
+    (
+        "L0501",
+        "Unknown context target",
+        "`leave` and `restart` must name a context that encloses this statement within the \
+      same function.",
+    ),
+    (
+        "L0502",
+        "Context can fall off its end",
+        "Every path through a context must end in an explicit `leave` or `restart` (R7). \
+      Falling off the end is not allowed.",
+    ),
+    (
+        "L0503",
+        "Branch can fall off its end",
+        "Every arm of a context must end in `leave`, `restart`, or `return` (R7, R9).",
+    ),
+    (
+        "L0504",
+        "Function can fall off its end",
+        "Every path through a function must end in `return` (explicitly, even for `void`).",
+    ),
+    (
+        "L0506",
+        "Missing return value",
+        "A function with a result must return a value: `return <expression>;`.",
+    ),
+    (
+        "L0507",
+        "Void function returns a value",
+        "A `void` function returns with a bare `return;`.",
+    ),
+    (
+        "L0508",
+        "Unreachable code",
+        "Code after `leave`, `restart`, or `return` can never run. Dead code is a compile \
+      error (DO-178C requires dead code to be removed from source).",
+    ),
+    (
+        "L0601",
+        "Array initializer size mismatch",
+        "The number of items in an array initializer must equal the declared size (R42).",
+    ),
+    (
+        "L0602",
+        "Missing trailing comma",
+        "Every item in an array initializer ends with a comma, including the last (R42).",
+    ),
+    (
+        "L0603",
+        "One item per line",
+        "Array initializer items each go on their own line, with the closing brace on its \
+      own line (R42). Fill forms such as `{ all 0 }` may stay on one line.",
+    ),
+    (
+        "L0604",
+        "Duplicate declaration",
+        "This name is already declared in the same scope. Names are case-insensitive (R28), \
+      so `Speed__knot` and `speed__knot` are the same name.",
+    ),
+    (
+        "L0605",
+        "Undeclared name",
+        "This name is not declared in any enclosing scope.",
+    ),
+    (
+        "L0606",
+        "Assignment to a read-only value",
+        "Constants and parameters cannot be assigned. Parameters are read-only copies; \
+      declare a local variable to work on.",
+    ),
+    (
+        "L0607",
+        "Shadowing is not allowed",
+        "A local declaration may not reuse a name from an enclosing scope, including global \
+      names and parameters.",
+    ),
+    (
+        "L0608",
+        "Wrong kind of name",
+        "A function was used as a value, or a value was called as a function.",
+    ),
+    (
+        "L0609",
+        "Wrong number of indices",
+        "Index an array with one index per dimension, e.g. `grid__each[2][3]`.",
+    ),
+    (
+        "L0611",
+        "Procedure used as a value",
+        "A procedure produces no value and can only be called as a statement.",
+    ),
+    (
+        "L0612",
+        "Result discarded",
+        "A function's result must be used. Assign it or use it in an expression.",
+    ),
+    (
+        "L0614",
+        "Function writes global state",
+        "Functions are free of side effects (R37). Only procedures may write module-level \
+      variables.",
+    ),
+    (
+        "L0615",
+        "Array size must be constant",
+        "Array sizes are compile-time constants (R5): an integer literal or a constant whose \
+      value is an integer literal.",
+    ),
+    (
+        "L0616",
+        "Scalar initialized with a list",
+        "Only arrays take `{ ... }` initializers.",
+    ),
+    (
+        "L0617",
+        "Array needs a list initializer",
+        "Arrays are initialized with `{ ... }` listing every item, or a fill form \
+      `{ all <value> }`.",
+    ),
+    (
+        "L0618",
+        "Wrong number of arguments",
+        "A call must pass exactly one argument per declared parameter.",
+    ),
+    (
+        "L0619",
+        "Recursion is not allowed",
+        "Functions and procedures may not call themselves, directly or through other calls \
+      (R5: the stack must be statically bounded). Use a restartable context instead.",
+    ),
+    (
+        "L0620",
+        "Text longer than the array",
+        "A text literal must fit in the character array it initializes. Shorter text is \
+      padded with spaces (R21); longer text is never truncated silently.",
+    ),
+    (
+        "L0621",
+        "Not a writable place",
+        "Assignment targets must be variables or array elements.",
+    ),
+    (
+        "L0622",
+        "Function calls a procedure",
+        "Functions are free of side effects (R37), so they may not call procedures.",
+    ),
+    (
+        "L0623",
+        "No entry point",
+        "There is no `main`: the build names where a program starts. Until manifests exist, \
       stage 0 takes it on the command line: `lane run file.lane --start solve` runs \
-      `procedure solve(void)`."),
-    ("L0624", "Parameters are passed by value",
-     "Every parameter is a read-only copy (R37). A function returns one value (which may be \
+      `procedure solve(void)`.",
+    ),
+    (
+        "L0624",
+        "Parameters are passed by value",
+        "Every parameter is a read-only copy (R37). A function returns one value (which may be \
       a record); a call never changes its arguments, so every change to a variable is \
-      visible as an assignment: `grid := step(grid);`."),
-    ("L1001", "Index out of bounds (run time)",
-     "An array index was outside the array. The prover will rule this out at compile \
-      time; stage 0 checks it while running."),
-    ("L1002", "Division by zero (run time)",
-     "The divisor was zero. The prover will rule this out at compile time."),
-    ("L1003", "Inexact division (run time)",
-     "`/` must divide exactly; rounding is always explicit. Use `floor_divide(a, b)` and \
-      `modulo(a, b)` for whole-number division."),
-    ("L1004", "Guards overlap (run time)",
-     "Two branch conditions of one `if` were true at once. They must be mutually \
+      visible as an assignment: `grid := step(grid);`.",
+    ),
+    (
+        "L1001",
+        "Index out of bounds (run time)",
+        "An array index was outside the array. The prover will rule this out at compile \
+      time; stage 0 checks it while running.",
+    ),
+    (
+        "L1002",
+        "Division by zero (run time)",
+        "The divisor was zero. The prover will rule this out at compile time.",
+    ),
+    (
+        "L1003",
+        "Inexact division (run time)",
+        "`/` must divide exactly; rounding is always explicit. Use `floor_divide(a, b)` and \
+      `modulo(a, b)` for whole-number division.",
+    ),
+    (
+        "L1004",
+        "Guards overlap (run time)",
+        "Two arm conditions of one context were true at once. They must be mutually \
       exclusive (R9), so their order never matters. The \
-      prover will check this at compile time; stage 0 checks it while running."),
-    ("L1005", "No guard true (run time)",
-     "No branch condition was true and there is no `else` branch."),
-    ("L1007", "Input too large (run time)",
-     "The file has more characters than the array can hold. Declare a larger array."),
-    ("L1008", "Cannot read file (run time)",
-     "The file could not be read, or is not ASCII. Paths are relative to the program file."),
-    ("L1009", "Arithmetic overflow (run time)",
-     "A result exceeded the stage 0 interpreter's 128-bit range. Range proofs will rule \
-      this out at compile time."),
-    ("L1010", "Type mismatch (run time)",
-     "Stage 0 has no static types yet, so mismatched values (for example adding a \
-      character to a number) are caught while running."),
-    ("L1011", "Length mismatch (run time)",
-     "Arrays and text must be the same length to compare or assign."),
-    ("L1012", "Decimal numbers not supported yet",
-     "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \
-      the bakery."),
-    ("L0901", "Constant casing",
-     "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
-      is a style rule the formatter enforces."),
-    ("L0902", "Name casing",
-     "Variables, functions, and parameters are written in lower snake_case (R31)."),
-    ("L0904", "One statement per line",
-     "Each statement goes on its own line (R13)."),
+      prover will check this at compile time; stage 0 checks it while running.",
+    ),
+    (
+        "L1005",
+        "No guard true (run time)",
+        "No branch condition was true and there is no `else` branch.",
+    ),
+    (
+        "L1007",
+        "Input too large (run time)",
+        "The file has more characters than the array can hold. Declare a larger array.",
+    ),
+    (
+        "L1008",
+        "Cannot read file (run time)",
+        "The file could not be read, or is not ASCII. Paths are relative to the program file.",
+    ),
+    (
+        "L1009",
+        "Arithmetic overflow (run time)",
+        "A result exceeded the stage 0 interpreter's 128-bit range. Range proofs will rule \
+      this out at compile time.",
+    ),
+    (
+        "L1010",
+        "Type mismatch (run time)",
+        "Stage 0 has no static types yet, so mismatched values (for example adding a \
+      character to a number) are caught while running.",
+    ),
+    (
+        "L1011",
+        "Length mismatch (run time)",
+        "Arrays and text must be the same length to compare or assign.",
+    ),
+    (
+        "L1012",
+        "Decimal numbers not supported yet",
+        "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \
+      recipe files.",
+    ),
+    (
+        "L1013",
+        "Precondition failed (run time)",
+        "A `requires` condition was false when the function was called: the caller broke the \
+      contract. The prover will check every call at compile time; stage 0 checks while \
+      running.",
+    ),
+    (
+        "L1014",
+        "Postcondition failed (run time)",
+        "An `ensures` condition was false when the function returned: the function broke its \
+      promise. The prover will check this at compile time; stage 0 checks while running.",
+    ),
+    (
+        "L0901",
+        "Constant casing",
+        "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
+      is a style rule the formatter enforces.",
+    ),
+    (
+        "L0902",
+        "Name casing",
+        "Variables, functions, and parameters are written in lower snake_case (R31).",
+    ),
+    (
+        "L0904",
+        "One statement per line",
+        "Each statement goes on its own line (R13).",
+    ),
 ];
 
 pub fn explain(code: &str) -> Option<String> {

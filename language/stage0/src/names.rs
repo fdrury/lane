@@ -2,7 +2,7 @@
 //!
 //! A value name is `description_words_type__unit`:
 //! - everything after the single `__` is the unit (e.g. `metre_per_second`);
-//! - the last word before `__` is the bakery type (e.g. `airspeed`);
+//! - the last word before `__` is the recipe type (e.g. `airspeed`);
 //! - earlier words are free description.
 //!
 //! Names without `__` have no unit (non-numeric types; still provisional).
@@ -53,7 +53,11 @@ pub fn parts(norm: &str) -> NameParts {
     };
     let mut words: Vec<String> = left.split('_').map(str::to_string).collect();
     let type_word = words.pop().unwrap_or_default();
-    NameParts { description: words, type_word, unit }
+    NameParts {
+        description: words,
+        type_word,
+        unit,
+    }
 }
 
 pub fn is_context_name(norm: &str) -> bool {
@@ -67,13 +71,21 @@ pub fn check_case(text: &str, is_constant: bool, span: Span, diags: &mut Vec<Dia
     let has_upper = text.chars().any(|c| c.is_ascii_uppercase());
     if is_constant && has_lower {
         diags.push(
-            Diagnostic::warning("L0901", span, format!("constant `{text}` should be UPPER_SNAKE_CASE"))
-                .with_help(format!("write `{}`", text.to_ascii_uppercase())),
+            Diagnostic::warning(
+                "L0901",
+                span,
+                format!("constant `{text}` should be UPPER_SNAKE_CASE"),
+            )
+            .with_help(format!("write `{}`", text.to_ascii_uppercase())),
         );
     } else if !is_constant && has_upper {
         diags.push(
-            Diagnostic::warning("L0902", span, format!("`{text}` should be lower snake_case"))
-                .with_help(format!("write `{}`", text.to_ascii_lowercase())),
+            Diagnostic::warning(
+                "L0902",
+                span,
+                format!("`{text}` should be lower snake_case"),
+            )
+            .with_help(format!("write `{}`", text.to_ascii_lowercase())),
         );
     }
 }

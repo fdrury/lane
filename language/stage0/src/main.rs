@@ -68,10 +68,14 @@ fn usage() -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some(cmd) = args.first() else { return usage() };
+    let Some(cmd) = args.first() else {
+        return usage();
+    };
     match cmd.as_str() {
         "explain" => {
-            let Some(code) = args.get(1) else { return usage() };
+            let Some(code) = args.get(1) else {
+                return usage();
+            };
             match diag::explain(code) {
                 Some(text) => {
                     print!("{text}");
@@ -84,7 +88,9 @@ fn main() -> ExitCode {
             }
         }
         "run" => {
-            let Some(file) = args.get(1) else { return usage() };
+            let Some(file) = args.get(1) else {
+                return usage();
+            };
             let entry = match (args.get(2).map(String::as_str), args.get(3)) {
                 (Some("--start"), Some(e)) => e.clone(),
                 _ => {
@@ -160,9 +166,15 @@ fn main() -> ExitCode {
             if json {
                 println!("{}", diag::render_json(&all));
             } else {
-                let errors = all.iter().filter(|(_, d)| d.severity == Severity::Error).count();
+                let errors = all
+                    .iter()
+                    .filter(|(_, d)| d.severity == Severity::Error)
+                    .count();
                 let warnings = all.len() - errors;
-                eprintln!("{} file(s) checked: {errors} error(s), {warnings} warning(s)", files.len());
+                eprintln!(
+                    "{} file(s) checked: {errors} error(s), {warnings} warning(s)",
+                    files.len()
+                );
             }
             if failed {
                 ExitCode::from(1)
@@ -202,14 +214,12 @@ function ground_speed__knot add_wind(
 
 procedure scan(void) {
     variable index__each := 0;
-    start context_scan {
-        if index__each >= SAMPLE_COUNT__EACH {
-            leave context_scan;
-        } else {
-            samples__volt[index__each] := 0;
-            index__each := index__each + 1;
-            restart context_scan;
-        }
+    start context_scan if index__each >= SAMPLE_COUNT__EACH {
+        leave context_scan;
+    } else {
+        samples__volt[index__each] := 0;
+        index__each := index__each + 1;
+        restart context_scan;
     } end context_scan
     return;
 }
@@ -223,7 +233,10 @@ procedure scan(void) {
 
     #[test]
     fn lone_equals_is_rejected() {
-        assert!(codes("variable x__each := 0;\nprocedure f(void) {\n    x__each = 1;\n    return;\n}\n").contains(&"L0104"));
+        assert!(codes(
+            "variable x__each := 0;\nprocedure f(void) {\n    x__each = 1;\n    return;\n}\n"
+        )
+        .contains(&"L0104"));
     }
 
     #[test]
@@ -246,7 +259,7 @@ procedure scan(void) {
 
     #[test]
     fn context_must_terminate() {
-        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n    return;\n}\nprocedure g(void) {\n    variable x__each := 0;\n    start context_b {\n        x__each := 1;\n    } end context_b\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__each := 0;\n    start context_b {\n        x__each := 1;\n    } end context_b\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0502"]);
     }
 
@@ -275,14 +288,15 @@ procedure scan(void) {
     }
 
     #[test]
-    fn guards_need_otherwise_in_stage0() {
+    fn conditions_belong_to_contexts() {
         let src = "variable x__each := 0;\nprocedure f(void) {\n    if x__each > 0 {\n        return;\n    }\n    return;\n}\n";
-        assert!(codes(src).contains(&"L0505"));
+        assert!(codes(src).contains(&"L0209"));
     }
 
     #[test]
     fn unreachable_code_is_error() {
-        let src = "variable x__each := 0;\nprocedure f(void) {\n    return;\n    x__each := 1;\n}\n";
+        let src =
+            "variable x__each := 0;\nprocedure f(void) {\n    return;\n    x__each := 1;\n}\n";
         assert!(codes(src).contains(&"L0508"));
     }
 
@@ -361,7 +375,7 @@ procedure main(void) {
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
         let inexact = "procedure main(void) {\n    print(7 / 2);\n    return;\n}\n";
         assert_eq!(run(inexact).unwrap_err(), vec!["L1003"]);
-        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a {\n        if x__count > 1 {\n            leave context_a;\n        } else if x__count > 2 {\n            leave context_a;\n        } else {\n            leave context_a;\n        }\n    } end context_a\n    return;\n}\n";
+        let overlap = "procedure main(void) {\n    variable x__count := 5;\n    start context_a if x__count > 1 {\n        leave context_a;\n    } else if x__count > 2 {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert_eq!(run(overlap).unwrap_err(), vec!["L1004"]);
     }
 
@@ -389,6 +403,47 @@ procedure main(void) {
 }
 "#;
         assert_eq!(run(src).unwrap(), "10\n6\n");
+    }
+
+    #[test]
+    fn arms_flags_and_contracts() {
+        let src = r#"
+function sign__count sign_of(value__count)
+ensures (sign__count >= -1) and (sign__count <= 1);
+{
+    start context_pick if value__count > 0 {
+        return 1;
+    } else if value__count < 0 {
+        return -1;
+    } else {
+        return 0;
+    } end context_pick
+}
+
+function half__count half(value__count)
+requires modulo(value__count, 2) == 0;
+{
+    return value__count / 2;
+}
+
+procedure main(void) {
+    print(sign_of(-5));
+    variable seen__flag := false;
+    start context_mark if sign_of(3) == 1 {
+        seen__flag := true;
+        leave context_mark;
+    } end context_mark
+    print(seen__flag);
+    print(half(8));
+    print(half(7));
+    return;
+}
+"#;
+        let mut out = Vec::new();
+        let result = super::run_source(src, "main", std::path::PathBuf::from("."), &mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), "-1\ntrue\n4\n");
+        let codes: Vec<_> = result.unwrap_err().iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["L1013"]);
     }
 
     #[test]

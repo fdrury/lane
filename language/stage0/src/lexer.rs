@@ -27,6 +27,8 @@ pub enum Kw {
     Requires,
     Ensures,
     All,
+    True,
+    False,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
     Use,
@@ -55,6 +57,8 @@ impl Kw {
             "requires" => Kw::Requires,
             "ensures" => Kw::Ensures,
             "all" => Kw::All,
+            "true" => Kw::True,
+            "false" => Kw::False,
             "compare" => Kw::Compare,
             "use" => Kw::Use,
             _ => return None,
@@ -208,14 +212,24 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
         let Some(b) = c.peek() else {
             out.push(Token {
                 tok: Tok::Eof,
-                span: Span { line, col, end_line: line, end_col: col },
+                span: Span {
+                    line,
+                    col,
+                    end_line: line,
+                    end_col: col,
+                },
             });
             return out;
         };
 
         let make = |c: &Cursor, tok: Tok| Token {
             tok,
-            span: Span { line, col, end_line: c.line, end_col: c.col },
+            span: Span {
+                line,
+                col,
+                end_line: c.line,
+                end_col: c.col,
+            },
         };
 
         if b.is_ascii_alphabetic() {
@@ -259,8 +273,13 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
                 }
             }
             // Letters or underscores glued to a number are an error (no suffixes).
-            if c.peek().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') {
-                while c.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            if c.peek()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            {
+                while c
+                    .peek()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
                     c.bump();
                 }
                 let t = make(&c, Tok::Int("0".into()));
@@ -271,7 +290,11 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>) -> Vec<Token> {
                 ));
             }
             let text = source[start..c.pos].to_string();
-            let tok = if is_decimal { Tok::Decimal(text) } else { Tok::Int(text) };
+            let tok = if is_decimal {
+                Tok::Decimal(text)
+            } else {
+                Tok::Int(text)
+            };
             out.push(make(&c, tok));
             continue;
         }

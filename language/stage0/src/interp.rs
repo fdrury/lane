@@ -41,7 +41,13 @@ impl Value {
                     // Character arrays print as text; trailing padding is not data (R21).
                     let s: String = items
                         .iter()
-                        .map(|v| if let Value::Char(c) = v { *c as char } else { ' ' })
+                        .map(|v| {
+                            if let Value::Char(c) = v {
+                                *c as char
+                            } else {
+                                ' '
+                            }
+                        })
                         .collect();
                     s.trim_end_matches(' ').to_string()
                 } else {
@@ -108,12 +114,18 @@ impl<'a> Interp<'a> {
     pub fn run_entry(&mut self, entry: &str) -> R<()> {
         let norm = entry.to_ascii_lowercase();
         let Some(f) = self.functions.get(&norm).copied() else {
-            return Err(rt("L0623", Span::default(), format!("no procedure `{entry}` to start at")));
+            return Err(rt(
+                "L0623",
+                Span::default(),
+                format!("no procedure `{entry}` to start at"),
+            ));
         };
         if f.result.is_some() || !f.params.is_empty() {
-            return Err(rt("L0623", f.name.span, format!(
-                "the entry point must be `procedure {entry}(void)`"
-            )));
+            return Err(rt(
+                "L0623",
+                f.name.span,
+                format!("the entry point must be `procedure {entry}(void)`"),
+            ));
         }
         self.call_user(f, Vec::new(), f.name.span)?;
         let _ = self.out.flush();
@@ -194,23 +206,24 @@ impl<'a> Interp<'a> {
 
     fn place(&mut self, e: &Expr) -> R<Place> {
         match &e.kind {
-            ExprKind::Name(n) => Ok(Place { name: n.norm.clone(), indices: Vec::new(), span: e.span }),
+            ExprKind::Name(n) => Ok(Place {
+                name: n.norm.clone(),
+                indices: Vec::new(),
+                span: e.span,
+            }),
             ExprKind::Index { base, indices } => {
                 let mut idx = Vec::new();
                 for i in indices {
                     idx.push(self.int(i)?);
                 }
-                Ok(Place { name: base.norm.clone(), indices: idx, span: e.span })
+                Ok(Place {
+                    name: base.norm.clone(),
+                    indices: idx,
+                    span: e.span,
+                })
             }
             _ => Err(rt("L0621", e.span, "not a writable place")),
         }
-    }
-
-    fn read_place(&self, p: &Place) -> R<Value> {
-        let root = self
-            .get(&p.name)
-            .ok_or_else(|| rt("L0605", p.span, format!("`{}` is not declared", p.name)))?;
-        Self::index_into(root, &p.indices, p.span).cloned()
     }
 
     fn index_into<'v>(mut v: &'v Value, indices: &[i128], span: Span) -> R<&'v Value> {
@@ -218,9 +231,11 @@ impl<'a> Interp<'a> {
             match v {
                 Value::Array(items) => {
                     if i < 0 || i as usize >= items.len() {
-                        return Err(rt("L1001", span, format!(
-                            "index {i} is outside 0..{}", items.len().saturating_sub(1)
-                        )));
+                        return Err(rt(
+                            "L1001",
+                            span,
+                            format!("index {i} is outside 0..{}", items.len().saturating_sub(1)),
+                        ));
                     }
                     v = &items[i as usize];
                 }
@@ -240,9 +255,11 @@ impl<'a> Interp<'a> {
             match v {
                 Value::Array(items) => {
                     if i < 0 || i as usize >= items.len() {
-                        return Err(rt("L1001", span, format!(
-                            "index {i} is outside 0..{}", items.len().saturating_sub(1)
-                        )));
+                        return Err(rt(
+                            "L1001",
+                            span,
+                            format!("index {i} is outside 0..{}", items.len().saturating_sub(1)),
+                        ));
                     }
                     v = &mut items[i as usize];
                 }
@@ -250,9 +267,15 @@ impl<'a> Interp<'a> {
             }
         }
         if std::mem::discriminant(v) != std::mem::discriminant(&value) {
-            return Err(rt("L1010", span, format!(
-                "cannot store a {} where a {} is held", value.kind(), v.kind()
-            )));
+            return Err(rt(
+                "L1010",
+                span,
+                format!(
+                    "cannot store a {} where a {} is held",
+                    value.kind(),
+                    v.kind()
+                ),
+            ));
         }
         let mut value = value;
         if let (Value::Array(a), Value::Array(b)) = (&*v, &mut value) {
@@ -262,9 +285,15 @@ impl<'a> Interp<'a> {
                 // Shorter text is padded with spaces (R21).
                 b.resize(a.len(), Value::Char(b' '));
             } else if a.len() != b.len() {
-                return Err(rt("L1011", span, format!(
-                    "cannot store {} items into an array of {}", b.len(), a.len()
-                ))
+                return Err(rt(
+                    "L1011",
+                    span,
+                    format!(
+                        "cannot store {} items into an array of {}",
+                        b.len(),
+                        a.len()
+                    ),
+                )
                 .with_help("text longer than its array is never truncated silently"));
             }
         }
@@ -297,7 +326,11 @@ impl<'a> Interp<'a> {
     fn cond(&mut self, e: &Expr) -> R<bool> {
         match self.eval(e)? {
             Value::Bool(b) => Ok(b),
-            v => Err(rt("L1010", e.span, format!("expected a condition, found a {}", v.kind()))),
+            v => Err(rt(
+                "L1010",
+                e.span,
+                format!("expected a condition, found a {}", v.kind()),
+            )),
         }
     }
 
@@ -339,15 +372,20 @@ impl<'a> Interp<'a> {
                     Flow::Restart(target.norm.clone())
                 })
             }
-            StmtKind::Context { name, cond, body, .. } => loop {
-                // The entry condition is checked on every entry, including
-                // after `restart`: a context with a condition is a while loop
-                // (or an if, when its body always leaves).
-                if let Some(c) = cond {
-                    if !self.cond(c)? {
-                        return Ok(Flow::Normal);
-                    }
-                }
+            StmtKind::Context {
+                name,
+                arms,
+                default,
+                ..
+            } => loop {
+                // Arms are checked on every entry, including after `restart`.
+                let body = match self.choose_arm(arms)? {
+                    Some(i) => &arms[i].body,
+                    None => match default {
+                        Some(d) => d,
+                        None => return Ok(Flow::Normal), // no arm true: skip
+                    },
+                };
                 match self.block(body)? {
                     Flow::Leave(n) if n == name.norm => return Ok(Flow::Normal),
                     Flow::Restart(n) if n == name.norm => continue,
@@ -355,33 +393,30 @@ impl<'a> Interp<'a> {
                     other => return Ok(other),
                 }
             },
-            StmtKind::Guards { branches, otherwise } => {
-                let mut chosen: Option<usize> = None;
-                for (i, br) in branches.iter().enumerate() {
-                    if self.cond(&br.cond)? {
-                        chosen = Some(i);
-                        break;
+        }
+    }
+
+    /// Pick the arm whose condition is true. Arms must be mutually exclusive
+    /// (R9); until the prover exists, the remaining arms are checked at run
+    /// time. Errors in later conditions are ignored, since they may depend
+    /// on the chosen condition being false.
+    fn choose_arm(&mut self, arms: &[Branch]) -> R<Option<usize>> {
+        for (i, arm) in arms.iter().enumerate() {
+            if self.cond(&arm.cond)? {
+                for later in &arms[i + 1..] {
+                    if let Ok(true) = self.cond(&later.cond) {
+                        return Err(rt(
+                            "L1004",
+                            later.cond.span,
+                            "two conditions are true at once",
+                        )
+                        .with_help("conditions in one context must be mutually exclusive"));
                     }
                 }
-                if let Some(i) = chosen {
-                    // Guards must be mutually exclusive (R9). Until the prover
-                    // exists, check the remaining guards at run time. Errors
-                    // in later guards are ignored: they may depend on the
-                    // chosen guard being false.
-                    for br in &branches[i + 1..] {
-                        if let Ok(true) = self.cond(&br.cond) {
-                            return Err(rt("L1004", br.cond.span, "two guards are true at once")
-                                .with_help("guards must be mutually exclusive"));
-                        }
-                    }
-                    return self.block(&branches[i].body);
-                }
-                match otherwise {
-                    Some(o) => self.block(o),
-                    None => Err(rt("L1005", s.span, "no branch condition is true")),
-                }
+                return Ok(Some(i));
             }
         }
+        Ok(None)
     }
 
     // ----- calls -----------------------------------------------------------
@@ -390,10 +425,13 @@ impl<'a> Interp<'a> {
         if let Some(b) = builtins::find(&callee.norm) {
             return self.call_builtin(b.name, args, span);
         }
-        let f = *self
-            .functions
-            .get(&callee.norm)
-            .ok_or_else(|| rt("L0605", callee.span, format!("`{}` is not declared", callee.text)))?;
+        let f = *self.functions.get(&callee.norm).ok_or_else(|| {
+            rt(
+                "L0605",
+                callee.span,
+                format!("`{}` is not declared", callee.text),
+            )
+        })?;
         let mut values = Vec::new();
         for a in args {
             values.push(self.arg_value(a)?);
@@ -416,12 +454,58 @@ impl<'a> Interp<'a> {
             scope.insert(p.name.norm.clone(), v);
         }
         self.frames.push(vec![scope]);
-        let flow = self.block(&f.body);
+        let result = self.run_body(f, span);
         self.frames.pop();
-        match flow? {
-            Flow::Return(v) => Ok(v),
-            _ => Err(rt("L0504", span, format!("`{}` ended without `return`", f.name.text))),
+        result
+    }
+
+    /// Run a function body, checking its contracts (stage 0 checks them at
+    /// run time; the prover will prove them at compile time).
+    fn run_body(&mut self, f: &Function, span: Span) -> R<Option<Value>> {
+        for c in &f.requires {
+            if !self.cond(c)? {
+                return Err(rt(
+                    "L1013",
+                    c.span,
+                    format!("precondition of `{}` failed at the call", f.name.text),
+                )
+                .with_help(format!("called from line {}", span.line)));
+            }
         }
+        let value = match self.block(&f.body)? {
+            Flow::Return(v) => v,
+            _ => {
+                return Err(rt(
+                    "L0504",
+                    span,
+                    format!("`{}` ended without `return`", f.name.text),
+                ))
+            }
+        };
+        if !f.ensures.is_empty() {
+            let frame = self.frames.last_mut().expect("frame");
+            let mut scope = HashMap::new();
+            if let (Some(r), Some(v)) = (&f.result, &value) {
+                scope.insert(r.norm.clone(), v.clone());
+            }
+            frame.push(scope);
+            for c in &f.ensures {
+                let ok = self.cond(c);
+                if !matches!(ok, Ok(true)) {
+                    self.frames.last_mut().expect("frame").pop();
+                    return Err(ok.err().unwrap_or_else(|| {
+                        rt(
+                            "L1014",
+                            c.span,
+                            format!("postcondition of `{}` failed", f.name.text),
+                        )
+                        .with_help(format!("called from line {}", span.line))
+                    }));
+                }
+            }
+            self.frames.last_mut().expect("frame").pop();
+        }
+        Ok(value)
     }
 
     fn call_builtin(&mut self, name: &str, args: &[Expr], span: Span) -> R<Option<Value>> {
@@ -436,21 +520,33 @@ impl<'a> Interp<'a> {
                 let path = self.arg_value(&args[0])?.display();
                 let full = self.base_dir.join(&path);
                 let bytes = std::fs::read(&full).map_err(|e| {
-                    rt("L1008", args[0].span, format!("cannot read `{}`: {e}", full.display()))
+                    rt(
+                        "L1008",
+                        args[0].span,
+                        format!("cannot read `{}`: {e}", full.display()),
+                    )
                 })?;
                 if let Some(pos) = bytes.iter().position(|b| !b.is_ascii()) {
-                    return Err(rt("L1008", args[0].span, format!(
-                        "`{path}` is not ASCII (byte {pos})"
-                    )));
+                    return Err(rt(
+                        "L1008",
+                        args[0].span,
+                        format!("`{path}` is not ASCII (byte {pos})"),
+                    ));
                 }
                 if name == "file_length" {
                     return Ok(Some(Value::Int(bytes.len() as i128)));
                 }
-                Ok(Some(Value::Array(bytes.into_iter().map(Value::Char).collect())))
+                Ok(Some(Value::Array(
+                    bytes.into_iter().map(Value::Char).collect(),
+                )))
             }
             "character_code" => match self.eval(&args[0])? {
                 Value::Char(c) => Ok(Some(Value::Int(c as i128))),
-                v => Err(rt("L1010", args[0].span, format!("expected a character, found a {}", v.kind()))),
+                v => Err(rt(
+                    "L1010",
+                    args[0].span,
+                    format!("expected a character, found a {}", v.kind()),
+                )),
             },
             "floor_divide" | "modulo" => {
                 let a = int_arg(self, 0)?;
@@ -486,7 +582,11 @@ impl<'a> Interp<'a> {
     fn int(&mut self, e: &Expr) -> R<i128> {
         match self.eval(e)? {
             Value::Int(i) => Ok(i),
-            v => Err(rt("L1010", e.span, format!("expected a number, found a {}", v.kind()))),
+            v => Err(rt(
+                "L1010",
+                e.span,
+                format!("expected a number, found a {}", v.kind()),
+            )),
         }
     }
 
@@ -494,7 +594,11 @@ impl<'a> Interp<'a> {
         match (a, b) {
             (Value::Int(x), Value::Int(y)) => Ok(x < y),
             (Value::Char(x), Value::Char(y)) => Ok(x < y),
-            _ => Err(rt("L1010", span, format!("cannot order a {} and a {}", a.kind(), b.kind()))),
+            _ => Err(rt(
+                "L1010",
+                span,
+                format!("cannot order a {} and a {}", a.kind(), b.kind()),
+            )),
         }
     }
 
@@ -502,9 +606,15 @@ impl<'a> Interp<'a> {
         match (a, b) {
             (Value::Array(x), Value::Array(y)) => {
                 if x.len() != y.len() {
-                    return Err(rt("L1011", span, format!(
-                        "cannot compare text of different lengths ({} and {})", x.len(), y.len()
-                    ))
+                    return Err(rt(
+                        "L1011",
+                        span,
+                        format!(
+                            "cannot compare text of different lengths ({} and {})",
+                            x.len(),
+                            y.len()
+                        ),
+                    )
                     .with_help("strings must be the same length to compare"));
                 }
                 for (p, q) in x.iter().zip(y) {
@@ -515,7 +625,11 @@ impl<'a> Interp<'a> {
                 Ok(true)
             }
             _ if std::mem::discriminant(a) == std::mem::discriminant(b) => Ok(a == b),
-            _ => Err(rt("L1010", span, format!("cannot compare a {} and a {}", a.kind(), b.kind()))),
+            _ => Err(rt(
+                "L1010",
+                span,
+                format!("cannot compare a {} and a {}", a.kind(), b.kind()),
+            )),
         }
     }
 
@@ -525,6 +639,7 @@ impl<'a> Interp<'a> {
                 .parse::<i128>()
                 .map(Value::Int)
                 .map_err(|_| rt("L1009", e.span, "number too large")),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Decimal(_) => Err(rt(
                 "L1012",
                 e.span,
@@ -547,9 +662,13 @@ impl<'a> Interp<'a> {
                 for i in indices {
                     idx.push(self.int(i)?);
                 }
-                let root = self
-                    .get(&base.norm)
-                    .ok_or_else(|| rt("L0605", base.span, format!("`{}` is not declared", base.text)))?;
+                let root = self.get(&base.norm).ok_or_else(|| {
+                    rt(
+                        "L0605",
+                        base.span,
+                        format!("`{}` is not declared", base.text),
+                    )
+                })?;
                 Self::index_into(root, &idx, e.span).cloned()
             }
             ExprKind::Call { callee, args } => self
@@ -558,7 +677,11 @@ impl<'a> Interp<'a> {
             ExprKind::Unary { op, operand } => match (op, self.eval(operand)?) {
                 (UnOp::Neg, Value::Int(i)) => Ok(Value::Int(-i)),
                 (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-                (_, v) => Err(rt("L1010", e.span, format!("invalid operand: a {}", v.kind()))),
+                (_, v) => Err(rt(
+                    "L1010",
+                    e.span,
+                    format!("invalid operand: a {}", v.kind()),
+                )),
             },
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(op, BinOp::And | BinOp::Or) {
@@ -582,9 +705,15 @@ impl<'a> Interp<'a> {
                     BinOp::Le => Ok(Value::Bool(!Self::less(&r, &l, span)?)),
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
                         let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
-                            return Err(rt("L1010", span, format!(
-                                "arithmetic needs numbers, found a {} and a {}", l.kind(), r.kind()
-                            )));
+                            return Err(rt(
+                                "L1010",
+                                span,
+                                format!(
+                                    "arithmetic needs numbers, found a {} and a {}",
+                                    l.kind(),
+                                    r.kind()
+                                ),
+                            ));
                         };
                         let (a, b) = (*a, *b);
                         let v = match op {
@@ -596,15 +725,20 @@ impl<'a> Interp<'a> {
                                     return Err(rt("L1002", rhs.span, "division by zero"));
                                 }
                                 if a % b != 0 {
-                                    return Err(rt("L1003", span, format!(
-                                        "{a} / {b} is not a whole number"
-                                    ))
-                                    .with_help("rounding must be explicit: use `floor_divide` or `modulo`"));
+                                    return Err(rt(
+                                        "L1003",
+                                        span,
+                                        format!("{a} / {b} is not a whole number"),
+                                    )
+                                    .with_help(
+                                        "rounding must be explicit: use `floor_divide` or `modulo`",
+                                    ));
                                 }
                                 Some(a / b)
                             }
                         };
-                        v.map(Value::Int).ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
+                        v.map(Value::Int)
+                            .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
                     }
                     BinOp::And | BinOp::Or => unreachable!(),
                 }
