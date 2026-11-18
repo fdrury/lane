@@ -281,6 +281,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       it holds.",
     ),
     (
+        "L0411",
+        "Array argument mismatch",
+        "Array parameters say so (R75): `name[]` takes an array of any length (its length \
+      travels with it, available as `name.length`), and `name[32]` takes exactly 32 \
+      elements. A parameter without brackets takes a single value.",
+    ),
+    (
+        "L0412",
+        "`for` needs an array",
+        "`start context_each for item in array { ... }` visits each element of an array \
+      (R76). `restart` moves to the next element and `leave` stops early. The current \
+      position is `context_each.restarts()`.",
+    ),
+    (
         "L0407",
         "One name per function",
         "Functions no longer have a separate result name: write `function name__unit_i(...)` \

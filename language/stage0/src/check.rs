@@ -25,6 +25,9 @@ struct Sym {
     /// For functions and procedures.
     is_procedure: bool,
     arity: usize,
+    /// For functions: the array dimensions of each parameter (empty for
+    /// built-ins, whose arguments aren't checked this way).
+    param_dims: Vec<usize>,
     /// For integer constants: the value (used for array sizes).
     int_value: Option<i128>,
 }
@@ -37,6 +40,7 @@ impl Sym {
             is_global,
             is_procedure: false,
             arity: 0,
+            param_dims: Vec::new(),
             int_value,
         }
     }
@@ -47,6 +51,7 @@ impl Sym {
             is_global: true,
             is_procedure,
             arity,
+            param_dims: Vec::new(),
             int_value: None,
         }
     }
@@ -282,7 +287,9 @@ impl Checker {
                             "the `context_` prefix is reserved for contexts",
                         );
                     }
-                    self.declare_global(&f.name, Sym::callable(f.result.is_none(), f.params.len()));
+                    let mut sym = Sym::callable(f.result.is_none(), f.params.len());
+                    sym.param_dims = f.params.iter().map(|p| p.dims.len()).collect();
+                    self.declare_global(&f.name, sym);
                 }
             }
         }
@@ -444,11 +451,10 @@ impl Checker {
         self.current = f.name.norm.clone();
         for p in &f.params {
             self.check_value_name(&p.name, false);
-            // Parameters may be whole arrays; stage 0 does not track their dims.
-            let sym = Sym {
-                dims: usize::MAX,
-                ..Sym::value(SymKind::Param, 0, false, None)
-            };
+            for d in p.dims.iter().flatten() {
+                self.expr(d);
+            }
+            let sym = Sym::value(SymKind::Param, p.dims.len(), false, None);
             self.declare_local(&p.name, sym);
         }
         for e in &f.requires {
@@ -581,6 +587,7 @@ impl Checker {
             }
             StmtKind::Context {
                 name,
+                each,
                 arms,
                 default,
                 end_name,
@@ -645,6 +652,22 @@ impl Checker {
                 for arm in arms {
                     self.expr(&arm.cond);
                 }
+                // R76: the item of a for-each is a read-only copy of each
+                // element, visible only inside the body.
+                if let Some(fe) = each {
+                    self.arg(&fe.array);
+                    let dims = self.arg_dims(&fe.array);
+                    if dims == Some(0) {
+                        self.err("L0412", fe.array.span, "`for ... in` needs an array");
+                    }
+                    self.check_value_name(&fe.item, false);
+                    self.scopes.push(HashMap::new());
+                    let item_dims = dims.map_or(0, |d| d.saturating_sub(1));
+                    self.declare_local(
+                        &fe.item,
+                        Sym::value(SymKind::Constant, item_dims, false, None),
+                    );
+                }
                 for body in &bodies {
                     self.block(body);
                     if !terminates(body) {
@@ -659,6 +682,9 @@ impl Checker {
                             )),
                         );
                     }
+                }
+                if each.is_some() {
+                    self.scopes.pop();
                 }
                 self.contexts.pop();
             }
@@ -776,8 +802,32 @@ impl Checker {
                 ),
             );
         }
-        for a in args {
+        for (i, a) in args.iter().enumerate() {
             self.arg(a);
+            let (Some(&want), Some(got)) = (sym.param_dims.get(i), self.arg_dims(a)) else {
+                continue;
+            };
+            if want != got {
+                let what = |n: usize| match n {
+                    0 => "a single value".to_string(),
+                    1 => "an array".to_string(),
+                    n => format!("a {n}-dimensional array"),
+                };
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0411",
+                        a.span,
+                        format!(
+                            "argument {} of `{}` is {}, but the parameter expects {}",
+                            i + 1,
+                            callee.text,
+                            what(got),
+                            what(want)
+                        ),
+                    )
+                    .with_help("array parameters are declared `name[]` (any length) or `name[32]` (exactly 32)"),
+                );
+            }
         }
         if sym.is_procedure && self.in_function {
             self.diags.push(
@@ -805,6 +855,23 @@ impl Checker {
                 span,
                 format!("procedure `{}` has no value", callee.text),
             );
+        }
+    }
+
+    /// How many array dimensions an argument has, if known.
+    fn arg_dims(&self, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            ExprKind::Name(n) => self
+                .lookup(&n.norm)
+                .filter(|s| s.kind != SymKind::Function && s.dims != usize::MAX)
+                .map(|s| s.dims),
+            ExprKind::Index { base, indices } => self
+                .lookup(&base.norm)
+                .filter(|s| s.dims != usize::MAX)
+                .and_then(|s| s.dims.checked_sub(indices.len())),
+            ExprKind::Str(t) => Some(if t.len() == 1 { 0 } else { 1 }),
+            ExprKind::Call { .. } => None,
+            _ => Some(0),
         }
     }
 
@@ -855,6 +922,18 @@ impl Checker {
                 }
             }
             ExprKind::Call { callee, args } => self.call(callee, args, e.span, false),
+            ExprKind::Restarts(ctx) => {
+                if !self.contexts.iter().any(|c| *c == ctx.norm) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0501",
+                            ctx.span,
+                            format!("`{}` is not an enclosing context", ctx.text),
+                        )
+                        .with_help("`.restarts()` belongs to a context this expression is inside"),
+                    );
+                }
+            }
             ExprKind::Length { base, .. } => match &base.kind {
                 // A bare array name is allowed here (it is not indexed).
                 ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
@@ -904,8 +983,11 @@ pub fn is_terminator(s: &Stmt) -> bool {
         StmtKind::Leave { cond: None, .. } | StmtKind::Restart { cond: None, .. } => true,
         // Control never continues after a context that always runs (it has
         // an `else` or no condition) and that nothing inside leaves.
+        // (A for-each context ends when its items run out, so control can
+        // always continue after it.)
         StmtKind::Context {
             name,
+            each: None,
             arms,
             default: Some(d),
             ..

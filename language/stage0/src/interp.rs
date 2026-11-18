@@ -115,6 +115,8 @@ pub struct Interp<'a> {
     frames: Vec<Vec<HashMap<String, Value>>>,
     base_dir: PathBuf,
     out: &'a mut dyn Write,
+    /// Active contexts and how many times each has restarted (R77).
+    restart_counts: Vec<(String, i128)>,
 }
 
 pub(crate) fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diagnostic {
@@ -129,6 +131,7 @@ impl<'a> Interp<'a> {
             frames: Vec::new(),
             base_dir,
             out,
+            restart_counts: Vec::new(),
         };
         for item in &program.items {
             if let Item::Function(f) = item {
@@ -472,26 +475,82 @@ impl<'a> Interp<'a> {
             }
             StmtKind::Context {
                 name,
+                each,
                 arms,
                 default,
                 ..
-            } => loop {
-                // Arms are checked on every entry, including after `restart`.
-                let body = match self.choose_arm(arms)? {
-                    Some(i) => &arms[i].body,
-                    None => match default {
-                        Some(d) => d,
-                        None => return Ok(Flow::Normal), // no arm true: skip
-                    },
+            } => {
+                self.restart_counts.push((name.norm.clone(), 0));
+                let flow = match each {
+                    Some(fe) => self.run_each(&name.norm, fe, default.as_ref()),
+                    None => self.run_context(&name.norm, arms, default.as_ref()),
                 };
-                match self.block(body)? {
-                    Flow::Leave(n) if n == name.norm => return Ok(Flow::Normal),
-                    Flow::Restart(n) if n == name.norm => continue,
-                    Flow::Normal => return Ok(Flow::Normal),
-                    other => return Ok(other),
-                }
-            },
+                self.restart_counts.pop();
+                flow
+            }
         }
+    }
+
+    fn bump_restarts(&mut self) {
+        if let Some(last) = self.restart_counts.last_mut() {
+            last.1 += 1;
+        }
+    }
+
+    fn run_context(&mut self, name: &str, arms: &[Branch], default: Option<&Block>) -> R<Flow> {
+        loop {
+            // Arms are checked on every entry, including after `restart`.
+            let body = match self.choose_arm(arms)? {
+                Some(i) => &arms[i].body,
+                None => match default {
+                    Some(d) => d,
+                    None => return Ok(Flow::Normal), // no arm true: skip
+                },
+            };
+            match self.block(body)? {
+                Flow::Leave(n) if n == name => return Ok(Flow::Normal),
+                Flow::Restart(n) if n == name => {
+                    self.bump_restarts();
+                    continue;
+                }
+                Flow::Normal => return Ok(Flow::Normal),
+                other => return Ok(other),
+            }
+        }
+    }
+
+    /// `start context_x for item in array { ... }` (R76).
+    fn run_each(&mut self, name: &str, fe: &ForEach, body: Option<&Block>) -> R<Flow> {
+        let Some(body) = body else {
+            return Ok(Flow::Normal);
+        };
+        let items = match self.arg_value(&fe.array)? {
+            Value::Array(items) => items,
+            v => {
+                return Err(rt(
+                    "L1010",
+                    fe.array.span,
+                    format!("`for ... in` needs an array, found a {}", v.kind()),
+                ))
+            }
+        };
+        for item in items {
+            let mut scope = HashMap::new();
+            scope.insert(fe.item.norm.clone(), item);
+            self.frames.last_mut().expect("frame").push(scope);
+            let flow = self.block(body);
+            self.frames.last_mut().expect("frame").pop();
+            match flow? {
+                Flow::Leave(n) if n == name => return Ok(Flow::Normal),
+                Flow::Restart(n) if n == name => {
+                    self.bump_restarts();
+                    continue;
+                }
+                Flow::Normal => return Ok(Flow::Normal),
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Normal)
     }
 
     /// Pick the first arm whose condition is true (R55: C-style first match).
@@ -536,6 +595,35 @@ impl<'a> Interp<'a> {
     }
 
     fn call_user(&mut self, f: &Function, values: Vec<Value>, span: Span) -> R<Option<Value>> {
+        // R75: `name[32]` parameters take exactly that many elements.
+        for (p, v) in f.params.iter().zip(&values) {
+            for (depth, d) in p.dims.iter().enumerate() {
+                let Some(d) = d else { continue };
+                let want = self.int(d)?;
+                let mut at = v;
+                for _ in 0..depth {
+                    if let Value::Array(items) = at {
+                        if let Some(first) = items.first() {
+                            at = first;
+                        }
+                    }
+                }
+                let got = match at {
+                    Value::Array(items) => items.len() as i128,
+                    _ => -1,
+                };
+                if got != want {
+                    return Err(rt(
+                        "L1011",
+                        span,
+                        format!(
+                            "`{}` needs {want} elements but the argument has {got}",
+                            p.name.text
+                        ),
+                    ));
+                }
+            }
+        }
         let mut scope = HashMap::new();
         for (p, v) in f.params.iter().zip(values) {
             scope.insert(p.name.norm.clone(), v);
@@ -946,6 +1034,13 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Int(n as i128))
             }
+            ExprKind::Restarts(ctx) => self
+                .restart_counts
+                .iter()
+                .rev()
+                .find(|(n, _)| *n == ctx.norm)
+                .map(|(_, c)| Value::Int(*c))
+                .ok_or_else(|| rt("L0501", ctx.span, "not an enclosing context")),
             ExprKind::Call { callee, args } => self
                 .call(callee, args, e.span)?
                 .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),

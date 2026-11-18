@@ -108,6 +108,9 @@ pub enum ExprKind {
     },
     /// `a.length` (fixed capacity, compile-time) or `text.size()` (how much is
     /// in use: padded text up to the last non-space). R58.
+    /// `context_x.restarts()`: how many times the context has restarted,
+    /// starting at 0 (R77).
+    Restarts(Name),
     Length {
         base: Box<Expr>,
         used: bool,
@@ -168,6 +171,16 @@ pub struct Decl {
 #[derive(Debug, Clone)]
 pub struct Param {
     pub name: Name,
+    /// Array dimensions (R75): `[]` is any length (known at run time),
+    /// `[32]` is exactly 32. Empty for a single value.
+    pub dims: Vec<Option<Expr>>,
+}
+
+/// `for item in array` on a context's start line (R76).
+#[derive(Debug, Clone)]
+pub struct ForEach {
+    pub item: Name,
+    pub array: Expr,
 }
 
 #[derive(Debug, Clone)]
@@ -206,6 +219,7 @@ pub enum StmtKind {
     /// is true and there is no `else`, the context is skipped.
     Context {
         name: Name,
+        each: Option<ForEach>,
         arms: Vec<Branch>,
         default: Option<Block>,
         end_name: Name,

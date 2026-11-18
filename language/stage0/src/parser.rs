@@ -132,11 +132,11 @@ impl<'a> Parser<'a> {
         Some(match word {
             "while" | "loop" | "do" => (
                 "Lane has no `while`: loops are contexts",
-                "start context_name if condition { ...; restart context_name; } end context_name",
+                "start context_name if condition { ...; restart context_name; } end context_name (count passes with context_name.restarts())",
             ),
-            "for" | "foreach" => (
-                "Lane has no `for`: loops are contexts with a counter",
-                "variable i__count := 0; start context_name if i__count < N { ...; i__count++; restart context_name; } end context_name",
+            "foreach" => (
+                "Lane writes `for` on a context's start line",
+                "start context_each for item__unit in array { ...; restart context_each; } end context_each",
             ),
             "break" => ("Lane has no `break`", "write `leave context_name;`"),
             "continue" => ("Lane has no `continue`", "write `restart context_name;`"),
@@ -438,7 +438,16 @@ impl<'a> Parser<'a> {
                     self.eat_kw(Kw::Out);
                 }
                 let pname = self.name("a parameter name")?;
-                params.push(Param { name: pname });
+                let mut dims = Vec::new();
+                while self.eat(&Tok::LBracket) {
+                    if self.eat(&Tok::RBracket) {
+                        dims.push(None);
+                    } else {
+                        dims.push(Some(self.expr()?));
+                        self.expect(Tok::RBracket, "`]`")?;
+                    }
+                }
+                params.push(Param { name: pname, dims });
                 if self.eat(&Tok::Comma) {
                     if *self.peek() == Tok::RParen {
                         self.bump();
@@ -535,7 +544,14 @@ impl<'a> Parser<'a> {
                 let name = self.name("a context name")?;
                 let mut arms = Vec::new();
                 let mut default = None;
-                if self.eat_kw(Kw::If) {
+                let mut each = None;
+                if self.eat_kw(Kw::For) {
+                    let item = self.name("the name of each item")?;
+                    self.expect_kw(Kw::In, "`in`")?;
+                    let array = self.expr()?;
+                    each = Some(ForEach { item, array });
+                    default = Some(self.block()?);
+                } else if self.eat_kw(Kw::If) {
                     let cond = self.expr()?;
                     let body = self.block()?;
                     arms.push(Branch { cond, body });
@@ -558,12 +574,20 @@ impl<'a> Parser<'a> {
                 Ok(Stmt {
                     kind: StmtKind::Context {
                         name,
+                        each,
                         arms,
                         default,
                         end_name,
                     },
                     span,
                 })
+            }
+            Tok::Keyword(Kw::For) => {
+                self.diags.push(
+                    Diagnostic::error("L0212", start, "`for` goes on a context's start line")
+                        .with_help("start context_each for item__unit in array { ...; restart context_each; } end context_each"),
+                );
+                Err(())
             }
             Tok::Keyword(Kw::If) => {
                 self.diags.push(
@@ -875,8 +899,26 @@ impl<'a> Parser<'a> {
         let mut e = self.primary_base()?;
         while *self.peek() == Tok::Dot {
             self.bump();
-            let member = self.name("`length` or `size()` after `.`")?;
+            let member = self.name("`length`, `size()`, or `restarts()` after `.`")?;
             let has_parens = *self.peek() == Tok::LParen;
+            if member.norm == "restarts" {
+                let ExprKind::Name(ctx) = e.kind.clone() else {
+                    self.diags.push(Diagnostic::error(
+                        "L0202",
+                        member.span,
+                        "`.restarts()` belongs to a context name",
+                    ));
+                    return Err(());
+                };
+                self.expect(Tok::LParen, "`(` (it is `.restarts()`)")?;
+                self.expect(Tok::RParen, "`)`")?;
+                let span = e.span.to(self.prev_span());
+                e = Expr {
+                    kind: ExprKind::Restarts(ctx),
+                    span,
+                };
+                continue;
+            }
             let used = match (member.norm.as_str(), has_parens) {
                 ("length", false) => false,
                 ("size", true) => true,

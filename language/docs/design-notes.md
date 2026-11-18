@@ -136,6 +136,9 @@ meaning.
 | R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; waits on the import system |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
+| R75 | Array parameters declare their shape: `name[]` takes any length (the length travels with the array, as Ada unconstrained arrays and Rust slices do, so one compiled function serves every size, with no hidden generic copies), `name[32]` takes exactly 32. A parameter without brackets is a single value (L0411). | Decided; implemented |
+| R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
+| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). The name `restarts` is provisional. | Decided; implemented (name provisional) |
 
 ---
 

@@ -108,6 +108,9 @@ enum Op {
     ReturnValue,
     /// Pop a condition; if false, raise the numbered contract failure.
     Check(u32),
+    /// Pop the expected length; check the parameter in the slot has that
+    /// many elements at the given depth (R75).
+    CheckParamLen(u32, u8),
     /// Raise a fixed run-time error (e.g. decimals in stage 0).
     Fail(u32),
     /// Reached the end of a function without `return`.
@@ -155,7 +158,11 @@ impl Ir {
 
 struct ContextLabel {
     name: String,
-    top: u32,
+    /// Where `restart` jumps: increments the restart counter, then
+    /// re-checks the arms (or moves to the next item).
+    restart: u32,
+    /// Local slot holding `.restarts()` (R77).
+    counter: u32,
     leaves: Vec<usize>,
 }
 
@@ -287,6 +294,15 @@ impl Compiler {
         self.next_local = 0;
         for p in &f.params {
             self.declare_local(&p.name.norm);
+        }
+        // R75: exact-size array parameters are checked on entry.
+        for (k, p) in f.params.iter().enumerate() {
+            for (depth, d) in p.dims.iter().enumerate() {
+                if let Some(d) = d {
+                    self.expr(d);
+                    self.emit(Op::CheckParamLen(k as u32, depth as u8), p.name.span);
+                }
+            }
         }
         // Preconditions, checked on entry (stage 0; proven later).
         for c in &f.requires {
@@ -459,33 +475,80 @@ impl Compiler {
                 if is_leave {
                     label.leaves.push(at);
                 } else {
-                    let top = label.top;
-                    self.patch(at, top);
+                    let restart = label.restart;
+                    self.patch(at, restart);
                 }
             }
             StmtKind::Context {
                 name,
+                each,
                 arms,
                 default,
                 ..
             } => {
+                // Layout:
+                //     counter := 0; [array := ...]; jump top
+                //   restart: counter := counter + 1
+                //   top: arms (or: if counter < length, item := array[counter]) ...
+                //   end:
+                let counter = self.next_local;
+                self.next_local += 1;
+                let array = each.as_ref().map(|fe| {
+                    let slot = self.next_local;
+                    self.next_local += 1;
+                    self.expr(&fe.array);
+                    self.emit(Op::Set(Slot::Local(slot)), fe.array.span);
+                    slot
+                });
+                self.constant(Value::Int(0), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let to_top = self.emit(Op::Jump(0), s.span);
+                let restart = self.here();
+                self.emit(Op::Load(Slot::Local(counter)), s.span);
+                self.constant(Value::Int(1), s.span);
+                self.emit(Op::Binary(BinOp::Add), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
                 let top = self.here();
+                self.patch(to_top, top);
                 self.contexts.push(ContextLabel {
                     name: name.norm.clone(),
-                    top,
+                    restart,
+                    counter,
                     leaves: Vec::new(),
                 });
                 let mut to_end = Vec::new();
-                for arm in arms {
-                    self.expr(&arm.cond);
-                    let skip = self.emit(Op::JumpIfFalse(0), arm.cond.span);
-                    self.block(&arm.body);
-                    to_end.push(self.emit(Op::Jump(0), arm.body.close));
-                    let next = self.here();
-                    self.patch(skip, next);
-                }
-                if let Some(d) = default {
-                    self.block(d);
+                if let (Some(fe), Some(array)) = (each, array) {
+                    // R76: stop when the items run out; otherwise bind the item.
+                    let arr = Slot::Local(array);
+                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
+                    self.emit(Op::LengthOf(arr, 0, false), fe.item.span);
+                    self.emit(Op::Binary(BinOp::Lt), fe.item.span);
+                    to_end.push(self.emit(Op::JumpIfFalse(0), fe.item.span));
+                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
+                    self.emit(Op::LoadIndex(arr, 1), fe.item.span);
+                    let item = self.next_local;
+                    self.next_local += 1;
+                    self.emit(Op::Set(Slot::Local(item)), fe.item.span);
+                    let mut scope = HashMap::new();
+                    scope.insert(fe.item.norm.clone(), item);
+                    self.scopes.push(scope);
+                    if let Some(d) = default {
+                        self.block(d);
+                        to_end.push(self.emit(Op::Jump(0), d.close));
+                    }
+                    self.scopes.pop();
+                } else {
+                    for arm in arms {
+                        self.expr(&arm.cond);
+                        let skip = self.emit(Op::JumpIfFalse(0), arm.cond.span);
+                        self.block(&arm.body);
+                        to_end.push(self.emit(Op::Jump(0), arm.body.close));
+                        let next = self.here();
+                        self.patch(skip, next);
+                    }
+                    if let Some(d) = default {
+                        self.block(d);
+                    }
                 }
                 let end = self.here();
                 let label = self.contexts.pop().expect("context");
@@ -571,6 +634,16 @@ impl Compiler {
                 }
             },
             ExprKind::Call { callee, args } => self.call(callee, args, e.span),
+            ExprKind::Restarts(ctx) => {
+                let counter = self
+                    .contexts
+                    .iter()
+                    .rev()
+                    .find(|l| l.name == ctx.norm)
+                    .expect("checked context")
+                    .counter;
+                self.emit(Op::Load(Slot::Local(counter)), e.span);
+            }
             ExprKind::Unary { op, operand } => {
                 self.expr(operand);
                 let op = match op {
@@ -974,6 +1047,32 @@ impl<'a> Vm<'a> {
                     };
                     if !ok {
                         return Err(self.failure(*id, span));
+                    }
+                }
+                Op::CheckParamLen(slot, depth) => {
+                    let want = match self.pop() {
+                        Value::Int(n) => n,
+                        _ => -1,
+                    };
+                    let mut at = self.slot_ref(Slot::Local(*slot));
+                    for _ in 0..*depth {
+                        if let Value::Array(items) = at {
+                            if let Some(first) = items.first() {
+                                at = first;
+                            }
+                        }
+                    }
+                    let got = match at {
+                        Value::Array(items) => items.len() as i128,
+                        _ => -1,
+                    };
+                    if got != want {
+                        let caller = self.frames.last().map_or(span, |f| f.call_span);
+                        return Err(rt(
+                            "L1011",
+                            caller,
+                            format!("a parameter needs {want} elements but the argument has {got}"),
+                        ));
                     }
                 }
                 Op::Fail(id) | Op::FallOff(id) => return Err(self.failure(*id, span)),

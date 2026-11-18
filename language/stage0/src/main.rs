@@ -665,7 +665,7 @@ procedure main(void) {
 
     #[test]
     fn functions_return_arrays() {
-        let src = "function double_all__count_i(values__count_i) {
+        let src = "function double_all__count_i(values__count_i[]) {
     variable out__count_i[3] := values__count_i;
     variable i__count_i := 0;
     start context_each if i__count_i < 3 {
@@ -762,6 +762,75 @@ procedure main(void) {
 }
 ";
         assert!(codes(src).contains(&"L0410"));
+    }
+
+    #[test]
+    fn array_parameters_any_length_or_exact() {
+        let src = r#"
+function total__count_i(values__count_i[]) {
+    variable sum__count_i := 0;
+    start context_each for value__count_i in values__count_i {
+        sum__count_i += value__count_i;
+        restart context_each;
+    } end context_each
+    return sum__count_i;
+}
+
+function first_of_three__count_i(values__count_i[3]) {
+    return values__count_i[0];
+}
+
+procedure main(void) {
+    variable short__count_i[2] := { all 5 };
+    variable long__count_i[4] := { all 1 };
+    print(total__count_i(short__count_i));
+    print(total__count_i(long__count_i));
+    print(first_of_three__count_i(long__count_i));
+    return;
+}
+"#;
+        // Any length works; the exact-size parameter rejects 4 elements.
+        assert_eq!(run(src).unwrap_err(), vec!["L1011"]);
+        let scalar_to_array = "function f__count_i(values__count_i[]) {\n    return values__count_i[0];\n}\nprocedure main(void) {\n    print(f__count_i(3));\n    return;\n}\n";
+        assert!(codes(scalar_to_array).contains(&"L0411"));
+        let array_to_scalar = "function f__count_i(value__count_i) {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    print(f__count_i(a__count_i));\n    return;\n}\n";
+        assert!(codes(array_to_scalar).contains(&"L0411"));
+    }
+
+    #[test]
+    fn for_each_and_restarts() {
+        let src = r#"
+procedure main(void) {
+    variable word__text[8] := "lane";
+    start context_letters for letter__character in word__text {
+        start context_stop if letter__character == " " {
+            leave context_letters;
+        } end context_stop
+        print(context_letters.restarts());
+        print(letter__character);
+        restart context_letters;
+    } end context_letters
+    start context_ten if context_ten.restarts() < 3 {
+        print(context_ten.restarts() * 10);
+        restart context_ten;
+    } end context_ten
+    variable grid__count_i[2][3] := { all 7 };
+    start context_rows for row__count_i in grid__count_i {
+        start context_cells for cell__count_i in row__count_i {
+            print((context_rows.restarts() * 10) + context_cells.restarts());
+            restart context_cells;
+        } end context_cells
+        restart context_rows;
+    } end context_rows
+    return;
+}
+"#;
+        assert_eq!(
+            run(src).unwrap(),
+            "0\nl\n1\na\n2\nn\n3\ne\n0\n10\n20\n0\n1\n2\n10\n11\n12\n"
+        );
+        let stray = "procedure main(void) {\n    for x__count_i in y {\n    }\n    return;\n}\n";
+        assert!(codes(stray).contains(&"L0212"));
     }
 
     #[test]
