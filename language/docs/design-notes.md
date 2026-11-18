@@ -126,7 +126,7 @@ meaning.
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
-| R65 | `/` on whole numbers truncates toward zero, silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
+| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
 
 ---
 
@@ -1010,6 +1010,34 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 
 ---
 
+### 13.8 Developer experience and targets (owner priority)
+
+Goal: installing and using Lane is easy for junior developers. The model
+is the Arduino IDE (pick your board, press Upload), not the maze of
+Zephyr-in-VS-Code configuration. Proposed principles:
+- **One download, everything included.** Every back end is built into the
+  single `lane` tool, so there are no separate cross-compilers, linkers,
+  or SDKs to install (a direct benefit of R15/R52). The installer puts
+  `lane` on PATH. `lane doctor` checks the setup and explains each
+  problem in plain words.
+- **Targets are chosen by what you're deploying to, in plain language:**
+  "this Windows PC", "a Linux server", "Raspberry Pi Pico", "STM32
+  Nucleo-F446RE", "a web browser". The internal triple (architecture,
+  OS or bare metal, executable format, calling convention) is shown
+  but never required knowledge.
+- **`lane targets` explains why there are several**, verbosely: what
+  differs between targets (processor instruction set, operating system
+  or none, executable file format, how functions call each other),
+  which target to use for which job, and what happens if you pick wrong.
+  It is backed by a beginner's guide in the docs.
+- **The bakery records the target with an explanatory comment**, written
+  by `lane new`'s guided setup, so a project is self-describing.
+- **Build, Run, Upload** are single commands (and buttons in the VS Code
+  extension, with a status-bar target picker). Upload flashes boards
+  directly over common debug probes later.
+- **Errors explain target problems**, e.g. "this program reads a file,
+  but the Pico has no file system".
+
 ## 14. Project and governance
 
 - **License:** Apache-2.0 (R50).
@@ -1094,7 +1122,19 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 11. **Implicit conversion only when exact** (4.5).
 12. **Turns vs. radians**, and modular (wrapping) arithmetic types.
 13. Units of intermediate results in expressions.
-14. Integer width rule; frozen widths and atomicity for shared or
+13a. **Array sizes on parameters and results** (needed for native code):
+    explicit in the signature (`has_gap_repeat(line__text[32], ...)`;
+    rigid, one size per function, no hidden generics) or inferred from
+    call sites (one source function, the compiler specializes per size,
+    which is effectively generics). Owner deciding.
+13b. **Types and representation in `.recipe` files** (syntax not yet
+    confirmed): ranges, whole/fixed/fraction/float representation, bits
+    width, records, choices.
+14. Integer width rule. Direction: width follows from the declared range
+    and is identical on every target (unlike C's `int`), so it is not a
+    per-project setting, which would also make libraries incompatible.
+    Until ranges exist, stage 0 and the first native back end default to
+    64-bit whole numbers, stopping with an error on overflow. Frozen widths and atomicity for shared or
     persisted data.
 
 **Verification**
