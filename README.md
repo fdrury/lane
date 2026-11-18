@@ -3,8 +3,8 @@
 Lane is a programming language for safety-critical systems in automotive
 (ISO 26262) and aerospace (DO-178C).
 
-Status: **early design**. A Stage 0 front end (parser and checker) exists;
-programs can't be run yet. Decisions and open
+Status: **early design**. The Stage 0 bootstrap can check and run simple
+programs. Decisions and open
 questions are recorded in [language/docs/design-notes.md](language/docs/design-notes.md).
 
 ## Principles
@@ -37,11 +37,12 @@ cargo test
 ./target/debug/lane check ../examples/mistakes.lane
 ./target/debug/lane check ../examples/mistakes.lane --format json
 ./target/debug/lane explain L0301
+./target/debug/lane run ../../projects/advent-of-code/2015/day01.lane
 ```
 
-Implemented so far: lexer, parser, and checks for names, scopes, contexts,
-arrays, and the no-precedence rule. Types, units, the bakery, and proofs
-are not implemented yet.
+Implemented so far: lexer, parser, checker, and a tree-walking
+interpreter. Run-time checks stand in for the future prover. Types, units,
+the bakery, and proofs are not implemented yet.
 
 ## Contributing
 
