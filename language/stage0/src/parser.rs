@@ -102,6 +102,21 @@ impl<'a> Parser<'a> {
     fn expect(&mut self, t: Tok, what: &str) -> PResult<Span> {
         if *self.peek() == t {
             Ok(self.bump().span)
+        } else if t == Tok::Semi && self.span().line > self.prev_span().end_line {
+            // Report a missing `;` where it belongs (end of the previous
+            // line), and carry on as if it were there to avoid cascades.
+            let prev = self.prev_span();
+            let at = Span {
+                line: prev.end_line,
+                col: prev.end_col,
+                end_line: prev.end_line,
+                end_col: prev.end_col + 1,
+            };
+            self.diags.push(
+                Diagnostic::error("L0213", at, "missing `;` at the end of this line")
+                    .with_help("every statement ends with `;`"),
+            );
+            Ok(at)
         } else {
             self.error_expected(what);
             Err(())
@@ -110,6 +125,68 @@ impl<'a> Parser<'a> {
 
     fn expect_kw(&mut self, k: Kw, what: &str) -> PResult<Span> {
         self.expect(Tok::Keyword(k), what)
+    }
+
+    /// Words from other languages that newcomers type, with Lane's equivalent.
+    fn foreign_hint(word: &str) -> Option<(&'static str, &'static str)> {
+        Some(match word {
+            "while" | "loop" | "do" => (
+                "Lane has no `while`: loops are contexts",
+                "start context_name if condition { ...; restart context_name; } end context_name",
+            ),
+            "for" | "foreach" => (
+                "Lane has no `for`: loops are contexts with a counter",
+                "variable i__count := 0; start context_name if i__count < N { ...; i__count++; restart context_name; } end context_name",
+            ),
+            "break" => ("Lane has no `break`", "write `leave context_name;`"),
+            "continue" => ("Lane has no `continue`", "write `restart context_name;`"),
+            "elif" | "elsif" | "elseif" => (
+                "Lane writes `else if`",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+            ),
+            "switch" | "case" | "match" => (
+                "Lane has no `switch`: use the arms of a context",
+                "start context_name if a { ... } else if b { ... } else { ... } end context_name",
+            ),
+            "def" | "fn" | "func" | "fun" | "sub" => (
+                "Lane declares functions with `function` or `procedure`",
+                "function result__unit name(parameter__unit) { ... } or procedure name(void) { ... }",
+            ),
+            "var" | "let" | "int" | "bool" | "float" | "double" | "char" | "auto" | "long"
+            | "short" | "unsigned" | "signed" | "string" => (
+                "Lane declares variables with `variable` (the type and unit come from the name)",
+                "variable name__unit := starting_value;",
+            ),
+            "goto" => ("Lane has no `goto`", "use `leave`/`restart` of a named context"),
+            _ => return None,
+        })
+    }
+
+    /// If the current token is a foreign keyword used as such, report it.
+    fn check_foreign(&mut self) -> bool {
+        if let Tok::Ident(text) = self.peek().clone() {
+            let next = self.peek_at(1).clone();
+            let used_as_name = matches!(
+                next,
+                Tok::Assign
+                    | Tok::LParen
+                    | Tok::LBracket
+                    | Tok::PlusPlus
+                    | Tok::MinusMinus
+                    | Tok::Semi
+            );
+            if let (Some((msg, help)), false) =
+                (Self::foreign_hint(&text.to_ascii_lowercase()), used_as_name)
+            {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error("L0212", span, format!("{msg} (found `{text}`)"))
+                        .with_help(help),
+                );
+                return true;
+            }
+        }
+        false
     }
 
     fn name(&mut self, what: &str) -> PResult<Name> {
@@ -214,7 +291,9 @@ impl<'a> Parser<'a> {
                     Err(())
                 }
                 _ => {
-                    self.error_expected("`constant`, `variable`, `function`, or `procedure`");
+                    if !self.check_foreign() {
+                        self.error_expected("`constant`, `variable`, `function`, or `procedure`");
+                    }
                     Err(())
                 }
             };
@@ -521,8 +600,48 @@ impl<'a> Parser<'a> {
                 ));
                 Err(())
             }
+            Tok::Ident(_) if self.check_foreign() => Err(()),
+            Tok::PlusPlus | Tok::MinusMinus => {
+                self.diags.push(
+                    Diagnostic::error("L0111", start, "write the increment after the name")
+                        .with_help("Lane has only `x++;` and `x--;`, each as its own statement"),
+                );
+                Err(())
+            }
             Tok::Ident(_) => {
                 let place = self.primary()?;
+                if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
+                    // `x++;` / `x--;`: a statement on its own, never inside an
+                    // expression. Desugars to `x := x + 1;`.
+                    let op = if *self.peek() == Tok::PlusPlus {
+                        BinOp::Add
+                    } else {
+                        BinOp::Sub
+                    };
+                    self.bump();
+                    let end =
+                        self.expect(Tok::Semi, "`;` (an increment is a statement on its own)")?;
+                    let one = Expr {
+                        kind: ExprKind::Int("1".into()),
+                        span: end,
+                    };
+                    let span = start.to(end);
+                    let value = Expr {
+                        kind: ExprKind::Binary {
+                            op,
+                            lhs: Box::new(place.clone()),
+                            rhs: Box::new(one),
+                        },
+                        span: place.span,
+                    };
+                    return Ok(Stmt {
+                        kind: StmtKind::Assign {
+                            target: place,
+                            value,
+                        },
+                        span,
+                    });
+                }
                 if self.eat(&Tok::Assign) {
                     if !matches!(place.kind, ExprKind::Name(_) | ExprKind::Index { .. }) {
                         self.diags.push(Diagnostic::error(
@@ -582,6 +701,18 @@ impl<'a> Parser<'a> {
         let first = self.unary()?;
         let mut operands = vec![first];
         let mut ops: Vec<(BinOp, Span)> = Vec::new();
+        if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0111",
+                    span,
+                    "`++` and `--` cannot be used inside an expression",
+                )
+                .with_help("put `x++;` on its own line, then use `x`"),
+            );
+            return Err(());
+        }
         while let Some(op) = self.binop() {
             let span = self.bump().span;
             ops.push((op, span));
@@ -632,6 +763,17 @@ impl<'a> Parser<'a> {
 
     fn unary(&mut self) -> PResult<Expr> {
         let start = self.span();
+        if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0111",
+                    start,
+                    "`++` and `--` cannot be used inside an expression",
+                )
+                .with_help("put `x++;` on its own line, then use `x`"),
+            );
+            return Err(());
+        }
         let op = match self.peek() {
             Tok::Minus => Some(UnOp::Neg),
             Tok::Keyword(Kw::Not) => Some(UnOp::Not),

@@ -82,6 +82,8 @@ pub enum Tok {
     Ge,
     Plus,
     Minus,
+    PlusPlus,
+    MinusMinus,
     Star,
     Slash,
     LParen,
@@ -111,6 +113,8 @@ impl Tok {
             Tok::Ge => "`>=`".into(),
             Tok::Plus => "`+`".into(),
             Tok::Minus => "`-`".into(),
+            Tok::PlusPlus => "`++`".into(),
+            Tok::MinusMinus => "`--`".into(),
             Tok::Star => "`*`".into(),
             Tok::Slash => "`/`".into(),
             Tok::LParen => "`(`".into(),
@@ -421,7 +425,36 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     }
                     continue;
                 }
-                Tok::Slash
+                if c.peek() == Some(b'=') {
+                    c.bump();
+                    let t = make(&c, Tok::NotEq);
+                    diags.push(
+                        Diagnostic::error("L0110", t.span, "Lane has no `/=` operator").with_help(
+                            "write `x := x / value;` (not-equal is `!=`, not Ada's `/=`)",
+                        ),
+                    );
+                    Tok::Assign
+                } else {
+                    Tok::Slash
+                }
+            }
+            b'+' | b'-' | b'*' if c.peek() == Some(b'=') => {
+                c.bump();
+                let t = make(&c, Tok::Assign);
+                let op = b as char;
+                diags.push(
+                    Diagnostic::error("L0110", t.span, format!("Lane has no `{op}=` operator"))
+                        .with_help(format!("write `x := x {op} value;`")),
+                );
+                Tok::Assign
+            }
+            b'+' if c.peek() == Some(b'+') => {
+                c.bump();
+                Tok::PlusPlus
+            }
+            b'-' if c.peek() == Some(b'-') => {
+                c.bump();
+                Tok::MinusMinus
             }
             b'+' => Tok::Plus,
             b'-' => Tok::Minus,

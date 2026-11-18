@@ -29,7 +29,29 @@ pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
     diags.extend(p.diags);
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
-    diags.extend(c.diags);
+    // Avoid cascades: inside a function that already has a syntax error,
+    // drop follow-on errors that the syntax error usually causes.
+    let syntax_lines: Vec<u32> = diags
+        .iter()
+        .filter(|d| d.code.starts_with("L01") || d.code.starts_with("L02"))
+        .map(|d| d.span.line)
+        .collect();
+    let broken: Vec<(u32, u32)> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            ast::Item::Function(f) => Some((f.span.line, f.span.end_line)),
+            _ => None,
+        })
+        .filter(|(a, b)| syntax_lines.iter().any(|l| l >= a && l <= b))
+        .collect();
+    const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605"];
+    diags.extend(c.diags.into_iter().filter(|d| {
+        !(CASCADE.contains(&d.code)
+            && broken
+                .iter()
+                .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
+    }));
     diags.sort_by_key(|d| (d.span.line, d.span.col));
     (program, diags)
 }
@@ -461,12 +483,36 @@ procedure main(void) {
 
     #[test]
     fn conditional_contexts_need_explained_else() {
-        let no_else = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a\n    return;\n}\n";
+        let single = "procedure f(void) {\n    start context_a if true {\n        return;\n    } end context_a\n    return;\n}\n";
+        assert!(codes(single).is_empty());
+        let no_else = "variable x__count := 0;\nprocedure f(void) {\n    start context_a if x__count > 1 {\n        return;\n    } else if x__count < 0 {\n        return;\n    } end context_a\n    return;\n}\n";
         assert!(codes(no_else).contains(&"L0211"));
         let silent = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert!(codes(silent).contains(&"L0210"));
         let explained = "procedure f(void) {\n    start context_a if true {\n        return;\n    } else {\n        // nothing to do\n        leave context_a;\n    } end context_a\n    return;\n}\n";
         assert!(codes(explained).is_empty());
+    }
+
+    #[test]
+    fn increments_only_as_statements() {
+        let ok = "procedure main(void) {\n    variable n__count := 1;\n    n__count++;\n    n__count++;\n    n__count--;\n    print(n__count);\n    return;\n}\n";
+        assert_eq!(run(ok).unwrap(), "2\n");
+        let inside = "procedure main(void) {\n    variable n__count := 1;\n    print(n__count++);\n    return;\n}\n";
+        assert!(codes(inside).contains(&"L0111"));
+        let prefix = "procedure main(void) {\n    variable n__count := 1;\n    ++n__count;\n    return;\n}\n";
+        assert!(codes(prefix).contains(&"L0111"));
+        let compound = "procedure main(void) {\n    variable n__count := 1;\n    n__count += 2;\n    return;\n}\n";
+        assert!(codes(compound).contains(&"L0110"));
+    }
+
+    #[test]
+    fn newcomer_mistakes_get_targeted_errors_without_cascades() {
+        let src = "procedure main(void) {\n    variable n__count := 1;\n    while n__count < 3 {\n        n__count++;\n    }\n    return;\n}\n";
+        assert_eq!(codes(src), vec!["L0212"]);
+        let semi = "procedure main(void) {\n    variable n__count := 1\n    print(n__count);\n    return;\n}\n";
+        let d = check_source(semi);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].code, d[0].span.line), ("L0213", 2));
     }
 
     #[test]

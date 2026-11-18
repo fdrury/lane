@@ -539,11 +539,13 @@ impl Checker {
                 }
                 if !arms.is_empty() {
                     match default {
+                        // R49 (narrowed): only chains with `else if` need a final `else`.
+                        None if arms.len() == 1 => {}
                         None => self.diags.push(
                             Diagnostic::error(
                                 "L0211",
                                 end_name.span,
-                                format!("conditional context `{}` has no `else` arm", name.text),
+                                format!("`else if` chain in `{}` has no final `else`", name.text),
                             )
                             .with_help(
                                 "add an `else` arm with a comment saying why nothing happens",

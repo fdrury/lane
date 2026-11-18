@@ -214,9 +214,36 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0211",
-        "Conditional context needs `else`",
-        "Every context with `if` arms ends with an `else` arm (MISRA C Rule 15.7), so the \
-      case where no condition holds is always handled deliberately.",
+        "`else if` chain needs `else`",
+        "A context whose arms include `else if` ends with an `else` arm (MISRA C Rule 15.7), \
+      so the case where no condition holds is handled deliberately. A single `if` (including \
+      a loop) needs no `else`: when its condition is false the context is skipped.",
+    ),
+    (
+        "L0110",
+        "No compound assignment",
+        "Lane has no `+=`, `-=`, `*=`, or `/=`. Write the assignment out: `x := x + 5;`. To \
+      add or subtract one, `x++;` and `x--;` are allowed as statements on their own.",
+    ),
+    (
+        "L0111",
+        "Increment only as a statement",
+        "`x++;` and `x--;` are statements on their own line. They can't appear inside an \
+      expression or a call, and there is no prefix form (`++x`), so a line never both \
+      changes and uses a variable.",
+    ),
+    (
+        "L0212",
+        "Keyword from another language",
+        "Lane uses different words for some familiar constructs: loops and `if` are named \
+      contexts (`start context_x if ... { } end context_x`), `break`/`continue` are \
+      `leave`/`restart`, functions are `function`/`procedure`, and variables are declared \
+      with `variable name__unit := value;`.",
+    ),
+    (
+        "L0213",
+        "Missing semicolon",
+        "Every statement ends with `;`. The error points at the end of the line that needs it.",
     ),
     (
         "L0207",
