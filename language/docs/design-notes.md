@@ -1192,8 +1192,24 @@ design", to be addressed together):
     `requires`/`ensures`). The prover must show each recursive call
     makes progress (a decreasing measure), and stack use is depth ×
     frame size. Mutually recursive functions all declare it.
-0b. **Representation in names:** the owner wants more worked examples
-    comparing name markers (`altitude__feet_int`) with float-only `_f`.
+0b. **Representation in names (owner leaning toward single-letter
+    markers on every numeric name).** Candidate letters, after the unit:
+    `_i` whole number, `_q` fixed point (the Q-format notation embedded
+    and DSP engineers already use, e.g. CMSIS-DSP `q15_t`/`q31_t`), `_r`
+    rational / bounded fraction, `_f` float (R59). Example:
+    `altitude__feet_q`, `gear__ratio_r`, `steps__count_i`. Caveats: `_q`
+    reads as "rational" (ℚ) to mathematicians, and Fortran's `REAL` means
+    float, so `_r` is a mild false friend. Unit words are spelled out,
+    so a final single letter can't be mistaken for a unit. Bit patterns,
+    flags, characters, and text need no marker.
+0c. **Qualified names:** imported names are always qualified
+    (`num.mean__metres(...)`), so they can't collide with local names,
+    which are unqualified. A `here.` prefix for local calls would add
+    noise without preventing any extra collision (Rust has an optional
+    `self::`). Open: whether built-ins move under a standard-library
+    namespace.
+0d. **Bounded recursion:** part of the formal-methods contracts. Its
+    syntax is to be settled together with `requires`/`ensures`.
 1. **Fractions vs. fixed resolution.** The owner confirms bounded fractions are
    the intent, and thinks fixed point also has a place; still deciding. The owner wants a value with
    "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point
