@@ -25,12 +25,32 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    // Bit patterns (R63): per-bit xor, shifts, rotations, wrapping arithmetic.
+    Xor,
+    ShiftLeft,
+    ShiftRight,
+    RotateLeft,
+    RotateRight,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    // Remainder for non-negative operands (R64).
+    Rem,
 }
 
 impl BinOp {
     /// Operators that may be chained without parentheses (R14).
     pub fn is_associative(self) -> bool {
-        matches!(self, BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or)
+        matches!(
+            self,
+            BinOp::Add
+                | BinOp::Mul
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::Xor
+                | BinOp::WrapAdd
+                | BinOp::WrapMul
+        )
     }
 
     pub fn symbol(self) -> &'static str {
@@ -47,6 +67,15 @@ impl BinOp {
             BinOp::Ge => ">=",
             BinOp::And => "and",
             BinOp::Or => "or",
+            BinOp::Xor => "xor",
+            BinOp::ShiftLeft => "<<",
+            BinOp::ShiftRight => ">>",
+            BinOp::RotateLeft => "<<%",
+            BinOp::RotateRight => ">>%",
+            BinOp::WrapAdd => "+%",
+            BinOp::WrapSub => "-%",
+            BinOp::WrapMul => "*%",
+            BinOp::Rem => "%",
         }
     }
 }
@@ -60,6 +89,8 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Int(String),
+    /// A `0x...` / `0b...` bit-pattern literal (R61).
+    Bits(u64),
     Bool(bool),
     Decimal(String),
     Str(String),

@@ -733,6 +733,15 @@ impl<'a> Parser<'a> {
             Tok::Ge => BinOp::Ge,
             Tok::Keyword(Kw::And) => BinOp::And,
             Tok::Keyword(Kw::Or) => BinOp::Or,
+            Tok::Keyword(Kw::Xor) => BinOp::Xor,
+            Tok::ShiftLeft => BinOp::ShiftLeft,
+            Tok::ShiftRight => BinOp::ShiftRight,
+            Tok::RotateLeft => BinOp::RotateLeft,
+            Tok::RotateRight => BinOp::RotateRight,
+            Tok::WrapAdd => BinOp::WrapAdd,
+            Tok::WrapSub => BinOp::WrapSub,
+            Tok::WrapMul => BinOp::WrapMul,
+            Tok::Percent => BinOp::Rem,
             _ => return None,
         })
     }
@@ -904,6 +913,13 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Expr {
                     kind: ExprKind::Bool(value),
+                    span: start,
+                })
+            }
+            Tok::Bits(v) => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::Bits(v),
                     span: start,
                 })
             }

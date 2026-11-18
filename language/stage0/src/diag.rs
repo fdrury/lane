@@ -239,6 +239,27 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`.length` (no parentheses) is a fixed capacity that never changes. `.size()` (with       parentheses) is how much is currently in use: the used length of padded text, or later       the number of items in a container.",
     ),
     (
+        "L1015",
+        "Shift amount out of range (run time)",
+        "A shift or rotation by n bits needs 0 <= n < width. (In C, shifting a 32-bit value by \
+      32 is undefined behaviour; Lane rejects it.) The prover will check this at compile \
+      time.",
+    ),
+    (
+        "L1016",
+        "`%` operands (run time)",
+        "`%` is the remainder for a non-negative left side and a positive right side, where \
+      C and Python agree. For values that can be negative use `modulo(a, b)` (the result has \
+      the sign of b, as in Python and MATLAB's mod).",
+    ),
+    (
+        "L1017",
+        "Bit width mismatch",
+        "Bit patterns have an exact width (`__bits8/16/32/64`). Literals take the width of \
+      where they are used and must fit; patterns of different widths can't be combined \
+      without an explicit conversion.",
+    ),
+    (
         "L0111",
         "Increment only as a statement",
         "`x++;` and `x--;` are statements on their own line. They can't appear inside an \

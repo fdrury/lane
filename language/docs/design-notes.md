@@ -124,6 +124,8 @@ meaning.
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
+| R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. The shift amount must be less than the width. | Decided; implemented |
+| R64 | `%` is the remainder only for a non-negative left side and a positive right side, where C and Python agree (proven; run-time checked in stage 0). `modulo(a, b)` stays for values that can be negative (e.g. wrapping a negative grid coordinate). | Decided; implemented |
 
 ---
 
@@ -405,41 +407,29 @@ available with a declared conversion error. **Open (review):** radians
 for kinematics, turns only for wrapped headings; turns need modular
 arithmetic; 1/360 of a turn is not exact with 2^n counts.
 
-### 5.8 Bit patterns and modular arithmetic (proposed, under discussion)
+### 5.8 Bit patterns and wrapping arithmetic (R61, R63)
 
-Needed for hashes and checksums (MD5 for AoC 2015 day 4, CRC), wrapping
-hardware timers, registers, and turn-based angles.
+Needed for hashes and checksums (MD5, CRC), wrapping hardware timers,
+and registers. Implemented in stage 0; AoC 2015 day 4 computes MD5 with
+it.
 
-- **One kind: `bits` types**, unsigned with an exact width: `bits8`,
-  `bits16`, `bits32`, `bits64`. Unit-first naming:
-  `state_a__bits32`, `status__bits16`.
-- **Wrapping arithmetic (open):** hashes, checksums, and hardware
-  counters need arithmetic modulo 2^width (like an odometer: one more
-  than the maximum is 0). Options:
-  - plain `+`, `-`, `*` wrap on `bits` types (as Ada's modular types);
-  - explicit wrapping operators `+%`, `-%`, `*%` (as Zig), so every
-    wrap is visible, with plain `+` on `bits` an error;
-  - wrapping functions (`wrapping_add(a, b)`, as Rust).
-  Leaning: Zig-style explicit operators. No division either way.
-- **Per-bit logic:** `and`, `or`, `xor`, `not` act per bit on `bits`
-  operands (logical on flags; the operand types decide, and mixing is an
-  error).
-- **Shift and rotate (open):** the owner wants them to look alike. C has
-  no rotate operator: it is written `(x << n) | (x >> (32 - n))`, which
-  is undefined behaviour when `n` is 0. C++20 added `std::rotl`/`rotr`
-  and Rust uses `rotate_left`. Options: all four as infix words, like
-  `and`/`or` (`x shift_left 3`, `x rotate_left 7`); or `<<`/`>>` for
-  shift with `<<<`/`>>>` for rotate (a false friend: `>>>` is Java's
-  and JavaScript's unsigned shift). Either way, bits shifted out are
-  discarded, and the amount must be less than the width.
-- **Literals are hex or binary** (`0x67452301`, `0b1010`, R61) wherever
-  a `bits` value is expected. That catches MATLAB's `^`-as-power habit,
-  since `a ^ 2` can't silently mean XOR.
-- **No mixing** with numbers or other widths. Conversions are explicit:
-  `to_bits32(count)` (the count must fit) and `to_count(bits)`.
-- Performance note: brute-forcing MD5 needs about 10^8-10^9 operations,
-  far beyond the stage 0 tree-walking interpreter. Day 4 also depends on
-  the execution-speed work (slot-resolved variables, then bytecode).
+```
+variable b__bits32 := 0xefcdab89;
+b__bits32 := b__bits32 +% (sum__bits32 <<% 7);
+mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
+```
+- One `%` convention: the `%` suffix means "wraps around". `+%` `-%`
+  `*%` wrap modulo 2^width, so every wrap is visible where it happens.
+  `<<%`/`>>%` are shifts whose bits wrap around, i.e. rotations. Plain
+  `<<`/`>>` discard the bits shifted out. C has no rotate operator (it
+  is written `(x << n) | (x >> (32 - n))`, undefined when `n` is 0).
+- `and`, `or`, `xor`, `not` act per bit on bit patterns and logically
+  on flags; mixing them is an error.
+- Literals are hex or binary (R61). They take the width of where they
+  are used and must fit.
+- Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
+  accidental wrapping.
+- The shift amount must be less than the width (L1015).
 
 ---
 
@@ -1085,11 +1075,6 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 
 **Numbers and accuracy**
 
-8a. **`%` operator:** C's `%` truncates (−7 % 3 = −1) while Python's
-    floors (−7 % 3 = 2), so `%` is a false friend for negative operands.
-    Proposal: allow `%` only where the dividend is proven non-negative
-    and the divisor positive (the cases where C and Python agree; stage 0
-    checks at run time), and keep `modulo()` for the general case.
 
 9. **Floating point:** keep the ban, or allow it on targets with an FPU
    under strict rules? An `f` suffix (`0.5f`) would mark float literals,

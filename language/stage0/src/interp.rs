@@ -18,7 +18,32 @@ pub enum Value {
     Int(i128),
     Char(u8),
     Bool(bool),
+    /// A bit pattern of `width` bits (8/16/32/64). Width 0 marks a literal
+    /// whose width comes from where it is used.
+    Bits {
+        value: u64,
+        width: u8,
+    },
     Array(Vec<Value>),
+}
+
+fn mask(width: u8) -> u64 {
+    if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    }
+}
+
+/// The bit width a name declares through its unit (`state__bits32`).
+fn bits_width(norm: &str) -> Option<u8> {
+    match norm.rsplit_once("__")?.1 {
+        "bits8" => Some(8),
+        "bits16" => Some(16),
+        "bits32" => Some(32),
+        "bits64" => Some(64),
+        _ => None,
+    }
 }
 
 impl Value {
@@ -27,6 +52,7 @@ impl Value {
             Value::Int(_) => "number",
             Value::Char(_) => "character",
             Value::Bool(_) => "condition",
+            Value::Bits { .. } => "bit pattern",
             Value::Array(_) => "array",
         }
     }
@@ -36,6 +62,14 @@ impl Value {
             Value::Int(i) => i.to_string(),
             Value::Char(c) => (*c as char).to_string(),
             Value::Bool(b) => b.to_string(),
+            Value::Bits { value, width } => {
+                let digits = if *width == 0 {
+                    1
+                } else {
+                    (*width as usize) / 4
+                };
+                format!("0x{value:0digits$x}")
+            }
             Value::Array(items) => {
                 if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Char(_))) {
                     // Character arrays print as text; trailing padding is not data (R21).
@@ -167,7 +201,49 @@ impl<'a> Interp<'a> {
             let n = self.int(dim)?;
             sizes.push(n as usize);
         }
-        self.init_value(&d.init, &sizes)
+        let v = self.init_value(&d.init, &sizes)?;
+        match bits_width(&d.name.norm) {
+            Some(w) => Self::size_bits(v, w, d.span),
+            None => Ok(v),
+        }
+    }
+
+    /// Give bit-pattern literals the width of where they are stored.
+    fn size_bits(v: Value, width: u8, span: Span) -> R<Value> {
+        match v {
+            Value::Bits { value, width: 0 } if value <= mask(width) => {
+                Ok(Value::Bits { value, width })
+            }
+            Value::Bits { width: 0, value } => Err(rt(
+                "L1017",
+                span,
+                format!("0x{value:x} does not fit in {width} bits"),
+            )),
+            Value::Bits { width: w, .. } if w == width => Ok(v),
+            Value::Bits { width: w, .. } => Err(rt(
+                "L1017",
+                span,
+                format!("a {w}-bit pattern can't be stored as {width} bits"),
+            )
+            .with_help(format!(
+                "convert explicitly with `to_bits{width}(to_count(x))`"
+            ))),
+            Value::Array(items) => Ok(Value::Array(
+                items
+                    .into_iter()
+                    .map(|i| Self::size_bits(i, width, span))
+                    .collect::<R<Vec<_>>>()?,
+            )),
+            other => Err(rt(
+                "L1010",
+                span,
+                format!(
+                    "a `__bits{width}` value needs a bit pattern, found a {}",
+                    other.kind()
+                ),
+            )
+            .with_help("write `0x...`/`0b...`, or convert with `to_bits32(n)`")),
+        }
     }
 
     fn init_value(&mut self, init: &Init, sizes: &[usize]) -> R<Value> {
@@ -181,7 +257,17 @@ impl<'a> Interp<'a> {
                     chars.resize(n, Value::Char(b' '));
                     return Ok(Value::Array(chars));
                 }
-                self.eval(e)
+                let v = self.arg_value(e)?;
+                if let (Some(&n), Value::Array(items)) = (sizes.first(), &v) {
+                    if items.len() != n {
+                        return Err(rt(
+                            "L1011",
+                            e.span,
+                            format!("{} items can't initialize an array of {n}", items.len()),
+                        ));
+                    }
+                }
+                Ok(v)
             }
             Init::Fill { value, .. } => {
                 let v = self.eval(value)?;
@@ -266,6 +352,12 @@ impl<'a> Interp<'a> {
                 _ => return Err(rt("L1010", span, "indexing something that is not an array")),
             }
         }
+        let value = match (&*v, value) {
+            (Value::Bits { width, .. }, b @ Value::Bits { .. }) => {
+                Self::size_bits(b, *width, span)?
+            }
+            (_, other) => other,
+        };
         if std::mem::discriminant(v) != std::mem::discriminant(&value) {
             return Err(rt(
                 "L1010",
@@ -556,6 +648,29 @@ impl<'a> Interp<'a> {
                 let less = Self::less(&a, &b, span)?;
                 Ok(Some(if (name == "minimum") == less { a } else { b }))
             }
+            "to_bits8" | "to_bits16" | "to_bits32" | "to_bits64" => {
+                let n = int_arg(self, 0)?;
+                let width: u8 = name[7..].parse().unwrap_or(64);
+                if n < 0 || (n as u128) > mask(width) as u128 {
+                    return Err(rt(
+                        "L1017",
+                        args[0].span,
+                        format!("{n} does not fit in {width} bits"),
+                    ));
+                }
+                Ok(Some(Value::Bits {
+                    value: n as u64,
+                    width,
+                }))
+            }
+            "to_count" => match self.eval(&args[0])? {
+                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),
+                v => Err(rt(
+                    "L1010",
+                    args[0].span,
+                    format!("expected a bit pattern, found a {}", v.kind()),
+                )),
+            },
             "absolute_value" => {
                 let a = int_arg(self, 0)?;
                 a.checked_abs()
@@ -613,6 +728,25 @@ impl<'a> Interp<'a> {
                 }
                 Ok(true)
             }
+            (
+                Value::Bits {
+                    value: x,
+                    width: wx,
+                },
+                Value::Bits {
+                    value: y,
+                    width: wy,
+                },
+            ) => {
+                if *wx != 0 && *wy != 0 && wx != wy {
+                    return Err(rt(
+                        "L1017",
+                        span,
+                        format!("cannot compare {wx}-bit and {wy}-bit patterns"),
+                    ));
+                }
+                Ok(x == y)
+            }
             _ if std::mem::discriminant(a) == std::mem::discriminant(b) => Ok(a == b),
             _ => Err(rt(
                 "L1010",
@@ -622,6 +756,125 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Operations on bit patterns (R63): per-bit logic, shifts and rotations
+    /// (`<<%`/`>>%`), and wrapping arithmetic (`+%`, `-%`, `*%`).
+    fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+        let Value::Bits {
+            value: a,
+            width: wa,
+        } = l
+        else {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("`{}` needs bit patterns", op.symbol()),
+            ));
+        };
+        if matches!(
+            op,
+            BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+        ) {
+            let Value::Int(n) = r else {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    "a shift or rotation amount is a number of bits",
+                ));
+            };
+            if wa == 0 {
+                return Err(rt(
+                    "L1017",
+                    span,
+                    "store the literal in a `__bitsN` value before shifting it",
+                ));
+            }
+            if n < 0 || n >= wa as i128 {
+                return Err(rt(
+                    "L1015",
+                    span,
+                    format!("shift amount {n} is outside 0..{} for {wa} bits", wa - 1),
+                ));
+            }
+            let n = n as u32;
+            let m = mask(wa);
+            let value = match op {
+                BinOp::ShiftLeft => (a << n) & m,
+                BinOp::ShiftRight => a >> n,
+                BinOp::RotateLeft if n == 0 => a,
+                BinOp::RotateRight if n == 0 => a,
+                BinOp::RotateLeft => ((a << n) | (a >> (wa as u32 - n))) & m,
+                _ => ((a >> n) | (a << (wa as u32 - n))) & m,
+            };
+            return Ok(Value::Bits { value, width: wa });
+        }
+        let Value::Bits {
+            value: b,
+            width: wb,
+        } = r
+        else {
+            return Err(rt(
+                "L1010",
+                span,
+                format!(
+                    "`{}` needs two bit patterns, found a {}",
+                    op.symbol(),
+                    r.kind()
+                ),
+            )
+            .with_help("convert numbers with `to_bits32(n)`; write literals as `0x...`"));
+        };
+        let width = match (wa, wb) {
+            (0, w) | (w, 0) => w,
+            (x, y) if x == y => x,
+            (x, y) => {
+                return Err(rt(
+                    "L1017",
+                    span,
+                    format!("cannot combine {x}-bit and {y}-bit patterns"),
+                ))
+            }
+        };
+        if width == 0 {
+            return Err(rt(
+                "L1017",
+                span,
+                "store a literal in a `__bitsN` value first",
+            ));
+        }
+        let m = mask(width);
+        if a > m || b > m {
+            return Err(rt(
+                "L1017",
+                span,
+                format!("a literal does not fit in {width} bits"),
+            ));
+        }
+        let value = match op {
+            BinOp::And => a & b,
+            BinOp::Or => a | b,
+            BinOp::Xor => a ^ b,
+            BinOp::WrapAdd => a.wrapping_add(b) & m,
+            BinOp::WrapSub => a.wrapping_sub(b) & m,
+            BinOp::WrapMul => a.wrapping_mul(b) & m,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("`{}` is not defined on bit patterns", op.symbol()),
+                )
+                .with_help("bit patterns wrap: use `+%`, `-%`, `*%`"))
+            }
+            _ => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("`{}` is not defined on bit patterns", op.symbol()),
+                ))
+            }
+        };
+        Ok(Value::Bits { value, width })
+    }
+
     fn eval(&mut self, e: &Expr) -> R<Value> {
         match &e.kind {
             ExprKind::Int(s) => s
@@ -629,6 +882,10 @@ impl<'a> Interp<'a> {
                 .map(Value::Int)
                 .map_err(|_| rt("L1009", e.span, "number too large")),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Bits(v) => Ok(Value::Bits {
+                value: *v,
+                width: 0,
+            }),
             ExprKind::Decimal(_) => Err(rt(
                 "L1012",
                 e.span,
@@ -697,6 +954,10 @@ impl<'a> Interp<'a> {
             ExprKind::Unary { op, operand } => match (op, self.eval(operand)?) {
                 (UnOp::Neg, Value::Int(i)) => Ok(Value::Int(-i)),
                 (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+                (UnOp::Not, Value::Bits { value, width }) if width != 0 => Ok(Value::Bits {
+                    value: !value & mask(width),
+                    width,
+                }),
                 (_, v) => Err(rt(
                     "L1010",
                     e.span,
@@ -705,17 +966,27 @@ impl<'a> Interp<'a> {
             },
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(op, BinOp::And | BinOp::Or) {
-                    // Evaluated left to right, stopping early (like Ada's
-                    // `and then` / `or else`). Provisional.
-                    let l = self.cond(lhs)?;
-                    if (*op == BinOp::And && !l) || (*op == BinOp::Or && l) {
-                        return Ok(Value::Bool(l));
+                    let l = self.eval(lhs)?;
+                    if let Value::Bool(l) = l {
+                        // Conditions: left to right, stopping early (like
+                        // Ada's `and then` / `or else`). Provisional.
+                        if (*op == BinOp::And && !l) || (*op == BinOp::Or && l) {
+                            return Ok(Value::Bool(l));
+                        }
+                        return Ok(Value::Bool(self.cond(rhs)?));
                     }
-                    return Ok(Value::Bool(self.cond(rhs)?));
+                    // Bit patterns: per bit (R63).
+                    let r = self.eval(rhs)?;
+                    return Self::bits_op(*op, l, r, e.span);
                 }
                 let l = self.eval(lhs)?;
                 let r = self.eval(rhs)?;
                 let span = e.span;
+                if let Value::Bits { .. } = l {
+                    if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                        return Self::bits_op(*op, l, r, span);
+                    }
+                }
                 match op {
                     BinOp::Eq => Ok(Value::Bool(Self::equal(&l, &r, span)?)),
                     BinOp::Ne => Ok(Value::Bool(!Self::equal(&l, &r, span)?)),
@@ -760,6 +1031,33 @@ impl<'a> Interp<'a> {
                         v.map(Value::Int)
                             .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
                     }
+                    BinOp::Rem => {
+                        let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                            return Err(rt("L1010", span, "`%` needs numbers"));
+                        };
+                        if *a < 0 || *b <= 0 {
+                            return Err(rt(
+                                "L1016",
+                                span,
+                                format!("`{a} % {b}`: `%` needs a non-negative left side and a positive right side"),
+                            )
+                            .with_help("use `modulo(a, b)` when values can be negative"));
+                        }
+                        Ok(Value::Int(a % b))
+                    }
+                    BinOp::Xor
+                    | BinOp::ShiftLeft
+                    | BinOp::ShiftRight
+                    | BinOp::RotateLeft
+                    | BinOp::RotateRight
+                    | BinOp::WrapAdd
+                    | BinOp::WrapSub
+                    | BinOp::WrapMul => Err(rt(
+                        "L1010",
+                        span,
+                        format!("`{}` needs bit patterns, found a {}", op.symbol(), l.kind()),
+                    )
+                    .with_help("bit operations work on `__bits8/16/32/64` values")),
                     BinOp::And | BinOp::Or => unreachable!(),
                 }
             }

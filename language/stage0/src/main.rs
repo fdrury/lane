@@ -565,6 +565,68 @@ procedure main(void) {
     }
 
     #[test]
+    fn bit_patterns_shift_rotate_and_wrap() {
+        let src = r#"
+procedure main(void) {
+    variable a__bits32 := 0xffffffff;
+    variable b__bits32 := 0x0000000f;
+    print(a__bits32 +% 0x00000001);
+    print(b__bits32 << 4);
+    print(b__bits32 <<% 30);
+    print(b__bits32 >>% 2);
+    print((a__bits32 xor b__bits32) and 0x00ff00ff);
+    print(not b__bits32);
+    print(to_count(0x10 +% b__bits32));
+    variable c__bits8 := to_bits8(200);
+    print(c__bits8 *% 0x02);
+    print(17 % 5);
+    return;
+}
+"#;
+        assert_eq!(
+            run(src).unwrap(),
+            "0x00000000\n0x000000f0\n0xc0000003\n0xc0000003\n0x00ff00f0\n0xfffffff0\n31\n0x90\n2\n"
+        );
+        let plus = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n    return;\n}\n";
+        assert_eq!(run(plus).unwrap_err(), vec!["L1010"]);
+        let shift = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 << 32);\n    return;\n}\n";
+        assert_eq!(run(shift).unwrap_err(), vec!["L1015"]);
+        let rem = "procedure main(void) {\n    print(-7 % 3);\n    return;\n}\n";
+        assert_eq!(run(rem).unwrap_err(), vec!["L1016"]);
+    }
+
+    #[test]
+    fn functions_return_arrays() {
+        let src = "function doubled__count double_all(values__count) {
+    variable out__count[3] := values__count;
+    variable i__count := 0;
+    start context_each if i__count < 3 {
+        out__count[i__count] := values__count[i__count] * 2;
+        i__count++;
+        restart context_each;
+    } end context_each
+    return out__count;
+}
+procedure main(void) {
+    variable v__count[3] := {
+        1,
+        2,
+        3,
+    };
+    v__count := double_all(v__count);
+    variable w__count[3] := double_all(v__count);
+    print(w__count);
+    return;
+}
+";
+        assert_eq!(
+            run(src).unwrap(),
+            "{4, 8, 12}
+"
+        );
+    }
+
+    #[test]
     fn parameters_are_read_only() {
         let src = "function r__count f(a__count) {\n    a__count := 1;\n    return a__count;\n}\n";
         assert!(codes(src).contains(&"L0606"));

@@ -27,6 +27,7 @@ pub enum Kw {
     Requires,
     Ensures,
     All,
+    Xor,
     True,
     False,
     // Reserved for constructs not yet implemented in stage 0.
@@ -57,6 +58,7 @@ impl Kw {
             "requires" => Kw::Requires,
             "ensures" => Kw::Ensures,
             "all" => Kw::All,
+            "xor" => Kw::Xor,
             "true" => Kw::True,
             "false" => Kw::False,
             "compare" => Kw::Compare,
@@ -97,6 +99,15 @@ pub enum Tok {
     RBracket,
     Comma,
     Semi,
+    Percent,
+    ShiftLeft,
+    ShiftRight,
+    RotateLeft,
+    RotateRight,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    Bits(u64),
     Eof,
 }
 
@@ -131,6 +142,15 @@ impl Tok {
             Tok::RBracket => "`]`".into(),
             Tok::Comma => "`,`".into(),
             Tok::Semi => "`;`".into(),
+            Tok::Percent => "`%`".into(),
+            Tok::ShiftLeft => "`<<`".into(),
+            Tok::ShiftRight => "`>>`".into(),
+            Tok::RotateLeft => "`<<%`".into(),
+            Tok::RotateRight => "`>>%`".into(),
+            Tok::WrapAdd => "`+%`".into(),
+            Tok::WrapSub => "`-%`".into(),
+            Tok::WrapMul => "`*%`".into(),
+            Tok::Bits(v) => format!("bit pattern `0x{v:x}`"),
             Tok::Eof => "end of file".into(),
         }
     }
@@ -259,6 +279,41 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             let tok = match Kw::from_word(&lower) {
                 Some(k) => Tok::Keyword(k),
                 None => Tok::Ident(text.to_string()),
+            };
+            out.push(make(&c, tok));
+            continue;
+        }
+
+        if b == b'0' && matches!(c.peek2(), Some(b'x') | Some(b'b')) {
+            let hex = c.peek2() == Some(b'x');
+            c.bump();
+            c.bump();
+            let start = c.pos;
+            while c
+                .peek()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                c.bump();
+            }
+            let digits = &source[start..c.pos];
+            let radix = if hex { 16 } else { 2 };
+            let tok = match u64::from_str_radix(digits, radix) {
+                Ok(v) if !digits.is_empty() => Tok::Bits(v),
+                _ => {
+                    let t = make(&c, Tok::Bits(0));
+                    diags.push(
+                        Diagnostic::error(
+                            "L0106",
+                            t.span,
+                            format!(
+                                "invalid {} literal (at most 64 bits)",
+                                if hex { "hex" } else { "binary" }
+                            ),
+                        )
+                        .with_help("write hex as `0x1f` and binary as `0b1011`"),
+                    );
+                    Tok::Bits(0)
+                }
             };
             out.push(make(&c, tok));
             continue;
@@ -401,6 +456,24 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     Tok::Keyword(Kw::Not)
                 }
             }
+            b'<' if c.peek() == Some(b'<') => {
+                c.bump();
+                if c.peek() == Some(b'%') {
+                    c.bump();
+                    Tok::RotateLeft
+                } else {
+                    Tok::ShiftLeft
+                }
+            }
+            b'>' if c.peek() == Some(b'>') => {
+                c.bump();
+                if c.peek() == Some(b'%') {
+                    c.bump();
+                    Tok::RotateRight
+                } else {
+                    Tok::ShiftRight
+                }
+            }
             b'<' => {
                 if c.peek() == Some(b'=') {
                     c.bump();
@@ -417,6 +490,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     Tok::Gt
                 }
             }
+            b'%' => Tok::Percent,
             b'/' => {
                 if c.peek() == Some(b'*') {
                     c.bump();
@@ -461,6 +535,18 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         .with_help(format!("write `x := x {op} value;`")),
                 );
                 Tok::Assign
+            }
+            b'+' if c.peek() == Some(b'%') => {
+                c.bump();
+                Tok::WrapAdd
+            }
+            b'-' if c.peek() == Some(b'%') => {
+                c.bump();
+                Tok::WrapSub
+            }
+            b'*' if c.peek() == Some(b'%') => {
+                c.bump();
+                Tok::WrapMul
             }
             b'+' if c.peek() == Some(b'+') => {
                 c.bump();

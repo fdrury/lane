@@ -62,6 +62,36 @@ pub const ALL: &[Builtin] = &[
         summary: "maximum(a, b)",
     },
     Builtin {
+        name: "to_bits8",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_bits8(count): a bit pattern from a number in 0..255",
+    },
+    Builtin {
+        name: "to_bits16",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_bits16(count): a bit pattern from a number in 0..65535",
+    },
+    Builtin {
+        name: "to_bits32",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_bits32(count): a bit pattern from a number in 0..2^32-1",
+    },
+    Builtin {
+        name: "to_bits64",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_bits64(count): a bit pattern from a number in 0..2^64-1",
+    },
+    Builtin {
+        name: "to_count",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_count(bits): the number a bit pattern represents",
+    },
+    Builtin {
         name: "absolute_value",
         is_procedure: false,
         arity: 1,

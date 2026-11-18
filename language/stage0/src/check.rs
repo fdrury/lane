@@ -321,6 +321,17 @@ impl Checker {
                     );
                 }
             }
+            // An array may be initialized from a call or another array; the
+            // sizes must match (checked at run time in stage 0).
+            (
+                Init::Expr(
+                    e @ Expr {
+                        kind: ExprKind::Call { .. } | ExprKind::Name(_),
+                        ..
+                    },
+                ),
+                Some(_),
+            ) => self.arg(e),
             (Init::Expr(e), Some(_)) => {
                 self.err("L0617", e.span, "an array needs a `{ ... }` initializer");
             }
@@ -493,7 +504,8 @@ impl Checker {
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
-                    self.expr(e);
+                    // A whole array may be returned (result slot, R37).
+                    self.arg(e);
                 }
             }
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
@@ -745,7 +757,11 @@ impl Checker {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Decimal(_) | ExprKind::Str(_) => {}
+            ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                 None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
                 Some(sym) if sym.kind == SymKind::Function => self.err(
