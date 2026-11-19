@@ -426,6 +426,62 @@ fn unsupported_programs_fail_to_build() {
     assert!(e.starts_with("error[L0623]"), "{e}");
 }
 
+/// Records, choices, nullable values, `on`, and methods run on the VM but
+/// are rejected natively (L0701), as are the AoC days that use them.
+#[test]
+fn records_choices_and_nullables_are_rejected_natively() {
+    let recipe = [crate::Recipe {
+        file: "aoc2015.recipe".into(),
+        source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+    }];
+    for (day, entry, first) in [
+        (
+            include_str!("../../../../projects/advent-of-code/2015/day07.lane"),
+            "solve",
+            "`NO_WORD__WORD` holds a record or choice",
+        ),
+        (
+            include_str!("../../../../projects/advent-of-code/2015/day09.lane"),
+            "solve",
+            "`NO_WORD__WORD` holds a record or choice",
+        ),
+    ] {
+        let (program, diags) = crate::front_end_with(day, &recipe);
+        assert!(diags.is_empty(), "{diags:#?}");
+        let e = super::codegen::build(&program, entry, FILE, day)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "L0701");
+        assert!(e.message.contains(first), "{}", e.message);
+    }
+    for (src, what) in [
+        (
+            "procedure main(void) {\n    variable best__count_ni := null;\n    return;\n}\n",
+            "nullable",
+        ),
+        (
+            "procedure main(void) {\n    variable k__gate := AND__GATE;\n    return;\n}\n",
+            "record or choice",
+        ),
+        (
+            "procedure main(void) {\n    print(AND__GATE);\n    return;\n}\n",
+            "choices",
+        ),
+    ] {
+        let recipe = [crate::Recipe {
+            file: "t.recipe".into(),
+            source: "choice Gate {\n    AND__GATE,\n}\n".into(),
+        }];
+        let (program, diags) = crate::front_end_with(src, &recipe);
+        assert!(diags.is_empty(), "{diags:#?}");
+        let e = super::codegen::build(&program, "main", FILE, src)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "L0701");
+        assert!(e.message.contains(what), "{}", e.message);
+    }
+}
+
 #[test]
 fn builds_are_deterministic() {
     let a = build(KITCHEN_SINK, "main").unwrap();
@@ -477,18 +533,23 @@ fn aoc_day_6() {
 fn aoc_days_7_to_10() {
     let circuit = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
+    // Days 7 and 9 now use records, choices, and nullable values, which
+    // the native back end rejects (below); their earlier versions keep
+    // the native coverage.
+    let day07 = include_str!("testdata/aoc2015_day07_flat.lane");
     aoc(
         "07",
-        day!("07"),
+        day07,
         "example",
         circuit,
         "[AoC example removed]\n",
     );
-    aoc("07", day!("07"), "solve", circuit, "0\n0\n");
+    aoc("07", day07, "solve", circuit, "0\n0\n");
     let strings = "[AoC example removed]";
     aoc("08", day!("08"), "solve", strings, "[AoC example removed]");
     let routes = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc("09", day!("09"), "solve", routes, "[AoC example removed]\n");
+    let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
+    aoc("09", day09, "solve", routes, "[AoC example removed]\n");
     aoc(
         "10",
         day!("10"),

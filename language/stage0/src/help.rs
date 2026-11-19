@@ -45,6 +45,12 @@ COMMANDS
       same output and the same errors as `lane run`, much faster. Whole
       numbers are 64-bit in a native program (the VM uses 128 bits).
 
+  RECIPES: check, run, and build first read every `.recipe` file in the
+      program's folder. A recipe declares the records (grouped values)
+      and choices (named alternatives) that the programs in its folder
+      share. `lane build` doesn't compile records, choices, or nullable
+      values yet; `lane run` does.
+
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 

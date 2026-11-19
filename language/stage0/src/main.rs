@@ -25,20 +25,101 @@ use std::process::ExitCode;
 
 use diag::{Diagnostic, Severity};
 
+/// A `.recipe` file: the record and choice declarations for the programs in
+/// its folder.
+#[derive(Debug, Clone)]
+pub struct Recipe {
+    /// The path shown in diagnostics.
+    pub file: String,
+    pub source: String,
+}
+
+/// The recipes that apply to the program at `program_path`: every
+/// `*.recipe` file in the program's folder, in file-name order. (Stage 0
+/// keeps this simple; the build file, the bakery, will control it.)
+pub fn load_recipes(program_path: &std::path::Path) -> Result<Vec<Recipe>, String> {
+    let dir = match program_path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let entries =
+        std::fs::read_dir(&dir).map_err(|e| format!("cannot list `{}`: {e}", dir.display()))?;
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "recipe"))
+        .collect();
+    paths.sort();
+    let shown_dir = program_path.parent().unwrap_or(std::path::Path::new(""));
+    paths
+        .into_iter()
+        .map(|p| {
+            let source = std::fs::read_to_string(&p)
+                .map_err(|e| format!("cannot read `{}`: {e}", p.display()))?;
+            let name = p.file_name().unwrap_or_default();
+            Ok(Recipe {
+                file: shown_dir.join(name).display().to_string(),
+                source,
+            })
+        })
+        .collect()
+}
+
+/// Render a diagnostic of a program (in `file`) or of one of its recipes.
+pub fn render(d: &Diagnostic, file: &str, source: &str, recipes: &[Recipe]) -> String {
+    match &d.file {
+        Some(f) => {
+            let text = recipes
+                .iter()
+                .find(|r| r.file == *f)
+                .map_or("", |r| &r.source);
+            diag::render_human(d, f, text)
+        }
+        None => diag::render_human(d, file, source),
+    }
+}
+
 /// Run the full front end on one source text.
 pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
+    front_end_with(source, &[])
+}
+
+/// Run the full front end on one source text and the recipes of its
+/// folder. Recipe declarations come first in the program's items.
+pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Diagnostic>) {
     let mut diags = Vec::new();
+    let mut items = Vec::new();
+    for r in recipes {
+        let mut rdiags = Vec::new();
+        let tokens = lexer::lex(&r.source, &mut rdiags, &mut Vec::new());
+        let mut p = parser::Parser::new(&tokens);
+        for mut item in p.parse_recipe() {
+            match &mut item {
+                ast::Item::Record(d) => d.file = Some(r.file.clone()),
+                ast::Item::Choice(d) => d.file = Some(r.file.clone()),
+                _ => {}
+            }
+            items.push(item);
+        }
+        rdiags.extend(p.diags);
+        for d in &mut rdiags {
+            d.file = Some(r.file.clone());
+        }
+        diags.extend(rdiags);
+    }
     let mut comment_lines = Vec::new();
     let tokens = lexer::lex(source, &mut diags, &mut comment_lines);
     let mut p = parser::Parser::new(&tokens);
-    let program = p.parse_program();
+    let mut program = p.parse_program();
     diags.extend(p.diags);
+    items.append(&mut program.items);
+    program.items = items;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
     // Avoid cascades: inside a function that already has a syntax error,
     // drop follow-on errors that the syntax error usually causes.
     let syntax_lines: Vec<u32> = diags
         .iter()
+        .filter(|d| d.file.is_none())
         .filter(|d| d.code.starts_with("L01") || d.code.starts_with("L02"))
         .map(|d| d.span.line)
         .collect();
@@ -53,12 +134,13 @@ pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
         .collect();
     const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605"];
     diags.extend(c.diags.into_iter().filter(|d| {
-        !(CASCADE.contains(&d.code)
+        !(d.file.is_none()
+            && CASCADE.contains(&d.code)
             && broken
                 .iter()
                 .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
     }));
-    diags.sort_by_key(|d| (d.span.line, d.span.col));
+    diags.sort_by_key(|d| (d.file.clone(), d.span.line, d.span.col));
     (program, diags)
 }
 
@@ -94,7 +176,19 @@ pub fn run_source_with(
     base_dir: std::path::PathBuf,
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    let (program, diags) = front_end(source);
+    run_program(engine, source, &[], entry, base_dir, out)
+}
+
+/// Check and run a program, with its folder's recipes, on an engine.
+pub fn run_program(
+    engine: Engine,
+    source: &str,
+    recipes: &[Recipe],
+    entry: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    let (program, diags) = front_end_with(source, recipes);
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
@@ -180,16 +274,23 @@ fn main() -> ExitCode {
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_default();
+            let recipes = match load_recipes(std::path::Path::new(file)) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(2);
+                }
+            };
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
-            let result = run_source_with(engine, &source, &entry, base, &mut out);
+            let result = run_program(engine, &source, &recipes, &entry, base, &mut out);
             drop(out);
             let (diags, code) = match result {
                 Ok(w) => (w, ExitCode::SUCCESS),
                 Err(e) => (e, ExitCode::from(1)),
             };
             for d in &diags {
-                eprint!("{}", diag::render_human(d, file, &source));
+                eprint!("{}", render(d, file, &source, &recipes));
             }
             code
         }
@@ -224,14 +325,21 @@ fn main() -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
-                for d in check_source(&source) {
+                let recipes = match load_recipes(std::path::Path::new(f)) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(2);
+                    }
+                };
+                for d in front_end_with(&source, &recipes).1 {
                     if d.severity == Severity::Error {
                         failed = true;
                     }
                     if !json {
-                        eprint!("{}", diag::render_human(&d, f, &source));
+                        eprint!("{}", render(&d, f, &source, &recipes));
                     }
-                    all.push((f.clone(), d));
+                    all.push((d.file.clone().unwrap_or_else(|| f.clone()), d));
                 }
             }
             if json {
@@ -649,15 +757,20 @@ procedure scan(void) {
 
     /// Run on both engines; they must agree exactly.
     fn run(src: &str) -> Result<String, Vec<&'static str>> {
+        run_in(&[], src, "main", std::path::PathBuf::from("."))
+    }
+
+    /// Run with these recipes, entry point, and folder on both engines;
+    /// they must agree exactly.
+    fn run_in(
+        recipes: &[super::Recipe],
+        src: &str,
+        entry: &str,
+        dir: std::path::PathBuf,
+    ) -> Result<String, Vec<&'static str>> {
         let go = |engine| {
             let mut out = Vec::new();
-            let r = super::run_source_with(
-                engine,
-                src,
-                "main",
-                std::path::PathBuf::from("."),
-                &mut out,
-            );
+            let r = super::run_program(engine, src, recipes, entry, dir.clone(), &mut out);
             (
                 String::from_utf8(out).unwrap(),
                 r.map(|_| ())
@@ -931,10 +1044,768 @@ procedure main(void) {
         assert!(codes(src).contains(&"L0622"));
     }
 
+    /// Every `"Lnnnn"` code written in the compiler's sources has a
+    /// `lane explain` entry.
     #[test]
     fn every_code_used_has_an_explanation() {
+        let sources = [
+            include_str!("check.rs"),
+            include_str!("parser.rs"),
+            include_str!("lexer.rs"),
+            include_str!("names.rs"),
+            include_str!("interp.rs"),
+            include_str!("vm.rs"),
+            include_str!("main.rs"),
+            include_str!("native/codegen.rs"),
+            include_str!("native/runtime.rs"),
+        ];
+        let mut missing = Vec::new();
+        for text in sources {
+            for (i, _) in text.match_indices("\"L") {
+                let code = &text[i + 1..(i + 6).min(text.len())];
+                let quoted = text[i + 6..].starts_with('"');
+                if quoted && code[1..].bytes().all(|b| b.is_ascii_digit()) {
+                    if crate::diag::explain(code).is_none() && !missing.contains(&code) {
+                        missing.push(code);
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "no `lane explain` entry for {missing:?}"
+        );
         for (code, _, _) in crate::diag::EXPLANATIONS {
             assert!(crate::diag::explain(code).is_some());
         }
+    }
+
+    // ----- records, choices, nullable values, `on`, methods (R79-R94) -----
+
+    const TYPES: &str = "// Types for the tests.
+record Wheel_State {
+    speed__count_i;
+    slip__count_i;
+    brake__flag;
+}
+
+record Car {
+    front__wheel_state;
+    history__count_i[3];
+    name__text[8];
+    best__count_ni;
+}
+
+choice Gate {
+    AND__GATE,
+    OR__GATE,
+    NOT__GATE,
+}
+";
+
+    fn types() -> Vec<super::Recipe> {
+        vec![super::Recipe {
+            file: "types.recipe".into(),
+            source: TYPES.into(),
+        }]
+    }
+
+    fn typed(src: &str) -> Result<String, Vec<&'static str>> {
+        run_in(&types(), src, "main", std::path::PathBuf::from("."))
+    }
+
+    fn typed_codes(src: &str) -> Vec<&'static str> {
+        super::front_end_with(src, &types())
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    /// A procedure `main` with `body`, indented by the caller.
+    fn main_with(body: &str) -> String {
+        format!("procedure main(void) {{\n{body}    return;\n}}\n")
+    }
+
+    const WHEEL: &str = "    variable Front__Wheel_State := Wheel_State {
+        speed__count_i := 10,
+        slip__count_i := 2,
+        brake__flag := false,
+    };
+";
+
+    #[test]
+    fn records_have_fields_literals_and_equality() {
+        let src = main_with(&format!(
+            "{WHEEL}    print(Front__Wheel_State);
+    Front__Wheel_State.speed__count_i++;
+    Front__Wheel_State.slip__count_i += 3;
+    print(Front__Wheel_State.speed__count_i);
+    variable my__car := Car {{
+        front__wheel_state := Front__Wheel_State,
+        history__count_i := {{ all 0 }},
+        name__text := \"lane\",
+        best__count_ni := null,
+    }};
+    my__car.history__count_i[1] := 7;
+    my__car.front__wheel_state.slip__count_i := 9;
+    print(my__car.history__count_i);
+    print(my__car.history__count_i.length);
+    print(my__car.front__wheel_state.slip__count_i);
+    print(my__car.name__text);
+    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
+    wheels__wheel_state[1].speed__count_i := 99;
+    print(wheels__wheel_state[1].speed__count_i);
+    print(wheels__wheel_state[0] == wheels__wheel_state[1]);
+    print(wheels__wheel_state[0] == Front__Wheel_State);
+    print(wheels__wheel_state[0] != Front__Wheel_State);
+"
+        ));
+        assert_eq!(
+            typed(&src).unwrap(),
+            "Wheel_State { speed__count_i := 10, slip__count_i := 2, brake__flag := false }\n\
+             11\n{0, 7, 0}\n3\n9\nlane\n99\nfalse\ntrue\nfalse\n"
+        );
+        // Records are passed and returned: a function returns several
+        // results this way (R79).
+        let src = format!(
+            "function stopped__wheel_state(wheel__wheel_state) {{
+    variable result__wheel_state := wheel__wheel_state;
+    result__wheel_state.speed__count_i := 0;
+    result__wheel_state.brake__flag := true;
+    return result__wheel_state;
+}}
+{}",
+            main_with(&format!(
+                "{WHEEL}    print(stopped__wheel_state(Front__Wheel_State));
+    print(stopped__wheel_state(Front__Wheel_State).brake__flag);
+"
+            ))
+        );
+        assert_eq!(
+            typed(&src).unwrap(),
+            "Wheel_State { speed__count_i := 0, slip__count_i := 2, brake__flag := true }\ntrue\n"
+        );
+    }
+
+    #[test]
+    fn record_errors() {
+        // A record literal names every field once, one per line.
+        let missing = main_with(
+            "    variable w__wheel_state := Wheel_State {
+        speed__count_i := 1,
+        speed__count_i := 2,
+        flat__flag := true,
+    };
+",
+        );
+        let c = typed_codes(&missing);
+        assert_eq!(c, vec!["L0806", "L0806", "L0806"], "{c:?}");
+        let layout = main_with(
+            "    variable w__wheel_state := Wheel_State { speed__count_i := 1,
+        slip__count_i := 2,
+        brake__flag := false };
+",
+        );
+        assert!(typed_codes(&layout).contains(&"L0603"));
+        let comma = main_with(
+            "    variable w__wheel_state := Wheel_State {
+        speed__count_i := 1,
+        slip__count_i := 2,
+        brake__flag := false
+    };
+",
+        );
+        assert_eq!(typed_codes(&comma), vec!["L0602"]);
+        let unknown = main_with(
+            "    variable w__wheel_state := Tyre {\n        speed__count_i := 1,\n    };\n",
+        );
+        assert!(typed_codes(&unknown).contains(&"L0805"));
+        // Fields exist, belong to records, and arrays are indexed first.
+        let field = main_with(&format!(
+            "{WHEEL}    print(Front__Wheel_State.grip__count_i);
+    variable n__count_i := 1;
+    print(n__count_i.speed__count_i);
+    variable all__wheel_state[2] := {{ all Front__Wheel_State }};
+    print(all__wheel_state.speed__count_i);
+"
+        ));
+        assert_eq!(
+            typed_codes(&field),
+            vec!["L0807", "L0807", "L0807"],
+            "{:?}",
+            typed_codes(&field)
+        );
+        // Types must match; records have no arithmetic or ordering.
+        let mismatch = main_with(&format!(
+            "{WHEEL}    variable kind__gate := Front__Wheel_State;
+    variable n__count_i := Front__Wheel_State + 1;
+    print(Front__Wheel_State < Front__Wheel_State);
+"
+        ));
+        assert_eq!(typed_codes(&mismatch), vec!["L0818", "L0810", "L0810"]);
+        // Fields of read-only values can't be assigned.
+        let read_only = "function f__count_i(wheel__wheel_state) {
+    wheel__wheel_state.speed__count_i := 0;
+    return 1;
+}
+";
+        assert_eq!(typed_codes(read_only), vec!["L0606"]);
+    }
+
+    #[test]
+    fn methods_call_functions_on_their_first_parameter() {
+        let src = format!(
+            "function braked__wheel_state(wheel__wheel_state, amount__count_i) {{
+    variable result__wheel_state := wheel__wheel_state;
+    result__wheel_state.speed__count_i -= amount__count_i;
+    result__wheel_state.brake__flag := true;
+    return result__wheel_state;
+}}
+function total__count_i(wheel__wheel_state) {{
+    return wheel__wheel_state.speed__count_i + wheel__wheel_state.slip__count_i;
+}}
+function doubled__count_i(value__count_i) {{
+    return value__count_i * 2;
+}}
+procedure report(wheel__wheel_state) {{
+    print(wheel__wheel_state.speed__count_i);
+    return;
+}}
+{}",
+            main_with(&format!(
+                "{WHEEL}    print(Front__Wheel_State.total__count_i());
+    Front__Wheel_State.braked__wheel_state(4);
+    print(Front__Wheel_State.speed__count_i);
+    print(Front__Wheel_State.braked__wheel_state(1).total__count_i());
+    variable n__count_i := 5;
+    n__count_i.doubled__count_i();
+    print(n__count_i.doubled__count_i());
+    print(Front__Wheel_State.speed__count_i.doubled__count_i());
+    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
+    wheels__wheel_state[1].braked__wheel_state(6);
+    print(wheels__wheel_state[1].speed__count_i);
+    Front__Wheel_State.report();
+"
+            ))
+        );
+        let c = typed_codes(&src);
+        assert_eq!(c, vec!["L0809"], "{c:?}");
+        let src = src.replace(
+            "    Front__Wheel_State.report();\n",
+            "    report(Front__Wheel_State);\n",
+        );
+        assert_eq!(typed(&src).unwrap(), "12\n6\n7\n20\n12\n0\n6\n");
+        // The first parameter must take the receiver, and the statement
+        // form stores the result, so it must have the receiver's type.
+        let wrong = format!(
+            "function total__count_i(wheel__wheel_state) {{
+    return wheel__wheel_state.speed__count_i;
+}}
+{}",
+            main_with(&format!(
+                "{WHEEL}    variable n__count_i := 1;
+    print(n__count_i.total__count_i());
+    Front__Wheel_State.total__count_i();
+    print(n__count_i.print());
+"
+            ))
+        );
+        assert_eq!(typed_codes(&wrong), vec!["L0808", "L0809", "L0808"]);
+        // `.length`, `.size()` and `.restarts()` keep their meaning.
+        assert_eq!(run(LENGTH_AND_SIZE).unwrap(), "8\n4\n3\n5\n");
+    }
+
+    #[test]
+    fn choices_and_on() {
+        let src = format!(
+            "function apply__count_i(kind__gate, a__count_i, b__count_i) {{
+    start context_apply on kind__gate {{
+        AND__GATE {{
+            return a__count_i * b__count_i;
+        }}
+        OR__GATE, NOT__GATE {{
+            return a__count_i + b__count_i;
+        }}
+    }} end context_apply
+}}
+{}",
+            main_with(
+                "    variable kind__gate := OR__GATE;
+    print(kind__gate);
+    print(apply__count_i(kind__gate, 3, 4));
+    print(AND__GATE.apply__count_i(3, 4));
+    print(kind__gate == AND__GATE);
+    print(kind__gate != AND__GATE);
+    variable gates__gate[2] := { all NOT__GATE };
+    print(gates__gate);
+    start context_loop on kind__gate {
+        AND__GATE {
+            print(context_loop.restarts());
+            leave context_loop;
+        }
+        OR__GATE {
+            kind__gate := NOT__GATE;
+            restart context_loop;
+        }
+        NOT__GATE {
+            kind__gate := AND__GATE;
+            restart context_loop;
+        }
+    } end context_loop
+",
+            )
+        );
+        assert_eq!(
+            typed(&src).unwrap(),
+            "OR__GATE\n7\n12\nfalse\ntrue\n{NOT__GATE, NOT__GATE}\n2\n"
+        );
+    }
+
+    #[test]
+    fn choice_and_on_errors() {
+        // Every member exactly once, with no `else`.
+        let cases = main_with(
+            "    variable kind__gate := AND__GATE;
+    start context_a on kind__gate {
+        AND__GATE, AND__GATE {
+            leave context_a;
+        }
+        XOR__GATE {
+            leave context_a;
+        }
+        null {
+            leave context_a;
+        }
+    } end context_a
+",
+        );
+        let d = super::front_end_with(&cases, &types()).1;
+        let c: Vec<_> = d.iter().map(|d| d.code).collect();
+        assert_eq!(c, vec!["L0811", "L0811", "L0811"], "{d:#?}");
+        let whole = d.iter().find(|d| d.message.contains("missing")).unwrap();
+        assert!(
+            whole.message.contains("missing `OR__GATE`, `NOT__GATE`")
+                && whole.message.contains("more than once: `AND__GATE`"),
+            "{}",
+            whole.message
+        );
+        let otherwise = main_with(
+            "    variable kind__gate := AND__GATE;
+    start context_a on kind__gate {
+        AND__GATE {
+            leave context_a;
+        }
+        else {
+            leave context_a;
+        }
+    } end context_a
+",
+        );
+        assert!(typed_codes(&otherwise).contains(&"L0811"));
+        // Branches end in leave, restart, or return.
+        let open = main_with(
+            "    variable kind__gate := AND__GATE;
+    start context_a on kind__gate {
+        AND__GATE, OR__GATE, NOT__GATE {
+            print(1);
+        }
+    } end context_a
+",
+        );
+        assert_eq!(typed_codes(&open), vec!["L0502"]);
+        // `on` needs a choice or a nullable value.
+        let plain = main_with(
+            "    variable n__count_i := 1;
+    start context_a on n__count_i {
+        null {
+            leave context_a;
+        }
+    } end context_a
+",
+        );
+        assert!(typed_codes(&plain).contains(&"L0812"));
+        // No arithmetic and no ordering on choices.
+        let arithmetic = main_with(
+            "    variable kind__gate := AND__GATE;
+    print(kind__gate + 1);
+    print(kind__gate < OR__GATE);
+    print(minimum(kind__gate, OR__GATE));
+    variable a__count_i[3] := { all 0 };
+    print(a__count_i[kind__gate]);
+    print(kind__gate == 1);
+",
+        );
+        assert_eq!(
+            typed_codes(&arithmetic),
+            vec!["L0810", "L0810", "L0810", "L0810", "L0810", "L0810"]
+        );
+        // Choice values take no representation letter.
+        assert!(typed_codes("variable kind__gate_i := AND__GATE;\n").contains(&"L0409"));
+    }
+
+    #[test]
+    fn nullable_values() {
+        let src = format!(
+            "function find__count_ni(values__count_i[], wanted__count_i) {{
+    start context_each for value__count_i in values__count_i {{
+        start context_hit if value__count_i == wanted__count_i {{
+            return context_each.restarts();
+        }} end context_hit
+        restart context_each;
+    }} end context_each
+    return null;
+}}
+function plus_one__count_i(value__count_i) {{
+    return value__count_i + 1;
+}}
+{}",
+            main_with(
+                "    variable values__count_i[4] := {
+        5,
+        6,
+        7,
+        8,
+    };
+    variable where__count_ni := find__count_ni(values__count_i, 7);
+    start context_found on where__count_ni {
+        null {
+            print(0);
+            leave context_found;
+        }
+        not null {
+            print(where__count_ni + 100);
+            leave context_found;
+        }
+    } end context_found
+    where__count_ni := find__count_ni(values__count_i, 9);
+    print(where__count_ni is null);
+    print(where__count_ni is not null);
+    print(where__count_ni otherwise -1);
+    start context_check if where__count_ni is not null {
+        print(where__count_ni * 2);
+        leave context_check;
+    } else {
+        // not found
+        print(-2);
+        leave context_check;
+    } end context_check
+    where__count_ni := 4;
+    start context_first if where__count_ni is null {
+        print(-3);
+        leave context_first;
+    } else if where__count_ni > 3 {
+        print(where__count_ni.plus_one__count_i());
+        leave context_first;
+    } else {
+        // small
+        print(where__count_ni);
+        leave context_first;
+    } end context_first
+    print((where__count_ni is not null) and (where__count_ni > 1));
+    print((where__count_ni is null) or (where__count_ni > 10));
+    null := find__count_ni(values__count_i, 5);
+    variable seen__flag_n := null;
+    seen__flag_n := true;
+    print(seen__flag_n otherwise false);
+    variable nothing__count_ni[2] := { all null };
+    print(nothing__count_ni[0] otherwise 7);
+    variable my__car := Car {
+        front__wheel_state := Wheel_State {
+            speed__count_i := 1,
+            slip__count_i := 0,
+            brake__flag := false,
+        },
+        history__count_i := { all 0 },
+        name__text := \"car\",
+        best__count_ni := null,
+    };
+    my__car.best__count_ni := 3;
+    start context_best if my__car.best__count_ni is not null {
+        print(my__car.best__count_ni + 1);
+        leave context_best;
+    } end context_best
+    variable other__car := my__car;
+    other__car.best__count_ni := null;
+    print(other__car == my__car);
+",
+            )
+        );
+        assert_eq!(
+            typed(&src).unwrap(),
+            "102\ntrue\nfalse\n-1\n-2\n5\ntrue\nfalse\ntrue\n7\n4\nfalse\n"
+        );
+    }
+
+    #[test]
+    fn nullable_errors() {
+        let header = "function find__count_ni(wanted__count_i) {
+    return null;
+}
+function plus_one__count_i(value__count_i) {
+    return value__count_i + 1;
+}
+";
+        let check = |body: &str| typed_codes(&format!("{header}{}", main_with(body)));
+        // `null` only goes in nullable names.
+        assert_eq!(check("    variable n__count_i := null;\n"), vec!["L0813"]);
+        assert_eq!(check("    print(null + 1);\n"), vec!["L0813"]);
+        // Tests are `is null` / `is not null`.
+        assert_eq!(
+            check("    variable n__count_ni := null;\n    print(n__count_ni == null);\n    print(null != n__count_ni);\n"),
+            vec!["L0814", "L0814"]
+        );
+        // Using a nullable value without a check: arithmetic, a parameter
+        // that isn't nullable, an index, a condition, a plain variable.
+        let unchecked = check(
+            "    variable n__count_ni := find__count_ni(1);
+    print(n__count_ni + 1);
+    print(plus_one__count_i(n__count_ni));
+    variable a__count_i[3] := { all 0 };
+    print(a__count_i[n__count_ni]);
+    variable flag__flag_n := null;
+    start context_a if flag__flag_n {
+        leave context_a;
+    } end context_a
+    variable m__count_i := n__count_ni;
+    print(n__count_ni.plus_one__count_i());
+",
+        );
+        assert_eq!(unchecked, vec!["L0815"; 6], "{unchecked:?}");
+        // A check doesn't hold where the variable is assigned, nor for
+        // array elements, nor after `leave ... if x is null;`.
+        let lost = check(
+            "    variable n__count_ni := find__count_ni(1);
+    start context_a if n__count_ni is not null {
+        n__count_ni := null;
+        print(n__count_ni + 1);
+        leave context_a;
+    } end context_a
+    variable a__count_ni[2] := { all null };
+    start context_b if a__count_ni[0] is not null {
+        print(a__count_ni[0] + 1);
+        leave context_b;
+    } end context_b
+    start context_c {
+        leave context_c if n__count_ni is null;
+        print(n__count_ni + 1);
+        leave context_c;
+    } end context_c
+",
+        );
+        assert_eq!(lost, vec!["L0815"; 3], "{lost:?}");
+        let d = super::front_end_with(
+            &format!(
+                "{header}{}",
+                main_with(
+                    "    variable n__count_ni := find__count_ni(1);
+    start context_a if n__count_ni is not null {
+        n__count_ni := null;
+        print(n__count_ni + 1);
+        leave context_a;
+    } end context_a
+"
+                )
+            ),
+            &types(),
+        )
+        .1;
+        assert!(d[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("assigned inside this branch"));
+        // `is null` and `otherwise` need a nullable value.
+        assert_eq!(
+            check("    variable n__count_i := 1;\n    print(n__count_i is null);\n    print(n__count_i otherwise 0);\n"),
+            vec!["L0816", "L0816"]
+        );
+        // `on` a nullable needs both cases, once each, and a name.
+        let on = check(
+            "    variable n__count_ni := null;
+    start context_a on n__count_ni {
+        null {
+            leave context_a;
+        }
+    } end context_a
+    start context_b on find__count_ni(2) {
+        null {
+            leave context_b;
+        }
+        not null {
+            leave context_b;
+        }
+    } end context_b
+",
+        );
+        assert_eq!(on, vec!["L0811", "L0812"], "{on:?}");
+        // `null :=` discards a function's result, and only that.
+        assert_eq!(check("    find__count_ni(1);\n"), vec!["L0612"]);
+        assert!(check("    null := find__count_ni(1);\n").is_empty());
+        assert_eq!(
+            check("    null := 3;\n    null := print(1);\n"),
+            vec!["L0817", "L0817"]
+        );
+        // A nullable result needs a nullable name.
+        assert_eq!(
+            check("    variable n__count_i := find__count_ni(1);\n"),
+            vec!["L0815"]
+        );
+        // Names: `n` goes before a number's letter; `_n` on others.
+        assert_eq!(
+            check("    variable a__count_n := null;\n    variable b__flag_ni := null;\n"),
+            vec!["L0409", "L0409"]
+        );
+    }
+
+    #[test]
+    fn recipe_rules() {
+        let codes_for = |recipe: &str, src: &str| -> Vec<&'static str> {
+            let r = vec![super::Recipe {
+                file: "bad.recipe".into(),
+                source: recipe.into(),
+            }];
+            super::front_end_with(src, &r)
+                .1
+                .iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        // Recipes hold only records and choices, and those live only there.
+        assert_eq!(codes_for("constant A__COUNT_I := 1;\n", ""), vec!["L0801"]);
+        assert_eq!(
+            codes_for("", "record Pair {\n    a__count_i;\n}\n"),
+            vec!["L0802"]
+        );
+        // Type names, members, emptiness, and containment.
+        assert_eq!(
+            codes_for(
+                "record Pair__Thing {\n    a__count_i;\n}\nchoice Empty {\n}\n",
+                ""
+            ),
+            vec!["L0803", "L0803"]
+        );
+        assert_eq!(
+            codes_for("record Node {\n    next__node;\n}\n", ""),
+            vec!["L0803"]
+        );
+        assert_eq!(
+            codes_for("choice Gate {\n    AND__GATE,\n    OR__DOOR,\n}\n", ""),
+            vec!["L0804"]
+        );
+        assert_eq!(
+            codes_for("choice Gate {\n    AND__GATE,\n    and__gate,\n}\n", ""),
+            vec!["L0901", "L0604"]
+        );
+        assert_eq!(
+            codes_for("record wheel_state {\n    a__count_i;\n}\n", ""),
+            vec!["L0906"]
+        );
+        assert_eq!(
+            codes_for(
+                "record Pair {\n    a__count_i;\n    A__COUNT_I;\n    b__count;\n}\n",
+                ""
+            ),
+            vec!["L0902", "L0604", "L0409"]
+        );
+        // Recipe problems name the recipe file.
+        let r = vec![super::Recipe {
+            file: "bad.recipe".into(),
+            source: "record Pair {\n    a__count;\n}\n".into(),
+        }];
+        let d = super::front_end_with("", &r).1;
+        assert_eq!(d[0].file.as_deref(), Some("bad.recipe"));
+        assert_eq!(d[0].span.line, 2);
+        let shown = super::render(&d[0], "main.lane", "", &r);
+        assert!(shown.contains("--> bad.recipe:2:5"), "{shown}");
+        assert!(shown.contains("a__count;"), "{shown}");
+        // Record values may be written in capitalized words (R79); other
+        // values may not.
+        let names = "variable Front__Wheel_State := Wheel_State {
+    speed__count_i := 0,
+    slip__count_i := 0,
+    brake__flag := false,
+};
+variable Count__Count_I := 0;
+";
+        assert_eq!(typed_codes(names), vec!["L0902"]);
+        // A record unit takes no representation letter.
+        assert_eq!(
+            typed_codes(
+                "procedure f(void) {\n    variable w__wheel_state_i := 0;\n    return;\n}\n"
+            ),
+            vec!["L0409"]
+        );
+    }
+
+    #[test]
+    fn recipes_are_loaded_from_the_program_folder() {
+        let dir = std::env::temp_dir().join(format!("lane-recipes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b.recipe"), "choice Gate {\n    AND__GATE,\n}\n").unwrap();
+        std::fs::write(dir.join("a.recipe"), "record Pair {\n    a__count_i;\n}\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a recipe").unwrap();
+        let recipes = super::load_recipes(&dir.join("main.lane")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let files: Vec<String> = recipes
+            .iter()
+            .map(|r| r.file.rsplit(['/', '\\']).next().unwrap().to_string())
+            .collect();
+        assert_eq!(files, vec!["a.recipe", "b.recipe"]);
+    }
+
+    #[test]
+    fn records_choices_and_nullables_are_rejected_natively() {
+        let src = main_with(&format!(
+            "{WHEEL}    print(Front__Wheel_State.speed__count_i);\n"
+        ));
+        let (program, diags) = super::front_end_with(&src, &types());
+        assert!(diags.is_empty(), "{diags:#?}");
+        let e = crate::native::codegen::build(&program, "main", "main.lane", &src)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "L0701");
+        assert!(
+            e.message.contains("not supported natively yet"),
+            "{}",
+            e.message
+        );
+    }
+
+    #[test]
+    fn aoc_days_7_and_9_use_records_choices_and_nullables() {
+        let recipes = vec![super::Recipe {
+            file: "aoc2015.recipe".into(),
+            source: include_str!("../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+        }];
+        let dir = std::env::temp_dir().join(format!("lane-aoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("input_day07.txt"),
+            "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
+             [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("input_day09.txt"),
+            "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
+        )
+        .unwrap();
+        let day07 = include_str!("../../../projects/advent-of-code/2015/day07.lane");
+        let day09 = include_str!("../../../projects/advent-of-code/2015/day09.lane");
+        let results = (
+            run_in(&recipes, day07, "example", dir.clone()),
+            run_in(&recipes, day07, "solve", dir.clone()),
+            run_in(&recipes, day09, "solve", dir.clone()),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            results.0.unwrap(),
+            "[AoC example removed]\n"
+        );
+        assert_eq!(results.1.unwrap(), "0\n0\n");
+        assert_eq!(results.2.unwrap(), "[AoC example removed]\n");
     }
 }

@@ -13,10 +13,14 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::interp::{bits_width, mask, rt, Interp, Value, R};
+use crate::interp::{
+    bits_width, field_ref, label_matches, mask, navigate_mut, program_types, rt, Interp,
+    RecordInfo, RecordValue, Step, Value, R,
+};
 use crate::span::Span;
 
 const MAX_INDICES: usize = 8;
@@ -71,9 +75,38 @@ struct DeclInfo {
     bits: Option<u8>,
 }
 
+/// One step of a path: `n` indices (popped from the stack), or a field.
+#[derive(Debug, Clone)]
+enum PStep {
+    Index(usize),
+    Field(String),
+}
+
 /// One Lane IR instruction.
 #[derive(Debug, Clone)]
 enum Op {
+    /// Drop the top value (`null := f(...);`).
+    Pop,
+    /// Pop a value; push whether it is `null`.
+    IsNull,
+    /// `x otherwise d`: if the top value is not null, jump to the target
+    /// keeping it; otherwise drop it and fall through to the default.
+    OtherwiseStart(u32),
+    /// Pop the field values of a record literal (in the literal's order)
+    /// and push the record: (record type, layout).
+    MakeRecord(u32, u32),
+    /// Pop a starting value (and size), fit it like a declaration, push it.
+    Fit(DeclInfo),
+    /// Pop the path's indices; push a copy of the value at the path from
+    /// the slot.
+    LoadPath(Slot, u32),
+    /// Pop the path's indices, then a value; push the value at the path
+    /// inside that value.
+    PathTop(u32),
+    /// Pop the path's indices, then the value; store it at the path.
+    StorePath(Slot, u32),
+    /// Pop a value; push whether a label of the set matches (`on`).
+    Match(u32),
     Const(u32),
     Load(Slot),
     Store(Slot),
@@ -141,6 +174,12 @@ pub struct Ir {
     failures: Vec<Failure>,
     funcs: Vec<FuncInfo>,
     func_index: HashMap<String, u32>,
+    records: Vec<Rc<RecordInfo>>,
+    /// For each record literal: the field index of each listed field.
+    layouts: Vec<Vec<usize>>,
+    paths: Vec<Vec<PStep>>,
+    /// The labels of each `on` branch.
+    label_sets: Vec<Vec<OnLabel>>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -176,9 +215,13 @@ struct Compiler {
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
     /// The function's result name, visible only inside `ensures`.
     result_name: Option<String>,
+    record_index: HashMap<String, u32>,
+    record_decls: HashMap<String, RecordDecl>,
+    members: HashMap<String, Value>,
 }
 
 pub fn compile(program: &Program) -> Ir {
+    let (record_infos, members) = program_types(program);
     let mut c = Compiler {
         ir: Ir {
             code: Vec::new(),
@@ -187,6 +230,10 @@ pub fn compile(program: &Program) -> Ir {
             failures: Vec::new(),
             funcs: Vec::new(),
             func_index: HashMap::new(),
+            records: Vec::new(),
+            layouts: Vec::new(),
+            paths: Vec::new(),
+            label_sets: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -196,7 +243,18 @@ pub fn compile(program: &Program) -> Ir {
         contexts: Vec::new(),
         ensures: None,
         result_name: None,
+        record_index: HashMap::new(),
+        record_decls: HashMap::new(),
+        members,
     };
+    for item in &program.items {
+        if let Item::Record(r) = item {
+            c.record_index
+                .insert(r.name.norm.clone(), c.ir.records.len() as u32);
+            c.ir.records.push(record_infos[&r.name.norm].clone());
+            c.record_decls.insert(r.name.norm.clone(), r.clone());
+        }
+    }
     // Function table first, so calls can refer to functions defined later.
     for item in &program.items {
         if let Item::Function(f) = item {
@@ -245,9 +303,11 @@ impl Compiler {
 
     fn patch(&mut self, at: usize, target: u32) {
         match &mut self.ir.code[at] {
-            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => {
-                *t = target
-            }
+            Op::Jump(t)
+            | Op::JumpIfFalse(t)
+            | Op::JumpIfTrue(t)
+            | Op::LogicStart(_, t)
+            | Op::OtherwiseStart(t) => *t = target,
             _ => unreachable!("patching a non-jump"),
         }
     }
@@ -395,6 +455,73 @@ impl Compiler {
         self.emit(Op::Declare(slot, info), d.span);
     }
 
+    /// Push the starting value of record field `norm` (with array sizes
+    /// `dims`), fitted as a declaration would be.
+    fn field_value(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) {
+        let mut info = DeclInfo {
+            sizes: 0,
+            pad_text: false,
+            bits: bits_width(norm),
+        };
+        match init {
+            Init::Fill { value, span } => {
+                for dim in dims {
+                    self.expr(dim);
+                }
+                self.expr(value);
+                self.emit(Op::MakeFill(dims.len() as u8), *span);
+            }
+            Init::List { .. } => self.init_list(init),
+            Init::Expr(e) => {
+                if let Some(first) = dims.first() {
+                    self.expr(first);
+                    info.sizes = 1;
+                    info.pad_text = matches!(e.kind, ExprKind::Str(_));
+                }
+                self.expr(e);
+            }
+        }
+        self.emit(Op::Fit(info), span);
+    }
+
+    /// Compile the indices of a path expression (`a[i].b.c[j]`) from the
+    /// root outward, recording its steps. Returns the variable it starts
+    /// from, or `None` after pushing the computed value it starts from.
+    fn path_parts(&mut self, e: &Expr, steps: &mut Vec<PStep>) -> Option<Slot> {
+        match &e.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(&n.norm)),
+            ExprKind::Index { base, indices } => {
+                for i in indices {
+                    self.expr(i);
+                }
+                steps.push(PStep::Index(indices.len()));
+                Some(self.resolve(&base.norm))
+            }
+            ExprKind::Field { base, field } => {
+                let root = self.path_parts(base, steps);
+                steps.push(PStep::Field(field.norm.clone()));
+                root
+            }
+            ExprKind::Element { base, indices } => {
+                let root = self.path_parts(base, steps);
+                for i in indices {
+                    self.expr(i);
+                }
+                steps.push(PStep::Index(indices.len()));
+                root
+            }
+            _ => {
+                self.expr(e);
+                None
+            }
+        }
+    }
+
+    fn add_path(&mut self, steps: Vec<PStep>) -> u32 {
+        self.ir.paths.push(steps);
+        (self.ir.paths.len() - 1) as u32
+    }
+
     fn init_list(&mut self, init: &Init) {
         match init {
             Init::List { items, open, .. } => {
@@ -425,22 +552,92 @@ impl Compiler {
                     .expect("scope")
                     .insert(d.name.norm.clone(), slot);
             }
-            StmtKind::Assign { target, value } => match &target.kind {
-                ExprKind::Name(n) => {
-                    self.expr(value);
-                    let slot = self.resolve(&n.norm);
-                    self.emit(Op::Store(slot), target.span);
-                }
-                ExprKind::Index { base, indices } => {
-                    for i in indices {
-                        self.expr(i);
+            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+                match &target.kind {
+                    ExprKind::Name(n) => {
+                        self.expr(value);
+                        let slot = self.resolve(&n.norm);
+                        self.emit(Op::Store(slot), target.span);
                     }
-                    self.expr(value);
-                    let slot = self.resolve(&base.norm);
-                    self.emit(Op::StoreIndex(slot, indices.len() as u8), target.span);
+                    ExprKind::Index { base, indices } => {
+                        for i in indices {
+                            self.expr(i);
+                        }
+                        self.expr(value);
+                        let slot = self.resolve(&base.norm);
+                        self.emit(Op::StoreIndex(slot, indices.len() as u8), target.span);
+                    }
+                    _ => {
+                        // A field or an element of a field: the value, then
+                        // the path's indices (as the tree-walker does).
+                        self.expr(value);
+                        let mut steps = Vec::new();
+                        let slot = self
+                            .path_parts(target, &mut steps)
+                            .expect("checked assignment target");
+                        let id = self.add_path(steps);
+                        self.emit(Op::StorePath(slot, id), target.span);
+                    }
                 }
-                _ => unreachable!("checked assignment target"),
-            },
+            }
+            StmtKind::Discard(e) => {
+                self.expr(e);
+                self.emit(Op::Pop, s.span);
+            }
+            StmtKind::On {
+                name,
+                value,
+                branches,
+                ..
+            } => {
+                // Layout:
+                //     counter := 0; jump top
+                //   restart: counter := counter + 1
+                //   top: temp := value
+                //     for each branch: if temp matches: body (jump end)
+                //     fail (no branch: impossible once checked)
+                //   end:
+                let counter = self.next_local;
+                let temp = self.next_local + 1;
+                self.next_local += 2;
+                self.constant(Value::Int(0), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let to_top = self.emit(Op::Jump(0), s.span);
+                let restart = self.here();
+                self.emit(Op::Load(Slot::Local(counter)), s.span);
+                self.constant(Value::Int(1), s.span);
+                self.emit(Op::Binary(BinOp::Add), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let top = self.here();
+                self.patch(to_top, top);
+                self.contexts.push(ContextLabel {
+                    name: name.norm.clone(),
+                    restart,
+                    counter,
+                    leaves: Vec::new(),
+                });
+                self.expr(value);
+                self.emit(Op::Set(Slot::Local(temp)), value.span);
+                let mut to_end = Vec::new();
+                for b in branches {
+                    self.ir.label_sets.push(b.labels.clone());
+                    let set = (self.ir.label_sets.len() - 1) as u32;
+                    self.emit(Op::Load(Slot::Local(temp)), value.span);
+                    self.emit(Op::Match(set), value.span);
+                    let skip = self.emit(Op::JumpIfFalse(0), value.span);
+                    self.block(&b.body);
+                    to_end.push(self.emit(Op::Jump(0), b.body.close));
+                    let next = self.here();
+                    self.patch(skip, next);
+                }
+                let id = self.failure("L1005", "no branch of `on` matches".into(), false);
+                self.emit(Op::Fail(id), value.span);
+                let end = self.here();
+                let label = self.contexts.pop().expect("context");
+                for at in label.leaves.into_iter().chain(to_end) {
+                    self.patch(at, end);
+                }
+            }
             StmtKind::Call(e) => {
                 if let ExprKind::Call { callee, args } = &e.kind {
                     self.call(callee, args, e.span);
@@ -560,14 +757,24 @@ impl Compiler {
     }
 
     fn call(&mut self, callee: &Name, args: &[Expr], span: Span) {
+        self.call_on(None, callee, args, span);
+    }
+
+    /// A call, or with `receiver` the method call `receiver.f(args)`,
+    /// which means `f(receiver, args)` (R85).
+    fn call_on(&mut self, receiver: Option<&Expr>, callee: &Name, args: &[Expr], span: Span) {
+        if let Some(r) = receiver {
+            self.expr(r);
+        }
         for a in args {
             self.expr(a);
         }
-        if let Some(b) = Builtin::from_name(&callee.norm) {
+        let argc = args.len() + usize::from(receiver.is_some());
+        if let (Some(b), None) = (Builtin::from_name(&callee.norm), receiver) {
             self.emit(Op::CallBuiltin(b, args.len() as u8), span);
         } else {
             let f = self.ir.func_index[&callee.norm];
-            self.emit(Op::Call(f, args.len() as u8), span);
+            self.emit(Op::Call(f, argc as u8), span);
         }
     }
 
@@ -606,8 +813,58 @@ impl Compiler {
                 self.constant(v, e.span);
             }
             ExprKind::Name(n) => {
-                let slot = self.resolve(&n.norm);
-                self.emit(Op::Load(slot), e.span);
+                if let Some(v) = self.members.get(&n.norm).cloned() {
+                    self.constant(v, e.span);
+                } else {
+                    let slot = self.resolve(&n.norm);
+                    self.emit(Op::Load(slot), e.span);
+                }
+            }
+            ExprKind::Null => self.constant(Value::Null, e.span),
+            ExprKind::Field { .. } | ExprKind::Element { .. } => {
+                let mut steps = Vec::new();
+                let root = self.path_parts(e, &mut steps);
+                let id = self.add_path(steps);
+                match root {
+                    Some(slot) => self.emit(Op::LoadPath(slot, id), e.span),
+                    None => self.emit(Op::PathTop(id), e.span),
+                };
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self.call_on(Some(receiver), method, args, e.span),
+            ExprKind::RecordLit { ty, fields, .. } => {
+                let decl = self.record_decls[&ty.norm].clone();
+                let mut layout = Vec::new();
+                for f in fields {
+                    let k = decl
+                        .fields
+                        .iter()
+                        .position(|d| d.name.norm == f.name.norm)
+                        .expect("checked field");
+                    layout.push(k);
+                    self.field_value(&f.name.norm, &decl.fields[k].dims, &f.init, f.span);
+                }
+                self.ir.layouts.push(layout);
+                let layout = (self.ir.layouts.len() - 1) as u32;
+                let record = self.record_index[&ty.norm];
+                self.emit(Op::MakeRecord(record, layout), e.span);
+            }
+            ExprKind::IsNull { value, negated } => {
+                self.expr(value);
+                self.emit(Op::IsNull, e.span);
+                if *negated {
+                    self.emit(Op::Not, e.span);
+                }
+            }
+            ExprKind::Otherwise { value, default } => {
+                self.expr(value);
+                let start = self.emit(Op::OtherwiseStart(0), e.span);
+                self.expr(default);
+                let end = self.here();
+                self.patch(start, end);
             }
             ExprKind::Index { base, indices } => {
                 for i in indices {
@@ -829,48 +1086,64 @@ impl<'a> Vm<'a> {
                     let v = self.pop();
                     *self.slot_mut(*slot) = v;
                 }
+                Op::Fit(info) => {
+                    let v = self.fit(*info, span)?;
+                    self.stack.push(v);
+                }
+                Op::Pop => {
+                    self.pop();
+                }
+                Op::IsNull => {
+                    let v = self.pop();
+                    self.stack.push(Value::Bool(v == Value::Null));
+                }
+                Op::OtherwiseStart(end) => {
+                    if self.stack.last() != Some(&Value::Null) {
+                        pc = *end as usize;
+                    } else {
+                        self.pop();
+                    }
+                }
+                Op::MakeRecord(record, layout) => {
+                    let info = self.ir.records[*record as usize].clone();
+                    let layout = &self.ir.layouts[*layout as usize];
+                    let start = self.stack.len() - layout.len();
+                    let mut fields = vec![Value::Null; info.fields.len()];
+                    for (k, v) in layout.iter().zip(self.stack.drain(start..)) {
+                        fields[*k] = v;
+                    }
+                    self.stack
+                        .push(Value::Record(Box::new(RecordValue { info, fields })));
+                }
+                Op::LoadPath(slot, path) => {
+                    let steps = &self.ir.paths[*path as usize];
+                    let idx = self.pop_path_indices(steps, span)?;
+                    let v = walk(self.slot_ref(*slot), steps, &idx, span)?.clone();
+                    self.stack.push(v);
+                }
+                Op::PathTop(path) => {
+                    let steps = &self.ir.paths[*path as usize];
+                    let idx = self.pop_path_indices(steps, span)?;
+                    let base = self.pop();
+                    let v = walk(&base, steps, &idx, span)?.clone();
+                    self.stack.push(v);
+                }
+                Op::StorePath(slot, path) => {
+                    let steps = &self.ir.paths[*path as usize];
+                    let idx = self.pop_path_indices(steps, span)?;
+                    let v = self.pop();
+                    let target = walk_mut(self.slot_mut(*slot), steps, &idx, span)?;
+                    Interp::store_into(target, v, span)?;
+                }
+                Op::Match(set) => {
+                    let v = self.pop();
+                    let matched = self.ir.label_sets[*set as usize]
+                        .iter()
+                        .any(|l| label_matches(l, &v));
+                    self.stack.push(Value::Bool(matched));
+                }
                 Op::Declare(slot, info) => {
-                    let mut v = self.pop();
-                    if info.sizes == 1 {
-                        let size = match self.pop() {
-                            Value::Int(n) => n as usize,
-                            other => {
-                                return Err(rt(
-                                    "L1010",
-                                    span,
-                                    format!(
-                                        "array size must be a number, found a {}",
-                                        other.kind()
-                                    ),
-                                ))
-                            }
-                        };
-                        if let Value::Array(items) = &mut v {
-                            if info.pad_text {
-                                if items.len() > size {
-                                    return Err(rt("L0620", span, "text is longer than the array"));
-                                }
-                                items.resize(size, Value::Char(b' '));
-                            } else if items.len() != size {
-                                return Err(rt(
-                                    "L1011",
-                                    span,
-                                    format!(
-                                        "{} items can't initialize an array of {size}",
-                                        items.len()
-                                    ),
-                                ));
-                            }
-                        } else if info.pad_text {
-                            // A one-character literal declared as text.
-                            let mut items = vec![v];
-                            items.resize(size, Value::Char(b' '));
-                            v = Value::Array(items);
-                        }
-                    }
-                    if let Some(w) = info.bits {
-                        v = Interp::size_bits(v, w, span)?;
-                    }
+                    let v = self.fit(*info, span)?;
                     *self.slot_mut(*slot) = v;
                 }
                 Op::LoadIndex(slot, n) => {
@@ -1080,6 +1353,72 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Pop a declaration's starting value (and its size, if `info` says
+    /// so) and fit it: pad text, check the size, size bit patterns.
+    fn fit(&mut self, info: DeclInfo, span: Span) -> R<Value> {
+        let mut v = self.pop();
+        if info.sizes == 1 {
+            let size = match self.pop() {
+                Value::Int(n) => n as usize,
+                other => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("array size must be a number, found a {}", other.kind()),
+                    ))
+                }
+            };
+            if let Value::Array(items) = &mut v {
+                if info.pad_text {
+                    if items.len() > size {
+                        return Err(rt("L0620", span, "text is longer than the array"));
+                    }
+                    items.resize(size, Value::Char(b' '));
+                } else if items.len() != size {
+                    return Err(rt(
+                        "L1011",
+                        span,
+                        format!("{} items can't initialize an array of {size}", items.len()),
+                    ));
+                }
+            } else if info.pad_text {
+                // A one-character literal declared as text.
+                let mut items = vec![v];
+                items.resize(size, Value::Char(b' '));
+                v = Value::Array(items);
+            }
+        }
+        if let Some(w) = info.bits {
+            v = Interp::size_bits(v, w, span)?;
+        }
+        Ok(v)
+    }
+
+    /// Pop the indices of a path (pushed root first).
+    fn pop_path_indices(&mut self, steps: &[PStep], span: Span) -> R<Vec<i128>> {
+        let n: usize = steps
+            .iter()
+            .map(|s| match s {
+                PStep::Index(n) => *n,
+                PStep::Field(_) => 0,
+            })
+            .sum();
+        let mut idx = vec![0i128; n];
+        for k in (0..n).rev() {
+            idx[k] = match self.pop() {
+                Value::Int(i) => i,
+                v => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("expected a number, found a {}", v.kind()),
+                    ))
+                }
+            };
+        }
+        Ok(idx)
+    }
+
     fn failure(&self, id: u32, span: Span) -> Diagnostic {
         let f = &self.ir.failures[id as usize];
         let d = rt(f.code, span, f.message.clone());
@@ -1195,6 +1534,39 @@ impl<'a> Vm<'a> {
             }
         }
     }
+}
+
+/// Follow a path's steps into `v`, taking indices from `idx` in order.
+fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i128], span: Span) -> R<&'v Value> {
+    let mut k = 0;
+    for s in steps {
+        match s {
+            PStep::Index(n) => {
+                v = Interp::index_into(v, &idx[k..k + n], span)?;
+                k += n;
+            }
+            PStep::Field(f) => v = field_ref(v, f, span)?,
+        }
+    }
+    Ok(v)
+}
+
+/// `walk`, for writing.
+fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i128], span: Span) -> R<&'v mut Value> {
+    let mut path = Vec::new();
+    let mut k = 0;
+    for s in steps {
+        match s {
+            PStep::Index(n) => {
+                for &i in &idx[k..k + n] {
+                    path.push(Step::Index(i));
+                }
+                k += n;
+            }
+            PStep::Field(f) => path.push(Step::Field(f.clone())),
+        }
+    }
+    navigate_mut(v, &path, span)
 }
 
 /// `.length` (fixed size) or `.size()` (used length of padded text).

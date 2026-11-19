@@ -101,7 +101,7 @@ impl Sc {
             Value::Char(_) => Some(Sc::Char),
             Value::Bool(_) => Some(Sc::Bool),
             Value::Bits { width, .. } => Some(Sc::Bits(*width)),
-            Value::Array(_) => None,
+            Value::Array(_) | Value::Null | Value::Choice { .. } | Value::Record(_) => None,
         }
     }
 
@@ -461,12 +461,173 @@ pub struct Output {
 /// Compile `program` into a Windows x86-64 executable that starts at the
 /// procedure `entry`. `file` and `source` are used for error messages,
 /// which the executable prints exactly as `lane run` would.
+/// Records, choices, nullable values, `on`, and methods (R79-R85) run on
+/// `lane run` but are not compiled natively yet: reject any program that
+/// uses them, at its first use, with L0701.
+fn reject_unsupported(program: &Program) -> Result<(), Diagnostic> {
+    let mut types = std::collections::HashSet::new();
+    let mut members = std::collections::HashSet::new();
+    for item in &program.items {
+        match item {
+            Item::Record(r) => {
+                types.insert(r.name.norm.clone());
+            }
+            Item::Choice(c) => {
+                types.insert(c.name.norm.clone());
+                members.extend(c.members.iter().map(|m| m.norm.clone()));
+            }
+            _ => {}
+        }
+    }
+    let fail = |span: Span, what: &str| {
+        Err(Diagnostic::error(
+            "L0701",
+            span,
+            format!("{what} not supported natively yet"),
+        )
+        .with_help("`lane run` runs this program; the native back end doesn't compile records, choices, nullable values, `on`, or methods yet"))
+    };
+    let name = |n: &Name| -> Result<(), Diagnostic> {
+        let Some(unit) = crate::names::unit(&n.norm) else {
+            return Ok(());
+        };
+        if types.contains(unit) {
+            return fail(
+                n.span,
+                &format!("`{}` holds a record or choice, which is", n.text),
+            );
+        }
+        if crate::names::nullable_base(unit).is_some() {
+            return fail(n.span, &format!("`{}` is nullable, which is", n.text));
+        }
+        Ok(())
+    };
+    fn expr(
+        e: &Expr,
+        name: &dyn Fn(&Name) -> Result<(), Diagnostic>,
+        members: &std::collections::HashSet<String>,
+        fail: &dyn Fn(Span, &str) -> Result<(), Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        let go = |e: &Expr| expr(e, name, members, fail);
+        match &e.kind {
+            ExprKind::Null => fail(e.span, "`null` is"),
+            ExprKind::Field { .. } | ExprKind::Element { .. } => fail(e.span, "record fields are"),
+            ExprKind::MethodCall { .. } => fail(e.span, "method calls (`x.f(...)`) are"),
+            ExprKind::RecordLit { .. } => fail(e.span, "records are"),
+            ExprKind::IsNull { .. } => fail(e.span, "`is null` is"),
+            ExprKind::Otherwise { .. } => fail(e.span, "`otherwise` is"),
+            ExprKind::Name(n) if members.contains(&n.norm) => fail(e.span, "choices are"),
+            ExprKind::Name(n) => name(n),
+            ExprKind::Index { base, indices } => {
+                name(base)?;
+                indices.iter().try_for_each(go)
+            }
+            ExprKind::Call { args, .. } => args.iter().try_for_each(go),
+            ExprKind::Length { base, .. } => go(base),
+            ExprKind::Unary { operand, .. } => go(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                go(lhs)?;
+                go(rhs)
+            }
+            ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Str(_)
+            | ExprKind::Restarts(_) => Ok(()),
+        }
+    }
+    fn init(i: &Init, go: &dyn Fn(&Expr) -> Result<(), Diagnostic>) -> Result<(), Diagnostic> {
+        match i {
+            Init::Expr(e) => go(e),
+            Init::Fill { value, .. } => go(value),
+            Init::List { items, .. } => items.iter().try_for_each(|i| init(i, go)),
+        }
+    }
+    fn block(
+        b: &Block,
+        go: &dyn Fn(&Expr) -> Result<(), Diagnostic>,
+        name: &dyn Fn(&Name) -> Result<(), Diagnostic>,
+        fail: &dyn Fn(Span, &str) -> Result<(), Diagnostic>,
+    ) -> Result<(), Diagnostic> {
+        for s in &b.stmts {
+            match &s.kind {
+                StmtKind::Decl(d) => {
+                    name(&d.name)?;
+                    init(&d.init, go)?;
+                }
+                StmtKind::Assign { target, value } => {
+                    go(target)?;
+                    go(value)?;
+                }
+                StmtKind::Call(e) => go(e)?,
+                StmtKind::Return(v) => {
+                    if let Some(v) = v {
+                        go(v)?;
+                    }
+                }
+                StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                    if let Some(c) = cond {
+                        go(c)?;
+                    }
+                }
+                StmtKind::Context {
+                    each,
+                    arms,
+                    default,
+                    ..
+                } => {
+                    if let Some(fe) = each {
+                        name(&fe.item)?;
+                        go(&fe.array)?;
+                    }
+                    for a in arms {
+                        go(&a.cond)?;
+                        block(&a.body, go, name, fail)?;
+                    }
+                    if let Some(d) = default {
+                        block(d, go, name, fail)?;
+                    }
+                }
+                StmtKind::On { .. } => return fail(s.span, "`on` is"),
+                StmtKind::Update { .. } => return fail(s.span, "method calls (`x.f(...);`) are"),
+                StmtKind::Discard(_) => return fail(s.span, "`null := ...` is"),
+            }
+        }
+        Ok(())
+    }
+    let go = |e: &Expr| expr(e, &name, &members, &fail);
+    for item in &program.items {
+        match item {
+            Item::Decl(d) => {
+                name(&d.name)?;
+                init(&d.init, &go)?;
+            }
+            Item::Function(f) => {
+                if f.result.is_some() {
+                    name(&f.name)?;
+                }
+                for p in &f.params {
+                    name(&p.name)?;
+                }
+                for c in f.requires.iter().chain(&f.ensures) {
+                    go(c)?;
+                }
+                block(&f.body, &go, &name, &fail)?;
+            }
+            Item::Record(_) | Item::Choice(_) => {}
+        }
+    }
+    Ok(())
+}
+
 pub fn build(
     program: &Program,
     entry: &str,
     file: &str,
     source: &str,
 ) -> Result<Output, Diagnostic> {
+    reject_unsupported(program)?;
     let mut a = Asm::new();
     let mut img = Image::new();
     let rt = Runtime::emit(&mut a, &mut img);
@@ -1047,6 +1208,13 @@ impl<'p> Cg<'p> {
                 default,
                 ..
             } => self.context(name, each.as_ref(), arms, default.as_ref()),
+            // Rejected before compiling (`reject_unsupported`).
+            StmtKind::On { .. } | StmtKind::Update { .. } | StmtKind::Discard(_) => {
+                Err(unsupported(
+                    s.span,
+                    "records, choices, and nullable values are not supported natively yet",
+                ))
+            }
         }
     }
 
@@ -2507,6 +2675,17 @@ impl<'p> Cg<'p> {
             ExprKind::Unary { op, operand } => self.unary(*op, operand, e.span),
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
             ExprKind::Str(_) => Err(unsupported(e.span, "text can't be used here")),
+            // Rejected before compiling (`reject_unsupported`).
+            ExprKind::Null
+            | ExprKind::Field { .. }
+            | ExprKind::Element { .. }
+            | ExprKind::MethodCall { .. }
+            | ExprKind::RecordLit { .. }
+            | ExprKind::IsNull { .. }
+            | ExprKind::Otherwise { .. } => Err(unsupported(
+                e.span,
+                "records, choices, and nullable values are not supported natively yet",
+            )),
         }
     }
 

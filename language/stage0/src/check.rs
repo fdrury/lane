@@ -1,10 +1,27 @@
-//! Semantic checks for stage 0: names, scopes, control flow, arrays, calls.
-//! Types, units, and proofs need recipe files and are not checked yet.
+//! Semantic checks for stage 0: names, scopes, control flow, arrays, calls,
+//! records, choices, and nullable values. Units and proofs need recipe
+//! units and are not checked yet.
+//!
+//! Types come from names (R1, R3): a value whose unit (after `__`) is a
+//! record or choice from a recipe holds that record or choice, and a unit
+//! with `n` before the representation letter (`_ni`) or a final `_n` is
+//! nullable (R82). Other values are "plain" and checked at run time.
+//!
+//! Nullable values: a nullable value may be used only where it is known to
+//! be present. The analysis is deliberately simple (see `lane explain
+//! L0815`): a value is known present inside the `not null` branch of an
+//! `on` over it, inside a context arm whose condition proves
+//! `x is not null` (through `and`, or through earlier arms that tested
+//! `x is null`), and on the right of `x is not null and ...`. A proof covers
+//! a variable or a field path (`route.best__cost_ni`), never an array
+//! element or a call, and it does not hold in a branch that assigns to that
+//! variable anywhere (or that calls a procedure, for a module-level
+//! variable). Everything else is rejected.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::builtins::{self, Builtin};
+use crate::builtins;
 use crate::diag::Diagnostic;
 use crate::names;
 use crate::span::Span;
@@ -17,6 +34,49 @@ enum SymKind {
     Function,
 }
 
+/// What a value is, as far as the checker knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kind {
+    /// Not known (a name without a unit, a built-in's result).
+    Unknown,
+    /// Numbers, flags, characters, text, bit patterns: checked at run time.
+    Plain,
+    Record(String),
+    Choice(String),
+    /// The `null` literal.
+    Null,
+}
+
+/// The static type of a value or expression.
+#[derive(Debug, Clone)]
+struct Ty {
+    kind: Kind,
+    nullable: bool,
+    /// Array dimensions, if known.
+    dims: Option<usize>,
+    /// The unit from the name, without the nullable mark (`count_i`).
+    unit: Option<String>,
+}
+
+impl Ty {
+    fn plain(dims: usize) -> Ty {
+        Ty {
+            kind: Kind::Plain,
+            nullable: false,
+            dims: Some(dims),
+            unit: None,
+        }
+    }
+    fn unknown() -> Ty {
+        Ty {
+            kind: Kind::Unknown,
+            nullable: false,
+            dims: None,
+            unit: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Sym {
     kind: SymKind,
@@ -25,11 +85,15 @@ struct Sym {
     /// For functions and procedures.
     is_procedure: bool,
     arity: usize,
-    /// For functions: the array dimensions of each parameter (empty for
+    /// For user functions: each parameter's name and type (empty for
     /// built-ins, whose arguments aren't checked this way).
-    param_dims: Vec<usize>,
+    params: Vec<(String, Ty)>,
     /// For integer constants: the value (used for array sizes).
     int_value: Option<i128>,
+    /// The value's type (for a function: its result's type).
+    ty: Kind,
+    nullable: bool,
+    unit: Option<String>,
 }
 
 impl Sym {
@@ -40,8 +104,11 @@ impl Sym {
             is_global,
             is_procedure: false,
             arity: 0,
-            param_dims: Vec::new(),
+            params: Vec::new(),
             int_value,
+            ty: Kind::Unknown,
+            nullable: false,
+            unit: None,
         }
     }
     fn callable(is_procedure: bool, arity: usize) -> Sym {
@@ -51,10 +118,42 @@ impl Sym {
             is_global: true,
             is_procedure,
             arity,
-            param_dims: Vec::new(),
+            params: Vec::new(),
             int_value: None,
+            ty: Kind::Unknown,
+            nullable: false,
+            unit: None,
         }
     }
+    fn typed(mut self, (ty, nullable, unit): (Kind, bool, Option<String>)) -> Sym {
+        self.ty = ty;
+        self.nullable = nullable;
+        self.unit = unit;
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+struct FieldTy {
+    name: Name,
+    dims: usize,
+    /// The constant size of each dimension.
+    sizes: Vec<usize>,
+    kind: Kind,
+    nullable: bool,
+    unit: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct RecordTy {
+    text: String,
+    fields: Vec<FieldTy>,
+}
+
+#[derive(Debug, Clone)]
+struct ChoiceTy {
+    text: String,
+    members: Vec<Name>,
 }
 
 pub struct Checker {
@@ -64,8 +163,16 @@ pub struct Checker {
     /// Inside a function that returns a value (must be side-effect free).
     in_function: bool,
     current: String,
+    /// The type of the current function's result.
+    result: Option<Ty>,
     calls: HashMap<String, Vec<(String, Span)>>,
     comment_lines: Vec<u32>,
+    records: HashMap<String, RecordTy>,
+    choices: HashMap<String, ChoiceTy>,
+    /// Nullable paths known to be present here (`x`, `route.best__cost_ni`).
+    proven: Vec<String>,
+    /// Paths that would be proven, but are assigned in the branch.
+    killed: Vec<String>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -81,8 +188,13 @@ impl Checker {
             contexts: Vec::new(),
             in_function: false,
             current: String::new(),
+            result: None,
             calls: HashMap::new(),
             comment_lines,
+            records: HashMap::new(),
+            choices: HashMap::new(),
+            proven: Vec::new(),
+            killed: Vec::new(),
             diags: Vec::new(),
         }
     }
@@ -97,6 +209,17 @@ impl Checker {
         self.diags.push(Diagnostic::error(code, span, msg));
     }
 
+    fn err_help(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        msg: impl Into<String>,
+        help: impl Into<String>,
+    ) {
+        self.diags
+            .push(Diagnostic::error(code, span, msg).with_help(help));
+    }
+
     fn lookup(&self, norm: &str) -> Option<&Sym> {
         for scope in self.scopes.iter().rev() {
             if let Some(s) = scope.get(norm) {
@@ -105,6 +228,181 @@ impl Checker {
         }
         self.globals.get(norm)
     }
+
+    // ----- types from names -------------------------------------------------
+
+    fn type_kind(&self, unit: &str) -> Option<Kind> {
+        if self.records.contains_key(unit) {
+            Some(Kind::Record(unit.to_string()))
+        } else if self.choices.contains_key(unit) {
+            Some(Kind::Choice(unit.to_string()))
+        } else {
+            None
+        }
+    }
+
+    fn is_type(&self, unit: &str) -> bool {
+        self.records.contains_key(unit) || self.choices.contains_key(unit)
+    }
+
+    /// The type a name gives its value: (kind, nullable, unit).
+    fn name_ty(&self, norm: &str) -> (Kind, bool, Option<String>) {
+        let Some(unit) = names::unit(norm) else {
+            return (Kind::Unknown, false, None);
+        };
+        if let Some(k) = self.type_kind(unit) {
+            return (k, false, Some(unit.to_string()));
+        }
+        if let Some(base) = names::nullable_base(unit) {
+            let kind = self.type_kind(&base).unwrap_or(Kind::Plain);
+            return (kind, true, Some(base));
+        }
+        (Kind::Plain, false, Some(unit.to_string()))
+    }
+
+    fn name_full_ty(&self, norm: &str, dims: usize) -> Ty {
+        let (kind, nullable, unit) = self.name_ty(norm);
+        Ty {
+            kind,
+            nullable,
+            dims: Some(dims),
+            unit,
+        }
+    }
+
+    fn describe(&self, ty: &Ty) -> String {
+        let base = match &ty.kind {
+            Kind::Record(r) => format!(
+                "`{}` record",
+                self.records.get(r).map_or(r.as_str(), |t| t.text.as_str())
+            ),
+            Kind::Choice(c) => format!(
+                "`{}` choice",
+                self.choices.get(c).map_or(c.as_str(), |t| t.text.as_str())
+            ),
+            Kind::Null => return "`null`".into(),
+            Kind::Plain => match &ty.unit {
+                Some(u) => format!("`__{u}` value"),
+                None => "plain value".into(),
+            },
+            Kind::Unknown => "value".into(),
+        };
+        let base = if ty.nullable {
+            format!("nullable {base}")
+        } else {
+            base
+        };
+        match ty.dims {
+            Some(0) | None => base,
+            Some(1) => format!("array of {base}s"),
+            Some(n) => format!("{n}-dimensional array of {base}s"),
+        }
+    }
+
+    /// The static type of an expression. With `proofs`, a nullable path
+    /// that is known present here counts as present.
+    fn ty_of(&self, e: &Expr, proofs: bool) -> Ty {
+        let proven = |e: &Expr| proofs && path_of(e).is_some_and(|p| self.proven.contains(&p));
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_) => {
+                Ty::plain(0)
+            }
+            ExprKind::Str(s) => Ty::plain(if s.len() == 1 { 0 } else { 1 }),
+            ExprKind::Null => Ty {
+                kind: Kind::Null,
+                nullable: true,
+                dims: Some(0),
+                unit: None,
+            },
+            ExprKind::Name(n) => match self.lookup(&n.norm) {
+                Some(sym) if sym.kind != SymKind::Function => Ty {
+                    kind: sym.ty.clone(),
+                    nullable: sym.nullable && !proven(e),
+                    dims: (sym.dims != usize::MAX).then_some(sym.dims),
+                    unit: sym.unit.clone(),
+                },
+                _ => Ty::unknown(),
+            },
+            ExprKind::Index { base, indices } => match self.lookup(&base.norm) {
+                Some(sym) if sym.kind != SymKind::Function => Ty {
+                    kind: sym.ty.clone(),
+                    nullable: sym.nullable,
+                    dims: (sym.dims != usize::MAX)
+                        .then(|| sym.dims.checked_sub(indices.len()))
+                        .flatten(),
+                    unit: sym.unit.clone(),
+                },
+                _ => Ty::unknown(),
+            },
+            ExprKind::Field { base, field } => {
+                let b = self.ty_of(base, proofs);
+                match (&b.kind, b.dims) {
+                    (Kind::Record(r), Some(0) | None) => {
+                        match self
+                            .records
+                            .get(r)
+                            .and_then(|t| t.fields.iter().find(|f| f.name.norm == field.norm))
+                        {
+                            Some(f) => Ty {
+                                kind: f.kind.clone(),
+                                nullable: f.nullable && !proven(e),
+                                dims: Some(f.dims),
+                                unit: f.unit.clone(),
+                            },
+                            None => Ty::unknown(),
+                        }
+                    }
+                    _ => Ty::unknown(),
+                }
+            }
+            ExprKind::Element { base, indices } => {
+                let b = self.ty_of(base, proofs);
+                Ty {
+                    dims: b.dims.and_then(|d| d.checked_sub(indices.len())),
+                    ..b
+                }
+            }
+            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
+                match self.lookup(&callee.norm) {
+                    Some(sym)
+                        if sym.kind == SymKind::Function
+                            && builtins::find(&callee.norm).is_none() =>
+                    {
+                        Ty {
+                            kind: sym.ty.clone(),
+                            nullable: sym.nullable,
+                            dims: None,
+                            unit: sym.unit.clone(),
+                        }
+                    }
+                    _ => Ty {
+                        kind: Kind::Plain,
+                        ..Ty::unknown()
+                    },
+                }
+            }
+            ExprKind::RecordLit { ty, .. } => Ty {
+                kind: self
+                    .type_kind(&ty.norm)
+                    .filter(|k| matches!(k, Kind::Record(_)))
+                    .unwrap_or(Kind::Unknown),
+                nullable: false,
+                dims: Some(0),
+                unit: Some(ty.norm.clone()),
+            },
+            ExprKind::Otherwise { value, .. } => Ty {
+                nullable: false,
+                ..self.ty_of(value, proofs)
+            },
+            ExprKind::Restarts(_)
+            | ExprKind::Length { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::IsNull { .. } => Ty::plain(0),
+        }
+    }
+
+    // ----- names --------------------------------------------------------------
 
     fn check_value_name(&mut self, name: &Name, is_constant: bool) {
         if names::check_shape(&name.text, name.span, &mut self.diags)
@@ -119,16 +417,18 @@ impl Checker {
                 ),
             );
         }
-        names::check_case(&name.text, is_constant, name.span, &mut self.diags);
+        let record = matches!(self.name_ty(&name.norm).0, Kind::Record(_));
+        names::check_case(&name.text, is_constant, record, name.span, &mut self.diags);
         self.check_representation(name);
     }
 
     /// R70: numeric names carry a representation letter.
     fn check_representation(&mut self, name: &Name) {
-        if let Some(msg) = names::representation_problem(&name.norm) {
+        let problem = names::representation_problem(&name.norm, &|u| self.is_type(u));
+        if let Some(msg) = problem {
             self.diags.push(
                 Diagnostic::error("L0409", name.span, msg)
-                    .with_help("e.g. `steps__count_i`, `altitude__feet_q`, `drag__newtons_f`"),
+                    .with_help("e.g. `steps__count_i`, `altitude__feet_q`, `best__position_ni`, `front__wheel_state`"),
             );
         }
     }
@@ -149,7 +449,7 @@ impl Checker {
             self.err(
                 "L0604",
                 name.span,
-                format!("`{}` is already declared", name.text),
+                format!("`{}` is already declared (names ignore case)", name.text),
             );
             return;
         }
@@ -192,7 +492,7 @@ impl Checker {
                 self.err(
                     "L0604",
                     name.span,
-                    format!("`{}` is already declared", name.text),
+                    format!("`{}` is already declared (names ignore case)", name.text),
                 );
             } else {
                 self.diags.push(
@@ -225,7 +525,268 @@ impl Checker {
         }
     }
 
+    // ----- recipes: records and choices --------------------------------------
+
+    /// Tag diagnostics pushed since `from` with the recipe they belong to.
+    fn tag(&mut self, from: usize, file: &Option<String>) {
+        if file.is_some() {
+            for d in &mut self.diags[from..] {
+                d.file.clone_from(file);
+            }
+        }
+    }
+
+    fn check_type_name(&mut self, name: &Name) -> bool {
+        if !names::check_shape(&name.text, name.span, &mut self.diags) {
+            return false;
+        }
+        if name.norm.contains("__") || name.norm.starts_with(names::CONTEXT_PREFIX) {
+            self.err_help(
+                "L0803",
+                name.span,
+                format!("`{}` is not a type name", name.text),
+                "type names are Capitalized_Words with single underscores, e.g. `Wheel_State`",
+            );
+            return false;
+        }
+        if !names::is_capitalized_words(&name.text) {
+            let fixed: Vec<String> = name
+                .text
+                .split('_')
+                .map(|w| {
+                    let lower = w.to_ascii_lowercase();
+                    let mut chars = lower.chars();
+                    match chars.next() {
+                        Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
+                        None => String::new(),
+                    }
+                })
+                .collect();
+            self.diags.push(
+                Diagnostic::warning(
+                    "L0906",
+                    name.span,
+                    format!("type `{}` should be Capitalized_Words", name.text),
+                )
+                .with_help(format!("write `{}`", fixed.join("_"))),
+            );
+        }
+        if self.is_type(&name.norm) {
+            self.err(
+                "L0604",
+                name.span,
+                format!(
+                    "type `{}` is already declared (names ignore case)",
+                    name.text
+                ),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Declare the records and choices from recipes, and check them.
+    fn check_types(&mut self, program: &Program) {
+        // Names first, so fields may use any type.
+        for item in &program.items {
+            let start = self.diags.len();
+            match item {
+                Item::Record(r) => {
+                    if self.check_type_name(&r.name) {
+                        self.records.insert(
+                            r.name.norm.clone(),
+                            RecordTy {
+                                text: r.name.text.clone(),
+                                fields: Vec::new(),
+                            },
+                        );
+                    }
+                    self.tag(start, &r.file);
+                }
+                Item::Choice(c) => {
+                    if self.check_type_name(&c.name) {
+                        self.choices.insert(
+                            c.name.norm.clone(),
+                            ChoiceTy {
+                                text: c.name.text.clone(),
+                                members: c.members.clone(),
+                            },
+                        );
+                    }
+                    self.tag(start, &c.file);
+                }
+                _ => {}
+            }
+        }
+        for item in &program.items {
+            let start = self.diags.len();
+            match item {
+                Item::Record(r) => {
+                    self.check_record(r);
+                    self.tag(start, &r.file);
+                }
+                Item::Choice(c) => {
+                    self.check_choice(c);
+                    self.tag(start, &c.file);
+                }
+                _ => {}
+            }
+        }
+        // A record may not contain itself (its size would be infinite).
+        for item in &program.items {
+            let Item::Record(r) = item else { continue };
+            let mut seen = vec![r.name.norm.clone()];
+            let mut path = Vec::new();
+            if self.contains_record(&r.name.norm, &r.name.norm, &mut seen, &mut path) {
+                let start = self.diags.len();
+                self.err_help(
+                    "L0803",
+                    r.name.span,
+                    format!(
+                        "record `{}` contains itself ({} -> {})",
+                        r.name.text,
+                        r.name.text,
+                        path.join(" -> ")
+                    ),
+                    "all memory is static (R5): keep the inner value in an array of a fixed size instead",
+                );
+                self.tag(start, &r.file);
+            }
+        }
+    }
+
+    fn contains_record(
+        &self,
+        target: &str,
+        at: &str,
+        seen: &mut Vec<String>,
+        path: &mut Vec<String>,
+    ) -> bool {
+        let Some(rec) = self.records.get(at) else {
+            return false;
+        };
+        for f in &rec.fields {
+            if let Kind::Record(inner) = &f.kind {
+                path.push(f.name.text.clone());
+                if inner == target {
+                    return true;
+                }
+                if !seen.contains(inner) {
+                    seen.push(inner.clone());
+                    if self.contains_record(target, inner, seen, path) {
+                        return true;
+                    }
+                }
+                path.pop();
+            }
+        }
+        false
+    }
+
+    fn check_record(&mut self, r: &RecordDecl) {
+        if r.fields.is_empty() {
+            self.err(
+                "L0803",
+                r.name.span,
+                format!("record `{}` has no fields", r.name.text),
+            );
+        }
+        let mut fields: Vec<FieldTy> = Vec::new();
+        for f in &r.fields {
+            self.check_value_name(&f.name, false);
+            for dim in &f.dims {
+                let ok =
+                    matches!(&dim.kind, ExprKind::Int(s) if s.parse::<i128>().is_ok_and(|v| v > 0));
+                if !ok {
+                    self.err_help(
+                        "L0615",
+                        dim.span,
+                        "a field's array size must be a positive whole number",
+                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`",
+                    );
+                }
+            }
+            if fields.iter().any(|g| g.name.norm == f.name.norm) {
+                self.err(
+                    "L0604",
+                    f.name.span,
+                    format!(
+                        "field `{}` is already declared (names ignore case)",
+                        f.name.text
+                    ),
+                );
+                continue;
+            }
+            let (kind, nullable, unit) = self.name_ty(&f.name.norm);
+            let sizes = f
+                .dims
+                .iter()
+                .map(|d| match &d.kind {
+                    ExprKind::Int(s) => s.parse::<usize>().unwrap_or(1).max(1),
+                    _ => 1,
+                })
+                .collect();
+            fields.push(FieldTy {
+                name: f.name.clone(),
+                dims: f.dims.len(),
+                sizes,
+                kind,
+                nullable,
+                unit,
+            });
+        }
+        if let Some(rec) = self.records.get_mut(&r.name.norm) {
+            if rec.text == r.name.text && rec.fields.is_empty() {
+                rec.fields = fields;
+            }
+        }
+    }
+
+    fn check_choice(&mut self, c: &ChoiceDecl) {
+        if c.members.is_empty() {
+            self.err(
+                "L0803",
+                c.name.span,
+                format!("choice `{}` has no members", c.name.text),
+            );
+        }
+        for m in &c.members {
+            if !names::check_shape(&m.text, m.span, &mut self.diags) {
+                continue;
+            }
+            if names::unit(&m.norm) != Some(c.name.norm.as_str()) {
+                let stem = m.text.split("__").next().unwrap_or(&m.text);
+                self.err_help(
+                    "L0804",
+                    m.span,
+                    format!(
+                        "member `{}` must end with `__{}`, the choice's name",
+                        m.text,
+                        c.name.text.to_ascii_uppercase()
+                    ),
+                    format!(
+                        "write `{}__{}`",
+                        stem.to_ascii_uppercase(),
+                        c.name.text.to_ascii_uppercase()
+                    ),
+                );
+                continue;
+            }
+            names::check_case(&m.text, true, false, m.span, &mut self.diags);
+            let sym = Sym::value(SymKind::Constant, 0, true, None).typed((
+                Kind::Choice(c.name.norm.clone()),
+                false,
+                Some(c.name.norm.clone()),
+            ));
+            self.declare_global(m, sym);
+        }
+    }
+
+    // ----- program --------------------------------------------------------
+
     pub fn check_program(&mut self, program: &Program) {
+        // Pass 0: records and choices from recipes.
+        self.check_types(program);
         // Pass 1: declare all globals so functions can be used before their
         // definition.
         for item in &program.items {
@@ -242,12 +803,13 @@ impl Checker {
                         d.dims.len(),
                         true,
                         Self::const_int(&d.init, d.is_const),
-                    );
+                    )
+                    .typed(self.name_ty(&d.name.norm));
                     self.declare_global(&d.name, sym);
                 }
                 Item::Function(f) => {
                     names::check_shape(&f.name.text, f.name.span, &mut self.diags);
-                    names::check_case(&f.name.text, false, f.name.span, &mut self.diags);
+                    names::check_case(&f.name.text, false, false, f.name.span, &mut self.diags);
                     // R66: functions carry their result's unit; procedures
                     // return nothing, so they carry none.
                     let has_unit = f.name.norm.contains("__");
@@ -288,9 +850,22 @@ impl Checker {
                         );
                     }
                     let mut sym = Sym::callable(f.result.is_none(), f.params.len());
-                    sym.param_dims = f.params.iter().map(|p| p.dims.len()).collect();
+                    sym.params = f
+                        .params
+                        .iter()
+                        .map(|p| {
+                            (
+                                p.name.text.clone(),
+                                self.name_full_ty(&p.name.norm, p.dims.len()),
+                            )
+                        })
+                        .collect();
+                    if f.result.is_some() {
+                        sym = sym.typed(self.name_ty(&f.name.norm));
+                    }
                     self.declare_global(&f.name, sym);
                 }
+                Item::Record(_) | Item::Choice(_) => {}
             }
         }
         // Pass 2: check bodies and initializers.
@@ -298,6 +873,7 @@ impl Checker {
             match item {
                 Item::Decl(d) => self.check_decl_body(d),
                 Item::Function(f) => self.check_function(f),
+                Item::Record(_) | Item::Choice(_) => {}
             }
         }
         self.check_recursion(program);
@@ -366,12 +942,18 @@ impl Checker {
                 }
             }
         }
-        self.check_init(&d.init, &sizes);
+        let want = self.name_full_ty(&d.name.norm, 0);
+        self.check_init(&d.init, &sizes, &want, &d.name.text);
     }
 
-    fn check_init(&mut self, init: &Init, sizes: &[usize]) {
+    /// Check an initializer for an array of `sizes` (empty for a single
+    /// value) whose elements have type `want`, for the value `what`.
+    fn check_init(&mut self, init: &Init, sizes: &[usize], want: &Ty, what: &str) {
         match (init, sizes.first()) {
-            (Init::Expr(e), None) => self.expr(e),
+            (Init::Expr(e), None) => {
+                self.expr(e);
+                self.check_store(want, e, what, true);
+            }
             // A string literal initializes a one-dimensional character array.
             (
                 Init::Expr(
@@ -395,16 +977,26 @@ impl Checker {
             (
                 Init::Expr(
                     e @ Expr {
-                        kind: ExprKind::Call { .. } | ExprKind::Name(_),
+                        kind:
+                            ExprKind::Call { .. }
+                            | ExprKind::Name(_)
+                            | ExprKind::Field { .. }
+                            | ExprKind::MethodCall { .. },
                         ..
                     },
                 ),
                 Some(_),
-            ) => self.arg(e),
+            ) => {
+                self.arg(e);
+                self.check_store(want, e, what, true);
+            }
             (Init::Expr(e), Some(_)) => {
                 self.err("L0617", e.span, "an array needs a `{ ... }` initializer");
             }
-            (Init::Fill { value, .. }, Some(_)) => self.expr(value),
+            (Init::Fill { value, .. }, Some(_)) => {
+                self.expr(value);
+                self.check_store(want, value, what, true);
+            }
             (Init::Fill { span, .. }, None) | (Init::List { open: span, .. }, None) => {
                 self.err("L0616", *span, "only arrays take `{ ... }` initializers");
             }
@@ -439,39 +1031,161 @@ impl Checker {
                     self.err("L0603", *close, "the closing `}` goes on its own line");
                 }
                 for item in items {
-                    self.check_init(item, &sizes[1..]);
+                    self.check_init(item, &sizes[1..], want, what);
                 }
             }
         }
+    }
+
+    /// Can `e` be stored where a value of type `want` (named `what`) goes?
+    /// `kinds`: also compare records and choices.
+    fn check_store(&mut self, want: &Ty, e: &Expr, what: &str, kinds: bool) {
+        let got = self.ty_of(e, true);
+        if got.kind == Kind::Null {
+            if !want.nullable {
+                self.err_help(
+                    "L0813",
+                    e.span,
+                    format!("`null` can't be stored in `{what}`, which is not nullable"),
+                    "only nullable names hold `null`: `_ni` (or `_nq`, ...) for numbers, a final `_n` for anything else",
+                );
+            }
+            return;
+        }
+        if got.nullable && !want.nullable {
+            let help = self.nullable_help(e);
+            self.err_help(
+                "L0815",
+                e.span,
+                format!("{} may be null, but `{what}` is not nullable", self.show(e)),
+                help,
+            );
+            return;
+        }
+        if !kinds {
+            return;
+        }
+        let mismatch = match (&want.kind, &got.kind) {
+            (Kind::Unknown, _) | (_, Kind::Unknown) => false,
+            (Kind::Plain, Kind::Plain) => false,
+            (a, b) => a != b,
+        };
+        if mismatch {
+            let (w, g) = (
+                self.describe(&Ty {
+                    dims: Some(0),
+                    nullable: false,
+                    ..want.clone()
+                }),
+                self.describe(&Ty {
+                    dims: Some(0),
+                    nullable: false,
+                    ..got
+                }),
+            );
+            self.err_help(
+                "L0818",
+                e.span,
+                format!("`{what}` holds a {w}, but this is a {g}"),
+                "records and choices have no conversions: the name's unit says which type a value holds",
+            );
+        }
+    }
+
+    /// How to show an expression in a message.
+    fn show(&self, e: &Expr) -> String {
+        match &e.kind {
+            ExprKind::Name(n) => format!("`{}`", n.text),
+            ExprKind::Field { field, .. } => format!("`{}`", field.text),
+            ExprKind::Index { base, .. } => format!("an element of `{}`", base.text),
+            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
+                format!("the result of `{}`", callee.text)
+            }
+            _ => "this value".to_string(),
+        }
+    }
+
+    fn nullable_help(&self, e: &Expr) -> String {
+        if path_of(e).is_some_and(|p| self.killed.contains(&p)) {
+            return format!(
+                "{} is assigned inside this branch, so the check before it no longer holds; copy it into a constant and check that",
+                self.show(e)
+            );
+        }
+        match path_of(e) {
+            Some(_) => format!(
+                "check it first: `on {0} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {0} is not null`, or a default: `{0} otherwise 0`",
+                expr_text(e)
+            ),
+            None => "copy it into a constant and check that (a check covers a variable or field, not an element or a call), or give a default with `otherwise`".to_string(),
+        }
+    }
+
+    /// A value used where it must be present: not `null`, not a nullable
+    /// value that isn't known present here.
+    fn need_value(&mut self, e: &Expr) {
+        let t = self.ty_of(e, true);
+        if t.kind == Kind::Null {
+            self.err_help(
+                "L0813",
+                e.span,
+                "`null` is not a value here",
+                "`null` can only be stored in a nullable name, or tested with `is null`",
+            );
+        } else if t.nullable {
+            let help = self.nullable_help(e);
+            self.err_help(
+                "L0815",
+                e.span,
+                format!("{} may be null; check it before using it", self.show(e)),
+                help,
+            );
+        }
+    }
+
+    /// Check an expression and require it to be a present value.
+    fn value(&mut self, e: &Expr) {
+        self.expr(e);
+        self.need_value(e);
     }
 
     fn check_function(&mut self, f: &Function) {
         self.scopes.push(HashMap::new());
         self.in_function = f.result.is_some();
         self.current = f.name.norm.clone();
+        self.proven.clear();
+        self.killed.clear();
+        self.result = f
+            .result
+            .as_ref()
+            .map(|r| self.name_full_ty(&r.norm, usize::MAX))
+            .map(|t| Ty { dims: None, ..t });
         for p in &f.params {
             self.check_value_name(&p.name, false);
             for d in p.dims.iter().flatten() {
                 self.expr(d);
             }
-            let sym = Sym::value(SymKind::Param, p.dims.len(), false, None);
+            let sym = Sym::value(SymKind::Param, p.dims.len(), false, None)
+                .typed(self.name_ty(&p.name.norm));
             self.declare_local(&p.name, sym);
         }
         for e in &f.requires {
-            self.expr(e);
+            self.value(e);
         }
         // `ensures` may name the result (e.g. `ensures total__count >= 0;`).
         self.scopes.push(HashMap::new());
         if let Some(r) = &f.result {
             // The function's own name stands for its result here (it
             // intentionally hides the function itself).
-            self.scopes.last_mut().expect("scope").insert(
-                r.norm.clone(),
-                Sym::value(SymKind::Constant, usize::MAX, false, None),
-            );
+            let sym =
+                Sym::value(SymKind::Constant, usize::MAX, false, None).typed(self.name_ty(&r.norm));
+            self.scopes
+                .last_mut()
+                .expect("scope")
+                .insert(r.norm.clone(), sym);
         }
         for e in &f.ensures {
-            self.expr(e);
+            self.value(e);
         }
         self.scopes.pop();
         self.block(&f.body);
@@ -488,6 +1202,7 @@ impl Checker {
         self.check_returns(&f.body, f.result.is_some());
         self.scopes.pop();
         self.in_function = false;
+        self.result = None;
     }
 
     fn check_returns(&mut self, b: &Block, valued: bool) {
@@ -506,6 +1221,11 @@ impl Checker {
                     }
                     if let Some(d) = default {
                         self.check_returns(d, valued);
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for b in branches {
+                        self.check_returns(&b.body, valued);
                     }
                 }
                 _ => {}
@@ -545,6 +1265,80 @@ impl Checker {
         }
     }
 
+    /// Naming rules shared by every context.
+    fn check_context_names(&mut self, name: &Name, end_name: &Name) {
+        if !names::is_context_name(&name.norm) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0401",
+                    name.span,
+                    format!("context name `{}` must start with `context_`", name.text),
+                )
+                .with_help(format!("rename it `context_{}`", name.text)),
+            );
+        } else {
+            names::check_shape(&name.text, name.span, &mut self.diags);
+        }
+        if end_name.norm != name.norm {
+            self.err(
+                "L0404",
+                end_name.span,
+                format!(
+                    "`end {}` does not match `start {}`",
+                    end_name.text, name.text
+                ),
+            );
+        }
+        if self.contexts.contains(&name.norm) || self.lookup(&name.norm).is_some() {
+            self.err(
+                "L0607",
+                name.span,
+                format!("`{}` reuses a name from an enclosing scope", name.text),
+            );
+        }
+    }
+
+    fn check_arm_body(&mut self, name: &Name, body: &Block) {
+        self.block(body);
+        if !terminates(body) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0502",
+                    body.close,
+                    format!(
+                        "context `{}` can reach the end of this block without `leave` or `restart`",
+                        name.text
+                    ),
+                )
+                .with_help(format!(
+                    "end every path with `leave {0};` or `restart {0};`",
+                    name.text
+                )),
+            );
+        }
+    }
+
+    /// Enter a region where `paths` are known present, except paths whose
+    /// variable `body` assigns. Returns the marks for `leave_region`.
+    fn enter_region(&mut self, paths: &[String], body: Option<&Block>) -> (usize, usize) {
+        let marks = (self.proven.len(), self.killed.len());
+        for p in paths {
+            let root = p.split('.').next().unwrap_or(p);
+            let global = self.lookup(root).is_some_and(|s| s.is_global);
+            if body.is_some_and(|b| assigns_root(b, root, global)) {
+                self.killed.push(p.clone());
+            } else {
+                self.proven.push(p.clone());
+            }
+        }
+        marks
+    }
+
+    fn leave_region(&mut self, (p, k): (usize, usize)) {
+        self.proven.truncate(p);
+        self.killed.truncate(k);
+    }
+
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Decl(d) => {
@@ -560,29 +1354,142 @@ impl Checker {
                     d.dims.len(),
                     false,
                     Self::const_int(&d.init, d.is_const),
-                );
+                )
+                .typed(self.name_ty(&d.name.norm));
                 self.declare_local(&d.name, sym);
             }
             StmtKind::Assign { target, value } => {
                 self.place(target);
                 // A whole array may be assigned (`b := a;`), as from a call.
                 self.arg(value);
+                let want = self.ty_of(target, false);
+                self.check_store(&want, value, &target_text(target), true);
             }
+            StmtKind::Update { target, value } => {
+                self.place(target);
+                let ExprKind::MethodCall {
+                    receiver,
+                    method,
+                    args,
+                } = &value.kind
+                else {
+                    return;
+                };
+                let Some(sym) = self.lookup(&method.norm).cloned() else {
+                    self.method_call(receiver, method, args, value.span, true);
+                    return;
+                };
+                if sym.kind == SymKind::Function && sym.is_procedure {
+                    self.method_call(receiver, method, args, value.span, true);
+                    self.err_help(
+                        "L0809",
+                        method.span,
+                        format!(
+                            "`{}` is a procedure, so `{}.{}(...);` has no result to store",
+                            method.text,
+                            target_text(target),
+                            method.text
+                        ),
+                        format!(
+                            "call it directly: `{}({}, ...);`",
+                            method.text,
+                            target_text(target)
+                        ),
+                    );
+                    return;
+                }
+                self.method_call(receiver, method, args, value.span, false);
+                if sym.kind != SymKind::Function || builtins::find(&method.norm).is_some() {
+                    return;
+                }
+                let want = self.ty_of(target, false);
+                let got = Ty {
+                    kind: sym.ty.clone(),
+                    nullable: sym.nullable,
+                    dims: None,
+                    unit: sym.unit.clone(),
+                };
+                let kinds_differ = match (&want.kind, &got.kind) {
+                    (Kind::Unknown, _) | (_, Kind::Unknown) => false,
+                    (Kind::Plain, Kind::Plain) => {
+                        want.unit.is_some() && got.unit.is_some() && want.unit != got.unit
+                    }
+                    (a, b) => a != b,
+                };
+                if kinds_differ || (got.nullable && !want.nullable) {
+                    let (w, g) = (
+                        self.describe(&Ty {
+                            dims: Some(0),
+                            ..want
+                        }),
+                        self.describe(&got),
+                    );
+                    self.err_help(
+                        "L0809",
+                        value.span,
+                        format!(
+                            "`{0}.{1}(...);` stores the result of `{1}` in `{0}`, but `{1}` returns a {g} and `{0}` holds a {w}",
+                            target_text(target),
+                            method.text
+                        ),
+                        "the statement form means `x := f(x, ...);`, so `f` must return `x`'s type; otherwise assign the result to another variable",
+                    );
+                }
+            }
+            StmtKind::Discard(e) => match &e.kind {
+                ExprKind::Call { callee, args }
+                | ExprKind::MethodCall {
+                    method: callee,
+                    args,
+                    ..
+                } => {
+                    let procedure = self
+                        .lookup(&callee.norm)
+                        .is_some_and(|s| s.kind == SymKind::Function && s.is_procedure);
+                    if procedure {
+                        self.err_help(
+                            "L0817",
+                            e.span,
+                            format!("procedure `{}` has no result to discard", callee.text),
+                            format!("call it directly: `{}(...);`", callee.text),
+                        );
+                    }
+                    match &e.kind {
+                        ExprKind::MethodCall { receiver, .. } => {
+                            self.method_call(receiver, callee, args, e.span, procedure)
+                        }
+                        _ => self.call(callee, args, e.span, procedure, false),
+                    }
+                }
+                _ => {
+                    self.expr(e);
+                    self.err_help(
+                        "L0817",
+                        e.span,
+                        "`null :=` discards the result of a function call, and this is not a call",
+                        "remove the statement: a value that isn't stored has no effect",
+                    );
+                }
+            },
             StmtKind::Call(e) => {
                 if let ExprKind::Call { callee, args } = &e.kind {
-                    self.call(callee, args, e.span, true);
+                    self.call(callee, args, e.span, true, false);
                 }
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     // A whole array may be returned (result slot, R37).
                     self.arg(e);
+                    if let Some(want) = self.result.clone() {
+                        let what = self.current.clone();
+                        self.check_store(&want, e, &what, true);
+                    }
                 }
             }
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
                 self.check_target(target);
                 if let Some(c) = cond {
-                    self.expr(c);
+                    self.value(c);
                 }
             }
             StmtKind::Context {
@@ -592,35 +1499,7 @@ impl Checker {
                 default,
                 end_name,
             } => {
-                if !names::is_context_name(&name.norm) {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "L0401",
-                            name.span,
-                            format!("context name `{}` must start with `context_`", name.text),
-                        )
-                        .with_help(format!("rename it `context_{}`", name.text)),
-                    );
-                } else {
-                    names::check_shape(&name.text, name.span, &mut self.diags);
-                }
-                if end_name.norm != name.norm {
-                    self.err(
-                        "L0404",
-                        end_name.span,
-                        format!(
-                            "`end {}` does not match `start {}`",
-                            end_name.text, name.text
-                        ),
-                    );
-                }
-                if self.contexts.contains(&name.norm) || self.lookup(&name.norm).is_some() {
-                    self.err(
-                        "L0607",
-                        name.span,
-                        format!("`{}` reuses a name from an enclosing scope", name.text),
-                    );
-                }
+                self.check_context_names(name, end_name);
                 if !arms.is_empty() {
                     match default {
                         // R49 (narrowed): only chains with `else if` need a final `else`.
@@ -647,47 +1526,251 @@ impl Checker {
                     }
                 }
                 self.contexts.push(name.norm.clone());
-                let bodies: Vec<&Block> =
-                    arms.iter().map(|a| &a.body).chain(default.iter()).collect();
-                for arm in arms {
-                    self.expr(&arm.cond);
-                }
                 // R76: the item of a for-each is a read-only copy of each
                 // element, visible only inside the body.
                 if let Some(fe) = each {
                     self.arg(&fe.array);
-                    let dims = self.arg_dims(&fe.array);
-                    if dims == Some(0) {
+                    let array = self.ty_of(&fe.array, true);
+                    if array.dims == Some(0) {
                         self.err("L0412", fe.array.span, "`for ... in` needs an array");
                     }
                     self.check_value_name(&fe.item, false);
                     self.scopes.push(HashMap::new());
-                    let item_dims = dims.map_or(0, |d| d.saturating_sub(1));
-                    self.declare_local(
-                        &fe.item,
-                        Sym::value(SymKind::Constant, item_dims, false, None),
-                    );
-                }
-                for body in &bodies {
-                    self.block(body);
-                    if !terminates(body) {
-                        self.diags.push(
-                            Diagnostic::error("L0502", body.close, format!(
-                                "context `{}` can reach the end of this block without `leave` or `restart`",
-                                name.text
-                            ))
-                            .with_help(format!(
-                                "end every path with `leave {0};` or `restart {0};`",
-                                name.text
-                            )),
+                    let item_dims = array.dims.map_or(0, |d| d.saturating_sub(1));
+                    let item_ty = self.name_ty(&fe.item.norm);
+                    let element = Ty {
+                        dims: Some(item_dims),
+                        ..array
+                    };
+                    let want = Ty {
+                        kind: item_ty.0.clone(),
+                        nullable: item_ty.1,
+                        dims: Some(item_dims),
+                        unit: item_ty.2.clone(),
+                    };
+                    if element.nullable && !want.nullable {
+                        self.err_help(
+                            "L0815",
+                            fe.item.span,
+                            format!(
+                                "the items of {} may be null, but `{}` is not nullable",
+                                self.show(&fe.array),
+                                fe.item.text
+                            ),
+                            "name the item nullable (`_ni`, `_n`) and check each one",
                         );
                     }
+                    self.declare_local(
+                        &fe.item,
+                        Sym::value(SymKind::Constant, item_dims, false, None).typed(item_ty),
+                    );
+                }
+                // R55: an arm runs only when the arms before it were false,
+                // so `if x is null { ... } else { x is present here }`.
+                let mut before: Vec<String> = Vec::new();
+                for arm in arms {
+                    let marks = self.enter_region(&before, None);
+                    self.value(&arm.cond);
+                    self.leave_region(marks);
+                    let mut known = before.clone();
+                    known.extend(not_null_when(&arm.cond, true));
+                    let marks = self.enter_region(&known, Some(&arm.body));
+                    self.check_arm_body(name, &arm.body);
+                    self.leave_region(marks);
+                    before.extend(not_null_when(&arm.cond, false));
+                }
+                if let Some(d) = default {
+                    let marks = self.enter_region(&before, Some(d));
+                    self.check_arm_body(name, d);
+                    self.leave_region(marks);
                 }
                 if each.is_some() {
                     self.scopes.pop();
                 }
                 self.contexts.pop();
             }
+            StmtKind::On {
+                name,
+                value,
+                branches,
+                end_name,
+            } => {
+                self.check_context_names(name, end_name);
+                self.expr(value);
+                self.check_on_cases(name, value, branches);
+                let path = path_of(value);
+                self.contexts.push(name.norm.clone());
+                for b in branches {
+                    let present = matches!(b.labels.as_slice(), [OnLabel::NotNull(_)]);
+                    let known: Vec<String> = match (&path, present) {
+                        (Some(p), true) => vec![p.clone()],
+                        _ => Vec::new(),
+                    };
+                    let marks = self.enter_region(&known, Some(&b.body));
+                    self.check_arm_body(name, &b.body);
+                    self.leave_region(marks);
+                }
+                self.contexts.pop();
+            }
+        }
+    }
+
+    /// R81: every case of the `on` value appears exactly once.
+    fn check_on_cases(&mut self, name: &Name, value: &Expr, branches: &[OnBranch]) {
+        let ty = self.ty_of(value, false);
+        let labels: Vec<&OnLabel> = branches.iter().flat_map(|b| b.labels.iter()).collect();
+        if ty.dims.is_some_and(|d| d > 0) {
+            self.err_help(
+                "L0812",
+                value.span,
+                "`on` acts on a single value, not an array",
+                "use `start context_each for item in array { ... }`, then `on` the item",
+            );
+            return;
+        }
+        if ty.nullable && ty.kind != Kind::Null {
+            if path_of(value).is_none() {
+                self.err_help(
+                    "L0812",
+                    value.span,
+                    "`on` a nullable value needs a variable or field, so `not null` can use it",
+                    "copy the value into a constant first: `constant BEST__POSITION_NI := ...;`",
+                );
+            }
+            let mut nulls = 0;
+            let mut not_nulls = 0;
+            for l in &labels {
+                match l {
+                    OnLabel::Null(_) => nulls += 1,
+                    OnLabel::NotNull(_) => not_nulls += 1,
+                    OnLabel::Member(m) => self.err_help(
+                        "L0811",
+                        m.span,
+                        format!(
+                            "`{}` is nullable, so its cases are `null` and `not null`, not `{}`",
+                            expr_text(value),
+                            m.text
+                        ),
+                        "to act on the choice inside, nest a second `on` in the `not null` branch",
+                    ),
+                }
+            }
+            let mut problems = Vec::new();
+            if nulls == 0 {
+                problems.push("`null` is missing".to_string());
+            }
+            if not_nulls == 0 {
+                problems.push("`not null` is missing".to_string());
+            }
+            if nulls > 1 {
+                problems.push("`null` appears more than once".to_string());
+            }
+            if not_nulls > 1 {
+                problems.push("`not null` appears more than once".to_string());
+            }
+            if !problems.is_empty() {
+                self.err_help(
+                    "L0811",
+                    name.span,
+                    format!("`on {}`: {}", expr_text(value), problems.join("; ")),
+                    "a nullable value has two cases: `null { ... }` and `not null { ... }`",
+                );
+            }
+            return;
+        }
+        let Kind::Choice(c) = &ty.kind else {
+            if !matches!(ty.kind, Kind::Unknown) || path_of(value).is_none() {
+                self.err_help(
+                    "L0812",
+                    value.span,
+                    format!(
+                        "`on` needs a choice or a nullable value, and {} is a {}",
+                        self.show(value),
+                        self.describe(&ty)
+                    ),
+                    "for other conditions use arms: `start context_x if a { ... } else { ... } end context_x`",
+                );
+            } else {
+                self.err_help(
+                    "L0812",
+                    value.span,
+                    format!(
+                        "`on` needs a choice or a nullable value; the name `{}` doesn't say it is one",
+                        expr_text(value)
+                    ),
+                    "a choice value's unit is the choice (`kind__gate`); a nullable one ends in `_ni` or `_n`",
+                );
+            }
+            return;
+        };
+        let Some(choice) = self.choices.get(c).cloned() else {
+            return;
+        };
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for l in &labels {
+            match l {
+                OnLabel::Member(m) => {
+                    if choice.members.iter().any(|x| x.norm == m.norm) {
+                        *count.entry(m.norm.clone()).or_default() += 1;
+                    } else {
+                        self.err_help(
+                            "L0811",
+                            m.span,
+                            format!("`{}` is not a member of `{}`", m.text, choice.text),
+                            format!(
+                                "the members are {}",
+                                choice
+                                    .members
+                                    .iter()
+                                    .map(|x| format!("`{}`", x.text))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                }
+                OnLabel::Null(s) | OnLabel::NotNull(s) => self.err_help(
+                    "L0811",
+                    *s,
+                    format!(
+                        "{} is never null, so `null` and `not null` don't apply",
+                        self.show(value)
+                    ),
+                    "list the choice's members",
+                ),
+            }
+        }
+        let missing: Vec<String> = choice
+            .members
+            .iter()
+            .filter(|m| !count.contains_key(&m.norm))
+            .map(|m| format!("`{}`", m.text))
+            .collect();
+        let twice: Vec<String> = choice
+            .members
+            .iter()
+            .filter(|m| count.get(&m.norm).is_some_and(|&n| n > 1))
+            .map(|m| format!("`{}`", m.text))
+            .collect();
+        let mut problems = Vec::new();
+        if !missing.is_empty() {
+            problems.push(format!("missing {}", missing.join(", ")));
+        }
+        if !twice.is_empty() {
+            problems.push(format!("listed more than once: {}", twice.join(", ")));
+        }
+        if !problems.is_empty() {
+            self.err_help(
+                "L0811",
+                name.span,
+                format!(
+                    "`on {}` must handle every member of `{}` exactly once: {}",
+                    expr_text(value),
+                    choice.text,
+                    problems.join("; ")
+                ),
+                "there is no `else`: list each member in one branch (several may share a branch: `A__X, B__X { ... }`)",
+            );
         }
     }
 
@@ -696,6 +1779,23 @@ impl Checker {
         let (name, indices) = match &target.kind {
             ExprKind::Name(n) => (n, &[][..]),
             ExprKind::Index { base, indices } => (base, &indices[..]),
+            ExprKind::Field { .. } | ExprKind::Element { .. } => {
+                // A field or element of a variable: check the path, then
+                // the variable it belongs to.
+                self.expr(target);
+                match root_name(target) {
+                    Some(root) => {
+                        let root = root.clone();
+                        self.writable(&root);
+                    }
+                    None => self.err(
+                        "L0621",
+                        target.span,
+                        "this must be a variable, an array element, or a field of a variable",
+                    ),
+                }
+                return;
+            }
             _ => {
                 self.err(
                     "L0621",
@@ -706,7 +1806,7 @@ impl Checker {
             }
         };
         for i in indices {
-            self.expr(i);
+            self.value(i);
         }
         let Some(sym) = self.lookup(&name.norm).cloned() else {
             self.err(
@@ -714,6 +1814,18 @@ impl Checker {
                 name.span,
                 format!("`{}` is not declared", name.text),
             );
+            return;
+        };
+        self.writable(name);
+        // Assigning a whole array (`grid := step(grid);`) is allowed.
+        if !indices.is_empty() {
+            self.check_index_count(name, &sym, indices.len());
+        }
+    }
+
+    /// The variable `name` may be written here.
+    fn writable(&mut self, name: &Name) {
+        let Some(sym) = self.lookup(&name.norm).cloned() else {
             return;
         };
         match sym.kind {
@@ -737,10 +1849,6 @@ impl Checker {
                 )
                 .with_help("use a `procedure`, or keep the state local"),
             );
-        }
-        // Assigning a whole array (`grid := step(grid);`) is allowed.
-        if !indices.is_empty() {
-            self.check_index_count(name, &sym, indices.len());
         }
     }
 
@@ -766,7 +1874,100 @@ impl Checker {
         }
     }
 
-    fn call(&mut self, callee: &Name, args: &[Expr], span: Span, as_statement: bool) {
+    /// An index: a present whole number (not a choice or record).
+    fn index(&mut self, i: &Expr) {
+        self.value(i);
+        let t = self.ty_of(i, true);
+        if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+            let desc = self.describe(&t);
+            self.err_help(
+                "L0810",
+                i.span,
+                format!("an index is a whole number, and this is a {desc}"),
+                "choices are names, not numbers",
+            );
+        }
+    }
+
+    /// `receiver.method(args)` (R85): `method(receiver, args)`, where the
+    /// method's first parameter must take the receiver.
+    fn method_call(
+        &mut self,
+        receiver: &Expr,
+        method: &Name,
+        args: &[Expr],
+        span: Span,
+        as_statement: bool,
+    ) {
+        if builtins::find(&method.norm).is_some() {
+            self.arg(receiver);
+            for a in args {
+                self.arg(a);
+            }
+            self.err_help(
+                "L0808",
+                method.span,
+                format!("built-in `{}` is not a method", method.text),
+                format!(
+                    "call it directly: `{}({}, ...)`",
+                    method.text,
+                    expr_text(receiver)
+                ),
+            );
+            return;
+        }
+        if let Some(sym) = self.lookup(&method.norm).cloned() {
+            if sym.kind == SymKind::Function {
+                match sym.params.first() {
+                    None => {
+                        self.err_help(
+                            "L0808",
+                            method.span,
+                            format!(
+                                "`{}` takes no parameters, so it can't be called on `{}`",
+                                method.text,
+                                expr_text(receiver)
+                            ),
+                            "`x.f(args)` passes `x` as `f`'s first parameter",
+                        );
+                    }
+                    Some((pname, first)) => {
+                        let got = self.ty_of(receiver, false);
+                        let kinds_differ = match (&first.kind, &got.kind) {
+                            (Kind::Unknown, _) | (_, Kind::Unknown) => false,
+                            (Kind::Plain, Kind::Plain) => {
+                                first.unit.is_some() && got.unit.is_some() && first.unit != got.unit
+                            }
+                            (a, b) => a != b,
+                        };
+                        let dims_differ =
+                            matches!((first.dims, got.dims), (Some(a), Some(b)) if a != b);
+                        if kinds_differ || dims_differ {
+                            let (w, g) = (self.describe(first), self.describe(&got));
+                            self.err_help(
+                                "L0808",
+                                receiver.span,
+                                format!(
+                                    "`{}`'s first parameter `{pname}` takes a {w}, but `{}` is a {g}",
+                                    method.text,
+                                    expr_text(receiver)
+                                ),
+                                "`x.f(args)` means `f(x, args)`: call a function whose first parameter has `x`'s type",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut all = Vec::with_capacity(args.len() + 1);
+        all.push(receiver.clone());
+        all.extend(args.iter().cloned());
+        self.call(method, &all, span, as_statement, true);
+    }
+
+    /// `method`: the first argument is a method receiver whose type was
+    /// already compared with the parameter.
+    fn call(&mut self, callee: &Name, args: &[Expr], span: Span, as_statement: bool, method: bool) {
         let Some(sym) = self.lookup(&callee.norm).cloned() else {
             for a in args {
                 self.arg(a);
@@ -802,9 +2003,31 @@ impl Checker {
                 ),
             );
         }
+        let builtin = builtins::find(&callee.norm);
         for (i, a) in args.iter().enumerate() {
             self.arg(a);
-            let (Some(&want), Some(got)) = (sym.param_dims.get(i), self.arg_dims(a)) else {
+            if let Some(b) = builtin {
+                self.need_value(a);
+                let t = self.ty_of(a, true);
+                if b.name != "print" && matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+                    let desc = self.describe(&t);
+                    self.err_help(
+                        "L0810",
+                        a.span,
+                        format!("built-in `{}` doesn't take a {desc}", b.name),
+                        "built-ins work on numbers, characters, text, and bit patterns",
+                    );
+                }
+                continue;
+            }
+            if let Some((pname, pty)) = sym.params.get(i) {
+                let pty = pty.clone();
+                self.check_store(&pty, a, pname, !(method && i == 0));
+            }
+            let (Some(want), Some(got)) = (
+                sym.params.get(i).and_then(|p| p.1.dims),
+                self.ty_of(a, true).dims,
+            ) else {
                 continue;
             };
             if want != got {
@@ -846,7 +2069,10 @@ impl Checker {
                     span,
                     format!("the result of `{}` is discarded", callee.text),
                 )
-                .with_help("assign the result to a variable"),
+                .with_help(format!(
+                    "assign the result to a variable, or discard it on purpose: `null := {}(...);`",
+                    callee.text
+                )),
             );
         }
         if !as_statement && sym.is_procedure {
@@ -855,23 +2081,6 @@ impl Checker {
                 span,
                 format!("procedure `{}` has no value", callee.text),
             );
-        }
-    }
-
-    /// How many array dimensions an argument has, if known.
-    fn arg_dims(&self, e: &Expr) -> Option<usize> {
-        match &e.kind {
-            ExprKind::Name(n) => self
-                .lookup(&n.norm)
-                .filter(|s| s.kind != SymKind::Function && s.dims != usize::MAX)
-                .map(|s| s.dims),
-            ExprKind::Index { base, indices } => self
-                .lookup(&base.norm)
-                .filter(|s| s.dims != usize::MAX)
-                .and_then(|s| s.dims.checked_sub(indices.len())),
-            ExprKind::Str(t) => Some(if t.len() == 1 { 0 } else { 1 }),
-            ExprKind::Call { .. } => None,
-            _ => Some(0),
         }
     }
 
@@ -893,7 +2102,8 @@ impl Checker {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
-            | ExprKind::Str(_) => {}
+            | ExprKind::Str(_)
+            | ExprKind::Null => {}
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                 None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
                 Some(sym) if sym.kind == SymKind::Function => self.err(
@@ -910,7 +2120,7 @@ impl Checker {
             },
             ExprKind::Index { base, indices } => {
                 for i in indices {
-                    self.expr(i);
+                    self.index(i);
                 }
                 match self.lookup(&base.norm).cloned() {
                     None => self.err(
@@ -921,7 +2131,105 @@ impl Checker {
                     Some(sym) => self.check_index_count(base, &sym, indices.len()),
                 }
             }
-            ExprKind::Call { callee, args } => self.call(callee, args, e.span, false),
+            ExprKind::Field { base, field } => {
+                // An array of records is reported below, not as "index it".
+                self.arg(base);
+                let b = self.ty_of(base, true);
+                if b.kind == Kind::Null {
+                    self.err("L0813", base.span, "`null` has no fields");
+                    return;
+                }
+                if b.nullable {
+                    let help = self.nullable_help(base);
+                    self.err_help(
+                        "L0815",
+                        base.span,
+                        format!(
+                            "{} may be null, so its field `{}` can't be used before a check",
+                            self.show(base),
+                            field.text
+                        ),
+                        help,
+                    );
+                    return;
+                }
+                match &b.kind {
+                    Kind::Record(r) => {
+                        if b.dims.is_some_and(|d| d > 0) {
+                            self.err_help(
+                                "L0807",
+                                field.span,
+                                format!(
+                                    "{} is an array of records; index it before `.{}`",
+                                    self.show(base),
+                                    field.text
+                                ),
+                                format!("e.g. `{}[0].{}`", expr_text(base), field.text),
+                            );
+                            return;
+                        }
+                        let Some(rec) = self.records.get(r).cloned() else {
+                            return;
+                        };
+                        if !rec.fields.iter().any(|f| f.name.norm == field.norm) {
+                            self.err_help(
+                                "L0807",
+                                field.span,
+                                format!("record `{}` has no field `{}`", rec.text, field.text),
+                                format!(
+                                    "its fields are {}",
+                                    rec.fields
+                                        .iter()
+                                        .map(|f| format!("`{}`", f.name.text))
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                ),
+                            );
+                        }
+                    }
+                    Kind::Unknown => {}
+                    _ => {
+                        let desc = self.describe(&b);
+                        self.err_help(
+                            "L0807",
+                            field.span,
+                            format!(
+                                "{} is a {desc}, not a record, so it has no field `{}`",
+                                self.show(base),
+                                field.text
+                            ),
+                            "a record value's unit is a record type from a recipe, e.g. `front__wheel_state`",
+                        );
+                    }
+                }
+            }
+            ExprKind::Element { base, indices } => {
+                self.arg(base);
+                for i in indices {
+                    self.index(i);
+                }
+                let b = self.ty_of(base, true);
+                if let Some(d) = b.dims {
+                    if indices.len() > d {
+                        self.err(
+                            "L0609",
+                            e.span,
+                            format!(
+                                "{} has {d} dimension(s) but {} index(es) were given",
+                                self.show(base),
+                                indices.len()
+                            ),
+                        );
+                    }
+                }
+            }
+            ExprKind::Call { callee, args } => self.call(callee, args, e.span, false, false),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self.method_call(receiver, method, args, e.span, false),
+            ExprKind::RecordLit { ty, fields, close } => self.record_literal(ty, fields, *close),
             ExprKind::Restarts(ctx) => {
                 if !self.contexts.iter().any(|c| *c == ctx.norm) {
                     self.diags.push(
@@ -948,7 +2256,7 @@ impl Checker {
                 // A partly indexed array (a row of a grid) also has a length.
                 ExprKind::Index { base: arr, indices } => {
                     for i in indices {
-                        self.expr(i);
+                        self.index(i);
                     }
                     match self.lookup(&arr.norm).cloned() {
                         None => {
@@ -966,9 +2274,35 @@ impl Checker {
                         Some(_) => {}
                     }
                 }
-                _ => self.expr(base),
+                _ => {
+                    self.expr(base);
+                    if self.ty_of(base, true).dims == Some(0) {
+                        self.err_help(
+                            "L0609",
+                            base.span,
+                            format!("{} is not an array, so it has no length", self.show(base)),
+                            "`.length` is an array's capacity",
+                        );
+                    }
+                }
             },
-            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Unary { operand, op } => {
+                self.value(operand);
+                let t = self.ty_of(operand, true);
+                if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+                    let desc = self.describe(&t);
+                    let sym = match op {
+                        UnOp::Neg => "-",
+                        UnOp::Not => "not",
+                    };
+                    self.err_help(
+                        "L0810",
+                        e.span,
+                        format!("`{sym}` is not defined for a {desc}"),
+                        "choices only compare with `==` and `!=`",
+                    );
+                }
+            }
             ExprKind::Binary { op, lhs, rhs } => {
                 // `x.restarts() <= N` runs N + 1 times: a classic off-by-one.
                 let restarts_le = (*op == BinOp::Le && matches!(lhs.kind, ExprKind::Restarts(_)))
@@ -983,11 +2317,291 @@ impl Checker {
                         .with_help("`restarts() < N` runs exactly N times; if N + 1 is intended, write `< N + 1`"),
                     );
                 }
-                self.expr(lhs);
-                self.expr(rhs);
+                let equality = matches!(op, BinOp::Eq | BinOp::Ne);
+                let null_side = [lhs, rhs]
+                    .into_iter()
+                    .find(|s| matches!(s.kind, ExprKind::Null));
+                if let (true, Some(_)) = (equality, null_side) {
+                    let other = if matches!(lhs.kind, ExprKind::Null) {
+                        rhs
+                    } else {
+                        lhs
+                    };
+                    self.expr(other);
+                    let test = if *op == BinOp::Eq {
+                        "is null"
+                    } else {
+                        "is not null"
+                    };
+                    self.err_help(
+                        "L0814",
+                        e.span,
+                        format!("test for null with `{test}`, not `{}`", op.symbol()),
+                        format!("write `{} {test}`", expr_text(other)),
+                    );
+                    return;
+                }
+                self.value(lhs);
+                // Conditions stop early, so the right side of
+                // `x is not null and ...` knows `x` is present (and of
+                // `x is null or ...`).
+                let known = match op {
+                    BinOp::And => not_null_when(lhs, true),
+                    BinOp::Or => not_null_when(lhs, false),
+                    _ => Vec::new(),
+                };
+                let marks = self.enter_region(&known, None);
+                self.value(rhs);
+                self.leave_region(marks);
+                let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
+                let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
+                if special(&lt.kind) || special(&rt.kind) {
+                    if !equality {
+                        let t = if special(&lt.kind) { &lt } else { &rt };
+                        let desc = self.describe(t);
+                        self.err_help(
+                            "L0810",
+                            e.span,
+                            format!("`{}` is not defined for a {desc}", op.symbol()),
+                            "choices and records only compare with `==` and `!=`: no arithmetic and no ordering",
+                        );
+                    } else if lt.kind != Kind::Unknown
+                        && rt.kind != Kind::Unknown
+                        && (lt.kind != rt.kind || lt.dims != rt.dims)
+                    {
+                        let (l, r) = (self.describe(&lt), self.describe(&rt));
+                        self.err_help(
+                            "L0810",
+                            e.span,
+                            format!("can't compare a {l} with a {r}"),
+                            "`==` and `!=` compare values of the same record or choice",
+                        );
+                    }
+                }
+            }
+            ExprKind::IsNull { value, negated } => {
+                self.expr(value);
+                let t = self.ty_of(value, false);
+                if t.kind == Kind::Null || (!t.nullable && t.kind != Kind::Unknown) {
+                    let test = if *negated { "is not null" } else { "is null" };
+                    self.err_help(
+                        "L0816",
+                        e.span,
+                        format!(
+                            "{} is never null, so `{test}` always gives the same answer",
+                            self.show(value)
+                        ),
+                        "only nullable values (`_ni`, `_n`) can be null",
+                    );
+                }
+            }
+            ExprKind::Otherwise { value, default } => {
+                self.expr(value);
+                let t = self.ty_of(value, false);
+                if t.kind == Kind::Null || (!t.nullable && t.kind != Kind::Unknown) {
+                    self.err_help(
+                        "L0816",
+                        e.span,
+                        format!(
+                            "{} is never null, so `otherwise` never applies",
+                            self.show(value)
+                        ),
+                        "use the value directly",
+                    );
+                }
+                self.expr(default);
+                let want = Ty {
+                    nullable: false,
+                    ..t
+                };
+                self.check_store(&want, default, &expr_text(value), true);
             }
         }
     }
+
+    /// `Type { field := value, ... }`: every field exactly once (R87).
+    fn record_literal(&mut self, ty: &Name, fields: &[FieldInit], close: Span) {
+        // Layout: one field per line, the closing brace on its own line.
+        let mut prev_line = ty.span.line;
+        for f in fields {
+            if f.name.span.line == prev_line {
+                self.err("L0603", f.name.span, "each field goes on its own line");
+            }
+            prev_line = f.span.end_line;
+        }
+        if !fields.is_empty() && close.line == prev_line {
+            self.err("L0603", close, "the closing `}` goes on its own line");
+        }
+        let Some(rec) = self.records.get(&ty.norm).cloned() else {
+            let help = if self.choices.contains_key(&ty.norm) {
+                format!(
+                    "`{}` is a choice: write one of its members, such as `{}`",
+                    ty.text,
+                    self.choices[&ty.norm]
+                        .members
+                        .first()
+                        .map_or(String::new(), |m| m.text.clone())
+                )
+            } else {
+                "records are declared with `record` in a `.recipe` file in the program's folder"
+                    .to_string()
+            };
+            self.err_help(
+                "L0805",
+                ty.span,
+                format!("there is no record named `{}`", ty.text),
+                help,
+            );
+            for f in fields {
+                self.check_init(&f.init, &[], &Ty::unknown(), &f.name.text);
+            }
+            return;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for f in fields {
+            let Some(decl) = rec.fields.iter().find(|d| d.name.norm == f.name.norm) else {
+                self.err_help(
+                    "L0806",
+                    f.name.span,
+                    format!("record `{}` has no field `{}`", rec.text, f.name.text),
+                    format!(
+                        "its fields are {}",
+                        rec.fields
+                            .iter()
+                            .map(|d| format!("`{}`", d.name.text))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                self.check_init(&f.init, &[], &Ty::unknown(), &f.name.text);
+                continue;
+            };
+            if seen.contains(&f.name.norm) {
+                self.err(
+                    "L0806",
+                    f.name.span,
+                    format!("field `{}` is given twice", f.name.text),
+                );
+            }
+            seen.push(f.name.norm.clone());
+            let sizes = decl.sizes.clone();
+            let want = Ty {
+                kind: decl.kind.clone(),
+                nullable: decl.nullable,
+                dims: Some(0),
+                unit: decl.unit.clone(),
+            };
+            self.check_init(&f.init, &sizes, &want, &decl.name.text);
+        }
+        let missing: Vec<String> = rec
+            .fields
+            .iter()
+            .filter(|d| !seen.contains(&d.name.norm))
+            .map(|d| format!("`{}`", d.name.text))
+            .collect();
+        if !missing.is_empty() {
+            self.err_help(
+                "L0806",
+                ty.span,
+                format!("`{}` literal is missing {}", rec.text, missing.join(", ")),
+                "a record literal names every field (there are no constructors or defaults, R87)",
+            );
+        }
+    }
+}
+
+/// The variable or field path an expression names, if it is one:
+/// `x`, `route.best__cost_ni`. Array elements and calls are not paths.
+fn path_of(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.norm.clone()),
+        ExprKind::Field { base, field } => path_of(base).map(|p| format!("{p}.{}", field.norm)),
+        _ => None,
+    }
+}
+
+/// The variable at the root of a place (`a` in `a[i].b.c[j]`).
+fn root_name(e: &Expr) -> Option<&Name> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n),
+        ExprKind::Index { base, .. } => Some(base),
+        ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => root_name(base),
+        _ => None,
+    }
+}
+
+/// Source-like text of a simple expression, for messages.
+fn expr_text(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Name(n) => n.text.clone(),
+        ExprKind::Field { base, field } => format!("{}.{}", expr_text(base), field.text),
+        ExprKind::Index { base, .. } => format!("{}[...]", base.text),
+        ExprKind::Element { base, .. } => format!("{}[...]", expr_text(base)),
+        ExprKind::Call { callee, .. } => format!("{}(...)", callee.text),
+        ExprKind::MethodCall {
+            receiver, method, ..
+        } => format!("{}.{}(...)", expr_text(receiver), method.text),
+        _ => "x".to_string(),
+    }
+}
+
+fn target_text(e: &Expr) -> String {
+    expr_text(e)
+}
+
+/// The nullable paths that are known present when `e` is `when`:
+/// `x is not null` (true), `x is null` (false), through `and` (true),
+/// `or` (false), and `not`.
+fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
+    match &e.kind {
+        ExprKind::IsNull { value, negated } if *negated == when => {
+            path_of(value).into_iter().collect()
+        }
+        ExprKind::Binary {
+            op: BinOp::And,
+            lhs,
+            rhs,
+        } if when => {
+            let mut v = not_null_when(lhs, true);
+            v.extend(not_null_when(rhs, true));
+            v
+        }
+        ExprKind::Binary {
+            op: BinOp::Or,
+            lhs,
+            rhs,
+        } if !when => {
+            let mut v = not_null_when(lhs, false);
+            v.extend(not_null_when(rhs, false));
+            v
+        }
+        ExprKind::Unary {
+            op: UnOp::Not,
+            operand,
+        } => not_null_when(operand, !when),
+        _ => Vec::new(),
+    }
+}
+
+/// Does the block assign to the variable `root` (or, for a module-level
+/// variable, call a procedure that might)?
+fn assigns_root(b: &Block, root: &str, global: bool) -> bool {
+    b.stmts.iter().any(|s| match &s.kind {
+        StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
+            root_name(target).is_some_and(|n| n.norm == root)
+        }
+        StmtKind::Call(_) => global,
+        StmtKind::Context { arms, default, .. } => {
+            arms.iter().any(|a| assigns_root(&a.body, root, global))
+                || default
+                    .as_ref()
+                    .is_some_and(|d| assigns_root(d, root, global))
+        }
+        StmtKind::On { branches, .. } => branches
+            .iter()
+            .any(|br| assigns_root(&br.body, root, global)),
+        _ => false,
+    })
 }
 
 pub fn is_terminator(s: &Stmt) -> bool {
@@ -1010,6 +2624,10 @@ pub fn is_terminator(s: &Stmt) -> bool {
                 && terminates(d)
                 && !leaves(d, &name.norm)
         }
+        // An `on` always runs exactly one branch.
+        StmtKind::On { name, branches, .. } => branches
+            .iter()
+            .all(|b| terminates(&b.body) && !leaves(&b.body, &name.norm)),
         _ => false,
     }
 }
@@ -1033,6 +2651,7 @@ fn leaves(b: &Block, name: &str) -> bool {
             arms.iter().any(|a| leaves(&a.body, name))
                 || default.as_ref().is_some_and(|d| leaves(d, name))
         }
+        StmtKind::On { branches, .. } => branches.iter().any(|br| leaves(&br.body, name)),
         _ => false,
     })
 }
@@ -1041,6 +2660,3 @@ fn leaves(b: &Block, name: &str) -> bool {
 pub fn terminates(b: &Block) -> bool {
     b.stmts.last().is_some_and(is_terminator)
 }
-
-#[allow(dead_code)]
-fn _uses(_: Builtin) {}

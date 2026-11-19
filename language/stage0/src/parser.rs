@@ -4,6 +4,9 @@
 //!
 //! ```text
 //! program   := item*
+//! recipe    := (record | choice)*                  -- `.recipe` files
+//! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
+//! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
@@ -13,16 +16,28 @@
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
-//!            | "start" NAME (block | arms) "end" NAME
-//! arms      := "if" expr block ("else" "if" expr block)* ("else" block)?
+//!            | "start" NAME (block | arms | on) "end" NAME
 //!            | ("leave" | "restart") NAME ("if" expr)? ";"
 //!            | "return" expr? ";"
 //!            | place ":=" expr ";"
+//!            | place "." NAME "(" args ")" ";"     -- place := f(place, args)
+//!            | "null" ":=" call ";"                -- discard a result
 //!            | call ";"
-//! expr      := unary (BINOP unary)*      -- no precedence: see R14
+//! arms      := "if" expr block ("else" "if" expr block)* ("else" block)?
+//! on        := "on" expr "{" (label ("," label)* block)+ "}"
+//! label     := NAME | "null" | "not" "null"
+//! expr      := operand (BINOP operand)*    -- no precedence: see R14
+//!            | operand "otherwise" operand
+//! operand   := unary ("is" "not"? "null")?
 //! unary     := "-" primary | "not" primary | primary
-//! primary   := INT | DECIMAL | STRING | "true" | "false" | "(" expr ")"
+//! primary   := base ("." NAME ("(" args ")")? | ("[" expr "]")+)*
+//! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
 //!            | NAME ("(" args ")" | ("[" expr "]")+)?
+//!            | TYPE "{" (NAME ":=" init ",")+ "}"  -- record literal
+//!
+//! A record literal is not recognized directly in a `start` line's
+//! condition, `on` value, or `for` array (as in Rust), where `name {`
+//! begins the block; put it in parentheses there.
 //! ```
 
 use crate::ast::*;
@@ -33,6 +48,8 @@ use crate::span::Span;
 pub struct Parser<'a> {
     toks: &'a [Token],
     pos: usize,
+    /// In a `start` line's condition, where `name {` opens the block.
+    no_record: bool,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -43,6 +60,7 @@ impl<'a> Parser<'a> {
         Parser {
             toks,
             pos: 0,
+            no_record: false,
             diags: Vec::new(),
         }
     }
@@ -250,6 +268,8 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Variable)
                 | Tok::Keyword(Kw::Function)
                 | Tok::Keyword(Kw::Procedure)
+                | Tok::Keyword(Kw::Record)
+                | Tok::Keyword(Kw::Choice)
                     if self.span().col == 1 =>
                 {
                     return
@@ -281,6 +301,21 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
                     self.function().map(Item::Function)
                 }
+                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => {
+                    // Parsed anyway, so uses of the type don't cascade.
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0802",
+                            span,
+                            "records and choices are declared in a `.recipe` file",
+                        )
+                        .with_help(
+                            "move this declaration to a `.recipe` file in the program's folder",
+                        ),
+                    );
+                    self.type_decl()
+                }
                 Tok::Keyword(Kw::Use) | Tok::Keyword(Kw::Compare) => {
                     let span = self.span();
                     self.diags.push(Diagnostic::error(
@@ -310,6 +345,123 @@ impl<'a> Parser<'a> {
             }
         }
         program
+    }
+
+    /// A `.recipe` file: `record` and `choice` declarations only (for now).
+    pub fn parse_recipe(&mut self) -> Vec<Item> {
+        let mut items = Vec::new();
+        while *self.peek() != Tok::Eof {
+            let item = match self.peek() {
+                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
+                _ => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0801",
+                            span,
+                            "a recipe holds only `record` and `choice` declarations",
+                        )
+                        .with_help("constants, variables, and functions go in `.lane` files"),
+                    );
+                    Err(())
+                }
+            };
+            match item {
+                Ok(item) => items.push(item),
+                Err(()) => {
+                    self.bump();
+                    self.sync_item();
+                }
+            }
+        }
+        items
+    }
+
+    /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
+    fn type_decl(&mut self) -> PResult<Item> {
+        let is_record = self.at_kw(Kw::Record);
+        let start = self.bump().span;
+        let name = self.name("a type name, such as `Wheel_State`")?;
+        let open = self.expect(Tok::LBrace, "`{`")?;
+        let mut prev_line = open.line;
+        if is_record {
+            let mut fields = Vec::new();
+            while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+                let fstart = self.span();
+                if fstart.line == prev_line {
+                    self.diags.push(Diagnostic::error(
+                        "L0603",
+                        fstart,
+                        "each field goes on its own line",
+                    ));
+                }
+                let fname = self.name("a field name")?;
+                let mut dims = Vec::new();
+                while self.eat(&Tok::LBracket) {
+                    dims.push(self.expr()?);
+                    self.expect(Tok::RBracket, "`]`")?;
+                }
+                let end = self.expect(Tok::Semi, "`;` after the field")?;
+                prev_line = end.end_line;
+                fields.push(FieldDecl {
+                    name: fname,
+                    dims,
+                    span: fstart.to(end),
+                });
+            }
+            let close = self.expect(Tok::RBrace, "`}`")?;
+            if close.line == prev_line && !fields.is_empty() {
+                self.diags.push(Diagnostic::error(
+                    "L0603",
+                    close,
+                    "the closing `}` goes on its own line",
+                ));
+            }
+            return Ok(Item::Record(RecordDecl {
+                name,
+                fields,
+                file: None,
+                span: start.to(close),
+            }));
+        }
+        let mut members = Vec::new();
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let member = self.name("a choice member, such as `AND__GATE`")?;
+            if member.span.line == prev_line {
+                self.diags.push(Diagnostic::error(
+                    "L0603",
+                    member.span,
+                    "each member goes on its own line",
+                ));
+            }
+            prev_line = member.span.end_line;
+            if !self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBrace {
+                    self.diags.push(
+                        Diagnostic::error("L0602", member.span, "missing trailing comma")
+                            .with_help("every member ends with `,`, including the last"),
+                    );
+                } else {
+                    self.error_expected("`,` (members have no values: they are numbered in order)");
+                    return Err(());
+                }
+            }
+            members.push(member);
+        }
+        let close = self.expect(Tok::RBrace, "`}`")?;
+        if close.line == prev_line && !members.is_empty() {
+            self.diags.push(Diagnostic::error(
+                "L0603",
+                close,
+                "the closing `}` goes on its own line",
+            ));
+        }
+        Ok(Item::Choice(ChoiceDecl {
+            name,
+            members,
+            file: None,
+            span: start.to(close),
+        }))
     }
 
     fn decl(&mut self) -> PResult<Decl> {
@@ -562,16 +714,31 @@ impl<'a> Parser<'a> {
                 if self.eat_kw(Kw::For) {
                     let item = self.name("the name of each item")?;
                     self.expect_kw(Kw::In, "`in`")?;
-                    let array = self.expr()?;
+                    let array = self.header_expr()?;
                     each = Some(ForEach { item, array });
                     default = Some(self.block()?);
+                } else if self.eat_kw(Kw::On) {
+                    let value = self.header_expr()?;
+                    let branches = self.on_branches()?;
+                    self.expect_kw(Kw::End, "`end` followed by the context name")?;
+                    let end_name = self.name("the context name after `end`")?;
+                    let span = start.to(end_name.span);
+                    return Ok(Stmt {
+                        kind: StmtKind::On {
+                            name,
+                            value,
+                            branches,
+                            end_name,
+                        },
+                        span,
+                    });
                 } else if self.eat_kw(Kw::If) {
-                    let cond = self.expr()?;
+                    let cond = self.header_expr()?;
                     let body = self.block()?;
                     arms.push(Branch { cond, body });
                     while self.eat_kw(Kw::Else) {
                         if self.eat_kw(Kw::If) {
-                            let cond = self.expr()?;
+                            let cond = self.header_expr()?;
                             let body = self.block()?;
                             arms.push(Branch { cond, body });
                         } else {
@@ -659,6 +826,17 @@ impl<'a> Parser<'a> {
                 ));
                 Err(())
             }
+            Tok::Keyword(Kw::Null) if *self.peek_at(1) == Tok::Assign => {
+                // `null := f(...);` deliberately ignores a function's result.
+                self.bump();
+                self.bump();
+                let value = self.expr()?;
+                let end = self.expect(Tok::Semi, "`;`")?;
+                Ok(Stmt {
+                    kind: StmtKind::Discard(value),
+                    span: start.to(end),
+                })
+            }
             Tok::Ident(_) if self.check_foreign() => Err(()),
             Tok::PlusPlus | Tok::MinusMinus => {
                 self.diags.push(
@@ -744,11 +922,17 @@ impl<'a> Parser<'a> {
                     });
                 }
                 if self.eat(&Tok::Assign) {
-                    if !matches!(place.kind, ExprKind::Name(_) | ExprKind::Index { .. }) {
+                    if !matches!(
+                        place.kind,
+                        ExprKind::Name(_)
+                            | ExprKind::Index { .. }
+                            | ExprKind::Field { .. }
+                            | ExprKind::Element { .. }
+                    ) {
                         self.diags.push(Diagnostic::error(
                             "L0201",
                             place.span,
-                            "only a variable or an array element can be assigned",
+                            "only a variable, an array element, or a field can be assigned",
                         ));
                     }
                     let value = self.expr()?;
@@ -765,6 +949,18 @@ impl<'a> Parser<'a> {
                     let end = self.expect(Tok::Semi, "`;`")?;
                     return Ok(Stmt {
                         kind: StmtKind::Call(place),
+                        span: start.to(end),
+                    });
+                }
+                if let ExprKind::MethodCall { receiver, .. } = &place.kind {
+                    // `x.f(args);` means `x := f(x, args);` (R85).
+                    let target = (**receiver).clone();
+                    let end = self.expect(Tok::Semi, "`;`")?;
+                    return Ok(Stmt {
+                        kind: StmtKind::Update {
+                            target,
+                            value: place,
+                        },
                         span: start.to(end),
                     });
                 }
@@ -810,7 +1006,33 @@ impl<'a> Parser<'a> {
     /// Expressions have no precedence (R14): a chain may repeat only one
     /// associative operator. Anything else needs parentheses.
     pub fn expr(&mut self) -> PResult<Expr> {
-        let first = self.unary()?;
+        let first = self.operand()?;
+        if self.at_kw(Kw::Otherwise) {
+            // `x otherwise default` (R91). It does not chain or mix with
+            // other operators without parentheses (R14).
+            self.bump();
+            let default = self.operand()?;
+            if self.binop().is_some() || self.at_kw(Kw::Otherwise) {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0301",
+                        span,
+                        "`otherwise` is mixed with another operator without parentheses",
+                    )
+                    .with_help("Lane has no operator precedence; add parentheses to group"),
+                );
+                return Err(());
+            }
+            let span = first.span.to(default.span);
+            return Ok(Expr {
+                kind: ExprKind::Otherwise {
+                    value: Box::new(first),
+                    default: Box::new(default),
+                },
+                span,
+            });
+        }
         let mut operands = vec![first];
         let mut ops: Vec<(BinOp, Span)> = Vec::new();
         if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
@@ -828,7 +1050,22 @@ impl<'a> Parser<'a> {
         while let Some(op) = self.binop() {
             let span = self.bump().span;
             ops.push((op, span));
-            operands.push(self.unary()?);
+            operands.push(self.operand()?);
+        }
+        if self.at_kw(Kw::Otherwise) && !ops.is_empty() {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0301",
+                    span,
+                    format!(
+                        "`{}` and `otherwise` are mixed without parentheses",
+                        ops[0].0.symbol()
+                    ),
+                )
+                .with_help("Lane has no operator precedence; add parentheses to group"),
+            );
+            return Err(());
         }
         if ops.len() > 1 {
             let first_op = ops[0].0;
@@ -873,6 +1110,86 @@ impl<'a> Parser<'a> {
         Ok(acc)
     }
 
+    /// A start line's condition, `on` value, or `for` array: `name {`
+    /// opens the block here, not a record literal.
+    fn header_expr(&mut self) -> PResult<Expr> {
+        let saved = self.no_record;
+        self.no_record = true;
+        let e = self.expr();
+        self.no_record = saved;
+        e
+    }
+
+    /// An expression inside brackets, where record literals are allowed
+    /// again.
+    fn inner_expr(&mut self) -> PResult<Expr> {
+        let saved = self.no_record;
+        self.no_record = false;
+        let e = self.expr();
+        self.no_record = saved;
+        e
+    }
+
+    /// A unary expression, optionally tested with `is null` or
+    /// `is not null` (R94).
+    fn operand(&mut self) -> PResult<Expr> {
+        let value = self.unary()?;
+        if !self.eat_kw(Kw::Is) {
+            return Ok(value);
+        }
+        let negated = self.eat_kw(Kw::Not);
+        let end = self.expect_kw(Kw::Null, "`null` (the test is `is null` or `is not null`)")?;
+        let span = value.span.to(end);
+        Ok(Expr {
+            kind: ExprKind::IsNull {
+                value: Box::new(value),
+                negated,
+            },
+            span,
+        })
+    }
+
+    /// The branches of `start context_x on value { ... }` (R81).
+    fn on_branches(&mut self) -> PResult<Vec<OnBranch>> {
+        self.expect(Tok::LBrace, "`{`")?;
+        let mut branches = Vec::new();
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let mut labels = Vec::new();
+            loop {
+                let span = self.span();
+                if self.eat_kw(Kw::Null) {
+                    labels.push(OnLabel::Null(span));
+                } else if self.eat_kw(Kw::Not) {
+                    let end = self.expect_kw(Kw::Null, "`null` (the branch is `not null`)")?;
+                    labels.push(OnLabel::NotNull(span.to(end)));
+                } else if self.at_kw(Kw::Else) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0811",
+                            span,
+                            "`on` has no `else`: every case is listed",
+                        )
+                        .with_help(
+                            "name the remaining members, e.g. `OR__GATE, NOT__GATE { ... }`",
+                        ),
+                    );
+                    return Err(());
+                } else {
+                    labels.push(OnLabel::Member(
+                        self.name("a choice member, `null`, or `not null`")?,
+                    ));
+                }
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            let body = self.block()?;
+            branches.push(OnBranch { labels, body });
+        }
+        self.expect(Tok::RBrace, "`}`")?;
+        Ok(branches)
+    }
+
     fn unary(&mut self) -> PResult<Expr> {
         let start = self.span();
         if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
@@ -911,9 +1228,31 @@ impl<'a> Parser<'a> {
     /// `.size()` is how much is currently in it (used length of text).
     fn primary(&mut self) -> PResult<Expr> {
         let mut e = self.primary_base()?;
-        while *self.peek() == Tok::Dot {
+        loop {
+            if *self.peek() == Tok::LBracket {
+                // An element of an array that is not a plain name, such
+                // as an array field (`cities.names__character[3]`).
+                let mut indices = Vec::new();
+                while self.eat(&Tok::LBracket) {
+                    indices.push(self.inner_expr()?);
+                    self.expect(Tok::RBracket, "`]`")?;
+                }
+                let span = e.span.to(self.prev_span());
+                e = Expr {
+                    kind: ExprKind::Element {
+                        base: Box::new(e),
+                        indices,
+                    },
+                    span,
+                };
+                continue;
+            }
+            if *self.peek() != Tok::Dot {
+                break;
+            }
             self.bump();
-            let member = self.name("`length`, `size()`, or `restarts()` after `.`")?;
+            let member =
+                self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?;
             let has_parens = *self.peek() == Tok::LParen;
             if member.norm == "restarts" {
                 let ExprKind::Name(ctx) = e.kind.clone() else {
@@ -949,16 +1288,31 @@ impl<'a> Parser<'a> {
                     );
                     return Err(());
                 }
-                _ => {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "L0202",
-                            member.span,
-                            "record fields are not implemented in stage 0",
-                        )
-                        .with_help("only `.length` and `.size()` are available"),
-                    );
-                    return Err(());
+                (_, true) => {
+                    // `x.f(args)` means `f(x, args)` (R85).
+                    self.bump();
+                    let args = self.call_args()?;
+                    let span = e.span.to(self.prev_span());
+                    e = Expr {
+                        kind: ExprKind::MethodCall {
+                            receiver: Box::new(e),
+                            method: member,
+                            args,
+                        },
+                        span,
+                    };
+                    continue;
+                }
+                (_, false) => {
+                    let span = e.span.to(member.span);
+                    e = Expr {
+                        kind: ExprKind::Field {
+                            base: Box::new(e),
+                            field: member,
+                        },
+                        span,
+                    };
+                    continue;
                 }
             };
             if used {
@@ -977,9 +1331,86 @@ impl<'a> Parser<'a> {
         Ok(e)
     }
 
+    /// Arguments after `(`, up to and including `)`.
+    fn call_args(&mut self) -> PResult<Vec<Expr>> {
+        let mut args = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                args.push(self.inner_expr()?);
+                if self.eat(&Tok::Comma) {
+                    if self.eat(&Tok::RParen) {
+                        break;
+                    }
+                    continue;
+                }
+                self.expect(Tok::RParen, "`,` or `)`")?;
+                break;
+            }
+        }
+        Ok(args)
+    }
+
+    /// `Type { field := value, ... }` after the type name (R87).
+    fn record_literal(&mut self, ty: Name) -> PResult<Expr> {
+        self.expect(Tok::LBrace, "`{`")?;
+        let saved = self.no_record;
+        self.no_record = false;
+        let mut fields = Vec::new();
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let name = match self.name("a field name") {
+                Ok(n) => n,
+                Err(()) => {
+                    self.no_record = saved;
+                    return Err(());
+                }
+            };
+            if self
+                .expect(Tok::Assign, "`:=` after the field name")
+                .is_err()
+            {
+                self.no_record = saved;
+                return Err(());
+            }
+            let init = match self.init() {
+                Ok(i) => i,
+                Err(()) => {
+                    self.no_record = saved;
+                    return Err(());
+                }
+            };
+            let span = name.span.to(init.span());
+            if !self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBrace {
+                    self.diags.push(
+                        Diagnostic::error("L0602", init.span(), "missing trailing comma")
+                            .with_help("every field ends with `,`, including the last"),
+                    );
+                } else {
+                    self.no_record = saved;
+                    self.error_expected("`,`");
+                    return Err(());
+                }
+            }
+            fields.push(FieldInit { name, init, span });
+        }
+        self.no_record = saved;
+        let close = self.expect(Tok::RBrace, "`}`")?;
+        Ok(Expr {
+            span: ty.span.to(close),
+            kind: ExprKind::RecordLit { ty, fields, close },
+        })
+    }
+
     fn primary_base(&mut self) -> PResult<Expr> {
         let start = self.span();
         match self.peek().clone() {
+            Tok::Keyword(Kw::Null) => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::Null,
+                    span: start,
+                })
+            }
             Tok::Int(s) => {
                 self.bump();
                 Ok(Expr {
@@ -1018,7 +1449,7 @@ impl<'a> Parser<'a> {
             }
             Tok::LParen => {
                 self.bump();
-                let inner = self.expr()?;
+                let inner = self.inner_expr()?;
                 let end = self.expect(Tok::RParen, "`)`")?;
                 Ok(Expr {
                     kind: inner.kind,
@@ -1027,21 +1458,11 @@ impl<'a> Parser<'a> {
             }
             Tok::Ident(_) => {
                 let name = self.name("a name")?;
+                if *self.peek() == Tok::LBrace && !self.no_record {
+                    return self.record_literal(name);
+                }
                 if self.eat(&Tok::LParen) {
-                    let mut args = Vec::new();
-                    if !self.eat(&Tok::RParen) {
-                        loop {
-                            args.push(self.expr()?);
-                            if self.eat(&Tok::Comma) {
-                                if self.eat(&Tok::RParen) {
-                                    break;
-                                }
-                                continue;
-                            }
-                            self.expect(Tok::RParen, "`,` or `)`")?;
-                            break;
-                        }
-                    }
+                    let args = self.call_args()?;
                     let end = self.prev_span();
                     return Ok(Expr {
                         kind: ExprKind::Call { callee: name, args },
@@ -1051,7 +1472,7 @@ impl<'a> Parser<'a> {
                 if *self.peek() == Tok::LBracket {
                     let mut indices = Vec::new();
                     while self.eat(&Tok::LBracket) {
-                        indices.push(self.expr()?);
+                        indices.push(self.inner_expr()?);
                         self.expect(Tok::RBracket, "`]`")?;
                     }
                     let end = self.prev_span();

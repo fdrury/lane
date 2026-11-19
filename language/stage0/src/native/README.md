@@ -38,7 +38,11 @@ must agree with it (a mismatch is a build error, L0701), and `__bitsN`
 names size their literals as the VM does. Parameters have no initializer,
 so their type comes from the name alone (no type means whole number).
 A function's result type is that of its `return` values, which must all
-agree. `_q`, `_r` and `_f` names are rejected (L0701).
+agree. `_q`, `_r` and `_f` names are rejected (L0701), and so are
+records, choices, nullable values, `on`, methods (`x.f(...)`), and
+`null := ...` (R79-R85, R91, R94): a check before compiling names the
+first use. The AoC 2015 days 7 and 9 now use them, so the differential
+tests run their earlier versions from `testdata/`.
 
 Arrays have static sizes from their declarations. A `name[]` parameter
 takes any length: the caller passes a pointer and one length per

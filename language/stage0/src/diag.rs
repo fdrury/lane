@@ -25,6 +25,8 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
+    /// The recipe file the problem is in; `None` for the program itself.
+    pub file: Option<String>,
 }
 
 impl Diagnostic {
@@ -35,6 +37,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            file: None,
         }
     }
 
@@ -45,6 +48,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            file: None,
         }
     }
 
@@ -428,13 +432,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0602",
         "Missing trailing comma",
-        "Every item in an array initializer ends with a comma, including the last (R42).",
+        "Every item in an array initializer ends with a comma, including the last (R42). \
+      The same holds for the fields of a record literal and the members of a choice.",
     ),
     (
         "L0603",
         "One item per line",
         "Array initializer items each go on their own line, with the closing brace on its \
-      own line (R42). Fill forms such as `{ all 0 }` may stay on one line.",
+      own line (R42). Fill forms such as `{ all 0 }` may stay on one line. Record fields \
+      (in a recipe and in a record literal) and choice members also go one per line.",
     ),
     (
         "L0604",
@@ -477,7 +483,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0612",
         "Result discarded",
-        "A function's result must be used. Assign it or use it in an expression.",
+        "A function's result must be used. Assign it or use it in an expression. To ignore \
+      a result on purpose, say so: `null := f(...);`.",
     ),
     (
         "L0614",
@@ -522,7 +529,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0621",
         "Not a writable place",
-        "Assignment targets must be variables or array elements.",
+        "Assignment targets must be variables, array elements, or fields of a variable \
+      (`front__wheel_state.speed__count_i`). A function's result is not a place.",
     ),
     (
         "L0622",
@@ -567,7 +575,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1005",
         "No guard true (run time)",
-        "No branch condition was true and there is no `else` branch.",
+        "No branch condition was true and there is no `else` branch, or no branch of an       `on` matched its value (the checker makes every `on` exhaustive, so this means a       corrupted value).",
     ),
     (
         "L1007",
@@ -618,6 +626,148 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       promise. The prover will check this at compile time; stage 0 checks while running.",
     ),
     (
+        "L0801",
+        "Only records and choices in a recipe",
+        "Before checking a program, stage 0 reads every `*.recipe` file in the program's \
+      folder: a recipe applies to its folder. For now a recipe holds only `record` and \
+      `choice` declarations; constants, variables, functions, and procedures go in `.lane` \
+      files. (Units and types come later, and the build file, the bakery, will control \
+      which recipes apply.)",
+    ),
+    (
+        "L0802",
+        "Records and choices belong in a recipe",
+        "Types are declared in `.recipe` files (R79, R80), so every program in a folder shares \
+      them. Move the `record` or `choice` declaration to a file such as `types.recipe` in \
+      the program's folder.",
+    ),
+    (
+        "L0803",
+        "Malformed type declaration",
+        "A type name is Capitalized_Words with single underscores and no `__` \
+      (`Wheel_State`); `__` belongs to value names, between description and unit. A record \
+      has at least one field and a choice at least one member. A record may not contain \
+      itself, directly or through other records: all memory is static (R5), so its size \
+      would be infinite.",
+    ),
+    (
+        "L0804",
+        "Choice member naming",
+        "A choice member is named like a constant, `NAME__CHOICE`, where the part after `__` \
+      is the choice's own name (R80): `choice Gate { AND__GATE, OR__GATE, }`. Members are \
+      numbered in order and have no manual values.",
+    ),
+    (
+        "L0805",
+        "Unknown record type",
+        "A record literal names a declared record: `Wheel_State { ... }`. Records are \
+      declared with `record` in a `.recipe` file in the program's folder.",
+    ),
+    (
+        "L0806",
+        "Record literal fields",
+        "There are no constructors (R87): a record literal names every field exactly once, \
+      one per line, each ending with a comma. Fields that need setup logic are filled by an \
+      ordinary function that returns the record.",
+    ),
+    (
+        "L0807",
+        "No such field",
+        "`x.field` reads a field of a record. The value before the `.` must be a record \
+      (its name's unit is a record type, as in `front__wheel_state`), and the field must be \
+      declared in that record. Arrays are indexed first: `wheels__wheel_state[0].speed__count_i`.",
+    ),
+    (
+        "L0808",
+        "Method call",
+        "`x.f(args)` means `f(x, args)` (R85): `f` is a user function or procedure whose first \
+      parameter takes `x`, so its type must match (the same record or choice, or the same \
+      unit and array shape). Built-ins are called directly: `print(x)`.",
+    ),
+    (
+        "L0809",
+        "Method statement must return the same type",
+        "The statement `x.f(args);` means `x := f(x, args);` (R85), so `f` must be a function \
+      whose result has `x`'s type (its name carries the same unit, as in \
+      `function braked__wheel_state(...)`). To call a procedure, write `f(x, args);`.",
+    ),
+    (
+        "L0810",
+        "Not defined for records and choices",
+        "Choices only compare with `==` and `!=` against the same choice (R80): no arithmetic \
+      and no ordering, since members are names, not numbers. Records compare with `==` and \
+      `!=`, field by field, against the same record. Built-ins such as `minimum` work on \
+      numbers, characters, and bit patterns only.",
+    ),
+    (
+        "L0811",
+        "`on` must handle every case exactly once",
+        "`start context_x on value { ... } end context_x` (R81) has one branch per group of \
+      cases. Over a choice, every member appears exactly once across the branches (several \
+      may share one: `OR__GATE, NOT__GATE { ... }`). Over a nullable value the cases are \
+      `null` and `not null`. There is no `else` and no fall-through, so adding a member to a \
+      choice makes every `on` that misses it a compile error.",
+    ),
+    (
+        "L0812",
+        "`on` needs a choice or a nullable value",
+        "`on` acts on a choice or on a nullable value (R81, R82). Over a nullable value, the \
+      value must be a variable, parameter, or field (such as `best__position_ni` or \
+      `route.best__cost_ni`), so the `not null` branch can use it; copy an array element or \
+      a call's result into a constant first. For other conditions, use `if` arms.",
+    ),
+    (
+        "L0813",
+        "`null` where a value is needed",
+        "`null` is assignable only to nullable names (R82): numbers with `n` before the \
+      representation letter (`best__position_ni`), other values with a final `_n` \
+      (`found__flag_n`, `start__point_n`). It can't be used in arithmetic or passed to a \
+      parameter that isn't nullable.",
+    ),
+    (
+        "L0814",
+        "Test for null with `is null`",
+        "Null tests use SQL's words (R94): `x is null` and `x is not null`. `x == null` and \
+      `x != null` are errors, because `null` is not a value to compare with.",
+    ),
+    (
+        "L0815",
+        "Nullable value used without a check",
+        "A nullable value may be absent, so it can be used only where it is known to be \
+      present (R82). Ways to use it:\n\
+      - `on x { null { ... } not null { ... } }`: inside `not null`, `x` is present;\n\
+      - a context whose condition proves it: `start context_c if x is not null { ... }` \
+      (also through `and`, and in later arms after `if x is null { ... }`);\n\
+      - a default: `x otherwise 0`, which is never null.\n\
+      The check is simple and deliberately conservative: a proof covers a variable or \
+      field path, not an array element or a call, and it does not hold in a branch that \
+      assigns to the variable (or, for a module-level variable, that calls a procedure). \
+      `leave ... if x is null;` does not prove anything for the lines after it. Copy the \
+      value into a constant to test an element or a call result once.",
+    ),
+    (
+        "L0816",
+        "Never null",
+        "`is null`, `is not null`, and `otherwise` apply only to nullable values (R82, R94): \
+      names with `n` before the representation letter (`_ni`) or a final `_n`. This value's \
+      name says it is always present, so the test would always give the same answer.",
+    ),
+    (
+        "L0817",
+        "`null :=` discards a function's result",
+        "`null := f(...);` deliberately ignores the result of a function call (it replaces \
+      L0612 for that call). The right side must be a call to a function; a procedure has \
+      no result to discard, so call it directly.",
+    ),
+    (
+        "L0818",
+        "Type mismatch",
+        "The value's type doesn't match where it goes: a record or choice must go where the \
+      same record or choice is expected (the name's unit says which), and a plain value \
+      can't go where a record or choice is expected. Records have no conversions and no \
+      inheritance (R87).",
+    ),
+    (
         "L0901",
         "Constant casing",
         "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
@@ -626,7 +776,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0902",
         "Name casing",
-        "Variables, functions, and parameters are written in lower snake_case (R31).",
+        "Variables, functions, and parameters are written in lower snake_case (R31). A value \
+      holding a record may also be written in capitalized words (`Front__Wheel_State`, R79).",
+    ),
+    (
+        "L0906",
+        "Type name casing",
+        "Record and choice names are written in Capitalized_Words (R79): `Wheel_State`, \
+      `Gate`. Names are case-insensitive (R28), so this is a style rule the formatter will \
+      enforce.",
     ),
     (
         "L0904",

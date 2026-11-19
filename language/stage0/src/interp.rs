@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::builtins;
@@ -25,6 +26,158 @@ pub enum Value {
         width: u8,
     },
     Array(Vec<Value>),
+    /// No value, held by a nullable name (R82).
+    Null,
+    /// A choice member (R80). Members are numbered in order; the name is
+    /// kept for printing.
+    Choice {
+        index: u32,
+        member: Rc<str>,
+    },
+    /// A record (R79): its fields in declaration order.
+    Record(Box<RecordValue>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordValue {
+    pub info: Rc<RecordInfo>,
+    pub fields: Vec<Value>,
+}
+
+/// A record type from a recipe, as the engines need it.
+#[derive(Debug, PartialEq)]
+pub struct RecordInfo {
+    /// As declared (`Wheel_State`).
+    pub name: String,
+    /// Field names, lowercased, in declaration order.
+    pub fields: Vec<String>,
+    /// Field names as declared, for printing.
+    pub texts: Vec<String>,
+}
+
+/// The record types (by lowercased name) and choice members (by lowercased
+/// name, with their values) declared in a program's recipes. Shared by
+/// both engines.
+pub(crate) fn program_types(
+    program: &Program,
+) -> (HashMap<String, Rc<RecordInfo>>, HashMap<String, Value>) {
+    let mut records = HashMap::new();
+    let mut members = HashMap::new();
+    for item in &program.items {
+        match item {
+            Item::Record(r) => {
+                records.insert(
+                    r.name.norm.clone(),
+                    Rc::new(RecordInfo {
+                        name: r.name.text.clone(),
+                        fields: r.fields.iter().map(|f| f.name.norm.clone()).collect(),
+                        texts: r.fields.iter().map(|f| f.name.text.clone()).collect(),
+                    }),
+                );
+            }
+            Item::Choice(c) => {
+                for (i, m) in c.members.iter().enumerate() {
+                    members.insert(
+                        m.norm.clone(),
+                        Value::Choice {
+                            index: i as u32,
+                            member: Rc::from(m.text.as_str()),
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    (records, members)
+}
+
+/// Does an `on` branch label match the value?
+pub(crate) fn label_matches(label: &OnLabel, v: &Value) -> bool {
+    match label {
+        OnLabel::Null(_) => *v == Value::Null,
+        OnLabel::NotNull(_) => *v != Value::Null,
+        OnLabel::Member(n) => {
+            matches!(v, Value::Choice { member, .. } if member.eq_ignore_ascii_case(&n.norm))
+        }
+    }
+}
+
+/// One step into a value: an array element or a record field.
+pub(crate) enum Step {
+    Index(i128),
+    Field(String),
+}
+
+/// Follow `steps` into `v`.
+pub(crate) fn navigate<'v>(mut v: &'v Value, steps: &[Step], span: Span) -> R<&'v Value> {
+    for step in steps {
+        v = match step {
+            Step::Index(i) => Interp::index_into(v, &[*i], span)?,
+            Step::Field(f) => field_ref(v, f, span)?,
+        };
+    }
+    Ok(v)
+}
+
+/// Follow `steps` into `v`, for writing.
+pub(crate) fn navigate_mut<'v>(
+    mut v: &'v mut Value,
+    steps: &[Step],
+    span: Span,
+) -> R<&'v mut Value> {
+    for step in steps {
+        v = match step {
+            Step::Index(i) => {
+                let i = *i;
+                match v {
+                    Value::Array(items) => {
+                        if i < 0 || i as usize >= items.len() {
+                            return Err(rt(
+                                "L1001",
+                                span,
+                                format!(
+                                    "index {i} is outside 0..{}",
+                                    items.len().saturating_sub(1)
+                                ),
+                            ));
+                        }
+                        &mut items[i as usize]
+                    }
+                    _ => return Err(rt("L1010", span, "indexing something that is not an array")),
+                }
+            }
+            Step::Field(f) => match v {
+                Value::Record(r) => match r.info.fields.iter().position(|x| x == f) {
+                    Some(k) => &mut r.fields[k],
+                    None => return Err(rt("L1010", span, format!("no field `{f}`"))),
+                },
+                _ => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        "a field of something that is not a record",
+                    ))
+                }
+            },
+        };
+    }
+    Ok(v)
+}
+
+pub(crate) fn field_ref<'v>(v: &'v Value, f: &str, span: Span) -> R<&'v Value> {
+    match v {
+        Value::Record(r) => match r.info.fields.iter().position(|x| x == f) {
+            Some(k) => Ok(&r.fields[k]),
+            None => Err(rt("L1010", span, format!("no field `{f}`"))),
+        },
+        Value::Null => Err(rt("L1010", span, "a field of `null`")),
+        _ => Err(rt(
+            "L1010",
+            span,
+            "a field of something that is not a record",
+        )),
+    }
 }
 
 pub(crate) fn mask(width: u8) -> u64 {
@@ -35,9 +188,11 @@ pub(crate) fn mask(width: u8) -> u64 {
     }
 }
 
-/// The bit width a name declares through its unit (`state__bits32`).
+/// The bit width a name declares through its unit (`state__bits32`, or
+/// nullable `state__bits32_n`).
 pub(crate) fn bits_width(norm: &str) -> Option<u8> {
-    match norm.rsplit_once("__")?.1 {
+    let unit = norm.rsplit_once("__")?.1;
+    match unit.strip_suffix("_n").unwrap_or(unit) {
         "bits8" => Some(8),
         "bits16" => Some(16),
         "bits32" => Some(32),
@@ -54,6 +209,9 @@ impl Value {
             Value::Bool(_) => "condition",
             Value::Bits { .. } => "bit pattern",
             Value::Array(_) => "array",
+            Value::Null => "null",
+            Value::Choice { .. } => "choice",
+            Value::Record(_) => "record",
         }
     }
 
@@ -89,6 +247,18 @@ impl Value {
                     format!("{{{}}}", parts.join(", "))
                 }
             }
+            Value::Null => "null".to_string(),
+            Value::Choice { member, .. } => member.to_string(),
+            Value::Record(r) => {
+                let parts: Vec<String> = r
+                    .info
+                    .texts
+                    .iter()
+                    .zip(&r.fields)
+                    .map(|(name, v)| format!("{name} := {}", v.display()))
+                    .collect();
+                format!("{} {{ {} }}", r.info.name, parts.join(", "))
+            }
         }
     }
 }
@@ -102,15 +272,24 @@ enum Flow {
     Return(Option<Value>),
 }
 
-/// A writable location: a variable plus array indices.
+/// A writable location: a variable plus array indices and fields.
 struct Place {
     name: String,
-    indices: Vec<i128>,
+    steps: Vec<Step>,
     span: Span,
+}
+
+/// Where a path expression starts: a variable, or a computed value.
+enum Base {
+    Var(String, Span),
+    Value(Value),
 }
 
 pub struct Interp<'a> {
     functions: HashMap<String, &'a Function>,
+    records: HashMap<String, Rc<RecordInfo>>,
+    record_decls: HashMap<String, &'a RecordDecl>,
+    members: HashMap<String, Value>,
     globals: HashMap<String, Value>,
     frames: Vec<Vec<HashMap<String, Value>>>,
     base_dir: PathBuf,
@@ -125,8 +304,12 @@ pub(crate) fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diag
 
 impl<'a> Interp<'a> {
     pub fn new(program: &'a Program, base_dir: PathBuf, out: &'a mut dyn Write) -> R<Self> {
+        let (records, members) = program_types(program);
         let mut it = Interp {
             functions: HashMap::new(),
+            records,
+            record_decls: HashMap::new(),
+            members,
             globals: HashMap::new(),
             frames: Vec::new(),
             base_dir,
@@ -134,8 +317,14 @@ impl<'a> Interp<'a> {
             restart_counts: Vec::new(),
         };
         for item in &program.items {
-            if let Item::Function(f) = item {
-                it.functions.insert(f.name.norm.clone(), f);
+            match item {
+                Item::Function(f) => {
+                    it.functions.insert(f.name.norm.clone(), f);
+                }
+                Item::Record(r) => {
+                    it.record_decls.insert(r.name.norm.clone(), r);
+                }
+                _ => {}
             }
         }
         for item in &program.items {
@@ -199,14 +388,19 @@ impl<'a> Interp<'a> {
     }
 
     fn decl_value(&mut self, d: &Decl) -> R<Value> {
+        self.fitted(&d.name.norm, &d.dims, &d.init, d.span)
+    }
+
+    /// The starting value of a declaration or record field named `norm`.
+    fn fitted(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) -> R<Value> {
         let mut sizes = Vec::new();
-        for dim in &d.dims {
+        for dim in dims {
             let n = self.int(dim)?;
             sizes.push(n as usize);
         }
-        let v = self.init_value(&d.init, &sizes)?;
-        match bits_width(&d.name.norm) {
-            Some(w) => Self::size_bits(v, w, d.span),
+        let v = self.init_value(init, &sizes)?;
+        match bits_width(norm) {
+            Some(w) => Self::size_bits(v, w, span),
             None => Ok(v),
         }
     }
@@ -214,6 +408,7 @@ impl<'a> Interp<'a> {
     /// Give bit-pattern literals the width of where they are stored.
     pub(crate) fn size_bits(v: Value, width: u8, span: Span) -> R<Value> {
         match v {
+            Value::Null => Ok(Value::Null),
             Value::Bits { value, width: 0 } if value <= mask(width) => {
                 Ok(Value::Bits { value, width })
             }
@@ -294,24 +489,60 @@ impl<'a> Interp<'a> {
     }
 
     fn place(&mut self, e: &Expr) -> R<Place> {
-        match &e.kind {
-            ExprKind::Name(n) => Ok(Place {
-                name: n.norm.clone(),
-                indices: Vec::new(),
+        let mut steps = Vec::new();
+        match self.path(e, &mut steps)? {
+            Base::Var(name, _) => Ok(Place {
+                name,
+                steps,
                 span: e.span,
             }),
-            ExprKind::Index { base, indices } => {
-                let mut idx = Vec::new();
-                for i in indices {
-                    idx.push(self.int(i)?);
-                }
-                Ok(Place {
-                    name: base.norm.clone(),
-                    indices: idx,
-                    span: e.span,
-                })
+            Base::Value(_) => Err(rt("L0621", e.span, "not a writable place")),
+        }
+    }
+
+    /// Split a path expression (`a[i].b.c[j]`) into where it starts and
+    /// the steps from there, evaluating indices from the root outward.
+    /// Anything that is not a variable path is evaluated as the base.
+    fn path(&mut self, e: &Expr, steps: &mut Vec<Step>) -> R<Base> {
+        match &e.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
+                Ok(Base::Var(n.norm.clone(), n.span))
             }
-            _ => Err(rt("L0621", e.span, "not a writable place")),
+            ExprKind::Index { base, indices } => {
+                for i in indices {
+                    let i = self.int(i)?;
+                    steps.push(Step::Index(i));
+                }
+                Ok(Base::Var(base.norm.clone(), base.span))
+            }
+            ExprKind::Field { base, field } => {
+                let b = self.path(base, steps)?;
+                steps.push(Step::Field(field.norm.clone()));
+                Ok(b)
+            }
+            ExprKind::Element { base, indices } => {
+                let b = self.path(base, steps)?;
+                for i in indices {
+                    let i = self.int(i)?;
+                    steps.push(Step::Index(i));
+                }
+                Ok(b)
+            }
+            _ => Ok(Base::Value(self.eval(e)?)),
+        }
+    }
+
+    /// The value of a field or element path.
+    fn eval_path(&mut self, e: &Expr) -> R<Value> {
+        let mut steps = Vec::new();
+        match self.path(e, &mut steps)? {
+            Base::Var(name, span) => {
+                let root = self
+                    .get(&name)
+                    .ok_or_else(|| rt("L0605", span, format!("`{name}` is not declared")))?;
+                navigate(root, &steps, e.span).cloned()
+            }
+            Base::Value(v) => navigate(&v, &steps, e.span).cloned(),
         }
     }
 
@@ -337,30 +568,34 @@ impl<'a> Interp<'a> {
     fn write_place(&mut self, p: &Place, value: Value) -> R<()> {
         let span = p.span;
         let name = p.name.clone();
-        let mut v = self
+        let root = self
             .get_mut(&name)
             .ok_or_else(|| rt("L0605", span, format!("`{name}` is not declared")))?;
-        for &i in &p.indices {
-            match v {
-                Value::Array(items) => {
-                    if i < 0 || i as usize >= items.len() {
-                        return Err(rt(
-                            "L1001",
-                            span,
-                            format!("index {i} is outside 0..{}", items.len().saturating_sub(1)),
-                        ));
-                    }
-                    v = &mut items[i as usize];
-                }
-                _ => return Err(rt("L1010", span, "indexing something that is not an array")),
-            }
-        }
+        let v = navigate_mut(root, &p.steps, span)?;
         Self::store_into(v, value, span)
     }
 
     /// Store `value` into an existing slot, with Lane's assignment rules:
     /// bit-pattern width, matching kind, and text padding (R21).
     pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
+        // A nullable name holds either `null` or a value (the checker
+        // allows `null` only in nullable names).
+        if value == Value::Null || *v == Value::Null {
+            *v = value;
+            return Ok(());
+        }
+        if let (Value::Record(a), Value::Record(b)) = (&*v, &value) {
+            if a.info.name != b.info.name {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!(
+                        "cannot store a `{}` record where a `{}` is held",
+                        b.info.name, a.info.name
+                    ),
+                ));
+            }
+        }
         let value = match (&*v, value) {
             (Value::Bits { width, .. }, b @ Value::Bits { .. }) => {
                 Self::size_bits(b, *width, span)?
@@ -442,11 +677,26 @@ impl<'a> Interp<'a> {
                 self.declare(&d.name.norm, v);
                 Ok(Flow::Normal)
             }
-            StmtKind::Assign { target, value } => {
-                let v = self.eval(value)?;
+            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+                let v = self.arg_value(value)?;
                 let p = self.place(target)?;
                 self.write_place(&p, v)?;
                 Ok(Flow::Normal)
+            }
+            StmtKind::Discard(e) => {
+                self.eval(e)?;
+                Ok(Flow::Normal)
+            }
+            StmtKind::On {
+                name,
+                value,
+                branches,
+                ..
+            } => {
+                self.restart_counts.push((name.norm.clone(), 0));
+                let flow = self.run_on(&name.norm, value, branches);
+                self.restart_counts.pop();
+                flow
             }
             StmtKind::Call(e) => {
                 if let ExprKind::Call { callee, args } = &e.kind {
@@ -519,6 +769,33 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// `start context_x on value { ... }` (R81): run the branch whose
+    /// labels match; `restart` evaluates the value again.
+    fn run_on(&mut self, name: &str, value: &Expr, branches: &[OnBranch]) -> R<Flow> {
+        loop {
+            let v = self.eval(value)?;
+            let Some(branch) = branches
+                .iter()
+                .find(|b| b.labels.iter().any(|l| label_matches(l, &v)))
+            else {
+                return Err(rt(
+                    "L1005",
+                    value.span,
+                    format!("no branch of `on` matches {}", v.display()),
+                ));
+            };
+            match self.block(&branch.body)? {
+                Flow::Leave(n) if n == name => return Ok(Flow::Normal),
+                Flow::Restart(n) if n == name => {
+                    self.bump_restarts();
+                    continue;
+                }
+                Flow::Normal => return Ok(Flow::Normal),
+                other => return Ok(other),
+            }
+        }
+    }
+
     /// `start context_x for item in array { ... }` (R76).
     fn run_each(&mut self, name: &str, fe: &ForEach, body: Option<&Block>) -> R<Flow> {
         let Some(body) = body else {
@@ -568,7 +845,19 @@ impl<'a> Interp<'a> {
     // ----- calls -----------------------------------------------------------
 
     fn call(&mut self, callee: &Name, args: &[Expr], span: Span) -> R<Option<Value>> {
-        if let Some(b) = builtins::find(&callee.norm) {
+        self.call_on(None, callee, args, span)
+    }
+
+    /// A call, or with `receiver` a method call `receiver.f(args)`, which
+    /// means `f(receiver, args)` (R85).
+    fn call_on(
+        &mut self,
+        receiver: Option<&Expr>,
+        callee: &Name,
+        args: &[Expr],
+        span: Span,
+    ) -> R<Option<Value>> {
+        if let (Some(b), None) = (builtins::find(&callee.norm), receiver) {
             return self.call_builtin(b.name, args, span);
         }
         let f = *self.functions.get(&callee.norm).ok_or_else(|| {
@@ -579,6 +868,9 @@ impl<'a> Interp<'a> {
             )
         })?;
         let mut values = Vec::new();
+        if let Some(r) = receiver {
+            values.push(self.arg_value(r)?);
+        }
         for a in args {
             values.push(self.arg_value(a)?);
         }
@@ -789,6 +1081,28 @@ impl<'a> Interp<'a> {
 
     pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
         match (a, b) {
+            // Inside records, a nullable field may be null on one side.
+            (Value::Null, Value::Null) => Ok(true),
+            (Value::Null, _) | (_, Value::Null) => Ok(false),
+            (Value::Record(x), Value::Record(y)) => {
+                if x.info.name != y.info.name {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!(
+                            "cannot compare a `{}` record and a `{}` record",
+                            x.info.name, y.info.name
+                        ),
+                    ));
+                }
+                // Field by field (R79).
+                for (p, q) in x.fields.iter().zip(&y.fields) {
+                    if !Self::equal(p, q, span)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             (Value::Array(x), Value::Array(y)) => {
                 if x.len() != y.len() {
                     return Err(rt(
@@ -987,6 +1301,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Name(n) => self
                 .get(&n.norm)
+                .or_else(|| self.members.get(&n.norm))
                 .cloned()
                 .ok_or_else(|| rt("L0605", n.span, format!("`{}` is not declared", n.text))),
             ExprKind::Index { base, indices } => {
@@ -1003,6 +1318,43 @@ impl<'a> Interp<'a> {
                 })?;
                 Self::index_into(root, &idx, e.span).cloned()
             }
+            ExprKind::Null => Ok(Value::Null),
+            ExprKind::Field { .. } | ExprKind::Element { .. } => self.eval_path(e),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self
+                .call_on(Some(receiver), method, args, e.span)?
+                .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),
+            ExprKind::RecordLit { ty, fields, .. } => {
+                let (Some(info), Some(decl)) = (
+                    self.records.get(&ty.norm).cloned(),
+                    self.record_decls.get(&ty.norm).copied(),
+                ) else {
+                    return Err(rt("L0805", ty.span, format!("no record `{}`", ty.text)));
+                };
+                let mut values = vec![Value::Null; info.fields.len()];
+                // Fields are evaluated in the order the literal lists them.
+                for f in fields {
+                    let Some(k) = info.fields.iter().position(|x| *x == f.name.norm) else {
+                        return Err(rt("L0806", f.name.span, "no such field"));
+                    };
+                    values[k] = self.fitted(&f.name.norm, &decl.fields[k].dims, &f.init, f.span)?;
+                }
+                Ok(Value::Record(Box::new(RecordValue {
+                    info,
+                    fields: values,
+                })))
+            }
+            ExprKind::IsNull { value, negated } => {
+                let v = self.eval(value)?;
+                Ok(Value::Bool((v == Value::Null) != *negated))
+            }
+            ExprKind::Otherwise { value, default } => match self.eval(value)? {
+                Value::Null => self.eval(default),
+                v => Ok(v),
+            },
             ExprKind::Length { base, used } => {
                 let owned;
                 let value = match &base.kind {

@@ -201,9 +201,16 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // By default the executable goes next to the source, where the files
     // it reads are (paths are relative to the executable's folder).
     let output = output.unwrap_or_else(|| std::path::Path::new(file).with_extension("exe"));
-    let (program, diags) = crate::front_end(&source);
+    let recipes = match crate::load_recipes(std::path::Path::new(file)) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (program, diags) = crate::front_end_with(&source, &recipes);
     for d in &diags {
-        eprint!("{}", crate::diag::render_human(d, file, &source));
+        eprint!("{}", crate::render(d, file, &source, &recipes));
     }
     if diags
         .iter()

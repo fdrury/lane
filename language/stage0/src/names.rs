@@ -64,11 +64,32 @@ pub fn is_context_name(norm: &str) -> bool {
     norm.starts_with(CONTEXT_PREFIX) && norm.len() > CONTEXT_PREFIX.len()
 }
 
+/// `Wheel_State`, `Front__Wheel_State`: every word starts with a capital
+/// and has no other capitals (R79).
+pub fn is_capitalized_words(text: &str) -> bool {
+    text.split('_').filter(|w| !w.is_empty()).all(|w| {
+        let mut chars = w.chars();
+        let first = chars.next().unwrap_or('A');
+        !first.is_ascii_lowercase() && chars.all(|c| !c.is_ascii_uppercase())
+    })
+}
+
 /// Casing style (R31). Case has no meaning to the compiler; these are
-/// warnings until the formatter exists to fix them automatically.
-pub fn check_case(text: &str, is_constant: bool, span: Span, diags: &mut Vec<Diagnostic>) {
+/// warnings until the formatter exists to fix them automatically. A value
+/// holding a record (`record`) may also be written in capitalized words,
+/// `Front__Wheel_State` (R79).
+pub fn check_case(
+    text: &str,
+    is_constant: bool,
+    record: bool,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+) {
     let has_lower = text.chars().any(|c| c.is_ascii_lowercase());
     let has_upper = text.chars().any(|c| c.is_ascii_uppercase());
+    if !is_constant && record && is_capitalized_words(text) {
+        return;
+    }
     if is_constant && has_lower {
         diags.push(
             Diagnostic::warning(
@@ -102,27 +123,65 @@ pub const NON_NUMERIC_UNITS: &[&str] = &[
     "bits64",
 ];
 
+/// The unit of a value name: everything after `__`.
+pub fn unit(norm: &str) -> Option<&str> {
+    norm.split_once("__").map(|(_, u)| u)
+}
+
+/// A nullable unit (R82): `n` before a number's representation letter
+/// (`position_ni`), or a final `_n` on anything else (`flag_n`, `point_n`).
+/// Returns the unit without the nullable mark (`position_i`, `flag`).
+pub fn nullable_base(unit: &str) -> Option<String> {
+    if let Some(base) = unit.strip_suffix("_n") {
+        return Some(base.to_string());
+    }
+    for letter in ["i", "q", "r", "f"] {
+        if let Some(base) = unit.strip_suffix(&format!("_n{letter}")) {
+            return Some(format!("{base}_{letter}"));
+        }
+    }
+    None
+}
+
 /// R70: a numeric name ends with a representation letter after its unit:
-/// `_i` whole number, `_q` fixed point, `_r` bounded fraction, `_f` float.
+/// `_i` whole number, `_q` fixed point, `_r` bounded fraction, `_f` float,
+/// with `n` before the letter if it is nullable (`_ni`, R82). Values that
+/// aren't numbers (flags, text, records, choices: `is_type` says which
+/// units are recipe types) take no letter, only an optional `_n`.
 /// Returns an error message, or `None` if the name is fine.
-pub fn representation_problem(norm: &str) -> Option<String> {
+pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Option<String> {
     let (_, unit) = norm.split_once("__")?;
+    if is_type(unit) {
+        return None;
+    }
     let (base, letter) = match unit.rsplit_once('_') {
-        Some((b, l)) if l.len() == 1 => (b, Some(l)),
+        Some((b, l)) if l.len() == 1 || (l.len() == 2 && l.starts_with('n')) => (b, Some(l)),
         _ => (unit, None),
     };
+    if is_type(base) {
+        return match letter {
+            Some("n") | None => None,
+            Some(l) => Some(format!(
+                "`__{base}` is a record or choice, not a number, so it takes no representation letter (found `_{l}`; a nullable one ends in `_n`)"
+            )),
+        };
+    }
     let non_numeric = NON_NUMERIC_UNITS.contains(&base) || NON_NUMERIC_UNITS.contains(&unit);
     match (non_numeric, letter) {
+        (true, Some("n")) if NON_NUMERIC_UNITS.contains(&base) => None,
         (true, Some(l)) if NON_NUMERIC_UNITS.contains(&base) => Some(format!(
-            "`__{base}` values aren't numbers, so they take no representation letter (found `_{l}`)"
+            "`__{base}` values aren't numbers, so they take no representation letter (found `_{l}`; a nullable one ends in `_n`)"
         )),
         (true, _) => None,
-        (false, Some("i" | "q" | "r" | "f")) => None,
+        (false, Some("i" | "q" | "r" | "f" | "ni" | "nq" | "nr" | "nf")) => None,
+        (false, Some("n")) => Some(format!(
+            "a nullable number puts `n` before its representation letter: `__{base}_ni` (or `_nq`, `_nr`, `_nf`)"
+        )),
         (false, Some(l)) => Some(format!(
-            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f`"
+            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f` (`_ni` and so on if nullable)"
         )),
         (false, None) => Some(format!(
-            "a number's name ends with its representation: `__{unit}_i` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float)"
+            "a number's name ends with its representation: `__{unit}_i` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float); records and choices come from a `.recipe` file"
         )),
     }
 }
@@ -144,6 +203,28 @@ mod tests {
         let p = parts("main_engine_state");
         assert_eq!(p.type_word, "state");
         assert_eq!(p.unit, None);
+    }
+
+    #[test]
+    fn nullable_and_type_units() {
+        let types = |u: &str| u == "wheel_state" || u == "gate";
+        let ok = |n: &str| representation_problem(n, &types).is_none();
+        assert!(ok("best__position_ni"));
+        assert!(ok("reading__knots_nq"));
+        assert!(ok("found__flag_n"));
+        assert!(ok("name__text_n"));
+        assert!(ok("front__wheel_state"));
+        assert!(ok("start__wheel_state_n"));
+        assert!(ok("kind__gate"));
+        assert!(!ok("best__position_n"));
+        assert!(!ok("front__wheel_state_i"));
+        assert!(!ok("found__flag_ni"));
+        assert_eq!(nullable_base("position_ni").as_deref(), Some("position_i"));
+        assert_eq!(nullable_base("flag_n").as_deref(), Some("flag"));
+        assert_eq!(nullable_base("count_i"), None);
+        assert!(is_capitalized_words("Front__Wheel_State"));
+        assert!(!is_capitalized_words("front__Wheel_State"));
+        assert!(!is_capitalized_words("WHEEL_STATE"));
     }
 
     #[test]

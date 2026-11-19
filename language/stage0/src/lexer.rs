@@ -33,6 +33,13 @@ pub enum Kw {
     Mod,
     True,
     False,
+    // Records, choices, and nullable values (R79-R82, R91, R94).
+    On,
+    Null,
+    Is,
+    Otherwise,
+    Record,
+    Choice,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
     Use,
@@ -138,16 +145,17 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("mod", KeywordKind::Operator, Kw::Mod),
     current("true", KeywordKind::Literal, Kw::True),
     current("false", KeywordKind::Literal, Kw::False),
+    // Records, choices, and nullable values (R79-R82, R91, R94).
+    current("on", KeywordKind::Control, Kw::On),
+    current("null", KeywordKind::Literal, Kw::Null),
+    current("is", KeywordKind::Operator, Kw::Is),
+    current("otherwise", KeywordKind::Operator, Kw::Otherwise),
+    current("record", KeywordKind::Declaration, Kw::Record),
+    current("choice", KeywordKind::Declaration, Kw::Choice),
     // Reserved, but the constructs are not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
     current("use", KeywordKind::Other, Kw::Use),
-    // Planned (R38, R79-R82, R91, R92). Not reserved yet.
-    planned("on", KeywordKind::Control),
-    planned("null", KeywordKind::Literal),
-    planned("is", KeywordKind::Operator),
-    planned("otherwise", KeywordKind::Operator),
-    planned("record", KeywordKind::Declaration),
-    planned("choice", KeywordKind::Declaration),
+    // Planned (R38, R92). Not reserved yet.
     planned("outcome", KeywordKind::Declaration),
     planned("fifo", KeywordKind::Collection),
     planned("lifo", KeywordKind::Collection),
@@ -728,7 +736,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 28] = [
+    const ALL_KW: [Kw; 34] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -755,6 +763,12 @@ mod tests {
         Kw::Mod,
         Kw::True,
         Kw::False,
+        Kw::On,
+        Kw::Null,
+        Kw::Is,
+        Kw::Otherwise,
+        Kw::Record,
+        Kw::Choice,
         Kw::Compare,
         Kw::Use,
     ];
@@ -787,8 +801,14 @@ mod tests {
             Kw::Mod => 23,
             Kw::True => 24,
             Kw::False => 25,
-            Kw::Compare => 26,
-            Kw::Use => 27,
+            Kw::On => 26,
+            Kw::Null => 27,
+            Kw::Is => 28,
+            Kw::Otherwise => 29,
+            Kw::Record => 30,
+            Kw::Choice => 31,
+            Kw::Compare => 32,
+            Kw::Use => 33,
         }
     }
 

@@ -124,6 +124,51 @@ pub enum ExprKind {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
+    /// The `null` literal (R82): assignable only to nullable names.
+    Null,
+    /// `base.field`: a record's field (R79).
+    Field {
+        base: Box<Expr>,
+        field: Name,
+    },
+    /// Indexing anything other than a plain name, such as an array field:
+    /// `cities.names__character[3][0]`. (`name[i]` stays `Index`.)
+    Element {
+        base: Box<Expr>,
+        indices: Vec<Expr>,
+    },
+    /// `receiver.f(args)`, which means `f(receiver, args)` (R85).
+    MethodCall {
+        receiver: Box<Expr>,
+        method: Name,
+        args: Vec<Expr>,
+    },
+    /// `Wheel_State { speed__count_i := 0, ... }`: every field, one per line
+    /// (R87).
+    RecordLit {
+        ty: Name,
+        fields: Vec<FieldInit>,
+        close: Span,
+    },
+    /// `x is null` or `x is not null` (R94).
+    IsNull {
+        value: Box<Expr>,
+        negated: bool,
+    },
+    /// `x otherwise default` (R91): the default is evaluated only when `x`
+    /// is null.
+    Otherwise {
+        value: Box<Expr>,
+        default: Box<Expr>,
+    },
+}
+
+/// One `field := value,` line of a record literal.
+#[derive(Debug, Clone)]
+pub struct FieldInit {
+    pub name: Name,
+    pub init: Init,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +269,46 @@ pub enum StmtKind {
         default: Option<Block>,
         end_name: Name,
     },
+    /// `start context_x on value { A { ... } B, C { ... } } end context_x`
+    /// (R81): exactly one branch per choice member, or `null` and
+    /// `not null` for a nullable value. `restart` re-evaluates the value.
+    On {
+        name: Name,
+        value: Expr,
+        branches: Vec<OnBranch>,
+        end_name: Name,
+    },
+    /// `x.f(args);` means `x := f(x, args);` (R85). `value` is the
+    /// `MethodCall`.
+    Update {
+        target: Expr,
+        value: Expr,
+    },
+    /// `null := f(args);` deliberately ignores a function's result.
+    Discard(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub struct OnBranch {
+    pub labels: Vec<OnLabel>,
+    pub body: Block,
+}
+
+#[derive(Debug, Clone)]
+pub enum OnLabel {
+    /// A choice member, e.g. `AND__GATE`.
+    Member(Name),
+    Null(Span),
+    NotNull(Span),
+}
+
+impl OnLabel {
+    pub fn span(&self) -> Span {
+        match self {
+            OnLabel::Member(n) => n.span,
+            OnLabel::Null(s) | OnLabel::NotNull(s) => *s,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -245,10 +330,41 @@ pub struct Function {
     pub span: Span,
 }
 
+/// A field of a record: a value name, with constant array sizes.
+#[derive(Debug, Clone)]
+pub struct FieldDecl {
+    pub name: Name,
+    pub dims: Vec<Expr>,
+    pub span: Span,
+}
+
+/// `record Wheel_State { speed__count_i; ... }`, declared in a recipe (R79).
+#[derive(Debug, Clone)]
+pub struct RecordDecl {
+    pub name: Name,
+    pub fields: Vec<FieldDecl>,
+    /// The recipe file it came from (`None` if written in a `.lane` file,
+    /// which is an error).
+    pub file: Option<String>,
+    pub span: Span,
+}
+
+/// `choice Gate { AND__GATE, OR__GATE, }`, declared in a recipe (R80).
+/// Members are numbered in order.
+#[derive(Debug, Clone)]
+pub struct ChoiceDecl {
+    pub name: Name,
+    pub members: Vec<Name>,
+    pub file: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub enum Item {
     Decl(Decl),
     Function(Function),
+    Record(RecordDecl),
+    Choice(ChoiceDecl),
 }
 
 #[derive(Debug, Clone, Default)]

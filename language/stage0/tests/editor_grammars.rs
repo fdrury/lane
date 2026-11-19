@@ -61,7 +61,8 @@ fn shared_keywords() -> Vec<Keyword> {
         })
         .collect();
     assert!(keywords.iter().any(|k| k.word == "restart" && !k.planned));
-    assert!(keywords.iter().any(|k| k.word == "otherwise" && k.planned));
+    assert!(keywords.iter().any(|k| k.word == "otherwise" && !k.planned));
+    assert!(keywords.iter().any(|k| k.word == "outcome" && k.planned));
     keywords
 }
 
