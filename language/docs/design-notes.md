@@ -98,7 +98,7 @@ meaning.
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
-| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** returns exactly one value (possibly an array or record) and has no side effects: it can't call procedures. A **procedure** returns nothing and exists for effects such as I/O. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented (scalars); array/record results planned |
+| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** returns exactly one value (possibly an array or record) and has no side effects: it can't call procedures. A **procedure** returns nothing and exists for effects such as I/O. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. | Decided in principle; syntax open |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
@@ -131,7 +131,7 @@ meaning.
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
-| R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, and bit patterns take none (L0409). | Decided; implemented |
+| R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). | Decided; implemented |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
 | R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; waits on the import system |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
@@ -140,22 +140,22 @@ meaning.
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
-| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; not yet implemented |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; not yet implemented |
-| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; not yet implemented |
-| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; not yet implemented |
+| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0 (not native) |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0 (not native) |
+| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0 (not native) (choices and nullables; outcomes wait on R38) |
+| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0 (not native) |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays. | Decided; not yet implemented |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). | Decided; not yet implemented |
-| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; not yet implemented |
+| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented in stage 0 (not native) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided |
 | R89 | A collection's organization is part of its name, after the element type: `todo__point_fifo`, `undo__edit_lifo`, `seen__point_set`, `signal__count_i_map`. | Decided in principle; exact suffixes and key syntax open |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
-| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided |
+| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0 (not native) |
 | R92 | Collections are `queue`, `set`, and `map` (the separate `fifo`/`lifo` kinds are collapsed into `queue`). Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. | Decided |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
-| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; not yet implemented |
+| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; implemented in stage 0 (not native) |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; not yet implemented |
 
 ---
@@ -170,7 +170,8 @@ A value name is `description_words_type__unit`:
 - The word before `__` is the **type**, e.g. `airspeed` in
   `indicated_airspeed__knots_q`, or `count` in `first__count_i`.
 - Earlier words are free **description** (`indicated`, `first`).
-- Values without a unit (choices, text, records) have no `__` part.
+- A choice or record value carries its type as the unit (`kind__gate`,
+  `front__wheel_state`), with no representation letter (R70).
 
 Shape rules (implemented, L0403): no leading or trailing `_`, no `___`,
 and at most one `__`. Function names carry no unit (L0405). Context names
@@ -210,7 +211,7 @@ A recipe declares:
   distinct kinds even though they share a dimension.
 - **Domain types:** a quantity kind plus range, resolution, and accuracy.
 - **Declared operations** (R4).
-- **Records and choices** (section 8, proposed).
+- **Records and choices** (section 8).
 
 Sketch (keywords provisional):
 ```
@@ -245,6 +246,13 @@ type airspeed is speed {
 
 operation distance / duration gives speed;
 ```
+
+**Stage 0** implements a first slice. Before checking a program it reads
+every `*.recipe` file in the program's own folder (not parent folders
+yet), in file-name order, and those recipes hold only `record` and
+`choice` declarations (anything else is L0801; a `record` or `choice` in
+a `.lane` file is L0802). Problems in a recipe are reported with the
+recipe's file name. The bakery will later say which recipes apply.
 
 Ranges live in recipe types; the owner leans away from per-variable
 ranges (reopened by the review, see Open questions). A variable stores
@@ -602,7 +610,9 @@ procedure report(void) {
   the result in `ensures` (L0405). Call sites show the unit:
   `speed__knots_q := ground_speed__knots_q(...)`. The old two-name form gets a
   targeted error (L0407). It returns exactly one value, writes nothing
-  outside itself, and can't call procedures (L0614, L0622).
+  outside itself, and can't call procedures (L0614, L0622). A function
+  whose name carries a nullable
+  unit (`find__position_ni`) may return `null`.
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
   constant holding a function's result can't simply reuse the function's
   name (`constant STEP_X__COUNT_I := step_x__count_i(...)` collides). Open:
@@ -612,7 +622,9 @@ procedure report(void) {
   of `procedure`, L0208) and exists for effects.
 - **Parameters** are by-value, read-only copies (L0606, L0624). An empty
   list is written `(void)`. Every path ends in `return`, even in
-  procedures (L0504). Results can't be discarded (L0612).
+  procedures (L0504). Results can't be discarded silently (L0612);
+  `null := f(...);` discards one on purpose (L0817 if the right side
+  isn't a function call).
 - No overloading (R57) and no recursion (R5, L0619).
 
 ### 7.2 Results and copies
@@ -638,11 +650,13 @@ dedicated mechanism:
 4. **Hardware:** typed register interfaces (section 11.3).
 
 Stage 0 still accepts module-level variables. The `day03` solution uses
-one, and that will change once records and array results exist.
+one, which records and array results now make unnecessary.
 
 ### 7.4 Errors and absence (R38)
 
-- No exceptions, no NaN, no null. Faults inside Lane code can't occur
+- No exceptions and no NaN. Absence is explicit: only a nullable value
+  (R82) can be null, and the checker accepts its use only where it is
+  known to be present (section 8). Faults inside Lane code can't occur
   (absence of runtime errors is proven). Hardware and environment faults
   go to a declared system-level safe-state handler.
 - Status and value are tied together in **outcome types** (section 8),
@@ -661,18 +675,27 @@ and interrupt handlers. Stage 0: `lane run file.lane --start solve`.
 
 ## 8. Data types (proposed unless noted)
 
+Choices, records, nullable values, `on`, and methods are implemented in
+stage 0's checker, tree-walker, and VM, not yet in the native back end
+(which rejects them with L0701).
+
 One family, each a generalization of the last:
-1. **Choice** (enumeration):
+1. **Choice** (enumeration, R80, implemented):
    ```
-   choice engine_state {
-       stopped,
-       starting,
-       running,
+   // in a .recipe file
+   choice Engine_State {
+       STOPPED__ENGINE_STATE,
+       STARTING__ENGINE_STATE,
+       RUNNING__ENGINE_STATE,
    }
    ```
-   Stored as 0..n−1, with no arithmetic (`stopped + 1` is an error).
-   `==`/`!=` work; ordering only if declared `ordered`. Choices can
-   index arrays, so such indices can't be out of range.
+   One member per line with a trailing comma, named `NAME__CHOICE`
+   (L0804), numbered 0..n−1 in order, with no manual values. A variable
+   names the choice as its unit and takes no representation letter:
+   `variable main__engine_state := STOPPED__ENGINE_STATE;`. Only `==`
+   and `!=` against the same choice are allowed: no arithmetic, no
+   ordering, and no use as an index (L0810). An `ordered` form and
+   choice-indexed arrays are possible later.
 2. **Flag:** the standard choice `{ false, true }`. Comparisons produce
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
@@ -685,30 +708,107 @@ One family, each a generalization of the last:
        failed,
    }
    ```
-4. **Nullable:** a two-valued outcome (`present gives T`, `absent`).
-   Non-nullable is the default.
+4. **Nullable** (R82, R91, R94, implemented): a two-valued outcome
+   (present or `null`). Non-nullable is the default. The name says so:
+   `n` before a number's representation letter (`best__position_ni`;
+   `_nq`, `_nr`, `_nf` are accepted names), a final `_n` otherwise
+   (`found__flag_n`, `start__wheel_state_n`); on an array's name it
+   makes each element nullable (`signals__count_ni[729] := { all null };`).
+   `null` goes only into nullable names (L0813). Tests are
+   `x is null` and `x is not null`; `== null` is an error (L0814).
+   `x otherwise 0` gives a present value. Anywhere else (arithmetic, an
+   index, a condition, a parameter or name that isn't nullable) a
+   nullable value must be **known present** (L0815), which stage 0
+   decides with a deliberately simple rule:
+   - inside the `not null` branch of `on x`;
+   - inside a context arm whose condition proves it: `if x is not null`,
+     also through `and` (`if (a is not null) and (b is not null)`), and in
+     later arms or `else` after `if x is null { ... }`;
+   - on the right of `x is not null and ...` or `x is null or ...`.
+   A proof covers a variable, parameter, or field path
+   (`route.best__cost_ni`), never an array element or a call (copy those
+   into a constant first). It does not hold anywhere in a branch that
+   assigns to that variable, or, for a module-level variable, that calls
+   a procedure. `leave context_x if x is null;` proves nothing for the
+   lines after it. When unsure, the checker rejects the use and says
+   how to check the value.
 
-**Records:**
+**Acting on a value (`on`, R81, implemented):**
+```
+start context_apply on kind__gate {
+    AND__GATE {
+        ...
+        leave context_apply;
+    }
+    OR__GATE, NOT__GATE {
+        ...
+        leave context_apply;
+    }
+} end context_apply
+
+start context_found on best__position_ni {
+    null {
+        ...
+        leave context_found;
+    }
+    not null {
+        // best__position_ni is present here
+        ...
+        leave context_found;
+    }
+} end context_found
+```
+- Over a choice, every member appears exactly once across the branches;
+  over a nullable value, `null` and `not null` each appear once. A
+  missing, repeated, or foreign case is a compile error that lists them
+  (L0811). There is no `else` and no fall-through.
+- `on` is a context: each branch ends in `leave`, `restart`, or `return`;
+  `restart` evaluates the value again, and `context_x.restarts()` counts
+  the passes.
+- Anything else (a plain number, an array) is L0812; over a nullable
+  value, the value must be a variable or field path.
+
+**Records (R79, R87, implemented):**
 ```
 // in a .recipe file
-record wheel {
+record Wheel_State {
     speed__metres_per_second_q;
     brake_pressure__pascals_q;
+    history__count_i[8];
 }
 
 // in code
-variable front_left_wheel := wheel {
+variable Front_Left__Wheel_State := Wheel_State {
     speed__metres_per_second_q := 0,
     brake_pressure__pascals_q := 0,
+    history__count_i := { all 0 },
 };
-front_left_wheel := apply_brake(front_left_wheel, 2000);
+Front_Left__Wheel_State.speed__metres_per_second_q := 3;
+Front_Left__Wheel_State.braked__wheel_state(2000);
 ```
-- Records are declared in recipes. Fields carry type and unit in their
-  names. Literals list every field, one per line, with a trailing comma.
-- Access is `record.field`. Records nest, and arrays of records are
-  allowed.
-- "Methods" are ordinary functions that take and return the record.
+- Records are declared in recipes. Type names are Capitalized_Words
+  (L0906 warns otherwise; no `__`, L0803). Fields are value names of any
+  type, including arrays with constant sizes and other records; a record
+  may not contain itself (L0803).
+- A literal names every field exactly once, one per line, with a
+  trailing comma (L0806, L0602, L0603). There are no constructors and no
+  defaults: setup logic lives in ordinary functions that return a record.
+- Access is `record.field` (L0807); fields are assignable, including
+  `++` and `+=`, and through arrays (`wheels__wheel_state[1].speed__count_i`
+  and `cities.names__character[3][0]`).
+- Records are passed, returned (several results from one function),
+  stored in arrays, and compared with `==` and `!=` field by field. A
+  record or choice goes only where the same type is expected (L0818).
+- A value holding a record may be written in capitalized words
+  (`Front__Wheel_State`, R79); the casing warning L0902 accepts both.
 - Private fields are those omitted from the module's `.liner`.
+
+**Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
+user function or procedure whose first parameter takes `x` (the same
+record or choice, or the same unit and array shape; L0808). The statement
+`x.f(args);` means `x := f(x, args);`, so `f` must be a function whose
+result has `x`'s type (its name carries `x`'s unit, L0809). `.length`,
+`.size()`, and `.restarts()` keep their meanings.
 
 **Object orientation (DO-332):** records, encapsulation, composition,
 and type invariants are in. Inheritance, dynamic dispatch, overloading,
@@ -1087,18 +1187,22 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   fixed template per operation, run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
-  every test program and AoC 2015 day. MD5: about 25x faster than the
+  every test program and AoC 2015 day (days 7 and 9 in their versions
+  from before records). MD5: about 25x faster than the
   VM (1.5 µs per hash). Design and differences:
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `minimum`, `maximum`, `absolute_value`, `to_bits8/16/32/64`,
   `to_count`.
-- **Value model:** integers (128-bit), characters, flags, and nested
-  arrays.
-- **Not yet:** recipes, types and units, fixed point, records, outcomes,
-  `compare`, imports, the prover, array results, and R55 first-match
-  semantics.
+- **Records, choices, nullable values, `on`, and methods** (R79-R85,
+  R91, R94; section 8): in the checker, the tree-walker, and the VM, with
+  the program folder's `.recipe` files read first (section 4.3). The
+  native back end rejects them (L0701).
+- **Value model:** integers (128-bit), characters, flags, bit patterns,
+  nested arrays, records, choice members, and `null`.
+- **Not yet:** units and domain types in recipes, fixed point, outcomes,
+  `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug. Next:
   variables resolved to numbered slots instead of name lookups.
 
@@ -1202,13 +1306,11 @@ functions, and there are no built-in one-off forms such as
 **From the AoC 2015 samples** (full list with code examples:
 `projects/advent-of-code/2015/README.md`, "Findings for the language
 design", to be addressed together):
-- records and text-keyed maps;
+- text-keyed maps (records are done, R79);
 - text slices and partial comparison;
-- several results per function (records);
-- copying of large arrays through calls;
+- copying of large arrays and records through calls;
 - shared parsing helpers (imports / standard library);
 - counted and for-each loops (proposal in 6.1);
-- choice types;
 - hand-sized stacks replacing recursion;
 - case-insensitive collisions (better error);
 - `return … if`;
