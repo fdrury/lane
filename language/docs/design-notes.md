@@ -148,6 +148,9 @@ meaning.
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). | Decided; not yet implemented |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; not yet implemented |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
+| R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
+| R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided |
+| R89 | A collection's organization is part of its name, after the element type: `todo__point_fifo`, `undo__edit_lifo`, `seen__point_set`, `signal__count_i_map`. | Decided in principle; exact suffixes and key syntax open |
 
 ---
 
@@ -1208,7 +1211,11 @@ design", to be addressed together):
 
 **Data types (from the 2026-11-18 sessions; proposals awaiting owner choice)**
 - **Containers:** three structures: a ring buffer (`fifo`, `lifo`), a
-  heap (priority queue), and a map (a set is a map without values).
+  heap (priority queue), and a sorted set/map (a map is a set of keys
+  with a value attached to each). Membership via a nullable `index_of`
+  instead of a separate `contains` (owner idea). Linked lists: not
+  planned (a pointer structure; index-based lists in a fixed pool could
+  come later if a real need appears).
   Declared with the kind as the declaration word:
   `fifo todo__point[256] := …;`. Open: map syntax, the empty initializer
   (candidates `{}`, or no initializer because containers always start
