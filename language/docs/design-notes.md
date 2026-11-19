@@ -156,6 +156,7 @@ meaning.
 | R92 | Collections are `queue`, `set`, and `map` (the separate `fifo`/`lifo` kinds are collapsed into `queue`). Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. | Decided |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; editor support in progress |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; not yet implemented |
+| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; not yet implemented |
 
 ---
 
@@ -1226,9 +1227,6 @@ design", to be addressed together):
   (candidates `{}`, or no initializer because containers always start
   empty), take-in-one-or-two-lines, and bounded worst-case lookup time
   for maps (hash probing vs. sorted).
-- **Map naming (open):** key type first, then value type, in the name:
-  `signals__text_to_count_i_map` (keys are text, values are whole
-  numbers), or with another joining word (`_keys_`, `_keyed_`).
 - **Constructors (open, leaning no):** records are built with a literal
   naming every field; "constructors" are ordinary functions that return
   a record (`function new_wheel__wheel_state(...)`), with no hidden calls.
