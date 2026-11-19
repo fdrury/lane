@@ -4498,13 +4498,13 @@ impl<'p> Cg<'p> {
                 }
                 return Err(self.sample_error(
                     op,
-                    Value::Array(vec![]),
-                    Value::Array(vec![]),
+                    Value::array(vec![]),
+                    Value::array(vec![]),
                     span,
                 ));
             }
             let r = self.expr(rhs)?;
-            return Err(self.sample_error(op, Value::Array(vec![]), r.sc.sample(r.lit), span));
+            return Err(self.sample_error(op, Value::array(vec![]), r.sc.sample(r.lit), span));
         }
         let l = self.expr(lhs)?;
         let t = self.temp();
@@ -4574,7 +4574,7 @@ impl<'p> Cg<'p> {
         let (l, t) = left.expect("left operand");
         if self.is_array(rhs)? {
             self.arr(rhs)?;
-            return Err(self.sample_error(op, l.sc.sample(l.lit), Value::Array(vec![]), span));
+            return Err(self.sample_error(op, l.sc.sample(l.lit), Value::array(vec![]), span));
         }
         let r = self.expr(rhs)?;
         let (ls, rs) = (l.sc.sample(l.lit), r.sc.sample(r.lit));
@@ -4893,7 +4893,7 @@ impl<'p> Cg<'p> {
             "minimum" | "maximum" => {
                 let sample = |a: &Arg| match a {
                     Arg::S(v, _) => v.sc.sample(v.lit),
-                    Arg::A => Value::Array(vec![]),
+                    Arg::A => Value::array(vec![]),
                 };
                 Interp::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(CErr::Trap)?;
                 let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {

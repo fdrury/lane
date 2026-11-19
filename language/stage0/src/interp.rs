@@ -16,6 +16,11 @@ use crate::diag::Diagnostic;
 use crate::names;
 use crate::span::Span;
 
+/// A value. Arrays, records, and collections are shared, not copied, when
+/// a value is copied (`Rc`): a copy is a reference count, and a change
+/// copies first only if the value is shared (`Rc::make_mut`). Parameters
+/// are read-only (R37), so an argument is never copied at all; a copy is
+/// still a copy as far as any program can tell.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i128),
@@ -27,7 +32,7 @@ pub enum Value {
         value: u64,
         width: u8,
     },
-    Array(Vec<Value>),
+    Array(Rc<Vec<Value>>),
     /// No value, held by a nullable name (R82).
     Null,
     /// A choice member (R80). Members are numbered in order; the name is
@@ -37,9 +42,16 @@ pub enum Value {
         member: Rc<str>,
     },
     /// A record (R79): its fields in declaration order.
-    Record(Box<RecordValue>),
+    Record(Rc<RecordValue>),
     /// A queue, set, or map (R92).
-    Collection(Box<Collection>),
+    Collection(Rc<Collection>),
+}
+
+impl Value {
+    /// An array of these items.
+    pub(crate) fn array(items: Vec<Value>) -> Value {
+        Value::Array(Rc::new(items))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,14 +174,14 @@ pub(crate) fn navigate_mut<'v>(
                                 ),
                             ));
                         }
-                        &mut items[i as usize]
+                        &mut Rc::make_mut(items)[i as usize]
                     }
                     _ => return Err(rt("L1010", span, "indexing something that is not an array")),
                 }
             }
             Step::Field(f) => match v {
                 Value::Record(r) => match r.info.fields.iter().position(|x| x == f) {
-                    Some(k) => &mut r.fields[k],
+                    Some(k) => &mut Rc::make_mut(r).fields[k],
                     None => return Err(rt("L1010", span, format!("no field `{f}`"))),
                 },
                 _ => {
@@ -455,11 +467,11 @@ impl<'a> Interp<'a> {
                     let v = self.arg_value(e)?;
                     c.add(v, e.span)?;
                 }
-                Ok(Value::Collection(Box::new(c)))
+                Ok(Value::Collection(Rc::new(c)))
             }
             Init::Expr(e) => {
                 let v = self.arg_value(e)?;
-                let mut target = Value::Collection(Box::new(c));
+                let mut target = Value::Collection(Rc::new(c));
                 Self::store_into(&mut target, v, span)?;
                 Ok(target)
             }
@@ -492,8 +504,8 @@ impl<'a> Interp<'a> {
             .with_help(format!(
                 "convert explicitly with `to_bits{width}(to_count(x))`"
             ))),
-            Value::Array(items) => Ok(Value::Array(
-                items
+            Value::Array(items) => Ok(Value::array(
+                Rc::unwrap_or_clone(items)
                     .into_iter()
                     .map(|i| Self::size_bits(i, width, span))
                     .collect::<R<Vec<_>>>()?,
@@ -519,7 +531,7 @@ impl<'a> Interp<'a> {
                         return Err(rt("L0620", e.span, "text is longer than the array"));
                     }
                     chars.resize(n, Value::Char(b' '));
-                    return Ok(Value::Array(chars));
+                    return Ok(Value::array(chars));
                 }
                 let mut v = self.arg_value(e)?;
                 if let (Some(&n), Value::Array(items)) = (sizes.first(), &mut v) {
@@ -530,7 +542,7 @@ impl<'a> Interp<'a> {
                         if items.len() > n {
                             return Err(rt("L0620", e.span, "text is longer than the array"));
                         }
-                        items.resize(n, Value::Char(b' '));
+                        Rc::make_mut(items).resize(n, Value::Char(b' '));
                     } else if items.len() != n {
                         return Err(rt(
                             "L1011",
@@ -550,7 +562,7 @@ impl<'a> Interp<'a> {
                 for item in items {
                     out.push(self.init_value(item, sizes.get(1..).unwrap_or(&[]))?);
                 }
-                Ok(Value::Array(out))
+                Ok(Value::array(out))
             }
         }
     }
@@ -558,7 +570,7 @@ impl<'a> Interp<'a> {
     pub(crate) fn filled(v: &Value, sizes: &[usize]) -> Value {
         match sizes.split_first() {
             None => v.clone(),
-            Some((&n, rest)) => Value::Array(vec![Self::filled(v, rest); n]),
+            Some((&n, rest)) => Value::array(vec![Self::filled(v, rest); n]),
         }
     }
 
@@ -660,19 +672,19 @@ impl<'a> Interp<'a> {
         }
         // Collections copy their items; the target keeps its capacity.
         if let (Value::Collection(a), Value::Collection(b)) = (&mut *v, &value) {
-            return a.assign(b, span);
+            return Rc::make_mut(a).assign(b, span);
         }
         // A single character stored in text is a text of one (R21).
         let value = match (&*v, value) {
             (Value::Array(a), Value::Char(c))
                 if !a.is_empty() && a.iter().all(|x| matches!(x, Value::Char(_))) =>
             {
-                Value::Array(vec![Value::Char(c)])
+                Value::array(vec![Value::Char(c)])
             }
             (_, other) => other,
         };
         if let (Value::Record(a), Value::Record(b)) = (&*v, &value) {
-            if a.info.name != b.info.name {
+            if !Rc::ptr_eq(&a.info, &b.info) && a.info.name != b.info.name {
                 return Err(rt(
                     "L1010",
                     span,
@@ -706,7 +718,7 @@ impl<'a> Interp<'a> {
                 && a.iter().all(|x| matches!(x, Value::Char(_)));
             if is_text && b.len() < a.len() {
                 // Shorter text is padded with spaces (R21).
-                b.resize(a.len(), Value::Char(b' '));
+                Rc::make_mut(b).resize(a.len(), Value::Char(b' '));
             } else if a.len() != b.len() {
                 return Err(rt(
                     "L1011",
@@ -791,7 +803,7 @@ impl<'a> Interp<'a> {
                         let Some(Value::Collection(c)) = self.get_mut(&base.norm) else {
                             unreachable!("checked above");
                         };
-                        c.set(key, v, target.span)?;
+                        Rc::make_mut(c).set(key, v, target.span)?;
                         return Ok(Flow::Normal);
                     }
                 }
@@ -918,7 +930,7 @@ impl<'a> Interp<'a> {
             return Ok(Flow::Normal);
         };
         let items = collections::items_of(self.arg_value(&fe.array)?, fe.array.span)?;
-        for item in items {
+        for item in items.iter().cloned() {
             let mut scope = HashMap::new();
             scope.insert(fe.item.norm.clone(), item);
             self.frames.last_mut().expect("frame").push(scope);
@@ -1156,7 +1168,7 @@ impl<'a> Interp<'a> {
                 if name == "file_length" {
                     return Ok(Some(Value::Int(bytes.len() as i128)));
                 }
-                Ok(Some(Value::Array(
+                Ok(Some(Value::array(
                     bytes.into_iter().map(Value::Char).collect(),
                 )))
             }
@@ -1275,7 +1287,7 @@ impl<'a> Interp<'a> {
                     )
                     .with_help("strings must be the same length to compare"));
                 }
-                for (p, q) in x.iter().zip(y) {
+                for (p, q) in x.iter().zip(y.iter()) {
                     if !Self::equal(p, q, span)? {
                         return Ok(false);
                     }
@@ -1507,7 +1519,7 @@ impl<'a> Interp<'a> {
                 if bytes.len() == 1 {
                     Ok(bytes.into_iter().next().unwrap())
                 } else {
-                    Ok(Value::Array(bytes))
+                    Ok(Value::array(bytes))
                 }
             }
             ExprKind::Name(n) => self
@@ -1605,7 +1617,7 @@ impl<'a> Interp<'a> {
                     };
                     values[k] = self.fitted(&f.name.norm, &decl.fields[k].dims, &f.init, f.span)?;
                 }
-                Ok(Value::Record(Box::new(RecordValue {
+                Ok(Value::Record(Rc::new(RecordValue {
                     info,
                     fields: values,
                 })))

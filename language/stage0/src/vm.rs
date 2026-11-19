@@ -1009,7 +1009,7 @@ impl Compiler {
                 let v = if bytes.len() == 1 {
                     bytes.into_iter().next().unwrap()
                 } else {
-                    Value::Array(bytes)
+                    Value::array(bytes)
                 };
                 self.constant(v, e.span);
             }
@@ -1361,7 +1361,7 @@ impl<'a> Vm<'a> {
                         fields[*k] = v;
                     }
                     self.stack
-                        .push(Value::Record(Box::new(RecordValue { info, fields })));
+                        .push(Value::Record(Rc::new(RecordValue { info, fields })));
                 }
                 Op::LoadPath(slot, path) => {
                     let steps = &self.ir.paths[*path as usize];
@@ -1416,7 +1416,7 @@ impl<'a> Vm<'a> {
                                         ),
                                     ));
                                 }
-                                target = &mut items[i as usize];
+                                target = &mut Rc::make_mut(items)[i as usize];
                             }
                             _ => {
                                 return Err(rt(
@@ -1519,7 +1519,7 @@ impl<'a> Vm<'a> {
                 Op::MakeList(n) => {
                     let start = self.stack.len() - *n as usize;
                     let items: Vec<Value> = self.stack.drain(start..).collect();
-                    self.stack.push(Value::Array(items));
+                    self.stack.push(Value::array(items));
                 }
                 Op::MakeFill(n) => {
                     let v = self.pop();
@@ -1617,12 +1617,12 @@ impl<'a> Vm<'a> {
                     for item in items {
                         c.add(item, span)?;
                     }
-                    self.stack.push(Value::Collection(Box::new(c)));
+                    self.stack.push(Value::Collection(Rc::new(c)));
                 }
                 Op::CopyCollection(spec) => {
                     let v = self.pop();
                     let c = self.new_collection(*spec, span)?;
-                    let mut target = Value::Collection(Box::new(c));
+                    let mut target = Value::Collection(Rc::new(c));
                     Interp::store_into(&mut target, v, span)?;
                     self.stack.push(target);
                 }
@@ -1644,7 +1644,7 @@ impl<'a> Vm<'a> {
                     let key = self.pop();
                     let v = self.pop();
                     match self.slot_mut(*slot) {
-                        Value::Collection(c) => c.set(key, v, span)?,
+                        Value::Collection(c) => Rc::make_mut(c).set(key, v, span)?,
                         other => {
                             return Err(rt(
                                 "L1010",
@@ -1739,7 +1739,7 @@ impl<'a> Vm<'a> {
                     if items.len() > size {
                         return Err(rt("L0620", span, "text is longer than the array"));
                     }
-                    items.resize(size, Value::Char(b' '));
+                    Rc::make_mut(items).resize(size, Value::Char(b' '));
                 } else if items.len() != size {
                     return Err(rt(
                         "L1011",
@@ -1751,7 +1751,7 @@ impl<'a> Vm<'a> {
                 // A one-character literal declared as text.
                 let mut items = vec![v];
                 items.resize(size, Value::Char(b' '));
-                v = Value::Array(items);
+                v = Value::array(items);
             }
         }
         if let Some(w) = info.bits {
@@ -1878,7 +1878,7 @@ impl<'a> Vm<'a> {
                 if b == Builtin::FileLength {
                     return Ok(Some(Value::Int(bytes.len() as i128)));
                 }
-                Ok(Some(Value::Array(
+                Ok(Some(Value::array(
                     bytes.into_iter().map(Value::Char).collect(),
                 )))
             }

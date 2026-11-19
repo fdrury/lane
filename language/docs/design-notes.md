@@ -780,7 +780,9 @@ procedure report(void) {
   (`compute_step_x__count_i`).
 - A **procedure** returns nothing (`function void` is rejected in favour
   of `procedure`, L0208) and exists for effects.
-- **Parameters** are by-value, read-only copies (L0606, L0624). An empty
+- **Parameters** are by-value and read-only (L0606, L0624): a call never
+  changes its arguments, so a parameter behaves as a copy, but nothing is
+  copied (7.2). An empty
   list is written `(void)`. Every path ends in `return`, even in
   procedures (L0504). Results can't be discarded silently (L0612);
   `null := f(...);` discards one on purpose (L0817 if the right side
@@ -795,7 +797,10 @@ size needs no runtime parameter, since sizes are static. When the
 destination is also an argument, as here, the result goes to a temporary
 and is copied once, because updating in place would overwrite cells the
 function still needs to read. Arguments are passed as read-only
-references, never copied. The compiler report lists every copy.
+references, never copied: natively by address, and in the VM and the
+tree-walker by sharing the value (arrays, records, and collections are
+reference-counted, and a change copies first only if the value is still
+shared, so no program can tell). The compiler report lists every copy.
 
 ### 7.3 State without globals (R53)
 
@@ -1535,6 +1540,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   native back end (`native/README.md`).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
+  Arrays, records, and collections are shared when copied (`Rc`, copied
+  on the first change while shared), so arguments and loads cost a
+  reference count (R37, 7.2).
 - **Not yet:** quantity kinds, affine units, and domain types in
   recipes, fixed point, outcomes, `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug.

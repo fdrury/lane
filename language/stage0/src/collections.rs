@@ -18,6 +18,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use crate::builtins::Method;
 use crate::diag::Diagnostic;
@@ -97,7 +98,7 @@ pub fn is_text_param(norm: &str, dims: usize) -> bool {
 /// A single character passed where text is expected becomes a text of one.
 pub fn char_as_text(v: Value) -> Value {
     match v {
-        Value::Char(c) => Value::Array(vec![Value::Char(c)]),
+        Value::Char(c) => Value::array(vec![Value::Char(c)]),
         other => other,
     }
 }
@@ -115,8 +116,12 @@ pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
 pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
     match v {
         Value::Null => Ok(Value::Null),
-        Value::Char(c) => fit_text(Value::Array(vec![Value::Char(c)]), n, span),
+        Value::Char(c) => fit_text(Value::array(vec![Value::Char(c)]), n, span),
         Value::Array(mut items) if items.iter().all(|x| matches!(x, Value::Char(_))) => {
+            if items.len() == n {
+                // Already fitted: keep sharing it.
+                return Ok(Value::Array(items));
+            }
             if items.len() > n {
                 return Err(rt(
                     "L1011",
@@ -128,7 +133,7 @@ pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
                 )
                 .with_help("text longer than its type is never truncated silently"));
             }
-            items.resize(n, Value::Char(b' '));
+            Rc::make_mut(&mut items).resize(n, Value::Char(b' '));
             Ok(Value::Array(items))
         }
         other => Err(rt(
@@ -146,13 +151,28 @@ pub fn fit_text_at(v: Value, depth: usize, n: usize, span: Span) -> R<Value> {
         return fit_text(v, n, span);
     }
     match v {
-        Value::Array(items) => Ok(Value::Array(
-            items
+        // Already fitted (a parameter passed on, say): keep sharing it.
+        Value::Array(items) if items.iter().all(|i| fitted(i, depth - 1, n)) => {
+            Ok(Value::Array(items))
+        }
+        Value::Array(items) => Ok(Value::array(
+            Rc::unwrap_or_clone(items)
                 .into_iter()
                 .map(|i| fit_text_at(i, depth - 1, n, span))
                 .collect::<R<Vec<_>>>()?,
         )),
         other => Ok(other),
+    }
+}
+
+/// Is `v` already texts of exactly `n` characters, `depth` arrays down?
+fn fitted(v: &Value, depth: usize, n: usize) -> bool {
+    match v {
+        Value::Array(items) if depth == 0 => {
+            items.len() == n && items.iter().all(|x| matches!(x, Value::Char(_)))
+        }
+        Value::Array(items) => items.iter().all(|i| fitted(i, depth - 1, n)),
+        _ => false,
     }
 }
 
@@ -169,7 +189,7 @@ pub fn order(a: &Value, b: &Value, span: Span) -> R<Ordering> {
         (Value::Bits { value: x, .. }, Value::Bits { value: y, .. }) => x.cmp(y),
         (Value::Choice { index: x, .. }, Value::Choice { index: y, .. }) => x.cmp(y),
         (Value::Array(x), Value::Array(y)) => {
-            for (p, q) in x.iter().zip(y) {
+            for (p, q) in x.iter().zip(y.iter()) {
                 let o = order(p, q, span)?;
                 if o != Ordering::Equal {
                     return Ok(o);
@@ -453,10 +473,10 @@ impl Collection {
 
 /// The items a for-each visits (R76): an array's elements, or a
 /// collection's items in order (a map: its keys).
-pub fn items_of(v: Value, span: Span) -> R<Vec<Value>> {
+pub fn items_of(v: Value, span: Span) -> R<Rc<Vec<Value>>> {
     match v {
         Value::Array(items) => Ok(items),
-        Value::Collection(c) => Ok(c.items()),
+        Value::Collection(c) => Ok(Rc::new(c.items())),
         v => Err(rt(
             "L1010",
             span,
@@ -494,7 +514,7 @@ pub fn view(base: &Value, start: i128, length: Option<i128>, span: Span) -> R<Va
             format!("the view [{start} for {length}] goes past the end of an array of {n}"),
         ));
     }
-    Ok(Value::Array(
+    Ok(Value::array(
         items[start as usize..(start + length) as usize].to_vec(),
     ))
 }
@@ -506,7 +526,7 @@ fn text_bytes(v: &Value, span: Span) -> R<Vec<u8>> {
         Value::Char(c) => Ok(vec![*c]),
         Value::Array(items) => {
             let mut bytes = Vec::with_capacity(items.len());
-            for item in items {
+            for item in items.iter() {
                 match item {
                     Value::Char(c) => bytes.push(*c),
                     other => {
@@ -651,6 +671,7 @@ pub fn change(m: Method, receiver: &mut Value, args: Vec<Value>, span: Span) -> 
             ),
         ));
     };
+    let c = Rc::make_mut(c);
     match m {
         Method::Add => {
             let item = args.into_iter().next().unwrap_or(Value::Null);
@@ -667,7 +688,7 @@ mod tests {
     use super::*;
 
     fn text(s: &str) -> Value {
-        Value::Array(s.bytes().map(Value::Char).collect())
+        Value::array(s.bytes().map(Value::Char).collect())
     }
 
     #[test]
