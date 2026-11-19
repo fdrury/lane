@@ -702,7 +702,9 @@ impl Checker {
                         name.span,
                         format!("`{}` shadows a name from an enclosing scope", name.text),
                     )
-                    .with_help("choose a different name"),
+                    .with_help(
+                        "names ignore case, so this also clashes with any spelling of it outside this block (`LIMIT__COUNT_I` and `limit__count_i` are one name); choose a different name",
+                    ),
                 );
             }
             return;
@@ -1114,7 +1116,7 @@ impl Checker {
                                 format!("function `{}` must carry its result's unit", f.name.text),
                             )
                             .with_help(format!(
-                                "e.g. `{}__count` or `{}__flag`",
+                                "e.g. `{}__count_i` (a whole number) or `{}__flag`",
                                 f.name.text, f.name.text
                             )),
                         );
@@ -2440,11 +2442,18 @@ impl Checker {
             return;
         }
         if sym.dims == 0 {
-            self.err(
+            let mut d = Diagnostic::error(
                 "L0609",
                 name.span,
                 format!("`{}` is not an array", name.text),
             );
+            if names::unit(&name.norm) == Some("text") {
+                d = d.with_help(format!(
+                    "text is indexed as an array of characters, so it needs a size: declare it as `{}[N] := \"...\";`",
+                    name.text
+                ));
+            }
+            self.diags.push(d);
         } else {
             self.err(
                 "L0609",

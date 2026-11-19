@@ -2435,4 +2435,23 @@ function f__count_i(a__count_i) {
             assert!(e.message.contains(what), "{}", e.message);
         }
     }
+
+    /// Help that newcomers hit while writing AoC 2015 days 11-14.
+    #[test]
+    fn targeted_help_for_common_mistakes() {
+        let help = |src: &str, code: &str| {
+            super::front_end_with(src, &[])
+                .1
+                .into_iter()
+                .find(|d| d.code == code)
+                .and_then(|d| d.help)
+                .unwrap_or_default()
+        };
+        let sizeless = "constant ABC__TEXT := \"abc\";\nprocedure main(void) {\n    print(ABC__TEXT[1]);\n    return;\n}\n";
+        assert!(help(sizeless, "L0609").contains("ABC__TEXT[N]"));
+        let case = "constant RACE__SECONDS_I := 5;\nfunction f__seconds_i(race__seconds_i) {\n    return race__seconds_i;\n}\n";
+        assert!(help(case, "L0607").contains("ignore case"));
+        let unit = "function digit_value(c__character) {\n    return 1;\n}\n";
+        assert!(help(unit, "L0405").contains("digit_value__count_i"));
+    }
 }
