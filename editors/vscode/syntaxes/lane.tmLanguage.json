@@ -1,0 +1,173 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Lane",
+  "scopeName": "source.lane",
+  "fileTypes": ["lane"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#names" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.lane",
+          "match": "(///).*$",
+          "captures": { "1": { "name": "punctuation.definition.comment.lane" } }
+        },
+        {
+          "name": "comment.line.double-slash.lane",
+          "match": "(//).*$",
+          "captures": { "1": { "name": "punctuation.definition.comment.lane" } }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.lane",
+          "begin": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.lane" } },
+          "end": "\"|$",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.lane" } },
+          "patterns": [
+            { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"nt]" },
+            { "name": "invalid.illegal.escape.lane", "match": "\\\\." }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+\\b" },
+        { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+\\b" },
+        { "name": "invalid.illegal.numeric.lane", "match": "\\b[0-9][0-9.]*[A-Za-z_][A-Za-z0-9_]*\\b" },
+        { "name": "constant.numeric.decimal.lane", "match": "\\b[0-9]+\\.[0-9]+\\b" },
+        { "name": "constant.numeric.integer.lane", "match": "\\b[0-9]+\\b" }
+      ]
+    },
+    "keywords": {
+      "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope.",
+      "patterns": [
+        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void)\\b" },
+        { "name": "storage.type.declaration.planned.lane", "match": "\\b(record|choice|outcome)\\b" },
+        { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare)\\b" },
+        { "name": "keyword.control.planned.lane", "match": "\\b(on)\\b" },
+        { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod)\\b" },
+        { "name": "keyword.operator.word.planned.lane", "match": "\\b(is|otherwise)\\b" },
+        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures)\\b" },
+        { "name": "constant.language.lane", "match": "\\b(true|false)\\b" },
+        { "name": "constant.language.planned.lane", "match": "\\b(null)\\b" },
+        { "name": "keyword.other.lane", "match": "\\b(out|all|use)\\b" },
+        { "name": "support.type.collection.planned.lane", "match": "\\b(fifo|lifo|set|map)\\b" }
+      ]
+    },
+    "names": {
+      "comment": "Lane names have parts: description, `__`, unit or type, then `_` + optional nullable `n` + representation letter (i, q, r, f), or a bare `_n`. Order matters: at the same position the first pattern wins.",
+      "patterns": [
+        { "include": "#context-name" },
+        { "include": "#constant-with-unit" },
+        { "include": "#record-variable" },
+        { "include": "#function-with-unit" },
+        { "include": "#name-with-unit" },
+        { "include": "#type-name" },
+        { "include": "#constant-name" },
+        { "include": "#function-call" }
+      ]
+    },
+    "context-name": {
+      "match": "\\b(context_)([A-Za-z0-9_]+)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.context.lane" },
+        "2": { "name": "entity.name.tag.context.lane" }
+      }
+    },
+    "constant-with-unit": {
+      "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)(?:(_)(N)?([IQRF])|(_)(N))?\\b",
+      "captures": {
+        "1": { "name": "variable.other.constant.lane" },
+        "2": { "name": "comment.separator.unit.lane" },
+        "3": { "name": "entity.name.type.unit.lane" },
+        "4": { "name": "comment.separator.representation.lane" },
+        "5": { "name": "invalid.deprecated.nullable.lane" },
+        "6": { "name": "storage.type.representation.lane" },
+        "7": { "name": "comment.separator.representation.lane" },
+        "8": { "name": "invalid.deprecated.nullable.lane" }
+      }
+    },
+    "record-variable": {
+      "match": "\\b([A-Z][a-z0-9]*(?:_[A-Z][a-z0-9]*)*)(__)([A-Z][a-z0-9]*(?:_[A-Z][a-z0-9]*)*)\\b",
+      "captures": {
+        "1": { "name": "variable.other.record.lane" },
+        "2": { "name": "comment.separator.unit.lane" },
+        "3": { "name": "entity.name.type.record.lane" }
+      }
+    },
+    "function-with-unit": {
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([nN])?([iqrfIQRF])|(_)([nN]))?\\b(?=\\s*\\()",
+      "captures": {
+        "1": { "name": "entity.name.function.lane" },
+        "2": { "name": "comment.separator.unit.lane" },
+        "3": { "name": "entity.name.type.unit.lane" },
+        "4": { "name": "comment.separator.representation.lane" },
+        "5": { "name": "invalid.deprecated.nullable.lane" },
+        "6": { "name": "storage.type.representation.lane" },
+        "7": { "name": "comment.separator.representation.lane" },
+        "8": { "name": "invalid.deprecated.nullable.lane" }
+      }
+    },
+    "name-with-unit": {
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([nN])?([iqrfIQRF])|(_)([nN]))?\\b",
+      "captures": {
+        "1": { "name": "variable.other.lane" },
+        "2": { "name": "comment.separator.unit.lane" },
+        "3": { "name": "entity.name.type.unit.lane" },
+        "4": { "name": "comment.separator.representation.lane" },
+        "5": { "name": "invalid.deprecated.nullable.lane" },
+        "6": { "name": "storage.type.representation.lane" },
+        "7": { "name": "comment.separator.representation.lane" },
+        "8": { "name": "invalid.deprecated.nullable.lane" }
+      }
+    },
+    "type-name": {
+      "name": "entity.name.type.lane",
+      "match": "\\b[A-Z][a-z][A-Za-z0-9]*(?:_[A-Z][A-Za-z0-9]*)*\\b"
+    },
+    "constant-name": {
+      "name": "variable.other.constant.lane",
+      "match": "\\b[A-Z][A-Z0-9_]*\\b"
+    },
+    "function-call": {
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*)(?=\\s*\\()",
+      "captures": { "1": { "name": "entity.name.function.lane" } }
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.bitwise.rotate.lane", "match": "<<%|>>%" },
+        { "name": "keyword.operator.bitwise.shift.lane", "match": "<<|>>" },
+        { "name": "keyword.operator.assignment.lane", "match": ":=" },
+        { "name": "keyword.operator.assignment.compound.lane", "match": "\\+=|-=" },
+        { "name": "keyword.operator.comparison.lane", "match": "==|!=|<=|>=|<|>" },
+        { "name": "keyword.operator.increment.lane", "match": "\\+\\+|--" },
+        { "name": "keyword.operator.arithmetic.wrapping.lane", "match": "\\+%|-%|\\*%" },
+        { "name": "keyword.operator.arithmetic.lane", "match": "\\+|-|\\*|/" },
+        { "name": "invalid.illegal.operator.lane", "match": "%|=|!" }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.terminator.statement.lane", "match": ";" },
+        { "name": "punctuation.separator.comma.lane", "match": "," },
+        { "name": "punctuation.accessor.lane", "match": "\\." },
+        { "name": "punctuation.section.braces.lane", "match": "[{}]" },
+        { "name": "punctuation.section.brackets.lane", "match": "[\\[\\]]" },
+        { "name": "punctuation.section.parens.lane", "match": "[()]" }
+      ]
+    }
+  }
+}

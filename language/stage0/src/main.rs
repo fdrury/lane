@@ -255,6 +255,7 @@ fn main() -> ExitCode {
         }
         "build" => native::build_command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
+        "keywords" => lexer::keywords_command(&args[1..]),
         _ => usage(),
     }
 }

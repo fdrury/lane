@@ -1,0 +1,117 @@
+" Vim syntax file
+" Language:    Lane
+" Filenames:   *.lane
+" Maintainers: the Lane project (editors/README.md)
+"
+" The keyword lines below are checked against `lane keywords` by
+" language/stage0/tests/editor_grammars.rs: the group for each kind is
+" lane<Kind> (laneDeclaration, laneControl, ...).
+
+if exists("b:current_syntax")
+  finish
+endif
+
+let s:cpo_save = &cpo
+set cpo&vim
+
+" Keywords are lowercase (R93), so matching is case-sensitive.
+syn case match
+
+" --- Keywords --------------------------------------------------------------
+syn keyword laneDeclaration constant variable function procedure void
+syn keyword laneControl     in return start end leave restart if else for compare
+syn keyword laneOperator    and or not xor rem mod
+syn keyword laneContract    requires ensures
+syn keyword laneLiteral     true false
+syn keyword laneOther       out all use
+" Planned keywords (not reserved by the compiler yet).
+syn keyword laneDeclaration record choice outcome
+syn keyword laneControl     on
+syn keyword laneOperator    is otherwise
+syn keyword laneLiteral     null
+syn keyword laneCollection  fifo lifo set map
+
+" --- Names -----------------------------------------------------------------
+" A name is description__unit_rep: description words, the `__` separator,
+" the unit or type, then `_` + optional nullable `n` + representation letter
+" (i, q, r, f), or a bare `_n`. When several items start at the same place,
+" the one defined last wins, so the general items come first.
+syn match laneConstant "\<\u[A-Z0-9_]*\>"
+syn match laneType     "\<\u\l[A-Za-z0-9]*\%(_\u[A-Za-z0-9]*\)*\>"
+syn match laneFunction "\<\a\w*\ze\s*("
+
+syn match laneDescription         "\<\a\w\{-}\ze__\a" nextgroup=laneUnitSep
+syn match laneFunctionDescription "\<\a\w\{-}\ze__\a\w*\s*(" nextgroup=laneUnitSep
+syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\u" nextgroup=laneUnitSep
+syn match laneRecordDescription   "\<\u\l[a-z0-9]*\%(_\u[a-z0-9]*\)*\ze__\u\l" nextgroup=laneUnitSep
+
+syn match laneUnitSep  "__" contained nextgroup=laneUnit
+syn match laneUnit     "\a\w\{-}\ze\%(_[nN]\=[iqrfIQRF]\|_[nN]\)\=\>" contained nextgroup=laneRepSep
+syn match laneRepSep   "_\ze\%([nN]\=[iqrfIQRF]\|[nN]\)\>" contained nextgroup=laneNullable,laneRep
+syn match laneNullable "[nN]\ze[iqrfIQRF]\=\>" contained nextgroup=laneRep
+syn match laneRep      "[iqrfIQRF]\>" contained
+
+" Context names: start context_walk ... end context_walk
+syn match laneContextPrefix "\<context_\ze\w" nextgroup=laneContextName
+syn match laneContextName   "\w\+" contained
+
+" --- Literals --------------------------------------------------------------
+syn match laneNumberError "\<\d[0-9.]*[A-Za-z_]\w*\>"
+syn match laneNumber      "\<\d\+\>"
+syn match laneNumber      "\<\d\+\.\d\+\>"
+syn match laneNumber      "\<0x[0-9A-Fa-f]\+\>"
+syn match laneNumber      "\<0b[01]\+\>"
+
+syn match  laneEscapeError +\\.+ contained
+syn match  laneEscape      +\\[\\"nt]+ contained
+syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError oneline
+
+" --- Operators -------------------------------------------------------------
+" A lone `%`, `=` or `!` is an error; the valid operators are defined after
+" it so they win where both match (`==`, `!=`).
+syn match laneOperatorError  "%\|=\|!"
+syn match laneOperatorSymbol ":=\|==\|!=\|<=\|>=\|<<%\=\|>>%\=\|[-+*]%\|++\|--\|+=\|-=\|[-+*/<>]"
+
+" --- Comments (last, so `//` wins over the `/` operator) ------------------
+syn keyword laneTodo contained TODO FIXME XXX
+syn match laneComment    "//.*$" contains=laneTodo
+syn match laneDocComment "///.*$" contains=laneTodo
+
+" --- Colours ---------------------------------------------------------------
+hi def link laneDeclaration         StorageClass
+hi def link laneControl             Statement
+hi def link laneOperator            Operator
+hi def link laneContract            PreProc
+hi def link laneLiteral             Boolean
+hi def link laneOther               Keyword
+hi def link laneCollection          Type
+
+hi def link laneConstant            Constant
+hi def link laneConstantDescription Constant
+hi def link laneType                Type
+hi def link laneFunction            Function
+hi def link laneFunctionDescription Function
+" laneDescription and laneRecordDescription keep the normal text colour.
+hi def link laneUnitSep            Comment
+hi def link laneUnit                Type
+hi def link laneRepSep              Comment
+hi def link laneRep                 StorageClass
+hi def link laneNullable            WarningMsg
+hi def link laneContextPrefix       Statement
+hi def link laneContextName         Label
+
+hi def link laneNumber              Number
+hi def link laneNumberError         Error
+hi def link laneString              String
+hi def link laneEscape              SpecialChar
+hi def link laneEscapeError         Error
+hi def link laneOperatorSymbol      Operator
+hi def link laneOperatorError       Error
+hi def link laneTodo                Todo
+hi def link laneComment             Comment
+hi def link laneDocComment          SpecialComment
+
+let b:current_syntax = "lane"
+
+let &cpo = s:cpo_save
+unlet s:cpo_save

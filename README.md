@@ -31,6 +31,7 @@ history holds earlier versions. The adversarial design review is in
 | `language/docs/` | Design notes and, later, the language reference |
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
+| `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |
 | `projects/advent-of-code/` | Advent of Code solutions in Lane (2015 practice; see its README) |
 | `projects/` | Other Lane programs (coreutils later) |
 

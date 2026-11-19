@@ -40,38 +40,161 @@ pub enum Kw {
 
 impl Kw {
     fn from_word(lower: &str) -> Option<Kw> {
-        Some(match lower {
-            "constant" => Kw::Constant,
-            "variable" => Kw::Variable,
-            "function" => Kw::Function,
-            "procedure" => Kw::Procedure,
-            "void" => Kw::Void,
-            "in" => Kw::In,
-            "out" => Kw::Out,
-            "return" => Kw::Return,
-            "start" => Kw::Start,
-            "end" => Kw::End,
-            "leave" => Kw::Leave,
-            "restart" => Kw::Restart,
-            "if" => Kw::If,
-            "else" => Kw::Else,
-            "and" => Kw::And,
-            "or" => Kw::Or,
-            "not" => Kw::Not,
-            "requires" => Kw::Requires,
-            "ensures" => Kw::Ensures,
-            "all" => Kw::All,
-            "xor" => Kw::Xor,
-            "for" => Kw::For,
-            "rem" => Kw::Rem,
-            "mod" => Kw::Mod,
-            "true" => Kw::True,
-            "false" => Kw::False,
-            "compare" => Kw::Compare,
-            "use" => Kw::Use,
-            _ => return None,
-        })
+        KEYWORDS
+            .iter()
+            .find(|entry| entry.word == lower)
+            .and_then(|entry| entry.token)
     }
+}
+
+/// What a keyword is for. Editors colour each kind differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeywordKind {
+    Declaration,
+    Control,
+    Operator,
+    Contract,
+    Literal,
+    Other,
+    Collection,
+}
+
+impl KeywordKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            KeywordKind::Declaration => "declaration",
+            KeywordKind::Control => "control",
+            KeywordKind::Operator => "operator",
+            KeywordKind::Contract => "contract",
+            KeywordKind::Literal => "literal",
+            KeywordKind::Other => "other",
+            KeywordKind::Collection => "collection",
+        }
+    }
+}
+
+/// One entry of the shared keyword list. `token` is the lexer's keyword for
+/// a current keyword, and `None` for a planned one. Planned keywords are not
+/// reserved yet, so they still lex as names.
+pub struct KeywordEntry {
+    pub word: &'static str,
+    pub kind: KeywordKind,
+    pub token: Option<Kw>,
+}
+
+impl KeywordEntry {
+    pub fn status(&self) -> &'static str {
+        if self.token.is_some() {
+            "current"
+        } else {
+            "planned"
+        }
+    }
+}
+
+const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEntry {
+    KeywordEntry {
+        word,
+        kind,
+        token: Some(token),
+    }
+}
+
+const fn planned(word: &'static str, kind: KeywordKind) -> KeywordEntry {
+    KeywordEntry {
+        word,
+        kind,
+        token: None,
+    }
+}
+
+/// The single source of truth for Lane's keywords (R93). The lexer reads
+/// it, `lane keywords` prints it, and `tests/editor_grammars.rs` checks the
+/// editor grammars in `editors/` against it.
+pub const KEYWORDS: &[KeywordEntry] = &[
+    current("constant", KeywordKind::Declaration, Kw::Constant),
+    current("variable", KeywordKind::Declaration, Kw::Variable),
+    current("function", KeywordKind::Declaration, Kw::Function),
+    current("procedure", KeywordKind::Declaration, Kw::Procedure),
+    current("void", KeywordKind::Declaration, Kw::Void),
+    current("in", KeywordKind::Control, Kw::In),
+    current("out", KeywordKind::Other, Kw::Out),
+    current("return", KeywordKind::Control, Kw::Return),
+    current("start", KeywordKind::Control, Kw::Start),
+    current("end", KeywordKind::Control, Kw::End),
+    current("leave", KeywordKind::Control, Kw::Leave),
+    current("restart", KeywordKind::Control, Kw::Restart),
+    current("if", KeywordKind::Control, Kw::If),
+    current("else", KeywordKind::Control, Kw::Else),
+    current("and", KeywordKind::Operator, Kw::And),
+    current("or", KeywordKind::Operator, Kw::Or),
+    current("not", KeywordKind::Operator, Kw::Not),
+    current("requires", KeywordKind::Contract, Kw::Requires),
+    current("ensures", KeywordKind::Contract, Kw::Ensures),
+    current("all", KeywordKind::Other, Kw::All),
+    current("for", KeywordKind::Control, Kw::For),
+    current("xor", KeywordKind::Operator, Kw::Xor),
+    current("rem", KeywordKind::Operator, Kw::Rem),
+    current("mod", KeywordKind::Operator, Kw::Mod),
+    current("true", KeywordKind::Literal, Kw::True),
+    current("false", KeywordKind::Literal, Kw::False),
+    // Reserved, but the constructs are not implemented in stage 0 yet.
+    current("compare", KeywordKind::Control, Kw::Compare),
+    current("use", KeywordKind::Other, Kw::Use),
+    // Planned (R38, R79-R82, R91, R92). Not reserved yet.
+    planned("on", KeywordKind::Control),
+    planned("null", KeywordKind::Literal),
+    planned("is", KeywordKind::Operator),
+    planned("otherwise", KeywordKind::Operator),
+    planned("record", KeywordKind::Declaration),
+    planned("choice", KeywordKind::Declaration),
+    planned("outcome", KeywordKind::Declaration),
+    planned("fifo", KeywordKind::Collection),
+    planned("lifo", KeywordKind::Collection),
+    planned("set", KeywordKind::Collection),
+    planned("map", KeywordKind::Collection),
+];
+
+/// `lane keywords [--json]`: print the shared keyword list.
+pub fn keywords_command(args: &[String]) -> std::process::ExitCode {
+    let json = match args {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => {
+            eprintln!("usage: lane keywords [--json]");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    if json {
+        print!("{}", keywords_json());
+    } else {
+        for entry in KEYWORDS {
+            println!(
+                "{:<10} {:<12} {}",
+                entry.word,
+                entry.kind.name(),
+                entry.status()
+            );
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+/// The keyword list as JSON. Words are lowercase ASCII letters, so nothing
+/// needs escaping.
+pub fn keywords_json() -> String {
+    let items: Vec<String> = KEYWORDS
+        .iter()
+        .map(|entry| {
+            format!(
+                "    {{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\"}}",
+                entry.word,
+                entry.kind.name(),
+                entry.status()
+            )
+        })
+        .collect();
+    format!("{{\n  \"keywords\": [\n{}\n  ]\n}}\n", items.join(",\n"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -595,5 +718,145 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             }
         };
         out.push(make(&c, tok));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `Kw` variant. The exhaustive match in `position` stops this list
+    /// from silently missing a new variant: adding one fails to compile until
+    /// it is placed here too.
+    const ALL_KW: [Kw; 28] = [
+        Kw::Constant,
+        Kw::Variable,
+        Kw::Function,
+        Kw::Procedure,
+        Kw::Void,
+        Kw::In,
+        Kw::Out,
+        Kw::Return,
+        Kw::Start,
+        Kw::End,
+        Kw::Leave,
+        Kw::Restart,
+        Kw::If,
+        Kw::Else,
+        Kw::And,
+        Kw::Or,
+        Kw::Not,
+        Kw::Requires,
+        Kw::Ensures,
+        Kw::All,
+        Kw::For,
+        Kw::Xor,
+        Kw::Rem,
+        Kw::Mod,
+        Kw::True,
+        Kw::False,
+        Kw::Compare,
+        Kw::Use,
+    ];
+
+    fn position(k: Kw) -> usize {
+        match k {
+            Kw::Constant => 0,
+            Kw::Variable => 1,
+            Kw::Function => 2,
+            Kw::Procedure => 3,
+            Kw::Void => 4,
+            Kw::In => 5,
+            Kw::Out => 6,
+            Kw::Return => 7,
+            Kw::Start => 8,
+            Kw::End => 9,
+            Kw::Leave => 10,
+            Kw::Restart => 11,
+            Kw::If => 12,
+            Kw::Else => 13,
+            Kw::And => 14,
+            Kw::Or => 15,
+            Kw::Not => 16,
+            Kw::Requires => 17,
+            Kw::Ensures => 18,
+            Kw::All => 19,
+            Kw::For => 20,
+            Kw::Xor => 21,
+            Kw::Rem => 22,
+            Kw::Mod => 23,
+            Kw::True => 24,
+            Kw::False => 25,
+            Kw::Compare => 26,
+            Kw::Use => 27,
+        }
+    }
+
+    #[test]
+    fn lexer_keywords_match_shared_list() {
+        for (i, &k) in ALL_KW.iter().enumerate() {
+            assert_eq!(position(k), i, "ALL_KW is out of order at {k:?}");
+            // The spelling the diagnostics use (`Tok::describe`).
+            let word = format!("{k:?}").to_lowercase();
+            let listed: Vec<&KeywordEntry> =
+                KEYWORDS.iter().filter(|e| e.token == Some(k)).collect();
+            assert_eq!(
+                listed.len(),
+                1,
+                "{k:?} must be listed once in KEYWORDS as current"
+            );
+            assert_eq!(listed[0].word, word, "KEYWORDS spells {k:?} differently");
+            assert_eq!(Kw::from_word(&word), Some(k));
+        }
+        let current = KEYWORDS.iter().filter(|e| e.token.is_some()).count();
+        assert_eq!(current, ALL_KW.len(), "KEYWORDS and the lexer disagree");
+    }
+
+    #[test]
+    fn shared_list_is_well_formed() {
+        for (i, entry) in KEYWORDS.iter().enumerate() {
+            assert!(
+                !entry.word.is_empty() && entry.word.bytes().all(|b| b.is_ascii_lowercase()),
+                "keyword `{}` must be lowercase letters (R93)",
+                entry.word
+            );
+            assert!(
+                KEYWORDS[..i].iter().all(|e| e.word != entry.word),
+                "keyword `{}` is listed twice",
+                entry.word
+            );
+        }
+    }
+
+    #[test]
+    fn planned_keywords_still_lex_as_names() {
+        for entry in KEYWORDS.iter().filter(|e| e.token.is_none()) {
+            let mut diags = Vec::new();
+            let tokens = lex(entry.word, &mut diags, &mut Vec::new());
+            assert!(diags.is_empty());
+            assert_eq!(tokens[0].tok, Tok::Ident(entry.word.to_string()));
+        }
+    }
+
+    #[test]
+    fn keywords_lex_case_insensitively() {
+        let mut diags = Vec::new();
+        let tokens = lex("If END", &mut diags, &mut Vec::new());
+        assert_eq!(tokens[0].tok, Tok::Keyword(Kw::If));
+        assert_eq!(tokens[1].tok, Tok::Keyword(Kw::End));
+    }
+
+    #[test]
+    fn keywords_json_lists_every_entry() {
+        let json = keywords_json();
+        for entry in KEYWORDS {
+            let item = format!(
+                "{{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\"}}",
+                entry.word,
+                entry.kind.name(),
+                entry.status()
+            );
+            assert!(json.contains(&item), "missing {item}");
+        }
     }
 }

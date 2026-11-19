@@ -48,6 +48,11 @@ COMMANDS
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 
+  keywords [--json]
+      Lists every keyword with its kind, marked current or planned
+      (planned ones are not reserved yet). Editor syntax colouring in
+      editors/ is checked against this list.
+
   preheat
       Checks your installation and explains anything that is wrong.
 

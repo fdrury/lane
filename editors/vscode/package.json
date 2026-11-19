@@ -1,0 +1,32 @@
+{
+  "name": "lane-language",
+  "displayName": "Lane",
+  "description": "Syntax colouring for the Lane programming language",
+  "version": "0.0.1",
+  "publisher": "lane-lang",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lane",
+        "aliases": ["Lane", "lane"],
+        "extensions": [".lane"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lane",
+        "scopeName": "source.lane",
+        "path": "./syntaxes/lane.tmLanguage.json"
+      }
+    ]
+  }
+}
