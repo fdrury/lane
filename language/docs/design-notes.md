@@ -140,22 +140,22 @@ meaning.
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
-| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0 (not native) |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0 (not native) |
-| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0 (not native) (choices and nullables; outcomes wait on R38) |
-| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0 (not native) |
+| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
+| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices and nullables; outcomes wait on R38) |
+| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays. | Decided; not yet implemented |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). | Decided; not yet implemented |
-| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented in stage 0 (not native) |
+| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented in stage 0, natively too |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided |
 | R89 | A collection's organization is part of its name, after the element type: `todo__point_fifo`, `undo__edit_lifo`, `seen__point_set`, `signal__count_i_map`. | Decided in principle; exact suffixes and key syntax open |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
-| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0 (not native) |
+| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
 | R92 | Collections are `queue`, `set`, and `map` (the separate `fifo`/`lifo` kinds are collapsed into `queue`). Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. | Decided |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
-| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; implemented in stage 0 (not native) |
+| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; not yet implemented |
 
 ---
@@ -676,8 +676,9 @@ and interrupt handlers. Stage 0: `lane run file.lane --start solve`.
 ## 8. Data types (proposed unless noted)
 
 Choices, records, nullable values, `on`, and methods are implemented in
-stage 0's checker, tree-walker, and VM, not yet in the native back end
-(which rejects them with L0701).
+stage 0's checker, tree-walker, and VM, and in the native back end
+(except nullable text and bit patterns, L0701; layouts in
+`language/stage0/src/native/README.md`).
 
 One family, each a generalization of the last:
 1. **Choice** (enumeration, R80, implemented):
@@ -1187,9 +1188,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   fixed template per operation, run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
-  every test program and AoC 2015 day (days 7 and 9 in their versions
-  from before records). MD5: about 25x faster than the
-  VM (1.5 µs per hash). Design and differences:
+  every test program and AoC 2015 day (days 7 and 9 also in their
+  versions from before records). MD5: about 25x faster than the
+  VM (1.5 µs per hash); day 9 (records) about 25x. Design and differences:
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
@@ -1197,8 +1198,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `to_count`.
 - **Records, choices, nullable values, `on`, and methods** (R79-R85,
   R91, R94; section 8): in the checker, the tree-walker, and the VM, with
-  the program folder's `.recipe` files read first (section 4.3). The
-  native back end rejects them (L0701).
+  the program folder's `.recipe` files read first (section 4.3), and in
+  the native back end: records and nullable values are laid out in
+  memory and passed by address, choices are their member's position.
+  Nullable text and bit patterns are not native yet (L0701).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, and `null`.
 - **Not yet:** units and domain types in recipes, fixed point, outcomes,

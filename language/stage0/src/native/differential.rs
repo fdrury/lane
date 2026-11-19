@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diag::render_human;
 use crate::tests as shared;
+use crate::Recipe;
 
 /// The file name used in error reports by both engines.
 const FILE: &str = "program.lane";
@@ -41,8 +42,19 @@ impl Drop for Dir {
 }
 
 fn on_vm(src: &str, entry: &str, dir: &Path) -> Outcome {
+    on_vm_with(src, &[], entry, dir)
+}
+
+fn on_vm_with(src: &str, recipes: &[Recipe], entry: &str, dir: &Path) -> Outcome {
     let mut out = Vec::new();
-    let result = crate::run_source(src, entry, dir.to_path_buf(), &mut out);
+    let result = crate::run_program(
+        crate::Engine::Vm,
+        src,
+        recipes,
+        entry,
+        dir.to_path_buf(),
+        &mut out,
+    );
     let (stderr, exit) = match result {
         Ok(_) => (String::new(), 0),
         Err(diags) => (
@@ -58,7 +70,11 @@ fn on_vm(src: &str, entry: &str, dir: &Path) -> Outcome {
 }
 
 fn build(src: &str, entry: &str) -> Result<Vec<u8>, String> {
-    let (program, diags) = crate::front_end(src);
+    build_with(src, &[], entry)
+}
+
+fn build_with(src: &str, recipes: &[Recipe], entry: &str) -> Result<Vec<u8>, String> {
+    let (program, diags) = crate::front_end_with(src, recipes);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == crate::diag::Severity::Error)
@@ -70,7 +86,12 @@ fn build(src: &str, entry: &str) -> Result<Vec<u8>, String> {
 }
 
 fn native(name: &str, src: &str, entry: &str, dir: &Path) -> Outcome {
-    let exe = build(src, entry).unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
+    native_with(name, src, &[], entry, dir)
+}
+
+fn native_with(name: &str, src: &str, recipes: &[Recipe], entry: &str, dir: &Path) -> Outcome {
+    let exe =
+        build_with(src, recipes, entry).unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
     let path = dir.join(format!("{name}.exe"));
     std::fs::write(&path, exe).unwrap();
     let out = std::process::Command::new(&path).output().unwrap();
@@ -83,9 +104,20 @@ fn native(name: &str, src: &str, entry: &str, dir: &Path) -> Outcome {
 
 /// Run `src` on both engines, require identical outcomes, and return it.
 fn same(name: &str, src: &str, entry: &str, files: &[(&str, &[u8])]) -> Outcome {
+    same_with(name, src, &[], entry, files)
+}
+
+/// `same`, with these recipes.
+fn same_with(
+    name: &str,
+    src: &str,
+    recipes: &[Recipe],
+    entry: &str,
+    files: &[(&str, &[u8])],
+) -> Outcome {
     let dir = Dir::new(name, files);
-    let vm = on_vm(src, entry, &dir.0);
-    let native = native(name, src, entry, &dir.0);
+    let vm = on_vm_with(src, recipes, entry, &dir.0);
+    let native = native_with(name, src, recipes, entry, &dir.0);
     assert_eq!(native, vm, "{name}: native and VM disagree");
     native
 }
@@ -93,6 +125,30 @@ fn same(name: &str, src: &str, entry: &str, files: &[(&str, &[u8])]) -> Outcome 
 fn ok(name: &str, src: &str, entry: &str, files: &[(&str, &[u8])], stdout: &str) {
     let o = same(name, src, entry, files);
     assert_eq!((o.stdout.as_str(), o.exit), (stdout, 0), "{name}");
+}
+
+/// `ok` for a program using the test recipe `shared::TYPES`.
+fn typed_ok(name: &str, src: &str, stdout: &str) {
+    let o = same_with(name, src, &shared::types(), "main", &[]);
+    assert_eq!(
+        (o.stdout.as_str(), o.exit),
+        (stdout, 0),
+        "{name}:\n{}",
+        o.stderr
+    );
+}
+
+/// A program using `shared::TYPES` that stops with `code` at `line`.
+fn typed_fails(name: &str, src: &str, code: &str, line: u32) -> Outcome {
+    let o = same_with(name, src, &shared::types(), "main", &[]);
+    assert_eq!(o.exit, 1, "{name}");
+    assert_eq!(
+        error_at(&o),
+        (code.to_string(), line),
+        "{name}:\n{}",
+        o.stderr
+    );
+    o
 }
 
 /// The error code and line of a failed run.
@@ -426,60 +482,279 @@ fn unsupported_programs_fail_to_build() {
     assert!(e.starts_with("error[L0623]"), "{e}");
 }
 
-/// Records, choices, nullable values, `on`, and methods run on the VM but
-/// are rejected natively (L0701), as are the AoC days that use them.
+// ----- Records, choices, nullable values, `on`, and methods (R79-R94).
+
+/// The dual-engine test programs of `main.rs`, natively.
 #[test]
-fn records_choices_and_nullables_are_rejected_natively() {
-    let recipe = [crate::Recipe {
-        file: "aoc2015.recipe".into(),
-        source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+fn record_choice_and_nullable_programs_match_the_vm() {
+    for (k, (src, out)) in shared::record_programs().into_iter().enumerate() {
+        typed_ok(&format!("records{k}"), &src, out);
+    }
+    let (src, out) = shared::methods_program();
+    typed_ok("methods", &src, out);
+    let (src, out) = shared::choices_program();
+    typed_ok("choices", &src, out);
+    let (src, out) = shared::nullables_program();
+    typed_ok("nullables", &src, out);
+}
+
+/// Every kind of field, printed, compared, assigned through paths, passed,
+/// returned, and kept at module level.
+const SHAPES: &str = "record Point {
+    x__count_i;
+    y__count_i;
+}
+
+record Cell {
+    kind__gate;
+    mark__character;
+    seen__flag;
+    mask__bits16;
+    at__point;
+    best__count_ni;
+    near__point_n;
+    label__text[6];
+    grid__count_i[2][3];
+    path__point[2];
+    marks__count_ni[3];
+}
+
+choice Gate {
+    AND__GATE,
+    OR__GATE,
+    NOT__GATE,
+}
+";
+
+const SHAPES_PROGRAM: &str = r#"constant ORIGIN__POINT := Point {
+    x__count_i := 0,
+    y__count_i := 0,
+};
+variable visits__count_i := 0;
+variable last__point_n := null;
+
+function moved__point(from__point, dx__count_i, dy__count_i) {
+    variable to__point := from__point;
+    to__point.x__count_i += dx__count_i;
+    to__point.y__count_i += dy__count_i;
+    return to__point;
+}
+
+// The point farther from the origin, or null if they are the same.
+function farther__point_n(a__point, b__point) {
+    start context_pick if a__point == b__point {
+        return null;
+    } else if (a__point.x__count_i + a__point.y__count_i) > (b__point.x__count_i + b__point.y__count_i) {
+        return a__point;
+    } else {
+        // b is at least as far
+        return b__point;
+    } end context_pick
+}
+
+procedure visit(at__point) {
+    visits__count_i++;
+    last__point_n := at__point;
+    return;
+}
+
+variable home__point := ORIGIN__POINT.moved__point(5, 6);
+
+// The argument is a copy: changing `home__point` doesn't change it.
+procedure drift(from__point) {
+    home__point.x__count_i += 10;
+    print(from__point.x__count_i);
+    print(home__point.x__count_i);
+    return;
+}
+
+function same_place__point(at__point) {
+    return at__point.moved__point(0, 0);
+}
+
+function next_gate__gate(kind__gate) {
+    start context_next on kind__gate {
+        AND__GATE {
+            return OR__GATE;
+        }
+        OR__GATE {
+            return NOT__GATE;
+        }
+        NOT__GATE {
+            return AND__GATE;
+        }
+    } end context_next
+}
+
+function cell_at__cell(where__point) {
+    return Cell {
+        kind__gate := AND__GATE,
+        mark__character := "m",
+        seen__flag := false,
+        mask__bits16 := 0x00ff,
+        at__point := where__point.same_place__point(),
+        best__count_ni := null,
+        near__point_n := null,
+        label__text := "cell",
+        grid__count_i := { all 1 },
+        path__point := { all where__point },
+        marks__count_ni := { all null },
+    };
+}
+
+procedure main(void) {
+    drift(home__point);
+    print(home__point);
+    variable corners__point[3] := {
+        ORIGIN__POINT,
+        home__point,
+        ORIGIN__POINT.moved__point(1, 2),
+    };
+    print(corners__point);
+    corners__point[0] := corners__point[0].same_place__point().moved__point(7, 7);
+    print(corners__point[0]);
+    variable c__cell := cell_at__cell(ORIGIN__POINT.moved__point(2, 3));
+    print(c__cell);
+    c__cell.kind__gate.next_gate__gate();
+    print(c__cell.kind__gate);
+    c__cell.best__count_ni := 7;
+    c__cell.near__point_n := c__cell.at__point;
+    c__cell.grid__count_i[1][2] := 9;
+    c__cell.marks__count_ni[1] := 4;
+    c__cell.path__point[1].y__count_i := -4;
+    c__cell.label__text := "ab";
+    c__cell.mask__bits16 := c__cell.mask__bits16 <<% 4;
+    c__cell.seen__flag := not c__cell.seen__flag;
+    print(c__cell);
+    print(c__cell.grid__count_i[1]);
+    print(c__cell.label__text.size());
+    print(c__cell.path__point);
+    print(c__cell.near__point_n otherwise ORIGIN__POINT);
+    variable far__point_n := farther__point_n(c__cell.at__point, ORIGIN__POINT);
+    print(far__point_n otherwise ORIGIN__POINT);
+    print(farther__point_n(ORIGIN__POINT, ORIGIN__POINT) otherwise c__cell.at__point);
+    print(farther__point_n(ORIGIN__POINT, ORIGIN__POINT) is null);
+    start context_far on far__point_n {
+        null {
+            print(0);
+            leave context_far;
+        }
+        not null {
+            print(far__point_n.x__count_i);
+            leave context_far;
+        }
+    } end context_far
+    variable p__point := farther__point_n(ORIGIN__POINT, ORIGIN__POINT) otherwise ORIGIN__POINT.moved__point(1, 1);
+    print(p__point);
+    variable zero__count_i := 0;
+    variable q__count_ni := 5;
+    print(q__count_ni otherwise (1 / zero__count_i));
+    print(last__point_n otherwise ORIGIN__POINT);
+    visit(p__point);
+    visit(c__cell.path__point[1]);
+    print(visits__count_i);
+    print(last__point_n otherwise ORIGIN__POINT);
+    variable cells__cell[2] := { all c__cell };
+    cells__cell[0].at__point := ORIGIN__POINT;
+    print(cells__cell[0] == cells__cell[1]);
+    cells__cell[0] := cells__cell[1];
+    print(cells__cell[0] == cells__cell[1]);
+    start context_each for each__cell in cells__cell {
+        cells__cell[1].best__count_ni := null;
+        print(each__cell.best__count_ni otherwise -1);
+        restart context_each;
+    } end context_each
+    print(cells__cell[1].best__count_ni otherwise -1);
+    variable gates__gate_n[3] := { all null };
+    gates__gate_n[1] := OR__GATE;
+    print(gates__gate_n[1] otherwise AND__GATE);
+    print(gates__gate_n[2] otherwise NOT__GATE);
+    null := cell_at__cell(ORIGIN__POINT);
+    variable flags__flag_n[2] := { all true };
+    flags__flag_n[0] := null;
+    print(flags__flag_n[0] otherwise false);
+    print(flags__flag_n[1] otherwise false);
+    return;
+}
+"#;
+
+#[test]
+fn records_of_every_shape_match_the_vm() {
+    let recipes = [Recipe {
+        file: "shapes.recipe".into(),
+        source: SHAPES.into(),
     }];
-    for (day, entry, first) in [
-        (
-            include_str!("../../../../projects/advent-of-code/2015/day07.lane"),
-            "solve",
-            "`NO_WORD__WORD` holds a record or choice",
-        ),
-        (
-            include_str!("../../../../projects/advent-of-code/2015/day09.lane"),
-            "solve",
-            "`NO_WORD__WORD` holds a record or choice",
-        ),
-    ] {
-        let (program, diags) = crate::front_end_with(day, &recipe);
-        assert!(diags.is_empty(), "{diags:#?}");
-        let e = super::codegen::build(&program, entry, FILE, day)
-            .err()
-            .unwrap();
-        assert_eq!(e.code, "L0701");
-        assert!(e.message.contains(first), "{}", e.message);
-    }
-    for (src, what) in [
-        (
-            "procedure main(void) {\n    variable best__count_ni := null;\n    return;\n}\n",
-            "nullable",
-        ),
-        (
-            "procedure main(void) {\n    variable k__gate := AND__GATE;\n    return;\n}\n",
-            "record or choice",
-        ),
-        (
-            "procedure main(void) {\n    print(AND__GATE);\n    return;\n}\n",
-            "choices",
-        ),
-    ] {
-        let recipe = [crate::Recipe {
-            file: "t.recipe".into(),
-            source: "choice Gate {\n    AND__GATE,\n}\n".into(),
-        }];
-        let (program, diags) = crate::front_end_with(src, &recipe);
-        assert!(diags.is_empty(), "{diags:#?}");
-        let e = super::codegen::build(&program, "main", FILE, src)
-            .err()
-            .unwrap();
-        assert_eq!(e.code, "L0701");
-        assert!(e.message.contains(what), "{}", e.message);
-    }
+    let o = same_with("shapes", SHAPES_PROGRAM, &recipes, "main", &[]);
+    assert_eq!(o.exit, 0, "{}", o.stderr);
+    assert!(
+        o.stdout
+            .starts_with("5\n15\nPoint { x__count_i := 15, y__count_i := 6 }\n")
+            && o.stdout.contains("\nCell { kind__gate := AND__GATE"),
+        "{}",
+        o.stdout
+    );
+}
+
+/// Run-time errors inside records and nullable values.
+#[test]
+fn record_errors_match_the_vm() {
+    let wheel = shared::main_with(
+        "    variable my__car := Car {
+        front__wheel_state := Wheel_State {
+            speed__count_i := 1,
+            slip__count_i := 0,
+            brake__flag := false,
+        },
+        history__count_i := { all 0 },
+        name__text := \"car\",
+        best__count_ni := null,
+    };
+    variable i__count_i := 3;
+    my__car.history__count_i[i__count_i] := 1;
+",
+    );
+    typed_fails("field_bounds", &wheel, "L1001", 13);
+    let text = wheel.replace(
+        "my__car.history__count_i[i__count_i] := 1;",
+        "my__car.name__text := \"a long name\";",
+    );
+    let o = typed_fails("field_text", &text, "L1011", 13);
+    assert!(o
+        .stderr
+        .contains("cannot store 11 items into an array of 8"));
+    let read = wheel.replace(
+        "my__car.history__count_i[i__count_i] := 1;",
+        "print(my__car.history__count_i[i__count_i]);",
+    );
+    typed_fails("read_bounds", &read, "L1001", 13);
+    let contract = format!(
+        "function speed__count_i(wheel__wheel_state)
+requires wheel__wheel_state.speed__count_i > 5;
+{{
+    return wheel__wheel_state.speed__count_i;
+}}
+{}",
+        shared::main_with(
+            "    variable w__wheel_state := Wheel_State {
+        speed__count_i := 1,
+        slip__count_i := 0,
+        brake__flag := false,
+    };
+    print(w__wheel_state.speed__count_i());
+"
+        )
+    );
+    let o = typed_fails("record_contract", &contract, "L1013", 2);
+    assert!(o.stderr.contains("called from line 12"), "{}", o.stderr);
+}
+
+/// Nullable text and bit patterns are not compiled natively yet.
+#[test]
+fn nullable_text_and_bit_patterns_are_rejected_natively() {
+    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    print(mask__bits8_n otherwise 0x01);\n    return;\n}\n";
+    let e = build(src, "main").unwrap_err();
+    assert!(e.starts_with("error[L0701]"), "{e}");
+    assert!(e.contains("nullable text and bit patterns"), "{e}");
 }
 
 #[test]
@@ -529,25 +804,40 @@ fn aoc_day_6() {
     aoc("06", day!("06"), "solve", input, "[AoC example removed]\n[AoC example removed]\n");
 }
 
+/// A day that uses the records and choices in `aoc2015.recipe`.
+fn aoc_typed(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
+    let recipes = [Recipe {
+        file: "aoc2015.recipe".into(),
+        source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+    }];
+    let file = format!("input_day{day}.txt");
+    let name = format!("day{day}_{entry}_typed");
+    let o = same_with(
+        &name,
+        src,
+        &recipes,
+        entry,
+        &[(file.as_str(), input.as_bytes())],
+    );
+    assert_eq!((o.stdout.as_str(), o.exit), (stdout, 0), "{name}");
+}
+
 #[test]
 fn aoc_days_7_to_10() {
     let circuit = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    // Days 7 and 9 now use records, choices, and nullable values, which
-    // the native back end rejects (below); their earlier versions keep
-    // the native coverage.
+    let wires = "[AoC example removed]\n";
+    // Days 7 and 9 use records, choices, and nullable values; their
+    // versions from before records stay as extra coverage.
+    aoc_typed("07", day!("07"), "example", circuit, wires);
+    aoc_typed("07", day!("07"), "solve", circuit, "0\n0\n");
     let day07 = include_str!("testdata/aoc2015_day07_flat.lane");
-    aoc(
-        "07",
-        day07,
-        "example",
-        circuit,
-        "[AoC example removed]\n",
-    );
+    aoc("07", day07, "example", circuit, wires);
     aoc("07", day07, "solve", circuit, "0\n0\n");
     let strings = "[AoC example removed]";
     aoc("08", day!("08"), "solve", strings, "[AoC example removed]");
     let routes = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
+    aoc_typed("09", day!("09"), "solve", routes, "[AoC example removed]\n");
     let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
     aoc("09", day09, "solve", routes, "[AoC example removed]\n");
     aoc(

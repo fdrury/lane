@@ -1082,7 +1082,7 @@ procedure main(void) {
 
     // ----- records, choices, nullable values, `on`, methods (R79-R94) -----
 
-    const TYPES: &str = "// Types for the tests.
+    pub(crate) const TYPES: &str = "// Types for the tests.
 record Wheel_State {
     speed__count_i;
     slip__count_i;
@@ -1103,7 +1103,7 @@ choice Gate {
 }
 ";
 
-    fn types() -> Vec<super::Recipe> {
+    pub(crate) fn types() -> Vec<super::Recipe> {
         vec![super::Recipe {
             file: "types.recipe".into(),
             source: TYPES.into(),
@@ -1123,7 +1123,7 @@ choice Gate {
     }
 
     /// A procedure `main` with `body`, indented by the caller.
-    fn main_with(body: &str) -> String {
+    pub(crate) fn main_with(body: &str) -> String {
         format!("procedure main(void) {{\n{body}    return;\n}}\n")
     }
 
@@ -1134,9 +1134,10 @@ choice Gate {
     };
 ";
 
-    #[test]
-    fn records_have_fields_literals_and_equality() {
-        let src = main_with(&format!(
+    /// Programs using records, with their output on both engines (and
+    /// natively: `native/differential.rs` runs them too).
+    pub(crate) fn record_programs() -> Vec<(String, &'static str)> {
+        let fields = main_with(&format!(
             "{WHEEL}    print(Front__Wheel_State);
     Front__Wheel_State.speed__count_i++;
     Front__Wheel_State.slip__count_i += 3;
@@ -1161,14 +1162,9 @@ choice Gate {
     print(wheels__wheel_state[0] != Front__Wheel_State);
 "
         ));
-        assert_eq!(
-            typed(&src).unwrap(),
-            "Wheel_State { speed__count_i := 10, slip__count_i := 2, brake__flag := false }\n\
-             11\n{0, 7, 0}\n3\n9\nlane\n99\nfalse\ntrue\nfalse\n"
-        );
         // Records are passed and returned: a function returns several
         // results this way (R79).
-        let src = format!(
+        let results = format!(
             "function stopped__wheel_state(wheel__wheel_state) {{
     variable result__wheel_state := wheel__wheel_state;
     result__wheel_state.speed__count_i := 0;
@@ -1182,10 +1178,25 @@ choice Gate {
 "
             ))
         );
-        assert_eq!(
-            typed(&src).unwrap(),
-            "Wheel_State { speed__count_i := 0, slip__count_i := 2, brake__flag := true }\ntrue\n"
-        );
+        vec![
+            (
+                fields,
+                "Wheel_State { speed__count_i := 10, slip__count_i := 2, brake__flag := false }\n\
+                 11\n{0, 7, 0}\n3\n9\nlane\n99\nfalse\ntrue\nfalse\n",
+            ),
+            (
+                results,
+                "Wheel_State { speed__count_i := 0, slip__count_i := 2, brake__flag := true }\n\
+                 true\n",
+            ),
+        ]
+    }
+
+    #[test]
+    fn records_have_fields_literals_and_equality() {
+        for (src, out) in record_programs() {
+            assert_eq!(typed(&src).unwrap(), out);
+        }
     }
 
     #[test]
@@ -1255,6 +1266,36 @@ choice Gate {
 
     #[test]
     fn methods_call_functions_on_their_first_parameter() {
+        let (src, out) = methods_program();
+        let wrong = src.replace(
+            "    report(Front__Wheel_State);\n",
+            "    Front__Wheel_State.report();\n",
+        );
+        let c = typed_codes(&wrong);
+        assert_eq!(c, vec!["L0809"], "{c:?}");
+        assert_eq!(typed(&src).unwrap(), out);
+        // The first parameter must take the receiver, and the statement
+        // form stores the result, so it must have the receiver's type.
+        let wrong = format!(
+            "function total__count_i(wheel__wheel_state) {{
+    return wheel__wheel_state.speed__count_i;
+}}
+{}",
+            main_with(&format!(
+                "{WHEEL}    variable n__count_i := 1;
+    print(n__count_i.total__count_i());
+    Front__Wheel_State.total__count_i();
+    print(n__count_i.print());
+"
+            ))
+        );
+        assert_eq!(typed_codes(&wrong), vec!["L0808", "L0809", "L0808"]);
+        // `.length`, `.size()` and `.restarts()` keep their meaning.
+        assert_eq!(run(LENGTH_AND_SIZE).unwrap(), "8\n4\n3\n5\n");
+    }
+
+    /// Methods (R85), with the program's output.
+    pub(crate) fn methods_program() -> (String, &'static str) {
         let src = format!(
             "function braked__wheel_state(wheel__wheel_state, amount__count_i) {{
     variable result__wheel_state := wheel__wheel_state;
@@ -1285,39 +1326,21 @@ procedure report(wheel__wheel_state) {{
     variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
     wheels__wheel_state[1].braked__wheel_state(6);
     print(wheels__wheel_state[1].speed__count_i);
-    Front__Wheel_State.report();
+    report(Front__Wheel_State);
 "
             ))
         );
-        let c = typed_codes(&src);
-        assert_eq!(c, vec!["L0809"], "{c:?}");
-        let src = src.replace(
-            "    Front__Wheel_State.report();\n",
-            "    report(Front__Wheel_State);\n",
-        );
-        assert_eq!(typed(&src).unwrap(), "12\n6\n7\n20\n12\n0\n6\n");
-        // The first parameter must take the receiver, and the statement
-        // form stores the result, so it must have the receiver's type.
-        let wrong = format!(
-            "function total__count_i(wheel__wheel_state) {{
-    return wheel__wheel_state.speed__count_i;
-}}
-{}",
-            main_with(&format!(
-                "{WHEEL}    variable n__count_i := 1;
-    print(n__count_i.total__count_i());
-    Front__Wheel_State.total__count_i();
-    print(n__count_i.print());
-"
-            ))
-        );
-        assert_eq!(typed_codes(&wrong), vec!["L0808", "L0809", "L0808"]);
-        // `.length`, `.size()` and `.restarts()` keep their meaning.
-        assert_eq!(run(LENGTH_AND_SIZE).unwrap(), "8\n4\n3\n5\n");
+        (src, "12\n6\n7\n20\n12\n0\n6\n")
     }
 
     #[test]
     fn choices_and_on() {
+        let (src, out) = choices_program();
+        assert_eq!(typed(&src).unwrap(), out);
+    }
+
+    /// Choices and `on` (R80, R81), with the program's output.
+    pub(crate) fn choices_program() -> (String, &'static str) {
         let src = format!(
             "function apply__count_i(kind__gate, a__count_i, b__count_i) {{
     start context_apply on kind__gate {{
@@ -1356,10 +1379,10 @@ procedure report(wheel__wheel_state) {{
 ",
             )
         );
-        assert_eq!(
-            typed(&src).unwrap(),
-            "OR__GATE\n7\n12\nfalse\ntrue\n{NOT__GATE, NOT__GATE}\n2\n"
-        );
+        (
+            src,
+            "OR__GATE\n7\n12\nfalse\ntrue\n{NOT__GATE, NOT__GATE}\n2\n",
+        )
     }
 
     #[test]
@@ -1446,6 +1469,13 @@ procedure report(wheel__wheel_state) {{
 
     #[test]
     fn nullable_values() {
+        let (src, out) = nullables_program();
+        assert_eq!(typed(&src).unwrap(), out);
+    }
+
+    /// Nullable values, `on`, `is null`, `otherwise`, and `null :=` (R82,
+    /// R91, R94), with the program's output.
+    pub(crate) fn nullables_program() -> (String, &'static str) {
         let src = format!(
             "function find__count_ni(values__count_i[], wanted__count_i) {{
     start context_each for value__count_i in values__count_i {{
@@ -1531,10 +1561,10 @@ function plus_one__count_i(value__count_i) {{
 ",
             )
         );
-        assert_eq!(
-            typed(&src).unwrap(),
-            "102\ntrue\nfalse\n-1\n-2\n5\ntrue\nfalse\ntrue\n7\n4\nfalse\n"
-        );
+        (
+            src,
+            "102\ntrue\nfalse\n-1\n-2\n5\ntrue\nfalse\ntrue\n7\n4\nfalse\n",
+        )
     }
 
     #[test]
@@ -1755,22 +1785,23 @@ variable Count__Count_I := 0;
         assert_eq!(files, vec!["a.recipe", "b.recipe"]);
     }
 
+    /// The native back end compiles them too (`native/differential.rs`
+    /// runs the programs and compares them with the VM on Windows).
     #[test]
-    fn records_choices_and_nullables_are_rejected_natively() {
-        let src = main_with(&format!(
-            "{WHEEL}    print(Front__Wheel_State.speed__count_i);\n"
-        ));
-        let (program, diags) = super::front_end_with(&src, &types());
-        assert!(diags.is_empty(), "{diags:#?}");
-        let e = crate::native::codegen::build(&program, "main", "main.lane", &src)
-            .err()
-            .unwrap();
-        assert_eq!(e.code, "L0701");
-        assert!(
-            e.message.contains("not supported natively yet"),
-            "{}",
-            e.message
-        );
+    fn records_choices_and_nullables_compile_natively() {
+        let mut programs: Vec<String> = record_programs().into_iter().map(|p| p.0).collect();
+        programs.extend([
+            methods_program().0,
+            choices_program().0,
+            nullables_program().0,
+        ]);
+        for src in programs {
+            let (program, diags) = super::front_end_with(&src, &types());
+            assert!(diags.is_empty(), "{diags:#?}");
+            if let Err(e) = crate::native::codegen::build(&program, "main", "main.lane", &src) {
+                panic!("{}", crate::diag::render_human(&e, "main.lane", &src));
+            }
+        }
     }
 
     #[test]

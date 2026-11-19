@@ -48,8 +48,7 @@ COMMANDS
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder. A recipe declares the records (grouped values)
       and choices (named alternatives) that the programs in its folder
-      share. `lane build` doesn't compile records, choices, or nullable
-      values yet; `lane run` does.
+      share.
 
   explain <CODE>
       Full explanation of an error code, with how to fix it.

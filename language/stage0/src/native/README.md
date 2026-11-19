@@ -10,7 +10,10 @@ The goal is that a native program behaves exactly as `lane run` does on
 the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
 line), and exit code 1 on error, 0 on success. `differential.rs` checks
-this on every stage 0 test program and on the ten Advent of Code 2015 days.
+this on every stage 0 test program (including those for records,
+choices, nullable values, `on`, and methods) and on the ten Advent of
+Code 2015 days; days 7 and 9 also run in their versions from before
+records (`testdata/`), as extra coverage.
 
 | File | Role |
 |------|------|
@@ -32,17 +35,70 @@ Each value's machine type is fixed when compiling:
 | `__text` | an array of characters |
 | `__bits8/16/32/64` | exact-width unsigned, 1/2/4/8 bytes in arrays |
 | bit-pattern literal | width 0, as in the VM: it takes the width of where it is used |
+| a choice (`__gate`) | the member's position (0, 1, ...), 4 bytes in arrays and records |
+| a record (`__wheel_state`) | its fields in memory (below) |
+| nullable (`_ni`, `_n`) | the value, then a presence byte (below) |
 
 A declaration's type is its initializer's type, as in the VM; the name
 must agree with it (a mismatch is a build error, L0701), and `__bitsN`
-names size their literals as the VM does. Parameters have no initializer,
-so their type comes from the name alone (no type means whole number).
-A function's result type is that of its `return` values, which must all
-agree. `_q`, `_r` and `_f` names are rejected (L0701), and so are
-records, choices, nullable values, `on`, methods (`x.f(...)`), and
-`null := ...` (R79-R85, R91, R94): a check before compiling names the
-first use. The AoC 2015 days 7 and 9 now use them, so the differential
-tests run their earlier versions from `testdata/`.
+names size their literals as the VM does. A name whose unit is a record,
+a choice, or nullable has that type, whatever its initializer.
+Parameters have no initializer, so their type comes from the name alone
+(no type means whole number). A function's result type is that of its
+`return` values, which must all agree, or the record or nullable type
+its name gives. `_q`, `_r` and `_f` names are rejected (L0701), and so
+are nullable text and bit patterns (`__text_n`, `__bits8_n`: the VM
+stores into a null one without sizing it).
+
+## Records, choices, and nullable values
+
+Choices are scalars like numbers: `on` over a choice is a compare chain
+on the position, `==` compares positions, and `print` maps the position
+to the member's name.
+
+Records and nullable values live in memory and are never held in a
+register:
+
+- **Record layout:** the fields in declaration order, each at the next
+  offset that is a multiple of its alignment (its element size: 8 for
+  whole numbers, 4 for choices, 1 for flags and characters, the width
+  for bit patterns, and the largest field's for a record); the size is
+  rounded up to the record's alignment. Array fields are laid out in
+  place (`names__character[10][16]` is 160 bytes). There is no
+  reordering (R24 allows it; this keeps the layout readable from the
+  recipe). Records are laid out when first used, so a recipe record the
+  program doesn't use can't stop a build.
+- **Nullable layout:** the value at offset 0, then one presence byte
+  (1 present, 0 null), padded to the value's alignment: `_ni` is 16
+  bytes, `_n` on a flag 2 bytes. A nullable record holds the record at
+  offset 0, so a nullable record known present is used in place.
+- **Canonical bytes:** a null value is all zero bytes, and every record
+  is zeroed before its fields are written, so padding is always zero.
+  Equal values therefore have equal bytes: record `==` (field by field,
+  R79), array `==` on records, and nullable fields compare with one
+  `repe cmpsb`.
+- **Copies are by value:** a declaration, assignment, element, or
+  field store copies the bytes. A record literal or a call is built
+  straight into a declaration's storage, a record literal's field, or a
+  function's result slot (nothing else can see them); an assignment
+  builds the new value apart first, since it may read the old one.
+- **Passing and returning:** a record or nullable argument is passed by
+  address, read-only (a copy for a procedure when it is module-level,
+  as for arrays); a value of another type (a number for a nullable
+  parameter, `null`) goes to a temporary first. A record or nullable
+  result uses the result slot, like an array.
+- **Nullable values:** `is null` reads the presence byte; `x otherwise
+  d` reads it and evaluates `d` only when it is 0; `on x` branches on
+  it. Anywhere a single value is needed, a nullable value is known
+  present (the checker proves it, R82), so its value is read without a
+  check. Storing a value sets the presence byte; storing `null` zeroes
+  the whole value.
+- **Methods** are plain calls: `x.f(args)` is `f(x, args)`, and the
+  statement `x.f(args);` is the assignment `x := f(x, args);` (R85).
+  `null := f(args);` evaluates the call into a temporary.
+- **Paths** (`a[i].b.c[j]`): each part's address is computed in turn;
+  an assignment evaluates the value first, then the path, then stores,
+  as the VM does.
 
 Arrays have static sizes from their declarations. A `name[]` parameter
 takes any length: the caller passes a pointer and one length per
@@ -113,9 +169,14 @@ arrays).
   don't match a parameter's type (including a bit-pattern literal passed
   to a `__bitsN` parameter), heterogeneous array lists, arrays whose rows
   differ in length, `read_file` anywhere but as the whole value assigned
-  to a character array, array results with `ensures`, and functions that
-  return arrays of a size not known when compiling.
+  to a character array, array, record, and nullable results with
+  `ensures`, functions that return arrays of a size not known when
+  compiling, nullable text and bit patterns, printing an array of
+  nullable characters, and record fields whose names don't say their
+  type.
 - When a program has more than one error, the native program may report a
   different one first in a few cases: the VM checks the entry procedure
   only after initializing module-level values, and checks a row's length
-  in copies (`grid := other;`) only for the first dimension.
+  in copies (`grid := other;`) only for the first dimension. In a path
+  with several indexed parts (`a[i].b[j]`), each index is checked as soon
+  as it is computed; the VM computes all of them first.

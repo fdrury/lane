@@ -551,8 +551,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       value's machine type when compiling, so a value must keep one type, its name must \
       agree with it (`__flag`, `__character`, `__text`, `__bits32`, `_i`), arguments must \
       match their parameters' types, and array results need a size known when compiling. \
-      Fixed point, fractions, and floats (`_q`, `_r`, `_f`) are not supported natively \
-      yet. `lane run` still runs the program. See language/stage0/src/native/README.md.",
+      Fixed point, fractions, and floats (`_q`, `_r`, `_f`), and nullable text and bit \
+      patterns, are not supported natively yet. `lane run` still runs the program. See language/stage0/src/native/README.md.",
     ),
     (
         "L0624",
