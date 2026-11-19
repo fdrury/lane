@@ -157,6 +157,8 @@ meaning.
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
+| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; unit checking being built |
+| R97 | Declarations come before logic: a block declares its constants and variables first, then its statements. | Decided; whether "block" means each block or only the function body is open |
 
 ---
 
@@ -208,9 +210,12 @@ See Open questions.
 A `.recipe` file declares the types and units for its folder and every
 subfolder. Subfolders may **add** entries but never redefine inherited
 ones. Recipes are written in a declarative subset of Lane, using the
-same parser, so there is one grammar to qualify. A **standard recipe**
-ships with the language: SI dimensions and units, common aerospace and
-automotive units, the `count` unit, `flag`, and SI and binary prefixes.
+same parser, so there is one grammar to qualify. **Lane ships no units**
+(R96): every dimension, unit, compound unit, and conversion is declared
+by the project in its recipes. Only the types that aren't measurements
+are built in: `count` (a plain number of things), `flag`, `character`,
+`text`, and `bits8`-`bits64`. Recipes for SI or aviation units may be
+published as examples to copy, outside the language.
 
 A recipe declares:
 - **Dimensions:** length, time, mass, angle, and so on.
@@ -238,7 +243,7 @@ unit feet measures length {
     render "\mathrm{ft}";
 }
 unit metres_per_second measures length per time {
-    equals metres per seconds;
+    equals metres / seconds;
     render "\frac{\mathrm{m}}{\mathrm{s}}";
 }
 unit knots measures length per time {
