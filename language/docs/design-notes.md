@@ -154,6 +154,7 @@ meaning.
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, so nothing copyrighted is shipped. A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Comparing with `null` (`== null`, `!= null`) is allowed in conditions. | Decided |
 | R92 | Collections are `fifo`, `lifo`, `set`, and `map`, all sorted where ordering applies. A priority queue is a sorted set whose items order themselves, e.g. records compared field by field, with cost first. `peek()` returns the next item, or null, without removing it. `take()` removes and returns it in one line (a deliberate, documented exception to one change per line). Splitting it into `peek()` then a removal gets a lint suggesting `take()`. | Decided in principle |
+| R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; editor support in progress |
 
 ---
 
@@ -1224,9 +1225,13 @@ design", to be addressed together):
   (candidates `{}`, or no initializer because containers always start
   empty), take-in-one-or-two-lines, and bounded worst-case lookup time
   for maps (hash probing vs. sorted).
-- **Inline null handling (open):** a "value or default" expression, e.g.
-  `gas__litres_nq otherwise 0`, or the symbol `??` (C#, JavaScript,
-  Swift). Kotlin's `?:` differs.
+- **Null tests (proposed):** SQL-style `x is null` / `x is not null`
+  instead of `== null`, with `on` branches named `null` and `not null`
+  to match. Discarding a result deliberately: `null := todo.take();`
+  (owner idea). Sorted sets/maps: `take()` gives the smallest, and
+  `take_last()` (proposed) the largest, instead of separate ascending and
+  descending kinds. Map naming: `signal__count_i_map` with the key in the
+  brackets, or the key in the name (`signal__count_i_by_text_map`).
 - **Constructors (open, leaning no):** records are built with a literal
   naming every field; "constructors" are ordinary functions that return
   a record (`function new_wheel__wheel_state(...)`), with no hidden calls.
