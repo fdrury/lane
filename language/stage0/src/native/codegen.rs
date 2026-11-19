@@ -23,18 +23,24 @@
 //!
 //! Records and nullable values live in memory (see `README.md`): they are
 //! passed by address, and returned through a result slot like arrays.
-//! Choices are scalars (the member's position).
+//! Choices are scalars (the member's position). Named text types, views,
+//! the text helpers, and collections are in `coll.rs`.
 
 use std::collections::HashMap;
 use std::rc::Rc;
+
+mod coll;
+
+use coll::{Source, CAPACITY, COUNT};
 
 use super::pe::Image;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Symbol, Width};
 use crate::ast::*;
+use crate::builtins::Method;
 use crate::diag::{render_human, Diagnostic};
 use crate::interp::{mask, Interp, Value};
-use crate::names;
+use crate::names::{self, CollKind};
 use crate::span::Span;
 
 use Reg::*;
@@ -161,6 +167,19 @@ enum Dim {
 enum Ty {
     S(Sc),
     A(Sc, Vec<Dim>),
+    /// A collection, with its capacity if known when compiling (a
+    /// parameter takes any capacity; a result has its own).
+    C(CollTy, Option<u64>),
+}
+
+/// What a collection holds (R92, R95): its kind, its items (a map: its
+/// keys), and a map's values. Named text items are `AggKind::Text`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CollTy {
+    kind: CollKind,
+    item: Sc,
+    /// A map's values (unused for a queue or set).
+    value: Sc,
 }
 
 impl Ty {
@@ -177,6 +196,7 @@ impl Ty {
                     .collect();
                 format!("{}[{}]", e.describe(), d.join("]["))
             }
+            Ty::C(c, _) => c.kind.word().to_string(),
         }
     }
 }
@@ -186,6 +206,10 @@ impl Ty {
 enum Implied {
     Sc(Sc),
     Text,
+    /// A named text type of this many characters (R95): an array of them.
+    Named(u32),
+    /// A collection (R92).
+    Coll(CollTy),
 }
 
 /// What a plain unit (not a record, choice, or nullable) says.
@@ -224,6 +248,9 @@ struct FieldInfo {
     dims: Vec<u64>,
     /// Bytes from the start of the record.
     offset: u32,
+    /// A named text type's size: `dims` ends with it, and values are
+    /// fitted to it (R95).
+    named: Option<u32>,
 }
 
 /// A type kept in memory.
@@ -237,6 +264,10 @@ enum AggKind {
     /// The value (of this type) at offset 0, then a presence byte (1 when
     /// present). A null value is all zero bytes.
     Nullable(Sc),
+    /// A named text type's characters (R95), as one value: the item of a
+    /// collection, or what a nullable named text holds. Elsewhere a named
+    /// text is an array of characters.
+    Text(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -256,6 +287,8 @@ enum Shape {
     Obj(Sc),
     /// The `null` literal.
     Null,
+    /// A collection in memory.
+    Coll(CollTy),
 }
 
 /// A writable place inside a record or an array field.
@@ -348,12 +381,22 @@ struct ObjRef {
     sc: Sc,
 }
 
+/// A collection in memory (see `coll.rs` for the layout).
+#[derive(Clone, Copy, Debug)]
+struct CollRef {
+    base: ABase,
+    ty: CollTy,
+    /// The capacity, if known when compiling (not for a parameter).
+    cap: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 enum Var {
     /// In an 8-byte slot (never `Sc::Agg`).
     Scalar(Sc, Loc),
     Array(ArrRef),
     Obj(ObjRef),
+    Coll(CollRef),
 }
 
 #[derive(Clone, Debug)]
@@ -508,6 +551,8 @@ enum StoreMode {
     Assign,
     /// `variable x[n] := value;` (exact length).
     Declare,
+    /// `variable x[n] := view;` of text (padded; longer is L0620).
+    DeclareText,
 }
 
 struct Cg<'p> {
@@ -536,6 +581,14 @@ struct Cg<'p> {
     choice_ids: HashMap<String, u16>,
     /// Choice member: (choice, position).
     members: HashMap<String, (u16, u32)>,
+    /// Named text types (R95) and their sizes.
+    text_types: HashMap<String, u32>,
+    /// The `AggKind::Text` type of each size.
+    text_aggs: HashMap<u32, Sc>,
+    /// Comparison and search routines for set items and map keys, emitted
+    /// after the program (see `coll.rs`).
+    routines: HashMap<(bool, Sc), Label>,
+    pending_routines: Vec<(Label, bool, Sc)>,
 }
 
 /// A compiled program.
@@ -549,211 +602,12 @@ pub struct Output {
 /// Compile `program` into a Windows x86-64 executable that starts at the
 /// procedure `entry`. `file` and `source` are used for error messages,
 /// which the executable prints exactly as `lane run` would.
-/// Named text types, collections, views, and the text helpers (R84, R92,
-/// R95) run on `lane run` but are not compiled natively yet: reject any
-/// program that uses them, at its first use, with L0701.
-fn reject_unsupported(program: &Program) -> Result<(), Diagnostic> {
-    let mut functions = std::collections::HashSet::new();
-    let mut texts = std::collections::HashSet::new();
-    let mut members = std::collections::HashSet::new();
-    for item in &program.items {
-        match item {
-            Item::Choice(c) => {
-                members.extend(c.members.iter().map(|m| m.norm.clone()));
-            }
-            Item::Function(f) => {
-                functions.insert(f.name.norm.clone());
-            }
-            Item::TextType(t) => {
-                texts.insert(t.name.norm.clone());
-            }
-            _ => {}
-        }
-    }
-    let fail = |span: Span, what: &str| {
-        Err(Diagnostic::error(
-            "L0701",
-            span,
-            format!("{what} not supported natively yet"),
-        )
-        .with_help("`lane run` runs this program; the native back end doesn't compile named text types, collections, views, or the text helpers yet"))
-    };
-    let name = |n: &Name| -> Result<(), Diagnostic> {
-        let Some(unit) = crate::names::unit(&n.norm) else {
-            return Ok(());
-        };
-        if let Some((kind, _)) = crate::names::collection(unit) {
-            return fail(
-                n.span,
-                &format!("`{}` is a {}, and collections are", n.text, kind.word()),
-            );
-        }
-        if texts.contains(unit.strip_suffix("_n").unwrap_or(unit)) {
-            return fail(
-                n.span,
-                &format!("`{}` holds a named text type, which is", n.text),
-            );
-        }
-        Ok(())
-    };
-    fn expr(
-        e: &Expr,
-        name: &dyn Fn(&Name) -> Result<(), Diagnostic>,
-        members: &std::collections::HashSet<String>,
-        functions: &std::collections::HashSet<String>,
-        fail: &dyn Fn(Span, &str) -> Result<(), Diagnostic>,
-    ) -> Result<(), Diagnostic> {
-        let go = |e: &Expr| expr(e, name, members, functions, fail);
-        match &e.kind {
-            ExprKind::Null => Ok(()),
-            ExprKind::Field { base, .. } => go(base),
-            ExprKind::Element { base, indices } => {
-                go(base)?;
-                indices.iter().try_for_each(go)
-            }
-            // A method that isn't a user function is a collection or text
-            // method (R85, R92).
-            ExprKind::MethodCall { method, .. } if !functions.contains(&method.norm) => {
-                fail(e.span, &format!("the `{}` method is", method.text))
-            }
-            ExprKind::MethodCall { receiver, args, .. } => {
-                go(receiver)?;
-                args.iter().try_for_each(go)
-            }
-            ExprKind::RecordLit { fields, .. } => {
-                fields.iter().try_for_each(|f| init(&f.init, &go))
-            }
-            ExprKind::IsNull { value, .. } => go(value),
-            ExprKind::Otherwise { value, default } => {
-                go(value)?;
-                go(default)
-            }
-            ExprKind::View { .. } => fail(e.span, "views (`array[start for length]`) are"),
-            ExprKind::Call { callee, .. } if callee.norm == "character_from_code" => {
-                fail(e.span, "`character_from_code` is")
-            }
-            ExprKind::Name(n) if members.contains(&n.norm) => Ok(()),
-            ExprKind::Name(n) => name(n),
-            ExprKind::Index { base, indices } => {
-                name(base)?;
-                indices.iter().try_for_each(go)
-            }
-            ExprKind::Call { args, .. } => args.iter().try_for_each(go),
-            ExprKind::Length { base, .. } => go(base),
-            ExprKind::Unary { operand, .. } => go(operand),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                go(lhs)?;
-                go(rhs)
-            }
-            ExprKind::Int(_)
-            | ExprKind::Bits(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Decimal(_)
-            | ExprKind::Str(_)
-            | ExprKind::Restarts(_) => Ok(()),
-        }
-    }
-    fn init(i: &Init, go: &dyn Fn(&Expr) -> Result<(), Diagnostic>) -> Result<(), Diagnostic> {
-        match i {
-            Init::Expr(e) => go(e),
-            Init::Fill { value, .. } => go(value),
-            Init::List { items, .. } => items.iter().try_for_each(|i| init(i, go)),
-        }
-    }
-    fn block(
-        b: &Block,
-        go: &dyn Fn(&Expr) -> Result<(), Diagnostic>,
-        name: &dyn Fn(&Name) -> Result<(), Diagnostic>,
-        fail: &dyn Fn(Span, &str) -> Result<(), Diagnostic>,
-    ) -> Result<(), Diagnostic> {
-        for s in &b.stmts {
-            match &s.kind {
-                StmtKind::Decl(d) => {
-                    name(&d.name)?;
-                    init(&d.init, go)?;
-                }
-                StmtKind::Assign { target, value } => {
-                    go(target)?;
-                    go(value)?;
-                }
-                StmtKind::Call(e) => go(e)?,
-                StmtKind::Return(v) => {
-                    if let Some(v) = v {
-                        go(v)?;
-                    }
-                }
-                StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
-                    if let Some(c) = cond {
-                        go(c)?;
-                    }
-                }
-                StmtKind::Context {
-                    each,
-                    arms,
-                    default,
-                    ..
-                } => {
-                    if let Some(fe) = each {
-                        name(&fe.item)?;
-                        go(&fe.array)?;
-                    }
-                    for a in arms {
-                        go(&a.cond)?;
-                        block(&a.body, go, name, fail)?;
-                    }
-                    if let Some(d) = default {
-                        block(d, go, name, fail)?;
-                    }
-                }
-                StmtKind::On {
-                    value, branches, ..
-                } => {
-                    go(value)?;
-                    for br in branches {
-                        block(&br.body, go, name, fail)?;
-                    }
-                }
-                StmtKind::Update { target, value } => {
-                    go(target)?;
-                    go(value)?;
-                }
-                StmtKind::Discard(e) => go(e)?,
-            }
-        }
-        Ok(())
-    }
-    let go = |e: &Expr| expr(e, &name, &members, &functions, &fail);
-    for item in &program.items {
-        match item {
-            Item::Decl(d) => {
-                name(&d.name)?;
-                init(&d.init, &go)?;
-            }
-            Item::Function(f) => {
-                if f.result.is_some() {
-                    name(&f.name)?;
-                }
-                for p in &f.params {
-                    name(&p.name)?;
-                }
-                for c in f.requires.iter().chain(&f.ensures) {
-                    go(c)?;
-                }
-                block(&f.body, &go, &name, &fail)?;
-            }
-            Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
-        }
-    }
-    Ok(())
-}
-
 pub fn build(
     program: &Program,
     entry: &str,
     file: &str,
     source: &str,
 ) -> Result<Output, Diagnostic> {
-    reject_unsupported(program)?;
     let mut a = Asm::new();
     let mut img = Image::new();
     let rt = Runtime::emit(&mut a, &mut img);
@@ -778,6 +632,10 @@ pub fn build(
         choices: Vec::new(),
         choice_ids: HashMap::new(),
         members: HashMap::new(),
+        text_types: HashMap::new(),
+        text_aggs: HashMap::new(),
+        routines: HashMap::new(),
+        pending_routines: Vec::new(),
     };
     for item in &program.items {
         match item {
@@ -792,6 +650,12 @@ pub fn build(
                 }
                 cg.choices
                     .push(c.members.iter().map(|m| m.text.clone()).collect());
+            }
+            Item::TextType(t) => {
+                if let ExprKind::Int(s) = &t.size.kind {
+                    cg.text_types
+                        .insert(t.name.norm.clone(), s.parse().unwrap_or(1));
+                }
             }
             _ => {}
         }
@@ -846,6 +710,7 @@ pub fn build(
         cg.funcs[entry_index].label
     };
     let entry_stack = cg.funcs[entry_index].stack;
+    cg.emit_routines();
     let start = cg.rt.emit_start(&mut cg.a, init, entry_label);
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
@@ -896,7 +761,7 @@ impl<'p> Cg<'p> {
     fn nullable_base(&self, sc: Sc) -> Option<Sc> {
         match self.agg_kind(sc)? {
             AggKind::Nullable(b) => Some(*b),
-            AggKind::Record { .. } => None,
+            AggKind::Record { .. } | AggKind::Text(_) => None,
         }
     }
 
@@ -971,10 +836,16 @@ impl<'p> Cg<'p> {
                     ),
                 )
             };
+            let mut text = None;
             let elem = match self.implied(&f.name, at)? {
                 Some(Implied::Sc(s)) => s,
                 Some(Implied::Text) if !f.dims.is_empty() => Sc::Char,
                 Some(Implied::Text) => return Err(what("text needs a size")),
+                Some(Implied::Named(n)) => {
+                    text = Some(n);
+                    Sc::Char
+                }
+                Some(Implied::Coll(_)) => return Err(what("collections can't be fields")),
                 None => return Err(what("its name doesn't say what it holds")),
             };
             let mut dims = Vec::new();
@@ -988,6 +859,10 @@ impl<'p> Cg<'p> {
                 count = count.saturating_mul(n);
                 dims.push(n);
             }
+            if let Some(n) = text {
+                count = count.saturating_mul(n as u64);
+                dims.push(n as u64);
+            }
             let a = self.align_of(elem) as u64;
             let start = offset.div_ceil(a) * a;
             let end = start.saturating_add((elem.size() as u64).saturating_mul(count));
@@ -1000,6 +875,7 @@ impl<'p> Cg<'p> {
                 elem,
                 dims,
                 offset: start as u32,
+                named: text,
             });
             offset = end;
             align = align.max(a as u32);
@@ -1031,19 +907,29 @@ impl<'p> Cg<'p> {
         let Some(unit) = names::unit(&name.norm) else {
             return Ok(None);
         };
+        if let Some((kind, inner)) = names::collection(unit) {
+            return Ok(Some(Implied::Coll(self.coll_ty(kind, inner, name)?)));
+        }
+        if let Some(&n) = self.text_types.get(unit) {
+            return Ok(Some(Implied::Named(n)));
+        }
         if let Some(sc) = self.named_type(unit, at)? {
             return Ok(Some(Implied::Sc(sc)));
         }
         if let Some(base) = names::nullable_base(unit) {
             let b = match self.named_type(&base, at)? {
                 Some(s) => s,
+                None if self.text_types.contains_key(&base) => {
+                    let n = self.text_types[&base];
+                    self.text_agg(n)
+                }
                 None => match plain_unit(&base, name)? {
                     Some(Implied::Sc(s @ (Sc::Int | Sc::Char | Sc::Bool))) => s,
                     _ => {
                         return Err(unsupported(
                             name.span,
                             format!(
-                                "`{}`: nullable text and bit patterns are not supported by \
+                                "`{}`: nullable plain text and bit patterns are not supported by \
                                  the native back end yet",
                                 name.text
                             ),
@@ -1060,6 +946,13 @@ impl<'p> Cg<'p> {
     /// whole numbers.
     fn param_ty(&mut self, p: &Param) -> CR<Ty> {
         let elem = match self.implied(&p.name, p.name.span)? {
+            Some(Implied::Coll(c)) => return Ok(Ty::C(c, None)),
+            Some(Implied::Named(n)) => {
+                // Text of exactly `n` characters: the caller fits it.
+                let mut dims = vec![Dim::Dynamic; p.dims.len()];
+                dims.push(Dim::Fixed(n as u64));
+                return Ok(Ty::A(Sc::Char, dims));
+            }
             Some(Implied::Sc(s)) => s,
             Some(Implied::Text) if !p.dims.is_empty() => Sc::Char,
             Some(Implied::Text) => {
@@ -1413,10 +1306,25 @@ impl<'p> Cg<'p> {
                     word += 1;
                     Var::Scalar(*s, at(word - 1))
                 }
+                Ty::C(c, _) => {
+                    // Passed by address; read-only.
+                    word += 1;
+                    Var::Coll(CollRef {
+                        base: ABase::Via(at(word - 1)),
+                        ty: *c,
+                        cap: None,
+                    })
+                }
                 Ty::A(e, dims) => {
                     let base = ABase::Via(at(word));
-                    let dims = (0..dims.len())
-                        .map(|k| DimV::At(at(word + 1 + k as i32)))
+                    let dims = dims
+                        .iter()
+                        .enumerate()
+                        .map(|(k, d)| match d {
+                            // A named text type's characters (R95).
+                            Dim::Fixed(n) => DimV::K(*n),
+                            Dim::Dynamic => DimV::At(at(word + 1 + k as i32)),
+                        })
                         .collect();
                     word += 1 + params_dims(ty) as i32;
                     Var::Array(ArrRef {
@@ -1603,6 +1511,10 @@ impl<'p> Cg<'p> {
                 branches,
                 ..
             } => self.on(name, value, branches),
+            // `q.add(item);` changes the collection in place (R92).
+            StmtKind::Update { value, .. } if self.lang_method(value).is_some() => {
+                self.lang_stmt(value)
+            }
             // `x.f(args);` means `x := f(x, args);` (R85).
             StmtKind::Update { target, value } => self.assign(target, value),
             StmtKind::Discard(e) => {
@@ -1612,6 +1524,9 @@ impl<'p> Cg<'p> {
                     }
                     Shape::Obj(_) => {
                         self.obj(e)?;
+                    }
+                    Shape::Coll(_) => {
+                        self.coll(e)?;
                     }
                     Shape::Scalar => {
                         self.expr(e)?;
@@ -1717,7 +1632,7 @@ impl<'p> Cg<'p> {
         //   end:
         let counter = self.temp();
         let array = match (each, default) {
-            (Some(fe), Some(body)) => Some(self.foreach_array(&fe.array, body)?),
+            (Some(fe), Some(body)) => Some(self.foreach_items(&fe.array, body)?),
             _ => None,
         };
         self.a.store_imm(W64, counter.mem(0), 0);
@@ -1745,12 +1660,15 @@ impl<'p> Cg<'p> {
         &mut self,
         counter: Loc,
         each: Option<&'p ForEach>,
-        array: Option<ArrRef>,
+        array: Option<Each>,
         arms: &'p [Branch],
         default: Option<&'p Block>,
         end: Label,
     ) -> CR<()> {
-        if let (Some(fe), Some(arr), Some(body)) = (each, array, default) {
+        if let (Some(fe), Some(Each::Coll(c)), Some(body)) = (each, &array, default) {
+            return self.foreach_coll(counter, fe, *c, body, end);
+        }
+        if let (Some(fe), Some(Each::Arr(arr)), Some(body)) = (each, array, default) {
             // R76: stop when the items run out; otherwise bind the item.
             self.a.load(W64, Rcx, counter.mem(0));
             self.dim(Rdx, arr.dims[0]);
@@ -1818,32 +1736,48 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// The array a for-each walks. The VM walks a copy; a copy is made
-    /// only when the body could change the original.
-    fn foreach_array(&mut self, e: &'p Expr, body: &Block) -> CR<ArrRef> {
+    /// The array or collection a for-each walks. The VM walks a copy of
+    /// its items; a copy is made only when the body could change the
+    /// original.
+    fn foreach_items(&mut self, e: &'p Expr, body: &'p Block) -> CR<Each> {
+        if let Shape::Coll(_) = self.shape(e)? {
+            return Ok(Each::Coll(self.foreach_coll_items(e, body)?));
+        }
         if !self.is_array(e)? {
             let v = self.expr(e)?;
             return Err(trap(
                 "L1010",
                 e.span,
-                format!("`for ... in` needs an array, found a {}", v.sc.kind()),
+                format!(
+                    "`for ... in` needs an array or a collection, found a {}",
+                    v.sc.kind()
+                ),
             ));
         }
         let r = self.arr(e)?;
-        let Some(base) = root(e) else { return Ok(r) };
+        let Some(base) = root(e) else {
+            return Ok(Each::Arr(r));
+        };
         let info = self.var(base)?;
         let changes = !info.read_only
             && (assigns(&body.stmts, &base.norm)
                 || (info.global && calls_procedure(&body.stmts, &self.fn_index, &self.funcs)));
         if !changes {
-            return Ok(r);
+            return Ok(Each::Arr(r));
         }
         let Some(dims) = r.fixed_dims() else {
-            return Ok(r);
+            if matches!(e.kind, ExprKind::View { .. }) {
+                return Err(unsupported(
+                    e.span,
+                    "a for-each over a view of an array that its body changes is not \
+                     supported natively yet",
+                ));
+            }
+            return Ok(Each::Arr(r));
         };
         let copy = self.temp_array(r.elem, &dims, e.span)?;
         self.copy_array(&r, &copy, e.span, StoreMode::Declare)?;
-        Ok(copy)
+        Ok(Each::Arr(copy))
     }
 
     fn print(&mut self, arg: &'p Expr) -> CR<()> {
@@ -1851,6 +1785,10 @@ impl<'p> Cg<'p> {
             Shape::Array => {
                 let r = self.arr(arg)?;
                 self.display_array(&r, arg.span)?;
+            }
+            Shape::Coll(_) => {
+                let c = self.coll(arg)?;
+                self.display_coll(&c, arg.span)?;
             }
             Shape::Obj(_) => {
                 let o = self.obj(arg)?;
@@ -1938,6 +1876,12 @@ impl<'p> Cg<'p> {
                     self.display_at(p, f.offset, f.elem, &f.dims, span)?;
                 }
                 self.out_static(b" }");
+            }
+            AggKind::Text(n) => {
+                // Text, without its padding (R21).
+                self.a.load(W64, Rcx, p.mem(0));
+                self.imm(Rdx, n as i64);
+                self.a.call(self.rt.out_text);
             }
         }
         Ok(())
@@ -2059,7 +2003,17 @@ impl<'p> Cg<'p> {
                 "a procedure returns with a bare `return;`",
             ));
         }
-        if self.is_array(e)? {
+        if let Shape::Coll(_) = self.shape(e)? {
+            return self.ret_coll(e, span);
+        }
+        // An array result (a nullable named text known present counts,
+        // unless the result is nullable too).
+        let array_result = match self.shape(e)? {
+            Shape::Array => true,
+            Shape::Obj(s) => self.text_len(s).is_some() && self.f.result_agg.is_none(),
+            _ => false,
+        };
+        if array_result {
             let hidden = self
                 .f
                 .hidden
@@ -2241,7 +2195,10 @@ impl<'p> Cg<'p> {
     fn decl_elem(&mut self, d: &Decl, value: Sc) -> CR<Sc> {
         let want = match self.implied(&d.name, d.name.span)? {
             Some(Implied::Sc(s)) => s,
-            Some(Implied::Text) => Sc::Char,
+            Some(Implied::Text) | Some(Implied::Named(_)) => Sc::Char,
+            Some(Implied::Coll(_)) => {
+                return Err(unsupported(d.name.span, "a collection is not an array"))
+            }
             None => return Ok(value),
         };
         if let (Sc::Bits(_), Sc::Bits(_)) = (want, value) {
@@ -2267,6 +2224,11 @@ impl<'p> Cg<'p> {
             _ => None,
         };
         let global = self.f.is_init;
+        match self.implied(&d.name, d.name.span)? {
+            Some(Implied::Coll(ct)) => return self.decl_coll(d, ct),
+            Some(Implied::Named(n)) => return self.decl_named_text(d, n),
+            _ => {}
+        }
         if d.dims.is_empty() {
             let Init::Expr(e) = &d.init else {
                 return Err(unsupported(
@@ -2307,7 +2269,7 @@ impl<'p> Cg<'p> {
                         "a single value can't start as an array",
                     ))
                 }
-                Shape::Obj(_) | Shape::Null => {
+                Shape::Obj(_) | Shape::Null | Shape::Coll(_) => {
                     return Err(unsupported(
                         e.span,
                         format!("`{}` can't hold this value", d.name.text),
@@ -2375,7 +2337,10 @@ impl<'p> Cg<'p> {
             Init::List { .. } => {
                 let elem = match self.implied(&d.name, d.name.span)? {
                     Some(Implied::Sc(s)) => s,
-                    Some(Implied::Text) => Sc::Char,
+                    Some(Implied::Text) | Some(Implied::Named(_)) => Sc::Char,
+                    Some(Implied::Coll(_)) => {
+                        return Err(unsupported(d.name.span, "a collection is not an array"))
+                    }
                     None => list_elem_guess(&d.init),
                 };
                 let r = self.alloc_array(elem, &dims, d.span)?;
@@ -2528,6 +2493,18 @@ impl<'p> Cg<'p> {
                 return Ok(r);
             }
         }
+        if let (ExprKind::View { .. }, 1) = (&e.kind, dims.len()) {
+            // A view of text pads the declared size too (R84).
+            if let Ty::A(Sc::Char, sd) = self.array_ty(e)? {
+                if sd.len() == 1 {
+                    self.decl_elem(d, Sc::Char)?;
+                    let r = self.alloc_array(Sc::Char, dims, d.span)?;
+                    let src = self.arr(e)?;
+                    self.copy_array(&src, &r, d.span, StoreMode::DeclareText)?;
+                    return Ok(r);
+                }
+            }
+        }
         if !self.is_array(e)? {
             return Err(unsupported(e.span, "an array needs an array value"));
         }
@@ -2595,10 +2572,15 @@ impl<'p> Cg<'p> {
                     Var::Array(r) => self.assign_array(&r, n, info.global, value, target.span),
                     // The value is built apart first: it may read the old one.
                     Var::Obj(o) => self.store_value(o.base, o.sc, value, false, target.span),
+                    Var::Coll(c) => self.assign_coll(&c, n, value, target.span),
                 }
             }
             ExprKind::Index { base, indices } => {
                 let info = self.var(base)?;
+                if let Var::Coll(c) = info.var {
+                    // `m[key] := value;` (R92).
+                    return self.map_store(&c, &indices[0], value, target.span);
+                }
                 let Var::Array(r) = info.var else {
                     return Err(trap(
                         "L1010",
@@ -2606,8 +2588,21 @@ impl<'p> Cg<'p> {
                         "indexing something that is not an array",
                     ));
                 };
-                if indices.len() != r.dims.len() {
-                    return Err(unsupported(target.span, "assign to a whole element"));
+                if indices.len() > r.dims.len() {
+                    return Err(unsupported(target.span, "too many indices"));
+                }
+                if indices.len() < r.dims.len() {
+                    // A row (a named text in an array of them): indices,
+                    // the value, then the bounds check, as in the VM.
+                    let idx = self.indices(indices)?;
+                    let src = self.text_source(value)?;
+                    self.index_addr(&r, &idx, target.span);
+                    let row = ArrRef {
+                        base: self.rax_base(),
+                        elem: r.elem,
+                        dims: r.dims[indices.len()..].to_vec(),
+                    };
+                    return self.store_source(src, &row, target.span);
                 }
                 let idx = self.indices(indices)?;
                 if r.elem.is_agg() {
@@ -2687,16 +2682,13 @@ impl<'p> Cg<'p> {
                 Ok(())
             }
             Shape::Array => {
-                if self.shape(value)? != Shape::Array {
-                    return Err(unsupported(value.span, "an array is needed here"));
-                }
-                let src = self.arr(value)?;
+                let src = self.text_source(value)?;
                 let Place::Arr(dst) = self.place(target)? else {
                     return Err(unsupported(span, "an array is needed here"));
                 };
-                self.copy_array(&src, &dst, span, StoreMode::Assign)
+                self.store_source(src, &dst, span)
             }
-            Shape::Null => Err(unsupported(span, "`null` can't be assigned to")),
+            Shape::Null | Shape::Coll(_) => Err(unsupported(span, "this can't be assigned to")),
         }
     }
 
@@ -2785,20 +2777,11 @@ impl<'p> Cg<'p> {
                 }
             }
         }
-        match self.shape(value)? {
-            Shape::Array => {}
-            Shape::Scalar => {
-                let v = self.expr(value)?;
-                return Err(trap(
-                    "L1010",
-                    span,
-                    format!("cannot store a {} where a array is held", v.sc.kind()),
-                ));
-            }
-            _ => return Err(unsupported(value.span, "an array is needed here")),
+        if !self.is_array(value)? && self.shape(value)? != Shape::Scalar {
+            return Err(unsupported(value.span, "an array is needed here"));
         }
-        let src = self.arr(value)?;
-        self.copy_array(&src, dst, span, StoreMode::Assign)
+        let src = self.text_source(value)?;
+        self.store_source(src, dst, span)
     }
 
     /// Copy a whole array with the VM's checks: lengths must match, except
@@ -2814,7 +2797,7 @@ impl<'p> Cg<'p> {
                 ),
             ));
         }
-        let is_text = mode == StoreMode::Assign && dst.dims.len() == 1 && dst.elem == Sc::Char;
+        let is_text = mode != StoreMode::Declare && dst.dims.len() == 1 && dst.elem == Sc::Char;
         let msg = match mode {
             StoreMode::Assign => format!(
                 "cannot store {} items into an array of {}",
@@ -2826,8 +2809,14 @@ impl<'p> Cg<'p> {
                 ph('d', 0),
                 ph('d', 1)
             ),
+            StoreMode::DeclareText => "text is longer than the array".to_string(),
         };
-        let mut d = Diagnostic::error("L1011", span, msg);
+        let code = if mode == StoreMode::DeclareText {
+            "L0620"
+        } else {
+            "L1011"
+        };
+        let mut d = Diagnostic::error(code, span, msg);
         if mode == StoreMode::Assign {
             d = d.with_help("text longer than its array is never truncated silently");
         }
@@ -2905,7 +2894,7 @@ impl<'p> Cg<'p> {
                 ph('d', 0),
                 ph('d', 1)
             ),
-            StoreMode::Declare => format!(
+            StoreMode::Declare | StoreMode::DeclareText => format!(
                 "{} items can't initialize an array of {}",
                 ph('d', 0),
                 ph('d', 1)
@@ -2930,7 +2919,7 @@ impl<'p> Cg<'p> {
                 self.a.mov_ri(W32, Rax, b' ' as i32);
                 self.a.rep_stos(1);
             }
-            StoreMode::Declare => self.a.jcc(Cond::Ne, stub),
+            StoreMode::Declare | StoreMode::DeclareText => self.a.jcc(Cond::Ne, stub),
         }
         Ok(())
     }
@@ -2970,7 +2959,7 @@ impl<'p> Cg<'p> {
         if self.is_array(e)? {
             let r = self.arr(e)?;
             if r.elem != Sc::Char || r.dims.len() != 1 {
-                return Err(unsupported(e.span, "a file path is text"));
+                return Err(unsupported(e.span, "text is needed here"));
             }
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
@@ -2980,7 +2969,7 @@ impl<'p> Cg<'p> {
         } else {
             let v = self.expr(e)?;
             if v.sc != Sc::Char {
-                return Err(unsupported(e.span, "a file path is text"));
+                return Err(unsupported(e.span, "text is needed here"));
             }
             let byte = self.temp();
             self.a.store(W64, byte.mem(0), Rax);
@@ -3041,9 +3030,14 @@ impl<'p> Cg<'p> {
         self.a.alu_rr(Alu::Add, W64, Rax, R10);
     }
 
-    /// Is this expression an array value?
+    /// Is this expression an array value? A nullable named text is one
+    /// where it is used as a value (it is known present there, R82).
     fn is_array(&mut self, e: &Expr) -> CR<bool> {
-        Ok(self.shape(e)? == Shape::Array)
+        Ok(match self.shape(e)? {
+            Shape::Array => true,
+            Shape::Obj(s) => self.text_len(s).is_some(),
+            _ => false,
+        })
     }
 
     /// What an expression is (a single value, an array, a record or
@@ -3064,9 +3058,22 @@ impl<'p> Cg<'p> {
                 match self.lookup(&n.norm).map(|v| &v.var) {
                     Some(Var::Array(_)) => Shape::Array,
                     Some(Var::Obj(o)) => Shape::Obj(o.sc),
+                    Some(Var::Coll(c)) => Shape::Coll(c.ty),
                     _ => Shape::Scalar,
                 }
             }
+            ExprKind::Index { base, .. } if self.is_coll_name(&base.norm) => {
+                // `m[key]`: the value, or null (R92).
+                let c = self.coll_ty_of(&base.norm).expect("a collection");
+                Shape::Obj(self.nullable(c.value))
+            }
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if self.lang_method_name(method).is_some() => {
+                let m = self.lang_method_name(method).expect("a method");
+                self.lang_shape(m, receiver)?
+            }
+            ExprKind::View { .. } => Shape::Array,
             ExprKind::Index { base, indices } => match self.lookup(&base.norm).map(|v| &v.var) {
                 Some(Var::Array(r)) if indices.len() < r.dims.len() => Shape::Array,
                 Some(Var::Array(r)) => of(r.elem),
@@ -3087,6 +3094,7 @@ impl<'p> Cg<'p> {
                         match self.funcs[idx].result {
                             Some(Ty::A(..)) => Shape::Array,
                             Some(Ty::S(s)) => of(s),
+                            Some(Ty::C(c, _)) => Shape::Coll(c),
                             None => Shape::Scalar,
                         }
                     }
@@ -3133,7 +3141,19 @@ impl<'p> Cg<'p> {
 
     /// The static type of an array expression, without evaluating it.
     fn array_ty(&mut self, e: &Expr) -> CR<Ty> {
+        if let Shape::Obj(s) = self.shape(e)? {
+            if let Some(n) = self.text_len(s) {
+                return Ok(Ty::A(Sc::Char, vec![Dim::Fixed(n as u64)]));
+            }
+        }
         match &e.kind {
+            ExprKind::View { base, .. } => match self.array_ty(base)? {
+                Ty::A(elem, mut dims) if !dims.is_empty() => {
+                    dims[0] = Dim::Dynamic;
+                    Ok(Ty::A(elem, dims))
+                }
+                _ => Err(unsupported(e.span, "a view needs an array")),
+            },
             ExprKind::Name(n) => match self.var(n)?.var {
                 Var::Array(r) => Ok(r.ty()),
                 _ => Err(unsupported(e.span, "not an array")),
@@ -3182,7 +3202,23 @@ impl<'p> Cg<'p> {
 
     /// Evaluate an array expression to a reference.
     fn arr(&mut self, e: &'p Expr) -> CR<ArrRef> {
+        if let Shape::Obj(s) = self.shape(e)? {
+            if let Some(n) = self.text_len(s) {
+                // A named text kept as one value: its characters.
+                let o = self.obj(e)?;
+                return Ok(ArrRef {
+                    base: o.base,
+                    elem: Sc::Char,
+                    dims: vec![DimV::K(n as u64)],
+                });
+            }
+        }
         match &e.kind {
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => self.view(base, start, length.as_deref(), e.span),
             ExprKind::Name(n) => match self.var(n)?.var {
                 Var::Array(r) => Ok(r),
                 _ => Err(unsupported(e.span, "not an array")),
@@ -3358,11 +3394,18 @@ impl<'p> Cg<'p> {
                 Var::Obj(o) => Ok(o),
                 _ => Err(not()),
             },
-            ExprKind::Index { base, indices } => {
-                let Var::Array(r) = self.var(base)?.var else {
-                    return Err(not());
-                };
-                self.element_obj(&r, indices, e.span)
+            ExprKind::Index { base, indices } => match self.var(base)?.var {
+                Var::Array(r) => self.element_obj(&r, indices, e.span),
+                Var::Coll(c) => {
+                    let want = self.nullable(c.ty.value);
+                    let at = ABase::At(self.temp_obj(want, e.span)?);
+                    self.map_load(&c, &indices[0], at, e.span)?;
+                    Ok(ObjRef { base: at, sc: want })
+                }
+                _ => Err(not()),
+            },
+            ExprKind::MethodCall { method, .. } if self.lang_method_name(method).is_some() => {
+                self.lang_obj(e, None)
             }
             ExprKind::Element { base, indices } => {
                 let r = self.arr(base)?;
@@ -3527,8 +3570,18 @@ impl<'p> Cg<'p> {
         fresh: bool,
         span: Span,
     ) -> CR<()> {
+        if let Some(AggKind::Text(n)) = self.agg_kind(want).cloned() {
+            // A named text kept as one value (R95).
+            return self.fit_text(dst, n, e, span);
+        }
         if !want.is_agg() {
-            if self.shape(e)? != Shape::Scalar {
+            // A nullable value is known present here (R82).
+            let present = match self.shape(e)? {
+                Shape::Scalar => true,
+                Shape::Obj(s) => self.nullable_base(s).is_some_and(|b| !b.is_agg()),
+                _ => false,
+            };
+            if !present {
                 return Err(unsupported(e.span, "a single value is needed here"));
             }
             let v = self.expr(e)?;
@@ -3563,7 +3616,10 @@ impl<'p> Cg<'p> {
             _ => {}
         }
         // A value, which is then present.
-        if base.is_agg() {
+        if let Some(AggKind::Text(n)) = self.agg_kind(base).cloned() {
+            // Named text: fitted to its size (R95).
+            self.fit_text(dst, n, e, span)?;
+        } else if base.is_agg() {
             let same = match shape {
                 Shape::Obj(s) => s == base || self.nullable_base(s) == Some(base),
                 _ => false,
@@ -3601,11 +3657,23 @@ impl<'p> Cg<'p> {
     /// known present, for a record `want`).
     fn store_same(&mut self, dst: ABase, want: Sc, e: &'p Expr, fresh: bool) -> CR<()> {
         if fresh {
+            let exact = self.shape(e)? == Shape::Obj(want);
             match &e.kind {
                 ExprKind::RecordLit { fields, .. } => return self.construct(dst, want, fields),
-                ExprKind::Call { .. } | ExprKind::MethodCall { .. }
-                    if self.shape(e)? == Shape::Obj(want) =>
+                ExprKind::MethodCall { method, .. }
+                    if exact && self.lang_method_name(method).is_some() =>
                 {
+                    // Written straight into `dst`.
+                    self.lang_obj(e, Some(dst))?;
+                    return Ok(());
+                }
+                ExprKind::Index { base, indices } if exact && self.is_coll_name(&base.norm) => {
+                    let Var::Coll(c) = self.var(base)?.var else {
+                        unreachable!("a collection")
+                    };
+                    return self.map_load(&c, &indices[0], dst, e.span);
+                }
+                ExprKind::Call { .. } | ExprKind::MethodCall { .. } if exact => {
                     // The callee writes straight into `dst`.
                     self.user_call(e, Some(dst))?;
                     return Ok(());
@@ -3630,7 +3698,11 @@ impl<'p> Cg<'p> {
                 .cloned()
                 .ok_or_else(|| unsupported(fi.name.span, format!("no field `{}`", fi.name.text)))?;
             let at = self.offset_base(dst, f.offset);
-            if f.dims.is_empty() {
+            if let Some(n) = f.named {
+                // Fitted to the named text type (R95).
+                let declared = f.dims[..f.dims.len() - 1].to_vec();
+                self.init_named_text(at, &declared, n, &fi.init, fi.span)?;
+            } else if f.dims.is_empty() {
                 let Init::Expr(e) = &fi.init else {
                     return Err(unsupported(
                         fi.span,
@@ -3793,6 +3865,7 @@ impl<'p> Cg<'p> {
             K(i64),
         }
         let mut words = Vec::new();
+        let mut fits = Vec::new();
         for (k, (&arg, pty)) in args.iter().zip(&params).enumerate() {
             match pty {
                 Ty::S(ps) if ps.is_agg() => {
@@ -3848,6 +3921,48 @@ impl<'p> Cg<'p> {
                     self.a.store(W64, t.mem(0), Rax);
                     words.push(Word::Slot(t));
                 }
+                Ty::C(pc, _) => {
+                    // Passed by address, read-only (R92).
+                    if self.shape(arg)? != Shape::Coll(*pc) {
+                        return Err(unsupported(
+                            arg.span,
+                            format!(
+                                "argument {} of `{fname}` must be a {} of the same items",
+                                k + 1,
+                                pc.kind.word()
+                            ),
+                        ));
+                    }
+                    let mut c = self.coll(arg)?;
+                    if is_procedure && self.arg_is_global(arg) {
+                        // As for arrays: the procedure may change it.
+                        c = self.coll_snapshot(&c, arg.span)?;
+                    }
+                    let t = self.temp();
+                    self.addr_of(Rax, c.base);
+                    self.a.store(W64, t.mem(0), Rax);
+                    words.push(Word::Slot(t));
+                }
+                Ty::A(Sc::Char, pdims) if matches!(pdims[..], [Dim::Fixed(_)]) => {
+                    // A named text type (R95): text of exactly `n`
+                    // characters, fitted once every argument is known.
+                    let Dim::Fixed(n) = pdims[0] else {
+                        unreachable!()
+                    };
+                    let src = self.text_source(arg)?;
+                    let t = self.temp();
+                    let exact = matches!(&src, Source::Arr(r)
+                        if r.elem == Sc::Char && matches!(r.dims[..], [DimV::K(m)] if m == n));
+                    if exact && !(is_procedure && self.arg_is_global(arg)) {
+                        let Source::Arr(r) = &src else { unreachable!() };
+                        self.addr_of(Rax, r.base);
+                        self.a.store(W64, t.mem(0), Rax);
+                    } else {
+                        fits.push((t, src, n as u32));
+                    }
+                    words.push(Word::Slot(t));
+                    words.push(Word::K(n as i64));
+                }
                 Ty::A(pe, pdims) => {
                     if !self.is_array(arg)? {
                         return Err(unsupported(
@@ -3856,7 +3971,11 @@ impl<'p> Cg<'p> {
                         ));
                     }
                     let mut r = self.arr(arg)?;
-                    if r.elem != *pe || r.dims.len() != pdims.len() {
+                    let sizes_fit = r.dims.iter().zip(pdims).all(|(d, p)| match p {
+                        Dim::Fixed(n) => matches!(d, DimV::K(m) if m == n),
+                        Dim::Dynamic => true,
+                    });
+                    if r.elem != *pe || r.dims.len() != pdims.len() || !sizes_fit {
                         return Err(unsupported(
                             arg.span,
                             format!(
@@ -3890,8 +4009,32 @@ impl<'p> Cg<'p> {
                 }
             }
         }
+        for (t, src, n) in fits {
+            // VM: each named text parameter is fitted on entry, with the
+            // call's position.
+            let buf = self.temp_array(Sc::Char, &[n as u64], span)?;
+            self.fit_source(buf.base, n, src, span)?;
+            self.addr_of(Rax, buf.base);
+            self.a.store(W64, t.mem(0), Rax);
+        }
         let mut out = None;
         match &result {
+            Some(Ty::C(ct, cap)) => {
+                let cap = cap.expect("a collection result has a capacity");
+                let base = match dest {
+                    Some(d) => d,
+                    None => self.temp_coll(ct, cap, span)?,
+                };
+                let t = self.temp();
+                self.addr_of(Rax, base);
+                self.a.store(W64, t.mem(0), Rax);
+                words.push(Word::Slot(t));
+                out = Some(Called::Coll(CollRef {
+                    base,
+                    ty: *ct,
+                    cap: Some(cap),
+                }));
+            }
             Some(Ty::A(elem, dims)) => {
                 let fixed: Vec<u64> = dims
                     .iter()
@@ -3992,6 +4135,7 @@ impl<'p> Cg<'p> {
                 self.load_value(o.sc, e.span)
             }
             Some(Called::Array(_)) => Err(unsupported(e.span, "an array can't be used here")),
+            Some(Called::Coll(_)) => Err(unsupported(e.span, "a collection can't be used here")),
             None => Err(unsupported(e.span, "a procedure has no value")),
         }
     }
@@ -4069,7 +4213,14 @@ impl<'p> Cg<'p> {
                         self.addr_of(Rax, o.base);
                         self.load_value(o.sc, e.span)
                     }
+                    Var::Coll(_) => Err(unsupported(e.span, "a collection can't be used here")),
                 }
+            }
+            ExprKind::Index { base, .. } if self.is_coll_name(&base.norm) => {
+                // A map's value, known present here.
+                let o = self.obj(e)?;
+                self.addr_of(Rax, o.base);
+                self.load_value(o.sc, e.span)
             }
             ExprKind::Index { base, indices } => {
                 let Var::Array(r) = self.var(base)?.var else {
@@ -4100,6 +4251,9 @@ impl<'p> Cg<'p> {
                 }
                 self.call_expr(callee, args, e.span)
             }
+            ExprKind::MethodCall { method, .. } if self.lang_method_name(method).is_some() => {
+                self.lang_value(e)
+            }
             ExprKind::MethodCall { .. } => self.call_value(e),
             ExprKind::IsNull { value, negated } => {
                 // VM: whether the value is `null`.
@@ -4112,6 +4266,10 @@ impl<'p> Cg<'p> {
                     }
                     Shape::Scalar => {
                         self.expr(value)?;
+                        known = Some(false);
+                    }
+                    Shape::Coll(_) => {
+                        self.coll(value)?;
                         known = Some(false);
                     }
                     Shape::Obj(sc) => {
@@ -4152,14 +4310,19 @@ impl<'p> Cg<'p> {
             ExprKind::Unary { op, operand } => self.unary(*op, operand, e.span),
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
             ExprKind::Str(_) => Err(unsupported(e.span, "text can't be used here")),
-            // Rejected before compiling (`reject_unsupported`).
-            ExprKind::View { .. } => {
-                Err(unsupported(e.span, "views are not supported natively yet"))
-            }
+            ExprKind::View { .. } => Err(unsupported(e.span, "a view can't be used here")),
         }
     }
 
     fn length(&mut self, base: &'p Expr, used: bool, span: Span) -> CR<Val> {
+        if let Shape::Coll(_) = self.shape(base)? {
+            // R58: how many items it holds now, or its capacity.
+            let c = self.coll(base)?;
+            self.addr_of(Rax, c.base);
+            let field = if used { COUNT } else { CAPACITY };
+            self.a.load(W64, Rax, Mem::Base(Rax, field));
+            return Ok(Val::of(Sc::Int));
+        }
         if !self.is_array(base)? {
             if !matches!(base.kind, ExprKind::Name(_)) {
                 self.expr(base)?;
@@ -4225,7 +4388,7 @@ impl<'p> Cg<'p> {
         if let Some(rec) = record {
             return self.record_equal(op, lhs, rhs, rec, span);
         }
-        let l_arr = ls == Shape::Array;
+        let l_arr = self.is_array(lhs)?;
         if matches!(op, BinOp::And | BinOp::Or) && !l_arr {
             let l = self.expr(lhs)?;
             if l.sc == Sc::Bool {
@@ -4567,6 +4730,19 @@ impl<'p> Cg<'p> {
             )
         };
         match name {
+            "character_from_code" => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Int => {
+                    // ASCII only (L1019).
+                    let t = *t;
+                    let msg = format!("{} is not an ASCII code (0..127)", ph('d', 0));
+                    let stub = self.fail_stub("L1019", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.a.cmp_ri(W64, Rax, 127);
+                    self.a.jcc(Cond::A, stub);
+                    Ok(Val::of(Sc::Char))
+                }
+                a => Err(expected("a number", a)),
+            },
             "character_code" => match &vals[0] {
                 Arg::S(v, t) if v.sc == Sc::Char => {
                     self.a.load(W64, Rax, t.mem(0));
@@ -4663,11 +4839,18 @@ enum Called {
     Scalar(Sc),
     Array(ArrRef),
     Obj(ObjRef),
+    Coll(CollRef),
+}
+
+/// What a for-each walks.
+enum Each {
+    Arr(ArrRef),
+    Coll(CollRef),
 }
 
 fn params_dims(ty: &Ty) -> usize {
     match ty {
-        Ty::S(_) => 0,
+        Ty::S(_) | Ty::C(..) => 0,
         Ty::A(_, d) => d.len(),
     }
 }
@@ -4707,7 +4890,9 @@ fn root(e: &Expr) -> Option<&Name> {
     match &e.kind {
         ExprKind::Name(n) => Some(n),
         ExprKind::Index { base, .. } => Some(base),
-        ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => root(base),
+        ExprKind::Field { base, .. }
+        | ExprKind::Element { base, .. }
+        | ExprKind::View { base, .. } => root(base),
         _ => None,
     }
 }
@@ -4739,6 +4924,15 @@ fn mentions(e: &Expr, norm: &str) -> bool {
             default: rhs,
         } => mentions(lhs, norm) || mentions(rhs, norm),
         ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
+        ExprKind::View {
+            base,
+            start,
+            length,
+        } => {
+            mentions(base, norm)
+                || mentions(start, norm)
+                || length.as_ref().is_some_and(|l| mentions(l, norm))
+        }
         _ => false,
     }
 }

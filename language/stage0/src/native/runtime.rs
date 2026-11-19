@@ -94,6 +94,16 @@ pub struct Runtime {
     /// bytes; the rest of the file is only checked for ASCII. Paths are
     /// relative to the executable's directory unless absolute.
     pub read_file: Label,
+    /// `text_starts(rcx = text, rdx = length, r8 = prefix, r9 = length)
+    /// -> rax = 1 if the text starts with the prefix, else 0`.
+    pub text_starts: Label,
+    /// `text_find(rcx = text, rdx = length, r8 = pattern, r9 = length)
+    /// -> rax = the first position of the pattern, or -1`.
+    pub text_find: Label,
+    /// `parse_integer(rcx = text, rdx = length) -> rax = value, rdx =
+    /// 1 (a number), 0 (no digits), or 2 (too large for 64 bits)`: an
+    /// optional `-` and the digits that follow it.
+    pub parse_integer: Label,
     flush: Label,
     write: Label,
     fmt_i64: Label,
@@ -139,6 +149,9 @@ impl Runtime {
             fail: a.new_label(),
             fail_bounds: a.new_label(),
             read_file: a.new_label(),
+            text_starts: a.new_label(),
+            text_find: a.new_label(),
+            parse_integer: a.new_label(),
             flush: a.new_label(),
             write: a.new_label(),
             fmt_i64: a.new_label(),
@@ -611,6 +624,107 @@ impl Runtime {
         for r in [R15, R14, R13, R12, Rdi, Rsi, Rbx] {
             a.pop(r);
         }
+        a.ret();
+
+        // The text helpers (10.6). Lengths arrive without trailing
+        // spaces, so padding never matches.
+
+        // text_starts(rcx = text, rdx = length, r8 = prefix, r9 = length).
+        let done = a.new_label();
+        a.bind(rt.text_starts);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.cmp_rr(W64, R9, Rdx);
+        a.jcc(Cond::A, done);
+        a.mov_rr(W64, Rsi, R8);
+        a.mov_rr(W64, Rdi, Rcx);
+        a.mov_rr(W64, Rcx, R9);
+        a.cmp_rr(W32, Rax, Rax);
+        a.repe_cmpsb();
+        a.setcc(Cond::E, Rax);
+        a.bind(done);
+        a.ret();
+
+        // text_find(rcx = text, rdx = length, r8 = pattern, r9 = length):
+        // try each position in turn.
+        let (top, found, not_found) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(rt.text_find);
+        a.mov_rr(W64, Rbx, Rcx);
+        a.mov_rr(W64, R10, Rdx);
+        a.alu_rr(Alu::Sub, W64, R10, R9); // the last position to try
+        a.jcc(Cond::B, not_found);
+        a.alu_rr(Alu::Xor, W32, R11, R11);
+        a.bind(top);
+        a.cmp_rr(W64, R11, R10);
+        a.jcc(Cond::A, not_found);
+        a.mov_rr(W64, Rsi, Rbx);
+        a.alu_rr(Alu::Add, W64, Rsi, R11);
+        a.mov_rr(W64, Rdi, R8);
+        a.mov_rr(W64, Rcx, R9);
+        a.cmp_rr(W32, Rax, Rax);
+        a.repe_cmpsb();
+        a.jcc(Cond::E, found);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.jmp(top);
+        a.bind(found);
+        a.mov_rr(W64, Rax, R11);
+        a.ret();
+        a.bind(not_found);
+        a.mov_ri(W64, Rax, -1);
+        a.ret();
+
+        // parse_integer(rcx = text, rdx = length): r8 = 1 if negative,
+        // r9 = position, r10 = the first digit's position.
+        let (digits, top, end, positive, none, too_large) = (
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+        );
+        a.bind(rt.parse_integer);
+        a.alu_rr(Alu::Xor, W32, R8, R8);
+        a.alu_rr(Alu::Xor, W32, R9, R9);
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::E, none);
+        a.load_u8(Rax, Mem::Base(Rcx, 0));
+        a.cmp_ri(W32, Rax, b'-' as i32);
+        a.jcc(Cond::Ne, digits);
+        a.mov_ri(W32, R8, 1);
+        a.mov_ri(W32, R9, 1);
+        a.bind(digits);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.mov_rr(W64, R10, R9);
+        a.bind(top);
+        a.cmp_rr(W64, R9, Rdx);
+        a.jcc(Cond::Ae, end);
+        a.mov_rr(W64, R11, Rcx);
+        a.alu_rr(Alu::Add, W64, R11, R9);
+        a.load_u8(R11, Mem::Base(R11, 0));
+        a.alu_ri(Alu::Sub, W32, R11, b'0' as i32);
+        a.cmp_ri(W32, R11, 9);
+        a.jcc(Cond::A, end);
+        a.imul_rri(W64, Rax, Rax, 10);
+        a.jcc(Cond::O, too_large);
+        a.alu_rr(Alu::Add, W64, Rax, R11);
+        a.jcc(Cond::O, too_large);
+        a.alu_ri(Alu::Add, W64, R9, 1);
+        a.jmp(top);
+        a.bind(end);
+        a.cmp_rr(W64, R9, R10);
+        a.jcc(Cond::E, none);
+        a.test_rr(W64, R8, R8);
+        a.jcc(Cond::E, positive);
+        a.neg(W64, Rax);
+        a.bind(positive);
+        a.mov_ri(W32, Rdx, 1);
+        a.ret();
+        a.bind(none);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.ret();
+        a.bind(too_large);
+        a.mov_ri(W32, Rdx, 2);
         a.ret();
 
         rt

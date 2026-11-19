@@ -756,13 +756,513 @@ requires wheel__wheel_state.speed__count_i > 5;
     assert!(o.stderr.contains("called from line 12"), "{}", o.stderr);
 }
 
-/// Nullable text and bit patterns are not compiled natively yet.
+/// Nullable plain text and bit patterns are not compiled natively yet
+/// (nullable named text types are).
 #[test]
 fn nullable_text_and_bit_patterns_are_rejected_natively() {
     let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    print(mask__bits8_n otherwise 0x01);\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
-    assert!(e.contains("nullable text and bit patterns"), "{e}");
+    assert!(e.contains("bit patterns"), "{e}");
+}
+
+// ----- named text types, collections, views, text helpers (R84, R92, R95)
+
+/// `ok` for a program using `recipes` and starting at `main`.
+fn recipes_ok(name: &str, src: &str, recipes: &[Recipe], stdout: &str) {
+    let o = same_with(name, src, recipes, "main", &[]);
+    assert_eq!(
+        (o.stdout.as_str(), o.exit),
+        (stdout, 0),
+        "{name}:\n{}",
+        o.stderr
+    );
+}
+
+/// A program using `recipes` that stops with `code` at `line`.
+fn recipes_fail(name: &str, src: &str, recipes: &[Recipe], code: &str, line: u32) {
+    let o = same_with(name, src, recipes, "main", &[]);
+    assert_eq!(o.exit, 1, "{name}");
+    assert_eq!(
+        error_at(&o),
+        (code.to_string(), line),
+        "{name}:\n{}",
+        o.stderr
+    );
+}
+
+/// The dual-engine tests of `main.rs` for these features, natively.
+#[test]
+fn named_text_types_match_the_vm() {
+    let more = shared::more();
+    let (src, out) = shared::named_text_program();
+    recipes_ok("named_text", &src, &more, out);
+    let src = shared::named_text_parameter_program();
+    recipes_ok("named_text_parameter", &src, &more, "true\nr\n");
+    let [parameter, assigned] = shared::named_text_too_long();
+    recipes_fail("named_text_parameter_long", &parameter, &more, "L1011", 5);
+    recipes_fail("named_text_assigned_long", &assigned, &more, "L1011", 3);
+}
+
+#[test]
+fn queues_sets_and_maps_match_the_vm() {
+    let (src, out) = shared::collections_program();
+    recipes_ok("collections", &src, &shared::more(), out);
+}
+
+#[test]
+fn full_collections_stop_with_l1018() {
+    for (k, (src, line)) in shared::full_collections().into_iter().enumerate() {
+        recipes_fail(&format!("full{k}"), &src, &shared::more(), "L1018", line);
+    }
+}
+
+#[test]
+fn views_match_the_vm() {
+    let (src, out) = shared::views_program();
+    recipes_ok("views", &src, &shared::more(), out);
+    for (k, src) in shared::views_out_of_bounds().into_iter().enumerate() {
+        recipes_fail(
+            &format!("view_bounds{k}"),
+            &src,
+            &shared::more(),
+            "L1001",
+            3,
+        );
+    }
+}
+
+#[test]
+fn text_helpers_match_the_vm() {
+    let (src, out) = shared::text_helpers_program();
+    recipes_ok("text_helpers", &src, &shared::more(), out);
+    let src = shared::main_with("    print(character_from_code(200));\n");
+    recipes_fail("from_code_200", &src, &shared::more(), "L1019", 2);
+}
+
+/// Types for the programs below: a named text type in a record, beside a
+/// nullable field and an array field, and a choice.
+const EXTRA_TYPES: &str = r#"type tag is text[3];
+
+record Entry {
+    name__tag;
+    rank__count_ni;
+    marks__count_i[2];
+}
+
+choice Gate {
+    AND__GATE,
+    OR__GATE,
+    NOT__GATE,
+}
+"#;
+
+fn extra() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "extra.recipe".into(),
+        source: EXTRA_TYPES.into(),
+    }]
+}
+
+/// A queue whose ring wraps; sets and maps of records, choices, flags,
+/// characters, bit patterns, and named text (R88's order, a null field
+/// first); copies, results, parameters, and a module-level queue.
+const MORE_COLLECTIONS: &str = r#"variable log__count_i_queue[4] := {};
+
+procedure note(n__count_i) {
+    log__count_i_queue.add(n__count_i);
+    return;
+}
+
+function total__count_i(items__count_i_queue) {
+    variable sum__count_i := 0;
+    start context_each for n__count_i in items__count_i_queue {
+        sum__count_i += n__count_i;
+        restart context_each;
+    } end context_each
+    return sum__count_i;
+}
+
+function entry__entry(name__tag, rank__count_ni, mark__count_i) {
+    return Entry {
+        name__tag := name__tag,
+        rank__count_ni := rank__count_ni,
+        marks__count_i := { all mark__count_i },
+    };
+}
+
+function starting__entry_set(void) {
+    variable result__entry_set[8] := {
+        entry__entry("bob", 2, 1),
+        entry__entry("al", null, 1),
+        entry__entry("bob", null, 1),
+        entry__entry("bob", 2, 0),
+        entry__entry("al", -5, 3),
+        entry__entry("al", -5, 3),
+    };
+    return result__entry_set;
+}
+
+procedure main(void) {
+    variable ring__count_i_queue[3] := {
+        1,
+        2,
+        3,
+    };
+    null := ring__count_i_queue.take_first();
+    null := ring__count_i_queue.take_first();
+    ring__count_i_queue.add(4);
+    ring__count_i_queue.add(5);
+    print(ring__count_i_queue);
+    print(total__count_i(ring__count_i_queue));
+    variable copy__count_i_queue[5] := ring__count_i_queue;
+    copy__count_i_queue.add(6);
+    print(copy__count_i_queue);
+    constant NEWEST__COUNT_NI := ring__count_i_queue.take_last();
+    print(NEWEST__COUNT_NI otherwise 0);
+    print(ring__count_i_queue.peek_first() otherwise 0);
+    print(ring__count_i_queue.peek_last() otherwise 0);
+    ring__count_i_queue.add(9);
+    start context_drain for n__count_i in ring__count_i_queue {
+        null := ring__count_i_queue.take_first();
+        ring__count_i_queue.add(n__count_i * 10);
+        restart context_drain;
+    } end context_drain
+    print(ring__count_i_queue);
+    variable entries__entry_set[8] := starting__entry_set();
+    start context_entries for e__entry in entries__entry_set {
+        print(e__entry);
+        restart context_entries;
+    } end context_entries
+    print(entries__entry_set.size());
+    print(entries__entry_set.index_of(entry__entry("bob", null, 1)) otherwise -1);
+    print(entries__entry_set.index_of(entry__entry("bob", 3, 1)) is null);
+    constant FIRST__ENTRY_N := entries__entry_set.take_first();
+    print(FIRST__ENTRY_N is null);
+    constant LAST__ENTRY_N := entries__entry_set.take_last();
+    start context_last on LAST__ENTRY_N {
+        null {
+            leave context_last;
+        }
+        not null {
+            print(LAST__ENTRY_N);
+            print(LAST__ENTRY_N.name__tag);
+            leave context_last;
+        }
+    } end context_last
+    print(entries__entry_set);
+    variable gates__gate_to_entry_map[4] := {};
+    gates__gate_to_entry_map[NOT__GATE] := entry__entry("n", 1, 1);
+    gates__gate_to_entry_map[AND__GATE] := entry__entry("a", 2, 2);
+    gates__gate_to_entry_map[NOT__GATE] := entry__entry("not", 3, 3);
+    print(gates__gate_to_entry_map);
+    constant SMALLEST__ENTRY_N := gates__gate_to_entry_map.take_first();
+    print((SMALLEST__ENTRY_N otherwise entry__entry("z", 0, 0)).name__tag);
+    print(gates__gate_to_entry_map[OR__GATE] is null);
+    print(gates__gate_to_entry_map);
+    variable flags__flag_to_count_i_map[2] := {};
+    flags__flag_to_count_i_map[true] := 1;
+    flags__flag_to_count_i_map[false] := 2;
+    print(flags__flag_to_count_i_map);
+    variable numbers__count_i_to_tag_map[4] := {};
+    numbers__count_i_to_tag_map[-3] := "x";
+    numbers__count_i_to_tag_map[10] := "ten";
+    numbers__count_i_to_tag_map[-30] := "y";
+    print(numbers__count_i_to_tag_map);
+    constant LARGEST__TAG_N := numbers__count_i_to_tag_map.peek_last();
+    print(LARGEST__TAG_N is null);
+    start context_largest on LARGEST__TAG_N {
+        null {
+            leave context_largest;
+        }
+        not null {
+            print(LARGEST__TAG_N == "ten");
+            print(LARGEST__TAG_N);
+            leave context_largest;
+        }
+    } end context_largest
+    variable letters__character_set[4] := {
+        "c",
+        "a",
+        "b",
+    };
+    print(letters__character_set);
+    variable masks__bits8_set[4] := {
+        0xF0,
+        0x0F,
+        0xFF,
+    };
+    print(masks__bits8_set);
+    print(masks__bits8_set.index_of(0xFF) otherwise -1);
+    variable empty__tag_to_count_i_map[2] := {};
+    print(empty__tag_to_count_i_map);
+    print(empty__tag_to_count_i_map.peek_first() is null);
+    constant NONE__COUNT_NI := empty__tag_to_count_i_map.take_last();
+    print(NONE__COUNT_NI is null);
+    note(7);
+    note(8);
+    print(log__count_i_queue);
+    print(log__count_i_queue.length);
+    print(log__count_i_queue.size());
+    return;
+}
+"#;
+
+/// Views of rows and of text, the text helpers at their edges, arrays of
+/// named text, nullable named text, and named text keys.
+const MORE_TEXT: &str = r#"function row_total__count_i(row__count_i[]) {
+    variable total__count_i := 0;
+    start context_each for n__count_i in row__count_i {
+        total__count_i += n__count_i;
+        restart context_each;
+    } end context_each
+    return total__count_i;
+}
+
+function first_or_default__tag(name__tag_n) {
+    return name__tag_n otherwise "def";
+}
+
+function shout__tag(name__tag) {
+    return name__tag;
+}
+
+procedure main(void) {
+    variable grid__count_i[3][4] := { all 1 };
+    grid__count_i[1][2] := 5;
+    grid__count_i[2][0] := 7;
+    print(row_total__count_i(grid__count_i[1][1 for 3]));
+    print(grid__count_i[1 for 2]);
+    start context_rows for row__count_i in grid__count_i[1 for all] {
+        print(row_total__count_i(row__count_i));
+        restart context_rows;
+    } end context_rows
+    variable line__text[20] := "  12 -7 abc 0042";
+    variable word__text[8] := line__text[2 for 2];
+    print(word__text);
+    print(word__text.size());
+    word__text := line__text[5 for 2];
+    print(word__text);
+    print(line__text[2 for 2] == word__text[0 for 2]);
+    print(line__text[2 for 2] != "13");
+    print(line__text[2 for all].parse_integer() otherwise 0);
+    print(line__text[5 for all].parse_integer() otherwise 0);
+    print(line__text[12 for all].parse_integer() otherwise 0);
+    print(line__text[8 for all].parse_integer() is null);
+    print(line__text.parse_integer() is null);
+    print(line__text[5 for 1].parse_integer() is null);
+    print(line__text.find("  ") otherwise -1);
+    print(line__text.find(" ") otherwise -1);
+    print(line__text.find("abc") otherwise -1);
+    print(line__text.find("abcd") is null);
+    print(line__text[16 for all].find(" ") is null);
+    print(line__text.starts_with(" "));
+    print(line__text[2 for all].starts_with("12 -"));
+    print(line__text[2 for 1].starts_with("12"));
+    variable names__tag[3] := {
+        "a",
+        "bb",
+        "ccc",
+    };
+    print(names__tag);
+    variable more__tag[2] := { all "z" };
+    print(more__tag[1] == "z  ");
+    names__tag[0] := line__text[8 for 3];
+    print(names__tag[0]);
+    variable maybe__tag_n := null;
+    print(first_or_default__tag(maybe__tag_n));
+    maybe__tag_n := "xy";
+    print(first_or_default__tag(maybe__tag_n));
+    print(maybe__tag_n otherwise "no");
+    print(shout__tag("q") == "q  ");
+    variable tags__tag_set[4] := {
+        "b",
+        "ab",
+        " a",
+        "b",
+    };
+    print(tags__tag_set);
+    print(tags__tag_set.index_of("ab") otherwise -1);
+    variable counts__tag_to_count_i_map[3] := {};
+    counts__tag_to_count_i_map["a"] := 1;
+    counts__tag_to_count_i_map[line__text[8 for 1]] := 2;
+    print(counts__tag_to_count_i_map["a  "] otherwise 0);
+    print(counts__tag_to_count_i_map);
+    start context_keys for key__tag in counts__tag_to_count_i_map {
+        print(key__tag.size());
+        restart context_keys;
+    } end context_keys
+    print(character_from_code(72));
+    print(character_from_code(0) == character_from_code(0));
+    return;
+}
+"#;
+
+#[test]
+fn more_collections_match_the_vm() {
+    recipes_ok(
+        "more_collections",
+        MORE_COLLECTIONS,
+        &extra(),
+        r#"{3, 4, 5}
+12
+{3, 4, 5, 6}
+5
+3
+4
+{30, 40, 90}
+Entry { name__tag := al, rank__count_ni := null, marks__count_i := {1, 1} }
+Entry { name__tag := al, rank__count_ni := -5, marks__count_i := {3, 3} }
+Entry { name__tag := bob, rank__count_ni := null, marks__count_i := {1, 1} }
+Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {0, 0} }
+Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {1, 1} }
+5
+2
+true
+false
+Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {1, 1} }
+bob
+{Entry { name__tag := al, rank__count_ni := -5, marks__count_i := {3, 3} }, Entry { name__tag := bob, rank__count_ni := null, marks__count_i := {1, 1} }, Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {0, 0} }}
+{AND__GATE := Entry { name__tag := a, rank__count_ni := 2, marks__count_i := {2, 2} }, NOT__GATE := Entry { name__tag := not, rank__count_ni := 3, marks__count_i := {3, 3} }}
+a
+true
+{NOT__GATE := Entry { name__tag := not, rank__count_ni := 3, marks__count_i := {3, 3} }}
+{false := 2, true := 1}
+{-30 := y, -3 := x, 10 := ten}
+false
+true
+ten
+{a, b, c}
+{0x0f, 0xf0, 0xff}
+2
+{}
+true
+true
+{7, 8}
+4
+2
+"#,
+    );
+}
+
+#[test]
+fn more_views_and_text_match_the_vm() {
+    recipes_ok(
+        "more_text",
+        MORE_TEXT,
+        &extra(),
+        r#"7
+{{1, 1, 5, 1}, {7, 1, 1, 1}}
+8
+10
+12
+2
+-7
+false
+true
+12
+-7
+42
+true
+true
+true
+0
+0
+8
+true
+true
+true
+true
+false
+{a, bb, ccc}
+true
+abc
+def
+xy
+xy
+true
+{ a, ab, b}
+1
+2
+{a := 2}
+1
+H
+true
+"#,
+    );
+}
+
+/// Run-time errors of these features: text that doesn't fit (L1011, also
+/// in a field and a key), a view declared into a shorter array (L0620),
+/// views of different lengths compared (L1011), a negative code (L1019),
+/// and full collections (L1018).
+#[test]
+fn text_and_collection_errors_match_the_vm() {
+    let line = "    variable line__text[16] := \"turn on\";\n";
+    for (name, body, code, at) in [
+        (
+            "fit_view",
+            format!("{line}    variable t__tag := line__text[0 for 5];\n    print(t__tag);\n"),
+            "L1011",
+            3,
+        ),
+        (
+            "fit_field",
+            format!(
+                "{line}    variable e__entry := Entry {{\n        name__tag := line__text[0 for 4],\n        \
+                 rank__count_ni := null,\n        marks__count_i := {{ all 0 }},\n    }};\n    print(e__entry);\n"
+            ),
+            "L1011",
+            4,
+        ),
+        (
+            "fit_key",
+            format!(
+                "    variable m__tag_to_count_i_map[2] := {{}};\n{line}    \
+                 m__tag_to_count_i_map[line__text[0 for 4]] := 1;\n"
+            ),
+            "L1011",
+            4,
+        ),
+        (
+            "view_declared",
+            format!("{line}    variable w__text[2] := line__text[0 for 5];\n    print(w__text);\n"),
+            "L0620",
+            3,
+        ),
+        (
+            "view_compared",
+            format!("{line}    print(line__text[0 for 2] == line__text[0 for 3]);\n"),
+            "L1011",
+            3,
+        ),
+        (
+            "from_code_negative",
+            "    variable n__count_i := -1;\n    print(character_from_code(n__count_i));\n"
+                .to_string(),
+            "L1019",
+            3,
+        ),
+        (
+            "set_full",
+            "    variable s__tag_set[2] := {};\n    s__tag_set.add(\"a\");\n    s__tag_set.add(\"b\");\n    \
+             s__tag_set.add(\"a\");\n    s__tag_set.add(\"c\");\n"
+                .to_string(),
+            "L1018",
+            6,
+        ),
+        (
+            "assigned_full",
+            "    variable a__count_i_queue[3] := {\n        1,\n        2,\n        3,\n    };\n    \
+             variable b__count_i_queue[2] := {};\n    b__count_i_queue := a__count_i_queue;\n"
+                .to_string(),
+            "L1018",
+            8,
+        ),
+    ] {
+        let src = shared::main_with(&body);
+        recipes_fail(name, &src, &extra(), code, at);
+    }
 }
 
 #[test]
@@ -809,11 +1309,43 @@ fn aoc_days_1_to_5() {
 fn aoc_day_6() {
     let input =
         "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    // Day 6 now uses views, text helpers, and records, which the native
-    // back end rejects (below); its earlier version keeps the native
-    // coverage.
+    aoc_real("06", day!("06"), "solve", input, "[AoC example removed]\n[AoC example removed]\n");
+    // Its version from before records and views, as extra coverage.
     let day06 = include_str!("testdata/aoc2015_day06_flat.lane");
     aoc("06", day06, "solve", input, "[AoC example removed]\n[AoC example removed]\n");
+}
+
+/// A day as it is in `projects/`, with that folder's recipes (named text
+/// types, records, choices).
+fn aoc_real(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
+    let recipes = [
+        Recipe {
+            file: "aoc2015.recipe".into(),
+            source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+        },
+        Recipe {
+            file: "aoc2015_days11_14.recipe".into(),
+            source: include_str!(
+                "../../../../projects/advent-of-code/2015/aoc2015_days11_14.recipe"
+            )
+            .into(),
+        },
+    ];
+    let file = format!("input_day{day}.txt");
+    let name = format!("day{day}_{entry}_real");
+    let o = same_with(
+        &name,
+        src,
+        &recipes,
+        entry,
+        &[(file.as_str(), input.as_bytes())],
+    );
+    assert_eq!(
+        (o.stdout.as_str(), o.exit),
+        (stdout, 0),
+        "{name}:\n{}",
+        o.stderr
+    );
 }
 
 /// A day that uses the records and choices in `aoc2015.recipe`.
@@ -839,9 +1371,11 @@ fn aoc_days_7_to_10() {
     let circuit = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
     let wires = "[AoC example removed]\n";
-    // Days 7 and 9 now use collections and views, which aren't native yet
-    // (L0701). Their versions with records but no collections, and their
-    // versions from before records, are kept as coverage.
+    // Days 7 and 9 as they are (collections, views, named text types),
+    // then their versions with records but no collections, and from
+    // before records, as extra coverage.
+    aoc_real("07", day!("07"), "example", circuit, wires);
+    aoc_real("07", day!("07"), "solve", circuit, "0\n0\n");
     aoc_typed(
         "07",
         include_str!("testdata/aoc2015_day07_records.lane"),
@@ -862,6 +1396,7 @@ fn aoc_days_7_to_10() {
     let strings = "[AoC example removed]";
     aoc("08", day!("08"), "solve", strings, "[AoC example removed]");
     let routes = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
+    aoc_real("09", day!("09"), "solve", routes, "[AoC example removed]\n");
     aoc_typed(
         "09",
         include_str!("testdata/aoc2015_day09_records.lane"),

@@ -11,13 +11,15 @@ the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
 line), and exit code 1 on error, 0 on success. `differential.rs` checks
 this on every stage 0 test program (including those for records,
-choices, nullable values, `on`, and methods) and on the ten Advent of
-Code 2015 days; days 7 and 9 also run in their versions from before
-records (`testdata/`), as extra coverage.
+choices, nullable values, `on`, methods, named text types, collections,
+views, and the text helpers) and on the ten Advent of Code 2015 days;
+days 6, 7, and 9 also run in their earlier versions (`testdata/`), as
+extra coverage.
 
 | File | Role |
 |------|------|
 | `codegen.rs` | Static types and template code generation |
+| `codegen/coll.rs` | Named text types, views, the text helpers, and collections |
 | `runtime.rs` | Support routines: buffered output, number printing, files, error reports, the entry point |
 | `x86.rs` | The x86-64 encoder |
 | `pe.rs` | The PE32+ executable writer (kernel32 imports only) |
@@ -33,11 +35,14 @@ Each value's machine type is fixed when compiling:
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
 | `__text` | an array of characters |
+| a named text type (`__wire_name`, R95) | an array of its characters; one value (`AggKind::Text`) as a collection item or inside a nullable |
 | `__bits8/16/32/64` | exact-width unsigned, 1/2/4/8 bytes in arrays |
 | bit-pattern literal | width 0, as in the VM: it takes the width of where it is used |
 | a choice (`__gate`) | the member's position (0, 1, ...), 4 bytes in arrays and records |
 | a record (`__wheel_state`) | its fields in memory (below) |
 | nullable (`_ni`, `_n`) | the value, then a presence byte (below) |
+| a collection (`__point_queue`, R92) | a block of memory: a header, then its items (below) |
+| a view (`line__text[6 for 7]`, R84) | a pointer and a length, like an array parameter |
 
 A declaration's type is its initializer's type, as in the VM; the name
 must agree with it (a mismatch is a build error, L0701), and `__bitsN`
@@ -47,8 +52,9 @@ Parameters have no initializer, so their type comes from the name alone
 (no type means whole number). A function's result type is that of its
 `return` values, which must all agree, or the record or nullable type
 its name gives. `_q`, `_r` and `_f` names are rejected (L0701), and so
-are nullable text and bit patterns (`__text_n`, `__bits8_n`: the VM
-stores into a null one without sizing it).
+are nullable plain text and bit patterns (`__text_n`, `__bits8_n`: the
+VM stores into a null one without sizing it); a nullable named text
+type (`__wire_name_n`) has a size, so it is compiled.
 
 ## Records, choices, and nullable values
 
@@ -100,12 +106,62 @@ register:
   an assignment evaluates the value first, then the path, then stores,
   as the VM does.
 
-Named text types, collections (`queue`, `set`, `map`), views
-(`line__text[6 for 7]`), the text methods (`starts_with`, `find`,
-`parse_integer`), and `character_from_code` (R84, R92, R95) are not
-compiled natively yet: a check before compiling names the first use
-(L0701). The AoC 2015 days 6, 7, and 9 use them, so the differential
-tests also run their earlier versions from `testdata/`.
+## Named text types, views, collections, and text helpers
+
+`codegen/coll.rs` compiles them with the semantics of
+`crate::collections`, which the VM and the tree-walker share.
+
+- **Named text types** (`type wire_name is text[2];`, R95): a value is an
+  array of its characters, and an array of them has one more size. Every
+  way in fits the text to the type as the VM does (`fit_text`): a
+  declaration, a record field, a collection item or key, and a parameter
+  (the caller fits its argument into a temporary once every argument is
+  known, and reports a failure at the call). Shorter text is padded with
+  spaces, a single character is a text of one, and longer text stops with
+  L1011. A nullable named text holds an `AggKind::Text` (its characters
+  as one value) and a presence byte; where it is known present it is
+  used as its array of characters.
+- **Views** (R84) are made only where they are read (an argument, a
+  for-each, the right of `:=`, `==`, a text method, `print`): a pointer
+  into the array and a length slot, like an array parameter's. The
+  bounds are checked when the view is made, with the VM's messages
+  (L1001). A view declared into a text array is padded; longer stops
+  with L0620, as in the VM.
+- **Text helpers:** `starts_with`, `find`, and `parse_integer` are
+  runtime routines on a pointer and a length; trailing spaces are padding
+  and are dropped first (a single character is itself). `find` and
+  `parse_integer` give a nullable whole number; `parse_integer` stops
+  with L1009 beyond 64 bits. `character_from_code` checks 0..127 (L1019).
+- **Collection layout:** one block, `[count][head][capacity]` (8 bytes
+  each), then `capacity` item slots, then (a map) `capacity` value slots
+  from the next multiple of 8. The capacity is in the block because a
+  parameter takes a collection of any capacity; a variable's is known
+  when compiling. A collection is a variable or parameter like an array:
+  a parameter is passed by address, read-only (a copy for a procedure
+  when it is module-level). A function's collection result has the
+  capacity of the collection it returns, in a result slot.
+- **Queue:** a ring buffer; its oldest item is at `head`. `add` writes at
+  `head + count` (wrapping), `take_first` moves the head on, `take_last`
+  only lowers the count.
+- **Set and map:** the items (a map's keys) are kept sorted, with a map's
+  value at the same position. A lookup is a binary search; `add` and a new
+  key move the later items up one place (`std; rep movsb; cld`), and
+  `take_first` moves the rest down.
+- **Order (R88):** one generated comparison routine per key type, and a
+  search routine that calls it, emitted after the program: whole numbers
+  signed; characters, flags, bit patterns, and choices unsigned; named
+  text by its bytes; records field by field in declaration order (not by
+  the layout's bytes), each array field item by item; a null field before
+  any value.
+- **Copies:** `a := b;` and `variable a[n] := b;` copy the items (a queue
+  from its oldest, so the copy's head is 0) into `a`'s own capacity, and
+  stop with L1018 if they don't fit. A for-each copies the collection
+  first only when its body mentions it (or calls a procedure, for a
+  module-level one), since the VM walks a copy of the items.
+- **Full collections:** adding to a full queue or set, a new key to a
+  full map, or copying into a smaller collection stops with L1018, at the
+  same point as the VM (after the item is fitted and, for a set, after
+  the search).
 
 Arrays have static sizes from their declarations. A `name[]` parameter
 takes any length: the caller passes a pointer and one length per
@@ -138,10 +194,11 @@ One fixed template per operation, no optimisation (13.1):
 
 ## Run-time checks
 
-Bounds (L1001), division by zero (L1002), overflow (L1009),
-`requires`/`ensures` (L1013/L1014, with "called from line N"), negative
-shifts (L1015), bit-pattern sizes (L1017), array and text lengths (L1011),
-and files (L1008). Each check jumps to a stub at the end of its function,
+Bounds (L1001, also of views), division by zero (L1002), overflow
+(L1009), `requires`/`ensures` (L1013/L1014, with "called from line N"),
+negative shifts (L1015), bit-pattern sizes (L1017), array and text lengths
+(L1011, also text that doesn't fit a named text type), full collections
+(L1018), `character_from_code` (L1019), and files (L1008). Each check jumps to a stub at the end of its function,
 which calls `fail` with a *failure record*: the diagnostic rendered at
 compile time by `render_human`, with placeholders for the values only
 known at run time (the index, the length, the path). `fail` flushes
@@ -168,7 +225,8 @@ arrays).
 - Whole numbers are 64-bit, the VM's 128-bit: results outside
   `i64` stop with L1009 (including `-i64::MIN`, `i64::MIN / -1`,
   `absolute_value(i64::MIN)`, `to_count` of a 64-bit pattern with the top
-  bit set) where the VM would go on. Literals beyond `i64` stop with L1009.
+  bit set, `parse_integer` of more digits) where the VM would go on.
+  Literals beyond `i64` stop with L1009.
 - The file in an L1008 report is the path as written; `lane run` puts the
   program's folder in front of it.
 - Some programs the VM runs are build errors (L0701): values whose type
@@ -179,8 +237,18 @@ arrays).
   to a character array, array, record, and nullable results with
   `ensures`, functions that return arrays of a size not known when
   compiling, nullable text and bit patterns, printing an array of
-  nullable characters, and record fields whose names don't say their
-  type.
+  nullable characters, record fields whose names don't say their
+  type, a collection result returned from a parameter (its capacity
+  isn't known), `ensures` on a function with a collection result, a
+  for-each over a view of an array that its body changes, and an array
+  of named text started from texts of another length.
+- An assignment to a nullable named text (`x__wire_name_n := "a";`, a
+  field, or a result) fits the text to its type natively, as a
+  declaration does. The VM fits it only in a declaration or a record
+  literal: it stores the value as it is when the old value is null, and
+  otherwise pads it (longer text is L1011 on both, with different
+  messages). Both print the same; comparing it with text of another
+  length differs.
 - When a program has more than one error, the native program may report a
   different one first in a few cases: the VM checks the entry procedure
   only after initializing module-level values, and checks a row's length

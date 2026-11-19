@@ -455,6 +455,17 @@ impl Asm {
         }
     }
 
+    /// `std`: string instructions go downwards (for an overlapping copy
+    /// to a higher address). Always undone with [`Asm::cld`] at once.
+    pub fn std(&mut self) {
+        self.bytes(&[0xFD]);
+    }
+
+    /// `cld`: string instructions go upwards (the state Windows expects).
+    pub fn cld(&mut self) {
+        self.bytes(&[0xFC]);
+    }
+
     /// `repe cmpsb`: compare `[rsi]` with `[rdi]` byte by byte while equal,
     /// for at most `rcx` bytes. ZF is left unchanged when `rcx` is 0.
     pub fn repe_cmpsb(&mut self) {
