@@ -99,9 +99,9 @@ register:
   present (the checker proves it, R82), so its value is read without a
   check. Storing a value sets the presence byte; storing `null` zeroes
   the whole value.
-- **Methods** are plain calls: `x.f(args)` is `f(x, args)`, and the
-  statement `x.f(args);` is the assignment `x := f(x, args);` (R85).
-  `null := f(args);` evaluates the call into a temporary.
+- **Methods** are plain calls: `x.f(args)` is `f(x, args)` (R85); there
+  is no statement form. `null := f(args);` evaluates the call into a
+  temporary.
 - **Paths** (`a[i].b.c[j]`): each part's address is computed in turn;
   an assignment evaluates the value first, then the path, then stores,
   as the VM does.
@@ -141,13 +141,20 @@ register:
   a parameter is passed by address, read-only (a copy for a procedure
   when it is module-level). A function's collection result has the
   capacity of the collection it returns, in a result slot.
+- **Changes in place:** `q := q.add(x);`, `q := q.without_first();`,
+  and `q := q.without_last();` with the same variable on both sides
+  change `q`'s block in place (R92). Elsewhere the method works on a
+  copy with the receiver's capacity (a frame temporary), which needs a
+  capacity known when compiling: a collection parameter is copied into
+  a variable first.
 - **Queue:** a ring buffer; its oldest item is at `head`. `add` writes at
-  `head + count` (wrapping), `take_first` moves the head on, `take_last`
-  only lowers the count.
+  `head + count` (wrapping), `without_first` moves the head on,
+  `without_last` only lowers the count.
 - **Set and map:** the items (a map's keys) are kept sorted in the slots
   from `head` on (never wrapping), with a map's value at the same
-  position. A lookup is a binary search from `head`; `take_first` moves
-  `head` up one place and `take_last` lowers the count, both O(1). `add`
+  position. A lookup is a binary search from `head`; `without_first`
+  moves `head` up one place and `without_last` lowers the count, both
+  O(1). `add`
   and a new key move the nearer side: the items before the position down
   one place (with `head`) when there is room below and they are fewer or
   the end is full, otherwise the later items up one place (`std; rep

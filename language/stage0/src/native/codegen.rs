@@ -551,7 +551,7 @@ enum StoreMode {
     Assign,
     /// `variable x[n] := value;` (exact length).
     Declare,
-    /// `variable x[n] := view;` of text (padded; longer is L0620).
+    /// `variable x__text[n] := text;` (padded; longer is L0620).
     DeclareText,
 }
 
@@ -1511,12 +1511,6 @@ impl<'p> Cg<'p> {
                 branches,
                 ..
             } => self.on(name, value, branches),
-            // `q.add(item);` changes the collection in place (R92).
-            StmtKind::Update { value, .. } if self.lang_method(value).is_some() => {
-                self.lang_stmt(value)
-            }
-            // `x.f(args);` means `x := f(x, args);` (R85).
-            StmtKind::Update { target, value } => self.assign(target, value),
             StmtKind::Discard(e) => {
                 match self.shape(e)? {
                     Shape::Array => {
@@ -2527,12 +2521,20 @@ impl<'p> Cg<'p> {
             if callee.norm == "read_file" {
                 self.decl_elem(d, Sc::Char)?;
                 let r = self.alloc_array(Sc::Char, dims, d.span)?;
-                self.read_file_into(&r, &args[0], e.span, d.span, StoreMode::Declare)?;
+                // Declared text is padded (R21, R97).
+                let mode = if dims.len() == 1 && names::is_text_unit(&d.name.norm) {
+                    StoreMode::DeclareText
+                } else {
+                    StoreMode::Declare
+                };
+                self.read_file_into(&r, &args[0], e.span, d.span, mode)?;
                 return Ok(r);
             }
         }
-        if let (ExprKind::View { .. }, 1) = (&e.kind, dims.len()) {
-            // A view of text pads the declared size too (R84).
+        // A view of text pads the declared size too (R84), and so does any
+        // text declared as text (R21, R97).
+        let pads = matches!(e.kind, ExprKind::View { .. }) || names::is_text_unit(&d.name.norm);
+        if dims.len() == 1 && pads && self.is_array(e)? {
             if let Ty::A(Sc::Char, sd) = self.array_ty(e)? {
                 if sd.len() == 1 {
                     self.decl_elem(d, Sc::Char)?;
@@ -2932,13 +2934,19 @@ impl<'p> Cg<'p> {
                 ph('d', 0),
                 ph('d', 1)
             ),
-            StoreMode::Declare | StoreMode::DeclareText => format!(
+            StoreMode::Declare => format!(
                 "{} items can't initialize an array of {}",
                 ph('d', 0),
                 ph('d', 1)
             ),
+            StoreMode::DeclareText => "text is longer than the array".to_string(),
         };
-        let mut d = Diagnostic::error("L1011", span, msg);
+        let code = if mode == StoreMode::DeclareText {
+            "L0620"
+        } else {
+            "L1011"
+        };
+        let mut d = Diagnostic::error(code, span, msg);
         if mode == StoreMode::Assign {
             d = d.with_help("text longer than its array is never truncated silently");
         }
@@ -2948,7 +2956,7 @@ impl<'p> Cg<'p> {
         self.dim(R8, dst.dims[0]);
         self.a.cmp_rr(W64, Rdx, R8);
         match mode {
-            StoreMode::Assign => {
+            StoreMode::Assign | StoreMode::DeclareText => {
                 self.a.jcc(Cond::A, stub);
                 self.addr_of(Rdi, dst.base);
                 self.a.alu_rr(Alu::Add, W64, Rdi, Rdx);
@@ -2957,7 +2965,7 @@ impl<'p> Cg<'p> {
                 self.a.mov_ri(W32, Rax, b' ' as i32);
                 self.a.rep_stos(1);
             }
-            StoreMode::Declare | StoreMode::DeclareText => self.a.jcc(Cond::Ne, stub),
+            StoreMode::Declare => self.a.jcc(Cond::Ne, stub),
         }
         Ok(())
     }
@@ -5086,9 +5094,7 @@ fn mentions(e: &Expr, norm: &str) -> bool {
 /// Does any statement assign to `norm` (or an element or field of it)?
 fn assigns(stmts: &[Stmt], norm: &str) -> bool {
     stmts.iter().any(|s| match &s.kind {
-        StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
-            root(target).is_some_and(|n| n.norm == norm)
-        }
+        StmtKind::Assign { target, .. } => root(target).is_some_and(|n| n.norm == norm),
         StmtKind::Context { arms, default, .. } => {
             arms.iter().any(|a| assigns(&a.body.stmts, norm))
                 || default.as_ref().is_some_and(|d| assigns(&d.stmts, norm))

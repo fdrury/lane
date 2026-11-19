@@ -361,7 +361,7 @@ fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
     for s in &mut b.stmts {
         match &mut s.kind {
             StmtKind::Decl(d) => apply_decl(d, at),
-            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+            StmtKind::Assign { target, value } => {
                 apply_expr(target, at);
                 apply_expr(value, at);
             }
@@ -1551,13 +1551,6 @@ impl UnitChecker {
                     Dest::Converts,
                 );
             }
-            StmtKind::Update { target, value } => {
-                // `x.f(args);` stores `f`'s result in `x`, whose unit must
-                // be the same as written (L0809), so only the call is
-                // checked here.
-                self.expr(target);
-                self.expr(value);
-            }
             StmtKind::Call(e) | StmtKind::Discard(e) => {
                 self.expr(e);
             }
@@ -1993,13 +1986,12 @@ impl UnitChecker {
                     U::Skip
                 }
             }
-            Method::TakeFirst | Method::TakeLast | Method::PeekFirst | Method::PeekLast => {
-                match coll {
-                    Some((CollKind::Map, _, value)) => value,
-                    Some((_, item, _)) => item,
-                    None => U::Skip,
-                }
-            }
+            Method::First | Method::Last => match coll {
+                Some((CollKind::Map, _, value)) => value,
+                Some((_, item, _)) => item,
+                None => U::Skip,
+            },
+            Method::WithoutFirst | Method::WithoutLast => U::Skip,
             Method::Find | Method::FindLast => {
                 args.iter().for_each(|a| {
                     self.expr(a);

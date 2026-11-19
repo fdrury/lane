@@ -113,7 +113,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
     }
     let mut comment_lines = Vec::new();
     let tokens = lexer::lex(source, &mut diags, &mut comment_lines);
-    let mut p = parser::Parser::new(&tokens);
+    let mut p = parser::Parser::new(&tokens).with_source(source);
     let mut program = p.parse_program();
     diags.extend(p.diags);
     items.append(&mut program.items);
@@ -439,14 +439,14 @@ function double__count_i(value__count_i) {
 
 procedure main(void) {
     variable result__count_i := sum_to__count_i(10);
+    variable grid__count_i[2][3] := { all 7 };
+    variable name__text[8] := "lane";
     result__count_i := double__count_i(result__count_i);
     print(result__count_i);
-    variable grid__count_i[2][3] := { all 7 };
     grid__count_i[1][2] := 9;
     print(grid__count_i[1][2] + grid__count_i[0][0]);
     print(-7 mod 3);
     print(-7 / 2);
-    variable name__text[8] := "lane";
     print(name__text);
     return;
 }
@@ -489,6 +489,7 @@ procedure main(void) {
     pub(crate) const IF_AND_WHILE: &str = r#"
 procedure main(void) {
     variable count__count_i := 12;
+    variable total__count_i := 0;
     start context_clamp if count__count_i > 10 {
         count__count_i := 10;
         leave context_clamp;
@@ -497,7 +498,6 @@ procedure main(void) {
         leave context_clamp;
     } end context_clamp
     print(count__count_i);
-    variable total__count_i := 0;
     start context_add if total__count_i < 5 {
         total__count_i := total__count_i + 2;
         restart context_add;
@@ -537,8 +537,8 @@ requires (value__count_i mod 2) == 0;
 }
 
 procedure main(void) {
-    print(sign_of__count_i(-5));
     variable seen__flag := false;
+    print(sign_of__count_i(-5));
     start context_mark if sign_of__count_i(3) == 1 {
         seen__flag := true;
         leave context_mark;
@@ -563,6 +563,7 @@ procedure main(void) {
 procedure main(void) {
     variable a__bits32 := 0xffffffff;
     variable b__bits32 := 0x0000000f;
+    variable c__bits8 := to_bits8(200);
     print(a__bits32 +% 0x00000001);
     print(b__bits32 << 4);
     print(b__bits32 <<% 30);
@@ -570,7 +571,6 @@ procedure main(void) {
     print((a__bits32 xor b__bits32) and 0x00ff00ff);
     print(not b__bits32);
     print(to_count(0x10 +% b__bits32));
-    variable c__bits8 := to_bits8(200);
     print(c__bits8 *% 0x02);
     print(17 mod 5);
     return;
@@ -597,8 +597,8 @@ procedure main(void) {
         2,
         3,
     };
+    variable w__count_i[3] := double_all__count_i(double_all__count_i(v__count_i));
     v__count_i := double_all__count_i(v__count_i);
-    variable w__count_i[3] := double_all__count_i(v__count_i);
     print(w__count_i);
     return;
 }
@@ -642,6 +642,7 @@ procedure main(void) {
     pub(crate) const FOR_EACH_AND_RESTARTS: &str = r#"
 procedure main(void) {
     variable word__text[8] := "lane";
+    variable grid__count_i[2][3] := { all 7 };
     start context_letters for letter__character in word__text {
         start context_stop if letter__character == " " {
             leave context_letters;
@@ -654,7 +655,6 @@ procedure main(void) {
         print(context_ten.restarts() * 10);
         restart context_ten;
     } end context_ten
-    variable grid__count_i[2][3] := { all 7 };
     start context_rows for row__count_i in grid__count_i {
         start context_cells for cell__count_i in row__count_i {
             print((context_rows.restarts() * 10) + context_cells.restarts());
@@ -1298,24 +1298,29 @@ choice Gate {
     Front__Wheel_State.speed__count_i++;
     Front__Wheel_State.slip__count_i += 3;
     print(Front__Wheel_State.speed__count_i);
-    variable my__car := Car {{
-        front__wheel_state := Front__Wheel_State,
-        history__count_i := {{ all 0 }},
-        name__text := \"lane\",
-        best__count_ni := null,
-    }};
-    my__car.history__count_i[1] := 7;
-    my__car.front__wheel_state.slip__count_i := 9;
-    print(my__car.history__count_i);
-    print(my__car.history__count_i.length);
-    print(my__car.front__wheel_state.slip__count_i);
-    print(my__car.name__text);
-    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
-    wheels__wheel_state[1].speed__count_i := 99;
-    print(wheels__wheel_state[1].speed__count_i);
-    print(wheels__wheel_state[0] == wheels__wheel_state[1]);
-    print(wheels__wheel_state[0] == Front__Wheel_State);
-    print(wheels__wheel_state[0] != Front__Wheel_State);
+    // Declarations come first (R97), so the copies of the changed
+    // wheel are made in a nested context.
+    start context_car {{
+        variable my__car := Car {{
+            front__wheel_state := Front__Wheel_State,
+            history__count_i := {{ all 0 }},
+            name__text := \"lane\",
+            best__count_ni := null,
+        }};
+        variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
+        my__car.history__count_i[1] := 7;
+        my__car.front__wheel_state.slip__count_i := 9;
+        print(my__car.history__count_i);
+        print(my__car.history__count_i.length);
+        print(my__car.front__wheel_state.slip__count_i);
+        print(my__car.name__text);
+        wheels__wheel_state[1].speed__count_i := 99;
+        print(wheels__wheel_state[1].speed__count_i);
+        print(wheels__wheel_state[0] == wheels__wheel_state[1]);
+        print(wheels__wheel_state[0] == Front__Wheel_State);
+        print(wheels__wheel_state[0] != Front__Wheel_State);
+        leave context_car;
+    }} end context_car
 "
         ));
         // Records are passed and returned: a function returns several
@@ -1390,10 +1395,10 @@ choice Gate {
         assert!(typed_codes(&unknown).contains(&"L0805"));
         // Fields exist, belong to records, and arrays are indexed first.
         let field = main_with(&format!(
-            "{WHEEL}    print(Front__Wheel_State.grip__count_i);
-    variable n__count_i := 1;
-    print(n__count_i.speed__count_i);
+            "{WHEEL}    variable n__count_i := 1;
     variable all__wheel_state[2] := {{ all Front__Wheel_State }};
+    print(Front__Wheel_State.grip__count_i);
+    print(n__count_i.speed__count_i);
     print(all__wheel_state.speed__count_i);
 "
         ));
@@ -1430,8 +1435,8 @@ choice Gate {
         let c = typed_codes(&wrong);
         assert_eq!(c, vec!["L0809"], "{c:?}");
         assert_eq!(typed(&src).unwrap(), out);
-        // The first parameter must take the receiver, and the statement
-        // form stores the result, so it must have the receiver's type.
+        // The first parameter must take the receiver, and there is no
+        // statement form: a change is written `x := x.f(args);` (L0809).
         let wrong = format!(
             "function total__count_i(wheel__wheel_state) {{
     return wheel__wheel_state.speed__count_i;
@@ -1471,16 +1476,16 @@ procedure report(wheel__wheel_state) {{
 }}
 {}",
             main_with(&format!(
-                "{WHEEL}    print(Front__Wheel_State.total__count_i());
-    Front__Wheel_State.braked__wheel_state(4);
+                "{WHEEL}    variable n__count_i := 5;
+    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
+    print(Front__Wheel_State.total__count_i());
+    Front__Wheel_State := Front__Wheel_State.braked__wheel_state(4);
     print(Front__Wheel_State.speed__count_i);
     print(Front__Wheel_State.braked__wheel_state(1).total__count_i());
-    variable n__count_i := 5;
-    n__count_i.doubled__count_i();
+    n__count_i := n__count_i.doubled__count_i();
     print(n__count_i.doubled__count_i());
     print(Front__Wheel_State.speed__count_i.doubled__count_i());
-    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
-    wheels__wheel_state[1].braked__wheel_state(6);
+    wheels__wheel_state[1] := wheels__wheel_state[1].braked__wheel_state(10);
     print(wheels__wheel_state[1].speed__count_i);
     report(Front__Wheel_State);
 "
@@ -1511,12 +1516,12 @@ procedure report(wheel__wheel_state) {{
 {}",
             main_with(
                 "    variable kind__gate := OR__GATE;
+    variable gates__gate[2] := { all NOT__GATE };
     print(kind__gate);
     print(apply__count_i(kind__gate, 3, 4));
     print(AND__GATE.apply__count_i(3, 4));
     print(kind__gate == AND__GATE);
     print(kind__gate != AND__GATE);
-    variable gates__gate[2] := { all NOT__GATE };
     print(gates__gate);
     start context_loop on kind__gate {
         AND__GATE {
@@ -1607,10 +1612,10 @@ procedure report(wheel__wheel_state) {{
         // No arithmetic and no ordering on choices.
         let arithmetic = main_with(
             "    variable kind__gate := AND__GATE;
+    variable a__count_i[3] := { all 0 };
     print(kind__gate + 1);
     print(kind__gate < OR__GATE);
     print(minimum(kind__gate, OR__GATE));
-    variable a__count_i[3] := { all 0 };
     print(a__count_i[kind__gate]);
     print(kind__gate == 1);
 ",
@@ -1654,6 +1659,19 @@ function plus_one__count_i(value__count_i) {{
         8,
     };
     variable where__count_ni := find__count_ni(values__count_i, 7);
+    variable seen__flag_n := null;
+    variable nothing__count_ni[2] := { all null };
+    variable my__car := Car {
+        front__wheel_state := Wheel_State {
+            speed__count_i := 1,
+            slip__count_i := 0,
+            brake__flag := false,
+        },
+        history__count_i := { all 0 },
+        name__text := \"car\",
+        best__count_ni := null,
+    };
+    variable other__car := my__car;
     start context_found on where__count_ni {
         null {
             print(0);
@@ -1691,27 +1709,15 @@ function plus_one__count_i(value__count_i) {{
     print((where__count_ni is not null) and (where__count_ni > 1));
     print((where__count_ni is null) or (where__count_ni > 10));
     null := find__count_ni(values__count_i, 5);
-    variable seen__flag_n := null;
     seen__flag_n := true;
     print(seen__flag_n otherwise false);
-    variable nothing__count_ni[2] := { all null };
     print(nothing__count_ni[0] otherwise 7);
-    variable my__car := Car {
-        front__wheel_state := Wheel_State {
-            speed__count_i := 1,
-            slip__count_i := 0,
-            brake__flag := false,
-        },
-        history__count_i := { all 0 },
-        name__text := \"car\",
-        best__count_ni := null,
-    };
     my__car.best__count_ni := 3;
     start context_best if my__car.best__count_ni is not null {
         print(my__car.best__count_ni + 1);
         leave context_best;
     } end context_best
-    variable other__car := my__car;
+    other__car := my__car;
     other__car.best__count_ni := null;
     print(other__car == my__car);
 ",
@@ -1745,15 +1751,15 @@ function plus_one__count_i(value__count_i) {
         // that isn't nullable, an index, a condition, a plain variable.
         let unchecked = check(
             "    variable n__count_ni := find__count_ni(1);
+    variable flag__flag_n := null;
+    variable m__count_i := n__count_ni;
+    variable a__count_i[3] := { all 0 };
     print(n__count_ni + 1);
     print(plus_one__count_i(n__count_ni));
-    variable a__count_i[3] := { all 0 };
     print(a__count_i[n__count_ni]);
-    variable flag__flag_n := null;
     start context_a if flag__flag_n {
         leave context_a;
     } end context_a
-    variable m__count_i := n__count_ni;
     print(n__count_ni.plus_one__count_i());
 ",
         );
@@ -1763,12 +1769,12 @@ function plus_one__count_i(value__count_i) {
         // variable may be assigned again.
         let lost = check(
             "    variable n__count_ni := find__count_ni(1);
+    variable a__count_ni[2] := { all null };
     start context_a if n__count_ni is not null {
         n__count_ni := null;
         print(n__count_ni + 1);
         leave context_a;
     } end context_a
-    variable a__count_ni[2] := { all null };
     start context_b if a__count_ni[0] is not null {
         print(a__count_ni[0] + 1);
         leave context_b;
@@ -1928,12 +1934,12 @@ procedure touch(void) {
 ",
         );
         assert_eq!(nested, vec!["L0815"], "{nested:?}");
-        // A method statement `x.f();` stores to `x`: its receiver is still
+        // `x := x.f();` stores to `x`: its receiver is still
         // covered, the reads after it are not.
         let method = check(
             "    variable x__count_ni := 1;
     start context_a if x__count_ni is not null {
-        x__count_ni.next__count_ni();
+        x__count_ni := x__count_ni.next__count_ni();
         print(x__count_ni + 1);
         leave context_a;
     } end context_a
@@ -2234,6 +2240,12 @@ record Link {
     pub(crate) fn named_text_program() -> (String, &'static str) {
         let src = main_with(
             "    variable name__wire_name := \"a\";
+    variable names__wire_name[2] := { all \"b\" };
+    variable link__link := Link {
+        from__wire_name := \"e\",
+        to__wire_name_n := null,
+    };
+    variable maybe__wire_name_n := null;
     print(name__wire_name.length);
     print(name__wire_name.size());
     print(name__wire_name == \"a \");
@@ -2241,14 +2253,9 @@ record Link {
     print(name__wire_name);
     name__wire_name := \"q\";
     print(name__wire_name == \"q \");
-    variable names__wire_name[2] := { all \"b\" };
     names__wire_name[1] := \"cd\";
     print(names__wire_name[0] == \"b \");
     print(names__wire_name[1]);
-    variable link__link := Link {
-        from__wire_name := \"e\",
-        to__wire_name_n := null,
-    };
     link__link.to__wire_name_n := \"fg\";
     print(link__link);
     start context_to on link__link.to__wire_name_n {
@@ -2260,7 +2267,6 @@ record Link {
             leave context_to;
         }
     } end context_to
-    variable maybe__wire_name_n := null;
     print(maybe__wire_name_n is null);
 ",
         );
@@ -2344,7 +2350,7 @@ record Link {
         let src = format!(
             "function with_origin__point_set(points__point_set) {{
     variable result__point_set[4] := points__point_set;
-    result__point_set.add(Point {{
+    result__point_set := result__point_set.add(Point {{
         x__count_i := 0,
         y__count_i := 0,
     }});
@@ -2364,39 +2370,17 @@ function total__count_i(numbers__count_i_queue) {{
         5,
         6,
     };
-    todo__count_i_queue.add(7);
-    print(todo__count_i_queue);
-    print(todo__count_i_queue.size());
-    print(todo__count_i_queue.length);
-    variable first__count_ni := todo__count_i_queue.take_first();
-    print(first__count_ni otherwise 0);
-    todo__count_i_queue.add(8);
-    print(todo__count_i_queue.peek_first() otherwise 0);
-    print(todo__count_i_queue.peek_last() otherwise 0);
-    null := todo__count_i_queue.take_last();
-    print(todo__count_i_queue);
-    print(total__count_i(todo__count_i_queue));
     variable empty__count_i_queue[2] := {};
-    constant NOTHING__COUNT_NI := empty__count_i_queue.take_last();
-    print(NOTHING__COUNT_NI is null);
     variable seen__count_i_set[8] := {
         30,
         -4,
         12,
     };
-    seen__count_i_set.add(12);
-    seen__count_i_set.add(0);
-    print(seen__count_i_set);
-    print(seen__count_i_set.index_of(12) otherwise -1);
-    print(seen__count_i_set.index_of(5) is null);
-    constant SMALLEST__COUNT_NI := seen__count_i_set.take_first();
-    print(SMALLEST__COUNT_NI otherwise 0);
     variable names__wire_name_set[4] := {
         \"b\",
         \"ab\",
         \"B\",
     };
-    print(names__wire_name_set);
     variable points__point_set[4] := {
         Point {
             x__count_i := 2,
@@ -2411,17 +2395,38 @@ function total__count_i(numbers__count_i_queue) {{
             y__count_i := 2,
         },
     };
-    points__point_set.with_origin__point_set();
-    start context_points for p__point in points__point_set {
-        print((p__point.x__count_i * 10) + p__point.y__count_i);
-        restart context_points;
-    } end context_points
     variable gates__gate_set[3] := {
         NOT__GATE,
         AND__GATE,
     };
-    print(gates__gate_set);
     variable signals__wire_name_to_count_i_map[3] := {};
+    todo__count_i_queue := todo__count_i_queue.add(7);
+    print(todo__count_i_queue);
+    print(todo__count_i_queue.size());
+    print(todo__count_i_queue.length);
+    print(todo__count_i_queue.first() otherwise 0);
+    todo__count_i_queue := todo__count_i_queue.without_first();
+    todo__count_i_queue := todo__count_i_queue.add(8);
+    print(todo__count_i_queue.first() otherwise 0);
+    print(todo__count_i_queue.last() otherwise 0);
+    todo__count_i_queue := todo__count_i_queue.without_last();
+    print(todo__count_i_queue);
+    print(total__count_i(todo__count_i_queue));
+    empty__count_i_queue := empty__count_i_queue.without_last();
+    print(empty__count_i_queue.last() is null);
+    seen__count_i_set := seen__count_i_set.add(12);
+    seen__count_i_set := seen__count_i_set.add(0);
+    print(seen__count_i_set);
+    print(seen__count_i_set.index_of(12) otherwise -1);
+    print(seen__count_i_set.index_of(5) is null);
+    print(seen__count_i_set.first() otherwise 0);
+    print(names__wire_name_set);
+    points__point_set := points__point_set.with_origin__point_set();
+    start context_points for p__point in points__point_set {
+        print((p__point.x__count_i * 10) + p__point.y__count_i);
+        restart context_points;
+    } end context_points
+    print(gates__gate_set);
     signals__wire_name_to_count_i_map[\"x\"] := 1;
     signals__wire_name_to_count_i_map[\"ab\"] := 2;
     signals__wire_name_to_count_i_map[\"x\"] := 3;
@@ -2433,8 +2438,8 @@ function total__count_i(numbers__count_i_queue) {{
         print(key__wire_name);
         restart context_keys;
     } end context_keys
-    constant LARGEST__COUNT_NI := signals__wire_name_to_count_i_map.take_last();
-    print(LARGEST__COUNT_NI otherwise 0);
+    print(signals__wire_name_to_count_i_map.last() otherwise 0);
+    signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.without_last();
     print(signals__wire_name_to_count_i_map);
 ",
             )
@@ -2510,10 +2515,11 @@ function total__count_i(numbers__count_i_queue) {{
 ";
         let with = |body: &str| check(&format!("{header}{body}"));
         assert!(with("").is_empty());
-        // Methods belong to the right kinds, and a take stands alone on
-        // the right of `:=`.
+        // Methods belong to the right kinds. They change nothing, so a
+        // change is an assignment, and the old takes and peeks name their
+        // replacements.
         assert_eq!(
-            with("    m__wire_name_to_point_map.add(1);\n"),
+            with("    m__wire_name_to_point_map := m__wire_name_to_point_map.add(1);\n"),
             vec!["L0822"]
         );
         assert_eq!(
@@ -2526,18 +2532,34 @@ function total__count_i(numbers__count_i_queue) {{
         );
         assert_eq!(
             with("    null := q__count_i_queue.add(1);\n"),
+            vec!["L0817"]
+        );
+        assert_eq!(
+            with("    null := q__count_i_queue.first();\n"),
+            vec!["L0817"]
+        );
+        assert_eq!(
+            with("    n__count_i := n__count_i.add(1);\n"),
             vec!["L0822"]
         );
-        assert_eq!(with("    n__count_i.add(1);\n"), vec!["L0822"]);
         assert_eq!(with("    print(q__count_i_queue[0]);\n"), vec!["L0822"]);
         assert_eq!(
             with("    m__wire_name_to_point_map[\"a\"].x__count_i := 1;\n"),
             vec!["L0822"]
         );
-        assert_eq!(with("    q__count_i_queue.take_first();\n"), vec!["L0612"]);
-        assert_eq!(with("    q__count_i_queue.add();\n"), vec!["L0618"]);
+        assert_eq!(with("    q__count_i_queue.take_first();\n"), vec!["L0822"]);
         assert_eq!(
-            with("    q__count_i_queue.add(Point {\n        x__count_i := 1,\n        y__count_i := 2,\n    });\n"),
+            with("    print(q__count_i_queue.peek_last() otherwise 0);\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(with("    q__count_i_queue.first();\n"), vec!["L0612"]);
+        assert_eq!(with("    q__count_i_queue.add(1);\n"), vec!["L0809"]);
+        assert_eq!(
+            with("    q__count_i_queue := q__count_i_queue.add();\n"),
+            vec!["L0618"]
+        );
+        assert_eq!(
+            with("    q__count_i_queue := q__count_i_queue.add(Point {\n        x__count_i := 1,\n        y__count_i := 2,\n    });\n"),
             vec!["L0818"]
         );
         assert_eq!(
@@ -2557,9 +2579,9 @@ function total__count_i(numbers__count_i_queue) {{
         // Parameters are read-only, and functions don't change globals.
         assert_eq!(
             more_codes(
-                "function first__count_ni(q__count_i_queue) {
-    variable x__count_ni := q__count_i_queue.take_first();
-    return x__count_ni;
+                "function second__count_ni(q__count_i_queue) {
+    q__count_i_queue := q__count_i_queue.without_first();
+    return q__count_i_queue.first();
 }
 "
             ),
@@ -2569,7 +2591,7 @@ function total__count_i(numbers__count_i_queue) {{
             more_codes(
                 "variable g__count_i_queue[2] := {};
 function f__count_i(a__count_i) {
-    g__count_i_queue.add(a__count_i);
+    g__count_i_queue := g__count_i_queue.add(a__count_i);
     return 1;
 }
 "
@@ -2581,8 +2603,8 @@ function f__count_i(a__count_i) {
     /// Programs that fill a collection (L1018), with the line that stops.
     pub(crate) fn full_collections() -> Vec<(String, u32)> {
         [
-            ("    variable q__count_i_queue[1] := {};\n    q__count_i_queue.add(1);\n    q__count_i_queue.add(2);\n", 4),
-            ("    variable s__count_i_set[1] := {};\n    s__count_i_set.add(1);\n    s__count_i_set.add(1);\n    s__count_i_set.add(2);\n", 5),
+            ("    variable q__count_i_queue[1] := {};\n    q__count_i_queue := q__count_i_queue.add(1);\n    q__count_i_queue := q__count_i_queue.add(2);\n", 4),
+            ("    variable s__count_i_set[1] := {};\n    s__count_i_set := s__count_i_set.add(1);\n    s__count_i_set := s__count_i_set.add(1);\n    s__count_i_set := s__count_i_set.add(2);\n", 5),
             ("    variable m__count_i_to_count_i_map[1] := {};\n    m__count_i_to_count_i_map[1] := 1;\n    m__count_i_to_count_i_map[1] := 2;\n    m__count_i_to_count_i_map[2] := 3;\n", 5),
             ("    variable big__count_i_queue[3] := {\n        1,\n        2,\n        3,\n    };\n    variable small__count_i_queue[2] := big__count_i_queue;\n", 7),
         ]
@@ -2615,12 +2637,13 @@ function f__count_i(a__count_i) {
 {}",
             main_with(
                 "    variable line__text[16] := \"turn on 0,0\";
+    variable word__text[6] := line__text[5 for 2];
+    variable grid__count_i[2][4] := { all 1 };
     print(line__text[5 for 2]);
     print(line__text[5 for 2] == \"on\");
     print(line__text[0 for 4] != \"togg\");
     print(count_spaces__count_i(line__text[0 for 8]));
     print(count_spaces__count_i(line__text[8 for all]));
-    variable word__text[6] := line__text[5 for 2];
     print(word__text);
     print(word__text.size());
     word__text := line__text[0 for 4];
@@ -2630,7 +2653,6 @@ function f__count_i(a__count_i) {
         print(letter__character);
         restart context_letters;
     } end context_letters
-    variable grid__count_i[2][4] := { all 1 };
     grid__count_i[1][2] := 9;
     print(grid__count_i[1][1 for 3]);
     print(line__text[16 for 0].length);
@@ -2718,14 +2740,7 @@ function f__count_i(a__count_i) {
         // the array in place (R84, 10.4): only the window is copied.
         let src = main_with(
             "    variable grid__count_i[3][5] := { all 0 };
-    grid__count_i[1][2] := 7;
-    grid__count_i[1][3] := 8;
-    print(grid__count_i[1][2 for 2]);
-    print(grid__count_i[1][3 for all]);
-    print(grid__count_i[2][0 for 0].length);
     variable cube__count_i[2][2][3] := { all 4 };
-    cube__count_i[1][0][2] := 5;
-    print(cube__count_i[1][0][1 for 2]);
     variable my__car := Car {
         front__wheel_state := Wheel_State {
             speed__count_i := 1,
@@ -2740,6 +2755,13 @@ function f__count_i(a__count_i) {
         name__text := \"lane car\",
         best__count_ni := null,
     };
+    grid__count_i[1][2] := 7;
+    grid__count_i[1][3] := 8;
+    print(grid__count_i[1][2 for 2]);
+    print(grid__count_i[1][3 for all]);
+    print(grid__count_i[2][0 for 0].length);
+    cube__count_i[1][0][2] := 5;
+    print(cube__count_i[1][0][1 for 2]);
     print(my__car.history__count_i[1 for 2]);
     print(my__car.name__text[5 for 3] == \"car\");
     start context_each for item__count_i in grid__count_i[1][1 for 3] {
@@ -2778,19 +2800,19 @@ function f__count_i(a__count_i) {
     pub(crate) fn text_helpers_program() -> (String, &'static str) {
         let src = main_with(
             "    variable line__text[24] := \"turn on 12,-34 through\";
+    variable pattern__text[8] := \"on\";
+    variable name__wire_name := \"ab\";
     print(line__text.starts_with(\"turn on\"));
     print(line__text.starts_with(\"turn off\"));
     print(line__text.find(\",\") otherwise -1);
     print(line__text.find(\"x\") is null);
     print(line__text.find(\" \") otherwise -1);
     print(line__text[18 for all].find(\" \") is null);
-    variable pattern__text[8] := \"on\";
     print(line__text.find(pattern__text) otherwise -1);
     print(line__text[8 for all].parse_integer() otherwise 0);
     print(line__text[11 for all].parse_integer() otherwise 0);
     print(line__text.parse_integer() is null);
     print(line__text[18 for all].starts_with(\"ou\"));
-    variable name__wire_name := \"ab\";
     print(name__wire_name.starts_with(\"a\"));
     print(character_from_code(character_code(\"a\") + 1));
 ",
@@ -2954,6 +2976,8 @@ function hurt__hit_points_i(damage__hit_points_i) {
 
 procedure main(void) {
     variable total__count_i := 0;
+    variable a__count_ni := half__count_ni(8);
+    variable b__count_ni := half__count_ni(6);
     start context_walk if context_walk.restarts() < 6 {
         variable h__count_ni := half__count_ni(context_walk.restarts());
         restart context_walk if h__count_ni is null;
@@ -2961,8 +2985,6 @@ procedure main(void) {
         restart context_walk;
     } end context_walk
     print(total__count_i);
-    variable a__count_ni := half__count_ni(8);
-    variable b__count_ni := half__count_ni(6);
     start context_both {
         leave context_both if (a__count_ni is null) or (b__count_ni is null);
         print(a__count_ni * b__count_ni);
@@ -3034,15 +3056,15 @@ procedure show(line__text[]) {
 
 procedure main(void) {
     variable line__text[8] := "aYbYcY";
+    variable y__character := "Y";
+    variable signed__text[8] := "+42,-7";
     print(count_of__count_i(line__text, "Y"));
     print(count_of__count_i(line__text, "YY"));
-    variable y__character := "Y";
     print(count_of__count_i(line__text, y__character));
     print(count_of__count_i(line__text, line__text[1]));
     print(last__character("q"));
     print(line__text.count_of__count_i("a"));
     show("z");
-    variable signed__text[8] := "+42,-7";
     print(signed__text.parse_integer() otherwise 0);
     print(signed__text[4 for all].parse_integer() otherwise 0);
     print(signed__text[3 for all].parse_integer() is null);
@@ -3061,85 +3083,195 @@ procedure main(void) {
         assert_eq!(codes(numbers), vec!["L0411"]);
     }
 
-    /// A sorted set as a priority queue, and a map, with takes from the
+    /// A sorted set as a priority queue, and a map, with removals from the
     /// front between inserts (the start of the sorted items moves; natively
     /// too, where inserts move the nearer side).
+    /// Methods change nothing (R92): `add` and `without_*` give a changed
+    /// copy, except `x := x.add(...);` with the same variable on both sides,
+    /// which runs in place. Declared text is padded from a call's result.
+    pub(crate) const PURE_METHODS: &str = r#"function with_two__count_i_queue(q__count_i_queue) {
+    variable copy__count_i_queue[4] := q__count_i_queue;
+    copy__count_i_queue := copy__count_i_queue.add(2);
+    return copy__count_i_queue;
+}
+
+function hello__text(void) {
+    return "hi";
+}
+
+procedure main(void) {
+    variable q__count_i_queue[4] := {
+        1,
+    };
+    variable r__count_i_queue[4] := q__count_i_queue.add(5);
+    variable s__count_i_set[4] := {
+        3,
+        1,
+    };
+    variable t__count_i_set[4] := s__count_i_set.without_first();
+    variable u__count_i_queue[4] := {};
+    variable greeting__text[12] := hello__text();
+    print(q__count_i_queue);
+    print(r__count_i_queue);
+    print(s__count_i_set);
+    print(t__count_i_set);
+    print(s__count_i_set.without_last().size());
+    print(s__count_i_set.size());
+    print(with_two__count_i_queue(q__count_i_queue));
+    print(q__count_i_queue.add(7).add(8));
+    u__count_i_queue := u__count_i_queue.without_first();
+    print(u__count_i_queue.size());
+    u__count_i_queue := q__count_i_queue.add(9);
+    print(u__count_i_queue);
+    q__count_i_queue := q__count_i_queue.add(q__count_i_queue.last() otherwise 0);
+    print(q__count_i_queue);
+    print(greeting__text);
+    print(greeting__text.size());
+    return;
+}
+"#;
+
+    pub(crate) const PURE_METHODS_OUTPUT: &str =
+        "{1}\n{1, 5}\n{1, 3}\n{3}\n1\n2\n{1, 2}\n{1, 7, 8}\n0\n{1, 9}\n{1, 1}\nhi\n2\n";
+
+    #[test]
+    fn methods_change_nothing_and_run_in_place() {
+        assert_eq!(run(PURE_METHODS).unwrap(), PURE_METHODS_OUTPUT);
+    }
+
+    /// No hidden changes (R37, R85, R92) and declarations first (R97).
+    #[test]
+    fn changes_are_assignments_and_declarations_come_first() {
+        // A method statement is an error with a fix-it.
+        let d = check_source(&main_with(
+            "    variable q__count_i_queue[2] := {};\n    q__count_i_queue.add(1);\n",
+        ));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].code, "L0809");
+        assert!(
+            d[0].help
+                .as_deref()
+                .is_some_and(|h| h.contains("q__count_i_queue := q__count_i_queue.add(1);")),
+            "{d:?}"
+        );
+        // The old names say what replaced them.
+        let d = check_source(&main_with(
+            "    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue.take_first() otherwise 0);\n",
+        ));
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].message.contains("read with `q__count_i_queue.first()`, then `q__count_i_queue := q__count_i_queue.without_first();`"), "{d:?}");
+        // Declarations come first in every kind of block.
+        for (src, line) in [
+            (main_with("    print(1);\n    variable a__count_i := 1;\n"), 3),
+            (
+                "procedure p(void) {\n    constant A__COUNT_I := 1;\n    print(A__COUNT_I);\n    constant B__COUNT_I := 2;\n    return;\n}\n".to_string(),
+                4,
+            ),
+            (main_with("    start context_a {\n        print(1);\n        variable a__count_i := 1;\n        leave context_a;\n    } end context_a\n"), 4),
+            (main_with("    start context_e for c__character in \"ab\" {\n        print(c__character);\n        constant D__CHARACTER := c__character;\n        restart context_e;\n    } end context_e\n"), 4),
+        ] {
+            let d = check_source(&src);
+            assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0627"], "{src}");
+            assert_eq!(d[0].span.line, line, "{src}");
+        }
+        let d = check_source(&main_with("    print(1);\n    variable a__count_i := 1;\n"));
+        assert!(d[0].message.contains("(line 2)"), "{d:?}");
+        // A nested context starts a new block, so it may declare first.
+        assert!(check_source(&main_with(
+            "    variable a__count_i := 1;\n    a__count_i++;\n    start context_b {\n        constant B__COUNT_I := a__count_i;\n        print(B__COUNT_I);\n        leave context_b;\n    } end context_b\n"
+        ))
+        .is_empty());
+    }
+
     pub(crate) const PRIORITY_QUEUE: &str = r#"procedure main(void) {
     variable got__count_ni := null;
     variable s__count_i_set[6] := {};
-    s__count_i_set.add(5);
-    s__count_i_set.add(3);
-    s__count_i_set.add(9);
-    got__count_ni := s__count_i_set.take_first();
+    variable t__count_i_set[8] := {};
+    variable total__count_i := 0;
+    variable m__count_i_to_count_i_map[4] := {};
+    variable u__count_i_to_count_i_map[4] := {};
+    s__count_i_set := s__count_i_set.add(5);
+    s__count_i_set := s__count_i_set.add(3);
+    s__count_i_set := s__count_i_set.add(9);
+    got__count_ni := s__count_i_set.first();
+    s__count_i_set := s__count_i_set.without_first();
     print(got__count_ni otherwise -1);
-    s__count_i_set.add(1);
+    s__count_i_set := s__count_i_set.add(1);
     print(s__count_i_set);
-    got__count_ni := s__count_i_set.take_first();
+    got__count_ni := s__count_i_set.first();
+    s__count_i_set := s__count_i_set.without_first();
     print(got__count_ni otherwise -1);
-    got__count_ni := s__count_i_set.take_first();
+    got__count_ni := s__count_i_set.first();
+    s__count_i_set := s__count_i_set.without_first();
     print(got__count_ni otherwise -1);
-    s__count_i_set.add(7);
-    s__count_i_set.add(8);
-    s__count_i_set.add(20);
-    s__count_i_set.add(30);
-    s__count_i_set.add(25);
+    s__count_i_set := s__count_i_set.add(7);
+    s__count_i_set := s__count_i_set.add(8);
+    s__count_i_set := s__count_i_set.add(20);
+    s__count_i_set := s__count_i_set.add(30);
+    s__count_i_set := s__count_i_set.add(25);
     print(s__count_i_set);
     print(s__count_i_set.index_of(20) otherwise -1);
-    got__count_ni := s__count_i_set.take_first();
+    got__count_ni := s__count_i_set.first();
+    s__count_i_set := s__count_i_set.without_first();
     print(got__count_ni otherwise -1);
-    got__count_ni := s__count_i_set.take_first();
+    got__count_ni := s__count_i_set.first();
+    s__count_i_set := s__count_i_set.without_first();
     print(got__count_ni otherwise -1);
-    s__count_i_set.add(26);
-    s__count_i_set.add(10);
-    s__count_i_set.add(10);
+    s__count_i_set := s__count_i_set.add(26);
+    s__count_i_set := s__count_i_set.add(10);
+    s__count_i_set := s__count_i_set.add(10);
     print(s__count_i_set);
-    print(s__count_i_set.peek_first() otherwise -1);
-    print(s__count_i_set.peek_last() otherwise -1);
+    print(s__count_i_set.first() otherwise -1);
+    print(s__count_i_set.last() otherwise -1);
     print(s__count_i_set.size());
-    variable t__count_i_set[8] := s__count_i_set;
-    t__count_i_set.add(1);
+    t__count_i_set := s__count_i_set;
+    t__count_i_set := t__count_i_set.add(1);
     print(t__count_i_set);
-    null := s__count_i_set.take_first();
-    variable total__count_i := 0;
+    s__count_i_set := s__count_i_set.without_first();
     start context_each for item__count_i in s__count_i_set {
         total__count_i += item__count_i;
         restart context_each;
     } end context_each
     print(total__count_i);
-    got__count_ni := s__count_i_set.take_last();
+    got__count_ni := s__count_i_set.last();
+    s__count_i_set := s__count_i_set.without_last();
     print(got__count_ni otherwise -1);
     start context_drain {
-        variable next__count_ni := s__count_i_set.take_first();
+        variable next__count_ni := s__count_i_set.first();
+        s__count_i_set := s__count_i_set.without_first();
         leave context_drain if next__count_ni is null;
         print(next__count_ni);
         restart context_drain;
     } end context_drain
-    s__count_i_set.add(4);
-    s__count_i_set.add(2);
+    s__count_i_set := s__count_i_set.add(4);
+    s__count_i_set := s__count_i_set.add(2);
     print(s__count_i_set);
-    variable m__count_i_to_count_i_map[4] := {};
     m__count_i_to_count_i_map[5] := 50;
     m__count_i_to_count_i_map[1] := 10;
-    got__count_ni := m__count_i_to_count_i_map.take_first();
+    got__count_ni := m__count_i_to_count_i_map.first();
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     print(got__count_ni otherwise -1);
     m__count_i_to_count_i_map[3] := 30;
     m__count_i_to_count_i_map[9] := 90;
     m__count_i_to_count_i_map[7] := 70;
-    got__count_ni := m__count_i_to_count_i_map.take_first();
+    got__count_ni := m__count_i_to_count_i_map.first();
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     print(got__count_ni otherwise -1);
     m__count_i_to_count_i_map[4] := 40;
     print(m__count_i_to_count_i_map);
     print(m__count_i_to_count_i_map[7] otherwise -1);
     m__count_i_to_count_i_map[7] := 77;
-    got__count_ni := m__count_i_to_count_i_map.take_first();
+    got__count_ni := m__count_i_to_count_i_map.first();
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     print(got__count_ni otherwise -1);
-    got__count_ni := m__count_i_to_count_i_map.take_first();
+    got__count_ni := m__count_i_to_count_i_map.first();
+    m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
     print(got__count_ni otherwise -1);
     m__count_i_to_count_i_map[8] := 80;
     print(m__count_i_to_count_i_map);
     print(m__count_i_to_count_i_map[9] otherwise -1);
-    variable u__count_i_to_count_i_map[4] := m__count_i_to_count_i_map;
-    print(u__count_i_to_count_i_map.peek_first() otherwise -1);
+    u__count_i_to_count_i_map := m__count_i_to_count_i_map;
+    print(u__count_i_to_count_i_map.first() otherwise -1);
     print(u__count_i_to_count_i_map);
     return;
 }
@@ -3191,12 +3323,18 @@ function total__count_i(values__count_i[]) {
 
 procedure main(void) {
     variable seen__count_i_set[4] := {};
-    seen__count_i_set.add(3);
-    seen__count_i_set.add(7);
+    variable points__point_set[4] := {};
+    variable names__wire_name_set[4] := {};
+    variable signals__wire_name_to_count_i_map[4] := {};
+    variable line__text[16] := "ab-cd-ef[xy]";
+    variable sides__count_i[2][3] := { all 0 };
+    variable rows__text[2][5] := { all "." };
+    variable words__wire_name[2][2] := { all "zz" };
+    seen__count_i_set := seen__count_i_set.add(3);
+    seen__count_i_set := seen__count_i_set.add(7);
     print(seen__count_i_set.contains(7));
     print(seen__count_i_set.contains(4));
-    variable points__point_set[4] := {};
-    points__point_set.add(Point {
+    points__point_set := points__point_set.add(Point {
         x__count_i := 1,
         y__count_i := 2,
     });
@@ -3208,11 +3346,9 @@ procedure main(void) {
         x__count_i := 2,
         y__count_i := 1,
     }));
-    variable names__wire_name_set[4] := {};
-    names__wire_name_set.add("a");
+    names__wire_name_set := names__wire_name_set.add("a");
     print(names__wire_name_set.contains("a "));
     print(names__wire_name_set.contains("b"));
-    variable signals__wire_name_to_count_i_map[4] := {};
     signals__wire_name_to_count_i_map["ab"] := 5;
     print(signals__wire_name_to_count_i_map.contains("ab"));
     print(signals__wire_name_to_count_i_map.contains("b"));
@@ -3221,7 +3357,6 @@ procedure main(void) {
         leave context_found;
     } end context_found
 
-    variable line__text[16] := "ab-cd-ef[xy]";
     print(line__text.find_last("-") otherwise -1);
     print(line__text[0 for 5].find_last("-") otherwise -1);
     print(line__text.find_last("cd-") otherwise -1);
@@ -3245,14 +3380,12 @@ procedure main(void) {
     print(KEYPAD__TEXT[1].find("d") otherwise -1);
     print(KEYPAD__TEXT[1][1 for 2] == "cd");
 
-    variable sides__count_i[2][3] := { all 0 };
     sides__count_i[1] := row_of__count_i(4);
     print(sides__count_i[1]);
     print(total__count_i(sides__count_i[1]));
     sides__count_i[0] := sides__count_i[1];
     print(sides__count_i[0] == sides__count_i[1]);
     print(sides__count_i);
-    variable rows__text[2][5] := { all "." };
     rows__text[0] := "ab";
     rows__text[1] := "c";
     print(rows__text);
@@ -3262,7 +3395,6 @@ procedure main(void) {
         leave context_each if context_each.restarts() > 0;
         restart context_each;
     } end context_each
-    variable words__wire_name[2][2] := { all "zz" };
     words__wire_name[1][0] := "a";
     words__wire_name[0] := words__wire_name[1];
     print(words__wire_name);
@@ -3368,7 +3500,7 @@ c
         assert_eq!(more_codes(&src), vec!["L0824"]);
         // An undeclared function is reported once, with no follow-on errors
         // about its result.
-        let src = main_with("    print(missing__point(1).x__count_i);\n    print(missing__point(2).find(\"a\") otherwise 0);\n    variable p__point := missing__point(3);\n");
+        let src = main_with("    variable p__point := missing__point(3);\n    print(missing__point(1).x__count_i);\n    print(missing__point(2).find(\"a\") otherwise 0);\n");
         assert_eq!(more_codes(&src), vec!["L0605", "L0605", "L0605"]);
     }
 

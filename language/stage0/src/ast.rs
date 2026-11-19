@@ -298,12 +298,6 @@ pub enum StmtKind {
         branches: Vec<OnBranch>,
         end_name: Name,
     },
-    /// `x.f(args);` means `x := f(x, args);` (R85). `value` is the
-    /// `MethodCall`.
-    Update {
-        target: Expr,
-        value: Expr,
-    },
     /// `null := f(args);` deliberately ignores a function's result.
     Discard(Expr),
 }

@@ -124,6 +124,12 @@ pub const NON_NUMERIC_UNITS: &[&str] = &[
 ];
 
 /// The unit of a value name: everything after `__`.
+/// Does the name hold text (its unit is `text` or `character`)? Declared
+/// text is padded with spaces, from any text (R21).
+pub fn is_text_unit(norm: &str) -> bool {
+    matches!(unit(norm), Some("text" | "character"))
+}
+
 pub fn unit(norm: &str) -> Option<&str> {
     norm.split_once("__").map(|(_, u)| u)
 }

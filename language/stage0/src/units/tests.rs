@@ -281,7 +281,7 @@ fn stores_need_the_destination_unit() {
         "    variable n__count_i := t__seconds_i;\n",
         // For-each items, collection items, and map keys and values.
         "    variable ts__seconds_i[2] := { all 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
-        "    variable q__metres_i_queue[2] := {};\n    q__metres_i_queue.add(t__seconds_i);\n",
+        "    variable q__metres_i_queue[2] := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
         "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.index_of(t__seconds_i) otherwise 0);\n",
         "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    print(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
@@ -291,22 +291,22 @@ fn stores_need_the_destination_unit() {
         "    t__seconds_i := \"a-b\".find_last(\"-\") otherwise 0;\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
         "    variable m__count_i_to_metres_i_map[2] := {};\n    m__count_i_to_metres_i_map[1] := t__seconds_i;\n",
-        "    variable m__count_i_to_metres_i_map[2] := {};\n    t__seconds_i := m__count_i_to_metres_i_map.peek_first() otherwise 0;\n",
+        "    variable m__count_i_to_metres_i_map[2] := {};\n    t__seconds_i := m__count_i_to_metres_i_map.first() otherwise 0;\n",
     ] {
         assert_eq!(errors(body), vec!["L0713"], "{body}");
     }
     assert!(errors("    variable n__count_i := to_count(t__seconds_i);\n").is_empty());
-    // A method-style call stores its result in its receiver (R85), which
-    // must have the same unit as written (L0809), reported once.
+    // `x := x.f(args);` stores `f`'s result in `x`, so the units must
+    // match (R85), reported once.
     let walk = "function walked__metres_i(t__seconds_i) {\n    return t__seconds_i * PACE__METRES_PER_SECOND_I;\n}\nconstant PACE__METRES_PER_SECOND_I := 2;\n";
     assert_eq!(
         codes(&format!(
             "{walk}{}",
             crate::tests::main_with(
-                "    variable t__seconds_i := 1;\n    t__seconds_i.walked__metres_i();\n"
+                "    variable t__seconds_i := 1;\n    t__seconds_i := t__seconds_i.walked__metres_i();\n"
             )
         )),
-        vec!["L0809"]
+        vec!["L0713"]
     );
     // A function's result has its name's unit (R66).
     let wrong = "function wrong__metres_i(t__seconds_i) {\n    return t__seconds_i;\n}\n";

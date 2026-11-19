@@ -54,9 +54,7 @@ fn stmts_mention(stmts: &[Stmt], norm: &str) -> bool {
     let opt = |e: &Option<Expr>| e.as_ref().is_some_and(|e| mentions(e, norm));
     stmts.iter().any(|s| match &s.kind {
         StmtKind::Decl(d) => init(&d.init) || d.dims.iter().any(|e| mentions(e, norm)),
-        StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
-            mentions(target, norm) || mentions(value, norm)
-        }
+        StmtKind::Assign { target, value } => mentions(target, norm) || mentions(value, norm),
         StmtKind::Call(e) | StmtKind::Discard(e) => mentions(e, norm),
         StmtKind::Return(v) => opt(v),
         StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
@@ -436,19 +434,23 @@ impl<'p> Cg<'p> {
     /// What a language method gives: a flag, or a nullable value.
     pub(super) fn lang_shape(&mut self, m: Method, receiver: &Expr) -> CR<Shape> {
         Ok(match m {
-            Method::StartsWith | Method::Contains | Method::Add => Shape::Scalar,
+            Method::StartsWith | Method::Contains => Shape::Scalar,
             Method::Find | Method::FindLast | Method::ParseInteger | Method::IndexOf => {
                 Shape::Obj(self.nullable(Sc::Int))
             }
-            Method::PeekFirst | Method::PeekLast | Method::TakeFirst | Method::TakeLast => {
+            Method::Add | Method::WithoutFirst | Method::WithoutLast => {
                 match self.shape(receiver)? {
-                    Shape::Coll(c) => Shape::Obj(self.nullable(match c.kind {
-                        CollKind::Map => c.value,
-                        _ => c.item,
-                    })),
+                    Shape::Coll(c) => Shape::Coll(c),
                     _ => Shape::Scalar,
                 }
             }
+            Method::First | Method::Last => match self.shape(receiver)? {
+                Shape::Coll(c) => Shape::Obj(self.nullable(match c.kind {
+                    CollKind::Map => c.value,
+                    _ => c.item,
+                })),
+                _ => Shape::Scalar,
+            },
         })
     }
 
@@ -461,39 +463,6 @@ impl<'p> Cg<'p> {
             } => (receiver, method, args),
             _ => unreachable!("a method call"),
         }
-    }
-
-    /// A language method as a statement: `q.add(item);`.
-    pub(super) fn lang_stmt(&mut self, e: &'p Expr) -> CR<()> {
-        let (receiver, method, args) = Self::method_parts(e);
-        let m = self.lang_method_name(method).expect("a language method");
-        if m == Method::Add {
-            let c = self.changeable_coll(receiver)?;
-            return self.coll_add(&c, &args[0], e.span);
-        }
-        match self.lang_shape(m, receiver)? {
-            Shape::Obj(_) => {
-                self.lang_obj(e, None)?;
-            }
-            _ => {
-                self.lang_value(e)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// A collection variable that a method may change (the checker
-    /// allows only these, L0606, L0614).
-    fn changeable_coll(&mut self, receiver: &'p Expr) -> CR<CollRef> {
-        if let ExprKind::Name(n) = &receiver.kind {
-            if let Var::Coll(c) = self.var(n)?.var {
-                return Ok(c);
-            }
-        }
-        Err(unsupported(
-            receiver.span,
-            "only a collection variable can be changed",
-        ))
     }
 
     /// A language method's nullable result, written to `dest` (or to a new
@@ -519,15 +488,15 @@ impl<'p> Cg<'p> {
                 let c = self.coll(receiver)?;
                 self.index_of(&c, &args[0], dest, e.span)?;
             }
-            Method::PeekFirst | Method::PeekLast => {
+            Method::First | Method::Last => {
                 let c = self.coll(receiver)?;
-                self.coll_end(&c, m == Method::PeekLast, false, dest);
+                self.coll_end(&c, m == Method::Last, dest);
             }
-            Method::TakeFirst | Method::TakeLast => {
-                let c = self.changeable_coll(receiver)?;
-                self.coll_end(&c, m == Method::TakeLast, true, dest);
-            }
-            Method::StartsWith | Method::Contains | Method::Add => {
+            Method::StartsWith
+            | Method::Contains
+            | Method::Add
+            | Method::WithoutFirst
+            | Method::WithoutLast => {
                 unreachable!("no nullable value")
             }
         }
@@ -557,7 +526,10 @@ impl<'p> Cg<'p> {
                 self.contains(&c, &args[0], e.span)?;
                 Ok(Val::of(Sc::Bool))
             }
-            Method::Add => Err(unsupported(e.span, "`add` gives no value")),
+            Method::Add | Method::WithoutFirst | Method::WithoutLast => Err(unsupported(
+                e.span,
+                format!("`{}` gives a collection", method.text),
+            )),
             _ => {
                 let o = self.lang_obj(e, None)?;
                 self.addr_of(Rax, o.base);
@@ -679,6 +651,21 @@ impl<'p> Cg<'p> {
     /// A collection: a variable, or a call's result (in a temporary).
     pub(super) fn coll(&mut self, e: &'p Expr) -> CR<CollRef> {
         let not = || unsupported(e.span, "a collection is needed here");
+        if let Some(m) = self.lang_method(e).filter(|m| m.gives_collection()) {
+            // `q.add(x)` elsewhere than `q := q.add(x);`: a changed copy.
+            let (receiver, _, args) = Self::method_parts(e);
+            let src = self.coll(receiver)?;
+            if src.cap.is_none() {
+                return Err(unsupported(
+                    e.span,
+                    "natively, a collection parameter is changed through a copy: \
+                     `variable c[8] := q;`, then `c := c.add(item);`",
+                ));
+            }
+            let copy = self.coll_snapshot(&src, e.span)?;
+            self.coll_change(&copy, m, args, e.span)?;
+            return Ok(copy);
+        }
         match &e.kind {
             ExprKind::Name(n) => match self.var(n)?.var {
                 Var::Coll(c) => Ok(c),
@@ -828,6 +815,13 @@ impl<'p> Cg<'p> {
     ) -> CR<()> {
         if matches!(&value.kind, ExprKind::Name(n) if n.norm == name.norm) {
             return Ok(());
+        }
+        if let Some(m) = self.lang_method(value).filter(|m| m.gives_collection()) {
+            let (receiver, _, args) = Self::method_parts(value);
+            if matches!(&receiver.kind, ExprKind::Name(r) if r.norm == name.norm) {
+                // `q := q.add(x);`: changed in place, without a copy (R92).
+                return self.coll_change(c, m, args, value.span);
+            }
         }
         if self.shape(value)? != Shape::Coll(c.ty) {
             return Err(unsupported(
@@ -1185,11 +1179,22 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// `peek_first()` / `peek_last()` / `take_first()` / `take_last()`
-    /// into the nullable value at `dest`: the oldest or newest item of a
-    /// queue, the smallest or largest of a set, a map's value for its
-    /// smallest or largest key; null if empty.
-    fn coll_end(&mut self, c: &CollRef, last: bool, take: bool, dest: ABase) {
+    /// `add(item)`, `without_first()`, or `without_last()` applied to the
+    /// collection `c` in place.
+    fn coll_change(&mut self, c: &CollRef, m: Method, args: &'p [Expr], span: Span) -> CR<()> {
+        match m {
+            Method::Add => self.coll_add(c, &args[0], span),
+            _ => {
+                self.coll_drop(c, m == Method::WithoutLast);
+                Ok(())
+            }
+        }
+    }
+
+    /// `first()` / `last()` into the nullable value at `dest`: the oldest or
+    /// newest item of a queue, the smallest or largest of a set, a map's
+    /// value for its smallest or largest key; null if empty.
+    fn coll_end(&mut self, c: &CollRef, last: bool, dest: ABase) {
         let (sc, is_map) = match c.ty.kind {
             CollKind::Map => (c.ty.value, true),
             _ => (c.ty.item, false),
@@ -1219,39 +1224,44 @@ impl<'p> Cg<'p> {
         self.addr_of(Rcx, dest);
         self.a.mov_ri(W32, Rax, 1);
         self.a.store8(Mem::Base(Rcx, size as i32), Rax);
-        if take {
-            self.a.load(W64, Rcx, p.mem(0));
+        self.a.bind(done);
+    }
+
+    /// `without_first()` / `without_last()` in place: drop the first or
+    /// last item, O(1); an empty collection stays empty.
+    fn coll_drop(&mut self, c: &CollRef, last: bool) {
+        let done = self.a.new_label();
+        self.addr_of(Rcx, c.base);
+        self.a.load(W64, Rax, Mem::Base(Rcx, COUNT));
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, done);
+        self.a.alu_ri(Alu::Sub, W64, Rax, 1);
+        self.a.store(W64, Mem::Base(Rcx, COUNT), Rax);
+        if !last {
+            if c.ty.kind == CollKind::Queue {
+                // The next oldest is the new head.
+                let inside = self.a.new_label();
+                self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+                self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, CAPACITY));
+                self.a.jcc(Cond::B, inside);
+                self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                self.a.bind(inside);
+                self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
+            } else {
+                // The sorted items now start one place later (O(1)).
+                self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+                self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
+            }
+        }
+        if c.ty.kind != CollKind::Queue {
+            // Empty again: the items start at the bottom, so later inserts
+            // have room above them.
             self.a.load(W64, Rax, Mem::Base(Rcx, COUNT));
-            self.a.alu_ri(Alu::Sub, W64, Rax, 1);
-            self.a.store(W64, Mem::Base(Rcx, COUNT), Rax);
-            if !last {
-                if c.ty.kind == CollKind::Queue {
-                    // The next oldest is the new head.
-                    let inside = self.a.new_label();
-                    self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
-                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
-                    self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, CAPACITY));
-                    self.a.jcc(Cond::B, inside);
-                    self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
-                    self.a.bind(inside);
-                    self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
-                } else {
-                    // The sorted items now start one place later (O(1)).
-                    self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
-                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
-                    self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
-                }
-            }
-            if c.ty.kind != CollKind::Queue {
-                // Empty again: the items start at the bottom, so later
-                // inserts have room above them.
-                let kept = self.a.new_label();
-                self.a.load(W64, Rax, Mem::Base(Rcx, COUNT));
-                self.a.test_rr(W64, Rax, Rax);
-                self.a.jcc(Cond::Ne, kept);
-                self.a.store_imm(W64, Mem::Base(Rcx, HEAD), 0);
-                self.a.bind(kept);
-            }
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::Ne, done);
+            self.a.store_imm(W64, Mem::Base(Rcx, HEAD), 0);
         }
         self.a.bind(done);
     }

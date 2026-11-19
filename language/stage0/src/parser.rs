@@ -22,7 +22,6 @@
 //!            | ("leave" | "restart") NAME ("if" expr)? ";"
 //!            | "return" expr? ";"
 //!            | place ":=" expr ";"
-//!            | place "." NAME "(" args ")" ";"     -- place := f(place, args)
 //!            | "null" ":=" call ";"                -- discard a result
 //!            | call ";"
 //! arms      := "if" expr block ("else" "if" expr block)* ("else" block)?
@@ -50,6 +49,8 @@ use crate::span::Span;
 
 pub struct Parser<'a> {
     toks: &'a [Token],
+    /// The source text, when known, for fix-its that quote the code.
+    source: Option<&'a str>,
     pos: usize,
     /// In a `start` line's condition, where `name {` opens the block.
     no_record: bool,
@@ -62,10 +63,41 @@ impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Token]) -> Self {
         Parser {
             toks,
+            source: None,
             pos: 0,
             no_record: false,
             diags: Vec::new(),
         }
+    }
+
+    /// Quote the source in fix-its.
+    pub fn with_source(mut self, source: &'a str) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    /// The source text of a span (on one line, as written; across lines,
+    /// joined with single spaces), or `...` if the source isn't known.
+    fn text_of(&self, span: Span) -> String {
+        let Some(src) = self.source else {
+            return "...".to_string();
+        };
+        let lines: Vec<&str> = src
+            .lines()
+            .skip(span.line.saturating_sub(1) as usize)
+            .take((span.end_line - span.line + 1) as usize)
+            .collect();
+        let mut parts = Vec::new();
+        for (k, line) in lines.iter().enumerate() {
+            let from = if k == 0 { span.col as usize - 1 } else { 0 };
+            let to = if k + 1 == lines.len() {
+                (span.end_col as usize - 1).min(line.len())
+            } else {
+                line.len()
+            };
+            parts.push(line.get(from..to).unwrap_or("").trim());
+        }
+        parts.join(" ")
     }
 
     fn peek(&self) -> &Tok {
@@ -1028,17 +1060,45 @@ impl<'a> Parser<'a> {
                         span: start.to(end),
                     });
                 }
-                if let ExprKind::MethodCall { receiver, .. } = &place.kind {
-                    // `x.f(args);` means `x := f(x, args);` (R85).
-                    let target = (**receiver).clone();
-                    let end = self.expect(Tok::Semi, "`;`")?;
-                    return Ok(Stmt {
-                        kind: StmtKind::Update {
-                            target,
-                            value: place,
-                        },
-                        span: start.to(end),
-                    });
+                if let ExprKind::MethodCall {
+                    receiver, method, ..
+                } = &place.kind
+                {
+                    // There is no statement form `x.f(args);`: a change is
+                    // always an assignment, `x := x.f(args);` (R37, R85).
+                    // The statement is skipped up to its `;`.
+                    let x = self.text_of(receiver.span);
+                    let call = self.text_of(place.span);
+                    let lang = crate::builtins::Method::find(&method.norm);
+                    let d = match crate::builtins::replaced_method(&method.norm, &x) {
+                        Some(msg) => Diagnostic::error("L0822", method.span, msg),
+                        // `s.contains(x);` only reads.
+                        None if lang.is_some_and(|m| !m.gives_collection()) => {
+                            Diagnostic::error(
+                                "L0612",
+                                place.span,
+                                format!("the result of `{}` is discarded", method.text),
+                            )
+                            .with_help("assign the result to a variable")
+                        }
+                        None => Diagnostic::error(
+                            "L0809",
+                            place.span,
+                            format!(
+                                "`{call};` would change `{x}` out of sight: a change is an assignment (R37, R85)"
+                            ),
+                        )
+                        .with_help(if lang.is_some() {
+                            format!("write `{x} := {call};`")
+                        } else {
+                            format!(
+                                "write `{x} := {call};` (a procedure is called directly: `{}({x}, ...);`)",
+                                method.text
+                            )
+                        }),
+                    };
+                    self.diags.push(d);
+                    return Err(());
                 }
                 self.error_expected("`:=` or a function call");
                 Err(())

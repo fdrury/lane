@@ -467,6 +467,25 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       declare a local variable to work on.",
     ),
     (
+        "L0627",
+        "Declarations come first in every block",
+        "Each block (a function or procedure body, a context arm, a for-each or `on` \
+      branch body) lists its `constant` and `variable` declarations before any other \
+      statement (R97), so a reader finds every name a block introduces at its top, and \
+      the logic below reads them. A declaration after a statement is an error; the \
+      message names the line where the block's logic starts.\n\
+      Fixes, in order of preference:\n\
+      - move it up: an initializer can call functions, including ones that return \
+      arrays, records, or collections, so the computation usually goes with it \
+      (`variable input__text[20000] := read_file(\"input.txt\");`);\n\
+      - if its value needs the statements above it, start a nested context there and \
+      declare it first inside: `start context_x { constant TOTAL__COUNT_I := ...; ... \
+      leave context_x; } end context_x`;\n\
+      - or declare it as a `variable` at the top and assign it where it was.\n\
+      Names stay scoped to their block, and a name may not reuse one from an \
+      enclosing block in any case (L0607).",
+    ),
+    (
         "L0607",
         "Shadowing is not allowed",
         "A local declaration may not reuse a name from an enclosing scope, including global \
@@ -495,8 +514,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0612",
         "Result discarded",
         "A function's result must be used. Assign it or use it in an expression. To ignore \
-      a result on purpose, say so: `null := f(...);`, or for a collection's take, \
-      `null := todo__point_queue.take_first();`.",
+      a result on purpose, say so: `null := f(...);`. The language's methods change \
+      nothing (R92), so `q.first();` or `s.contains(x);` alone does nothing: use the \
+      result.",
     ),
     (
         "L0614",
@@ -814,10 +834,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0809",
-        "Method statement must return the same type",
-        "The statement `x.f(args);` means `x := f(x, args);` (R85), so `f` must be a function \
-      whose result has `x`'s type (its name carries the same unit, as in \
-      `function braked__wheel_state(...)`). To call a procedure, write `f(x, args);`.",
+        "No method statement",
+        "There is no statement form `x.f(args);` (R37, R85): it would change `x` on a line \
+      that shows no assignment. A change is always an assignment, written out: \
+      `x := x.f(args);`, as in `wheel__wheel_state := wheel__wheel_state.braked__wheel_state(4);` \
+      or `todo__point_queue := todo__point_queue.add(next__point);`. A procedure is \
+      called directly: `f(x, args);`.",
     ),
     (
         "L0810",
@@ -871,12 +893,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - a default: `x otherwise 0`, which is never null.\n\
       The check is simple and deliberately conservative: a proof covers a variable or \
       field path, not an array element or a call. It holds, in statement order, until \
-      the end of the block or the first statement that may assign to the variable: an assignment, \
-      `x.f();`, or a nested context with an assignment anywhere inside it (or, for a \
+      the end of the block or the first statement that may assign to the variable: an assignment \
+      (`x := x.f();` too), or a nested context with an assignment anywhere inside it (or, for a \
       module-level variable, a call to one of the program's procedures; `print` and the \
       other built-ins write no variables). It ends before that statement, so none \
-      of that statement's reads are covered, except the right side of `x := f(x);` (and \
-      the receiver and arguments of `x.f();`), which is evaluated before the store. A \
+      of that statement's reads are covered, except the right side of `x := f(x);` (or \
+      `x := x.f();`), which is evaluated before the store. A \
       walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
       fine, since `restart` checks the condition again. After the assignment, check the \
       value again or give a default. Copy an element or a call result into a constant to \
@@ -894,7 +916,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`null :=` discards a function's result",
         "`null := f(...);` deliberately ignores the result of a function call (it replaces \
       L0612 for that call). The right side must be a call to a function; a procedure has \
-      no result to discard, so call it directly.",
+      no result to discard, so call it directly. The language's methods (R92) change \
+      nothing, so there is nothing to discard from them: to remove an item, write \
+      `q := q.without_first();`.",
     ),
     (
         "L0819",
@@ -925,7 +949,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       records, `seen__count_i_set` whole numbers, and `signals__wire_name_to_count_i_map` \
       maps `wire_name` keys to `count_i` values (the key type comes before `_to_`). Items \
       are records, choices, named text types, numbers, characters, flags, or bit \
-      patterns. They can't be nullable (a take or peek gives null when there is nothing), \
+      patterns. They can't be nullable (`first()` and `last()` give null when there is nothing), \
       can't be collections, and can't be plain `text` (name a length with \
       `type name is text[N];`). Set items and map keys are kept sorted (R88), so they \
       must be exact: no `_q`, `_r`, or `_f`.",
@@ -933,18 +957,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0822",
         "Collection method",
-        "Collections have the same methods (R92): `add(x)` puts an item at the end of a \
-      queue or in its place in a set (a map stores with `m[key] := value;`); \
-      `take_first()` / `take_last()` remove and give the first or last item, or null; \
-      `peek_first()` / `peek_last()` look without removing; `index_of(x)` gives an item's \
-      position in a set, or null; `contains(x)` gives a flag: whether a set holds the \
-      item or a map the key. First means oldest in a queue and smallest in a set or \
-      map; on a map the takes and peeks give the value. `size()` is the item count and \
-      `.length` the capacity (R58). `add` is a statement (`q.add(x);`). A take changes its \
-      collection and gives the item in one step, a documented exception, so it stands \
-      alone as the whole right side of `:=`: `variable next__point_n := q.take_first();` \
-      or `null := q.take_first();`. Only a map is indexed (`m[key]`, which gives a \
-      nullable value), and its values are replaced as a whole.",
+        "Collections have the same methods (R92), and none of them changes the collection: \
+      a change is an assignment (R37). `q := q.add(x);` puts an item at the end of a \
+      queue or in its place in a set (a map stores with `m[key] := value;`). `first()` / \
+      `last()` give the first or last item, or null when empty; `q := q.without_first();` \
+      / `q := q.without_last();` remove it (an empty collection stays empty). \
+      `index_of(x)` gives an item's position in a set, or null; `contains(x)` gives a \
+      flag: whether a set holds the item or a map the key. First means oldest in a queue \
+      and smallest in a set or map; on a map `first()` and `last()` give the value. \
+      `size()` is the item count and `.length` the capacity (R58). With the same variable \
+      on both sides, `q := q.add(x);` and `q := q.without_first();` change `q` in place, \
+      so they cost no copy. The old `take_first()` / `take_last()` / `peek_first()` / \
+      `peek_last()` are gone: read with `first()`, then remove with `without_first()`. Only \
+      a map is indexed (`m[key]`, which gives a nullable value), and its values are \
+      replaced as a whole.",
     ),
     (
         "L0823",

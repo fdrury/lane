@@ -99,18 +99,24 @@ pub fn find(norm: &str) -> Option<&'static Builtin> {
 }
 
 /// Language-provided methods (R85 call style): the collection methods
-/// (R92) and the text helpers. `x.add(item)` is a statement; the others
-/// give a value. Their names are reserved, so no procedure may use them.
+/// (R92) and the text helpers. None of them changes its receiver: `add` and
+/// the `without_*` methods give a new collection, so a change is written
+/// `q := q.add(item);` (R37). Their names are reserved, so no procedure may
+/// use them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
-    /// `q.add(item);`: at the end of a queue, in order in a set.
+    /// `q.add(item)`: the collection with the item at the end of a queue,
+    /// or in its place in a set.
     Add,
-    /// Remove and return the first item (oldest; smallest key), or null.
-    TakeFirst,
-    /// Remove and return the last item (newest; largest key), or null.
-    TakeLast,
-    PeekFirst,
-    PeekLast,
+    /// `q.first()`: the first item (oldest; smallest key), or null.
+    First,
+    /// `q.last()`: the last item (newest; largest key), or null.
+    Last,
+    /// `q.without_first()`: the collection without its first item (an
+    /// empty one stays empty).
+    WithoutFirst,
+    /// `q.without_last()`: the collection without its last item.
+    WithoutLast,
     /// `s.index_of(item)`: the position in sorted order, or null.
     IndexOf,
     /// `s.contains(item)` on a set, `m.contains(key)` on a map: a flag.
@@ -128,10 +134,10 @@ pub enum Method {
 
 pub const METHODS: &[(&str, Method, usize)] = &[
     ("add", Method::Add, 1),
-    ("take_first", Method::TakeFirst, 0),
-    ("take_last", Method::TakeLast, 0),
-    ("peek_first", Method::PeekFirst, 0),
-    ("peek_last", Method::PeekLast, 0),
+    ("first", Method::First, 0),
+    ("last", Method::Last, 0),
+    ("without_first", Method::WithoutFirst, 0),
+    ("without_last", Method::WithoutLast, 0),
     ("index_of", Method::IndexOf, 1),
     ("contains", Method::Contains, 1),
     ("starts_with", Method::StartsWith, 1),
@@ -139,6 +145,22 @@ pub const METHODS: &[(&str, Method, usize)] = &[
     ("find_last", Method::FindLast, 1),
     ("parse_integer", Method::ParseInteger, 0),
 ];
+
+/// The collection methods replaced when methods stopped changing their
+/// receiver (R92): how to write each now, for a receiver shown as `x`.
+pub fn replaced_method(norm: &str, x: &str) -> Option<String> {
+    let end = norm.strip_prefix("take_").or(norm.strip_prefix("peek_"))?;
+    if end != "first" && end != "last" {
+        return None;
+    }
+    Some(if norm.starts_with("take_") {
+        format!(
+            "`{norm}` was replaced: read with `{x}.{end}()`, then `{x} := {x}.without_{end}();`"
+        )
+    } else {
+        format!("`{norm}` was replaced by `{end}()`, which only reads: `{x}.{end}()`")
+    })
+}
 
 impl Method {
     pub fn find(norm: &str) -> Option<Method> {
@@ -153,13 +175,14 @@ impl Method {
         METHODS.iter().find(|m| m.1 == self).map_or(0, |m| m.2)
     }
 
-    /// Methods that change the collection they are called on.
-    pub fn changes(self) -> bool {
-        matches!(self, Method::Add | Method::TakeFirst | Method::TakeLast)
-    }
-
-    pub fn is_take(self) -> bool {
-        matches!(self, Method::TakeFirst | Method::TakeLast)
+    /// The methods that give their receiver's collection, changed: `add`
+    /// and the `without_*` methods. `x := x.add(item);` (the same variable
+    /// on both sides) runs in place, since nothing else sees `x` meanwhile.
+    pub fn gives_collection(self) -> bool {
+        matches!(
+            self,
+            Method::Add | Method::WithoutFirst | Method::WithoutLast
+        )
     }
 
     /// The text helpers (the others belong to collections).
@@ -169,4 +192,32 @@ impl Method {
             Method::StartsWith | Method::Find | Method::FindLast | Method::ParseInteger
         )
     }
+}
+
+/// `x := x.add(item);`, `x := x.without_first();`, or `x := x.without_last();`
+/// with the same variable on both sides: the method runs on `x` in place
+/// instead of on a copy. Nothing can see `x` between reading and storing
+/// it, so the result is the same (R92). Gives `x`, the method, and its
+/// arguments.
+pub fn in_place_method<'e>(
+    target: &'e crate::ast::Expr,
+    value: &'e crate::ast::Expr,
+) -> Option<(&'e crate::ast::Name, Method, &'e [crate::ast::Expr])> {
+    use crate::ast::ExprKind;
+    let (
+        ExprKind::Name(x),
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        },
+    ) = (&target.kind, &value.kind)
+    else {
+        return None;
+    };
+    let ExprKind::Name(r) = &receiver.kind else {
+        return None;
+    };
+    let m = Method::find(&method.norm).filter(|m| m.gives_collection())?;
+    (r.norm == x.norm).then_some((x, m, &args[..]))
 }

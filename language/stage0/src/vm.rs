@@ -172,8 +172,11 @@ enum Op {
     /// Pop a key, then a value; insert or update the key in the map.
     MapStore(Slot),
     /// Pop the arguments; run a language-provided method on the value in
-    /// the slot (changing it for `add` and the takes); push any result.
+    /// the slot, read in place; push the result.
     MethodAt(Slot, Method, u8),
+    /// Pop the arguments; change the collection in the slot in place:
+    /// `q := q.add(item);` (R92).
+    MethodInPlace(Slot, Method, u8),
     /// Pop the arguments, then the receiver; push the method's result.
     MethodTop(Method, u8),
     /// Pop the length (if `true`) and the start; push a view of the array
@@ -569,7 +572,9 @@ impl Compiler {
                 if let Some(first) = d.dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. });
+                    // Declared text is padded from any text (R21, R97).
+                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. })
+                        || (d.dims.len() == 1 && names::is_text_unit(&d.name.norm));
                 }
                 self.expr(e);
             }
@@ -692,11 +697,19 @@ impl Compiler {
                     .expect("scope")
                     .insert(d.name.norm.clone(), slot);
             }
-            StmtKind::Update { value, .. } if self.lang_method(value).is_some() => {
-                // `q.add(item);` changes the collection in place.
-                self.expr(value);
+            StmtKind::Assign { target, value }
+                if crate::builtins::in_place_method(target, value).is_some() =>
+            {
+                // `q := q.add(item);` changes `q` in place (R92).
+                let (x, m, args) =
+                    crate::builtins::in_place_method(target, value).expect("checked");
+                for a in args {
+                    self.expr(a);
+                }
+                let slot = self.resolve(&x.norm);
+                self.emit(Op::MethodInPlace(slot, m, args.len() as u8), value.span);
             }
-            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+            StmtKind::Assign { target, value } => {
                 match &target.kind {
                     ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
                         // `m[key] := value;` (R92): the value, then the key.
@@ -918,17 +931,9 @@ impl Compiler {
         names::collection_of(norm).is_some()
     }
 
-    /// The language-provided method a method call names, if any.
-    fn lang_method(&self, e: &Expr) -> Option<Method> {
-        match &e.kind {
-            ExprKind::MethodCall { method, .. } => Method::find(&method.norm),
-            _ => None,
-        }
-    }
-
     /// A language-provided method (collections and text). A receiver that
-    /// is a plain name is used in place (`add` and the takes change it);
-    /// otherwise the receiver is evaluated first, then the arguments.
+    /// is a plain name is read in place, not copied; otherwise the receiver
+    /// is evaluated first, then the arguments.
     fn method(&mut self, receiver: &Expr, m: Method, args: &[Expr], span: Span) {
         let at = match &receiver.kind {
             ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(&n.norm)),
@@ -1657,14 +1662,13 @@ impl<'a> Vm<'a> {
                 Op::MethodAt(slot, m, argc) => {
                     let start = self.stack.len() - *argc as usize;
                     let args: Vec<Value> = self.stack.drain(start..).collect();
-                    let result = if m.changes() {
-                        collections::change(*m, self.slot_mut(*slot), args, span)?
-                    } else {
-                        Some(collections::read(*m, self.slot_ref(*slot), &args, span)?)
-                    };
-                    if let Some(v) = result {
-                        self.stack.push(v);
-                    }
+                    let v = collections::read(*m, self.slot_ref(*slot), &args, span)?;
+                    self.stack.push(v);
+                }
+                Op::MethodInPlace(slot, m, argc) => {
+                    let start = self.stack.len() - *argc as usize;
+                    let args: Vec<Value> = self.stack.drain(start..).collect();
+                    collections::in_place(*m, self.slot_mut(*slot), args, span)?;
                 }
                 Op::MethodTop(m, argc) => {
                     let start = self.stack.len() - *argc as usize;

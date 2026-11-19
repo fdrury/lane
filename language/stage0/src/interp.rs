@@ -439,7 +439,10 @@ impl<'a> Interp<'a> {
             let n = self.int(dim)?;
             sizes.push(n as usize);
         }
-        let v = self.init_value(init, &sizes)?;
+        // Declared text is padded from any text, as an assignment pads it
+        // (R21, R97: a declaration carries its computation).
+        let text = sizes.len() == 1 && names::is_text_unit(norm);
+        let v = self.init_value(init, &sizes, text)?;
         let v = match bits_width(norm) {
             Some(w) => Self::size_bits(v, w, span)?,
             None => v,
@@ -522,7 +525,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn init_value(&mut self, init: &Init, sizes: &[usize]) -> R<Value> {
+    fn init_value(&mut self, init: &Init, sizes: &[usize], text: bool) -> R<Value> {
         match init {
             Init::Expr(e) => {
                 if let (ExprKind::Str(s), Some(&n)) = (&e.kind, sizes.first()) {
@@ -535,8 +538,9 @@ impl<'a> Interp<'a> {
                 }
                 let mut v = self.arg_value(e)?;
                 if let (Some(&n), Value::Array(items)) = (sizes.first(), &mut v) {
-                    // Text copied from a view is padded, like a literal (R84).
-                    let text = matches!(e.kind, ExprKind::View { .. })
+                    // Text copied from a view is padded, like a literal (R84),
+                    // and so is any text declared as text.
+                    let text = (text || matches!(e.kind, ExprKind::View { .. }))
                         && items.iter().all(|x| matches!(x, Value::Char(_)));
                     if text {
                         if items.len() > n {
@@ -560,7 +564,7 @@ impl<'a> Interp<'a> {
             Init::List { items, .. } => {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    out.push(self.init_value(item, sizes.get(1..).unwrap_or(&[]))?);
+                    out.push(self.init_value(item, sizes.get(1..).unwrap_or(&[]), false)?);
                 }
                 Ok(Value::array(out))
             }
@@ -776,25 +780,23 @@ impl<'a> Interp<'a> {
                 self.declare(&d.name.norm, v);
                 Ok(Flow::Normal)
             }
-            StmtKind::Update {
-                value:
-                    Expr {
-                        kind:
-                            ExprKind::MethodCall {
-                                receiver,
-                                method,
-                                args,
-                            },
-                        span,
-                    },
-                ..
-            } if Method::find(&method.norm).is_some() => {
-                // `q.add(item);` changes the collection in place.
-                let m = Method::find(&method.norm).expect("checked");
-                self.lang_method(receiver, m, args, *span)?;
+            StmtKind::Assign { target, value }
+                if builtins::in_place_method(target, value).is_some() =>
+            {
+                // `q := q.add(item);` changes `q` in place (R92): the
+                // arguments first, then the change.
+                let (x, m, args) = builtins::in_place_method(target, value).expect("checked");
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    values.push(self.arg_value(a)?);
+                }
+                let v = self
+                    .get_mut(&x.norm)
+                    .ok_or_else(|| rt("L0605", x.span, format!("`{}` is not declared", x.text)))?;
+                collections::in_place(m, v, values, value.span)?;
                 Ok(Flow::Normal)
             }
-            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+            StmtKind::Assign { target, value } => {
                 let v = self.arg_value(value)?;
                 if let ExprKind::Index { base, indices } = &target.kind {
                     if matches!(self.get(&base.norm), Some(Value::Collection(_))) {
@@ -997,15 +999,9 @@ impl<'a> Interp<'a> {
     }
 
     /// A language-provided method (collections and text). A receiver that
-    /// is a plain name is used in place: `add` and the takes change it.
-    /// Otherwise the receiver is evaluated first, then the arguments.
-    fn lang_method(
-        &mut self,
-        receiver: &Expr,
-        m: Method,
-        args: &[Expr],
-        span: Span,
-    ) -> R<Option<Value>> {
+    /// is a plain name is read in place, not copied; otherwise the
+    /// receiver is evaluated first, then the arguments.
+    fn lang_method(&mut self, receiver: &Expr, m: Method, args: &[Expr], span: Span) -> R<Value> {
         let named = match &receiver.kind {
             ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(n),
             _ => None,
@@ -1019,16 +1015,13 @@ impl<'a> Interp<'a> {
             values.push(self.arg_value(a)?);
         }
         if let Some(v) = owned {
-            return collections::read(m, &v, &values, span).map(Some);
+            return collections::read(m, &v, &values, span);
         }
         let n = named.expect("a name");
-        let not_declared = || rt("L0605", n.span, format!("`{}` is not declared", n.text));
-        if m.changes() {
-            let v = self.get_mut(&n.norm).ok_or_else(not_declared)?;
-            return collections::change(m, v, values, span);
-        }
-        let v = self.get(&n.norm).ok_or_else(not_declared)?;
-        collections::read(m, v, &values, span).map(Some)
+        let v = self
+            .get(&n.norm)
+            .ok_or_else(|| rt("L0605", n.span, format!("`{}` is not declared", n.text)))?;
+        collections::read(m, v, &values, span)
     }
 
     fn arg_value(&mut self, a: &Expr) -> R<Value> {
@@ -1556,9 +1549,7 @@ impl<'a> Interp<'a> {
                 method,
                 args,
             } => match Method::find(&method.norm) {
-                Some(m) => self
-                    .lang_method(receiver, m, args, e.span)?
-                    .ok_or_else(|| rt("L0611", e.span, "`add` has no value")),
+                Some(m) => self.lang_method(receiver, m, args, e.span),
                 None => self
                     .call_on(Some(receiver), method, args, e.span)?
                     .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),

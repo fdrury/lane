@@ -78,6 +78,23 @@ COMMANDS
   help
       This text.
 
+TWO RULES THAT SHAPE EVERY BLOCK
+  Declarations come first. Each block (a function body, a context arm)
+  lists its `constant` and `variable` declarations before any other
+  statement, so its names are all at the top (L0627). An initializer can
+  call functions, so a declaration carries its computation:
+      variable input__text[20000] := read_file("input_day01.txt");
+  If a value needs earlier statements, declare it first in a nested
+  context, or declare a `variable` at the top and assign it later.
+
+  No hidden changes. A line changes only what it assigns: a change is
+  always written `x := ...;`. Methods never change their receiver, so
+  collections are updated by assignment too (L0809):
+      todo__point_queue := todo__point_queue.add(next__point);
+      constant NEXT__POINT_N := todo__point_queue.first();
+      todo__point_queue := todo__point_queue.without_first();
+  With the same variable on both sides, these run in place: no copy.
+
 WHERE YOUR PROGRAM RUNS: TARGETS
   A "target" is the kind of machine a program is built for. Programs
   have to be built differently for different machines because they

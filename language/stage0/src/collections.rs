@@ -2,15 +2,19 @@
 //! helpers, shared by the tree-walker and the VM so both behave the same.
 //!
 //! - A **queue** is a ring buffer of `capacity` slots: the oldest item is
-//!   at `head`. Adding and taking at either end are O(1).
+//!   at `head`. Adding and removing at either end are O(1).
 //! - A **set** or **map** keeps its items (a map: its keys, with a value
 //!   beside each) in a sorted ring (`VecDeque`) and finds them by binary
-//!   search, so a lookup is O(log n). Taking or peeking the first or last
+//!   search, so a lookup is O(log n). Reading or removing the first or last
 //!   is O(1), so a set drains as a priority queue in O(n) overall.
 //!   Inserting shifts the items on the nearer side of the position, so it
 //!   is O(n) (at most n/2 moves). Sorted order is by value (R88): numbers
 //!   numerically, characters and text by ASCII, records field by field in
 //!   declaration order (never memory layout), and choices by member order.
+//! - No method changes its receiver (R92): `add`, `without_first`, and
+//!   `without_last` give a changed copy. `q := q.add(x);` with the same
+//!   variable on both sides changes `q` in place instead (`in_place`),
+//!   which gives the same result without the copy.
 //!
 //! Nothing here hashes, so every run is deterministic. Capacities are
 //! fixed when the collection is declared; adding to a full collection
@@ -333,8 +337,8 @@ impl Collection {
         })
     }
 
-    /// `peek_first()` / `peek_last()`: the item (a map: the value), or
-    /// null if empty.
+    /// `first()` / `last()`: the item (a map: the value), or null if
+    /// empty.
     pub fn peek(&self, last: bool) -> Value {
         match self.end(last) {
             None => Value::Null,
@@ -343,8 +347,8 @@ impl Collection {
         }
     }
 
-    /// `take_first()` / `take_last()`: remove the item and return it (a
-    /// map: its value), or null if empty.
+    /// Remove the first or last item and return it (a map: its value), or
+    /// null if empty: `without_first()` / `without_last()` in place.
     pub fn take(&mut self, last: bool) -> Value {
         let Some(at) = self.end(last) else {
             return Value::Null;
@@ -621,13 +625,12 @@ fn collection(v: &Value, m: Method, span: Span) -> R<&Collection> {
     }
 }
 
-/// A method that only reads its receiver (R85 call style).
+/// A language-provided method (R85 call style). None changes its
+/// receiver: `add` and the `without_*` methods give a changed copy.
 pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value> {
     let arg = |k: usize| args.get(k).cloned().unwrap_or(Value::Null);
     match m {
-        Method::PeekFirst | Method::PeekLast => {
-            Ok(collection(receiver, m, span)?.peek(m == Method::PeekLast))
-        }
+        Method::First | Method::Last => Ok(collection(receiver, m, span)?.peek(m == Method::Last)),
         Method::IndexOf => collection(receiver, m, span)?.index_of(arg(0), span),
         Method::Contains => collection(receiver, m, span)?.contains(arg(0), span),
         Method::StartsWith => {
@@ -646,20 +649,18 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
             Some(n) => Value::Int(n),
             None => Value::Null,
         }),
-        Method::Add | Method::TakeFirst | Method::TakeLast => Err(rt(
-            "L0621",
-            span,
-            format!("`{}` changes a collection variable", m.name()),
-        )),
+        Method::Add | Method::WithoutFirst | Method::WithoutLast => {
+            let mut copy = receiver.clone();
+            in_place(m, &mut copy, args.to_vec(), span)?;
+            Ok(copy)
+        }
     }
 }
 
-/// A method called on a variable: `add` and the takes change it; the
-/// others read it. Returns the result (none for `add`).
-pub fn change(m: Method, receiver: &mut Value, args: Vec<Value>, span: Span) -> R<Option<Value>> {
-    if !m.changes() {
-        return read(m, receiver, &args, span).map(Some);
-    }
+/// `x := x.add(item);`, `x := x.without_first();`, `x := x.without_last();`
+/// with the same variable on both sides: change `x` in place, without
+/// copying it (R92). The result is the same as storing the changed copy.
+pub fn in_place(m: Method, receiver: &mut Value, args: Vec<Value>, span: Span) -> R<()> {
     let Value::Collection(c) = receiver else {
         return Err(rt(
             "L1010",
@@ -673,13 +674,16 @@ pub fn change(m: Method, receiver: &mut Value, args: Vec<Value>, span: Span) -> 
     };
     let c = Rc::make_mut(c);
     match m {
-        Method::Add => {
-            let item = args.into_iter().next().unwrap_or(Value::Null);
-            c.add(item, span)?;
-            Ok(None)
+        Method::Add => c.add(args.into_iter().next().unwrap_or(Value::Null), span),
+        Method::WithoutFirst | Method::WithoutLast => {
+            c.take(m == Method::WithoutLast);
+            Ok(())
         }
-        Method::TakeLast => Ok(Some(c.take(true))),
-        _ => Ok(Some(c.take(false))),
+        _ => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` doesn't give a collection", m.name()),
+        )),
     }
 }
 

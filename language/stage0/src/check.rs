@@ -189,9 +189,6 @@ pub struct Checker {
     killed: Vec<String>,
     /// Named text types (R95) and their sizes.
     texts: HashMap<String, usize>,
-    /// The expression being checked is the whole right side of `:=`, where
-    /// a `take_first()` / `take_last()` may change its collection (R92).
-    take_ok: bool,
     /// Value names reported as clashing with a function (L0410). They are
     /// not declared, so their uses find the function; the follow-on errors
     /// that only come from that (L0608, L0614) are not reported.
@@ -219,7 +216,6 @@ impl Checker {
             proven: Vec::new(),
             killed: Vec::new(),
             texts: HashMap::new(),
-            take_ok: false,
             clashed: HashSet::new(),
             diags: Vec::new(),
         }
@@ -540,8 +536,12 @@ impl Checker {
             unit: unit.map(str::to_string),
         };
         match m {
-            Method::Add => Ty::unknown(),
-            Method::TakeFirst | Method::TakeLast | Method::PeekFirst | Method::PeekLast => {
+            // The receiver's collection, changed.
+            Method::Add | Method::WithoutFirst | Method::WithoutLast => Ty {
+                nullable: false,
+                ..self.ty_of(receiver, true)
+            },
+            Method::First | Method::Last => {
                 match self.coll_of(&self.ty_of(receiver, true)) {
                     // On a map they give the value (R92).
                     Some((CollKind::Map, _, Some(value))) => Ty {
@@ -646,7 +646,7 @@ impl Checker {
         }
         if names::nullable_base(unit).is_some() && !self.is_type(unit) {
             return Some(
-                "items can't be nullable (a take or a peek already gives null when there is nothing)"
+                "items can't be nullable (`first()` and `last()` already give null when there is nothing)"
                     .into(),
             );
         }
@@ -1381,11 +1381,7 @@ impl Checker {
             sizes.push(n);
         }
         let want = self.name_full_ty(&d.name.norm, 0);
-        // `x := q.take_first();` changes `q` in the one place it may (R92).
-        self.take_ok =
-            matches!(&d.init, Init::Expr(e) if matches!(e.kind, ExprKind::MethodCall { .. }));
         self.check_init(&d.init, &sizes, &want, &d.name.text);
-        self.take_ok = false;
     }
 
     /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
@@ -1773,7 +1769,28 @@ impl Checker {
         // Proofs made by statements of this block end with it.
         let marks = self.enter_region(&[]);
         let mut terminated = false;
+        // R97: declarations come first in every block; this is the first
+        // statement that isn't one.
+        let mut logic: Option<Span> = None;
         for s in &b.stmts {
+            match (&s.kind, logic) {
+                (StmtKind::Decl(d), Some(first)) => self.err_help(
+                    "L0627",
+                    d.name.span,
+                    format!(
+                        "`{}` is declared after this block's logic starts (line {}): declarations come first in every block (R97)",
+                        d.name.text, first.line
+                    ),
+                    format!(
+                        "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare a `variable` at the top and assign it here",
+                        if d.is_const { "constant" } else { "variable" },
+                        d.name.text
+                    ),
+                ),
+                (StmtKind::Decl(_), None) => {}
+                (_, None) => logic = Some(s.span),
+                _ => {}
+            }
             if terminated {
                 self.diags.push(
                     Diagnostic::error("L0508", s.span, "unreachable code")
@@ -1892,7 +1909,7 @@ impl Checker {
                 continue;
             }
             let stores = match &s.kind {
-                StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
+                StmtKind::Assign { target, .. } => {
                     root_name(target).is_some_and(|n| n.norm == root)
                 }
                 _ => false,
@@ -1942,11 +1959,8 @@ impl Checker {
             StmtKind::Assign { target, value } => {
                 self.place(target);
                 // A whole array may be assigned (`b := a;`), as from a call,
-                // and a view copied into an array (R84). A take changes its
-                // collection only as the whole right side (R92).
-                self.take_ok = matches!(value.kind, ExprKind::MethodCall { .. });
+                // and a view copied into an array (R84).
                 self.read(value);
-                self.take_ok = false;
                 let want = self.target_ty(target);
                 self.check_store(&want, value, &target_text(target), true);
                 if matches!(value.kind, ExprKind::View { .. }) && want.dims == Some(0) {
@@ -1961,94 +1975,34 @@ impl Checker {
                     );
                 }
             }
-            StmtKind::Update { target, value } => {
-                let ExprKind::MethodCall {
-                    receiver,
-                    method,
-                    args,
-                } = &value.kind
-                else {
-                    self.place(target);
-                    return;
-                };
-                if let Some(m) = Method::find(&method.norm) {
-                    // `q.add(item);` (R92).
-                    self.lang_method(receiver, m, method, args, value.span, true);
-                    return;
-                }
-                self.place(target);
-                let Some(sym) = self.lookup(&method.norm).cloned() else {
-                    self.method_call(receiver, method, args, value.span, true);
-                    return;
-                };
-                if sym.kind == SymKind::Function && sym.is_procedure {
-                    self.method_call(receiver, method, args, value.span, true);
-                    self.err_help(
-                        "L0809",
-                        method.span,
-                        format!(
-                            "`{}` is a procedure, so `{}.{}(...);` has no result to store",
-                            method.text,
-                            target_text(target),
-                            method.text
-                        ),
-                        format!(
-                            "call it directly: `{}({}, ...);`",
-                            method.text,
-                            target_text(target)
-                        ),
-                    );
-                    return;
-                }
-                self.method_call(receiver, method, args, value.span, false);
-                if sym.kind != SymKind::Function || builtins::find(&method.norm).is_some() {
-                    return;
-                }
-                let want = self.ty_of(target, false);
-                let got = Ty {
-                    kind: sym.ty.clone(),
-                    nullable: sym.nullable,
-                    dims: None,
-                    unit: sym.unit.clone(),
-                };
-                let kinds_differ = match (&want.kind, &got.kind) {
-                    (Kind::Unknown, _) | (_, Kind::Unknown) => false,
-                    (Kind::Plain, Kind::Plain) => {
-                        want.unit.is_some() && got.unit.is_some() && want.unit != got.unit
-                    }
-                    (a, b) => a != b,
-                };
-                if kinds_differ || (got.nullable && !want.nullable) {
-                    let (w, g) = (
-                        self.describe(&Ty {
-                            dims: Some(0),
-                            ..want
-                        }),
-                        self.describe(&got),
-                    );
-                    self.err_help(
-                        "L0809",
-                        value.span,
-                        format!(
-                            "`{0}.{1}(...);` stores the result of `{1}` in `{0}`, but `{1}` returns a {g} and `{0}` holds a {w}",
-                            target_text(target),
-                            method.text
-                        ),
-                        "the statement form means `x := f(x, ...);`, so `f` must return `x`'s type; otherwise assign the result to another variable",
-                    );
-                }
-            }
             StmtKind::Discard(e) => match &e.kind {
                 ExprKind::MethodCall {
                     receiver,
                     method,
                     args,
                 } if Method::find(&method.norm).is_some() => {
-                    // `null := q.take_first();` drops the item on purpose.
+                    // The language's methods change nothing (R92), so there
+                    // is nothing to discard.
                     let m = Method::find(&method.norm).expect("checked");
-                    self.take_ok = true;
-                    self.lang_method(receiver, m, method, args, e.span, false);
-                    self.take_ok = false;
+                    self.lang_method(receiver, m, method, args, e.span);
+                    let x = expr_text(receiver);
+                    let help = if m.gives_collection() {
+                        format!(
+                            "to change `{x}`, assign the result: `{x} := {x}.{}(...);`",
+                            m.name()
+                        )
+                    } else {
+                        "remove the statement".to_string()
+                    };
+                    self.err_help(
+                        "L0817",
+                        e.span,
+                        format!(
+                            "`{}` changes nothing, so its result has nothing to discard",
+                            m.name()
+                        ),
+                        help,
+                    );
                 }
                 ExprKind::Call { callee, args }
                 | ExprKind::MethodCall {
@@ -2473,7 +2427,7 @@ impl Checker {
                 "L0822",
                 span,
                 format!("`{}` is a {}, which isn't indexed", base.text, kind.word()),
-                "look at its ends with `peek_first()` / `peek_last()`, or visit every item with `for`",
+                "look at its ends with `first()` / `last()`, or visit every item with `for`",
             );
             return;
         }
@@ -2739,8 +2693,8 @@ impl Checker {
     }
 
     /// A language-provided method (R85 call style): a collection's `add`,
-    /// takes, peeks, `index_of`, and `contains` (R92), or a text helper.
-    /// `statement`: written `x.f(args);`.
+    /// `first`, `last`, `without_first`, `without_last`, `index_of`, and
+    /// `contains` (R92), or a text helper. None changes its receiver.
     fn lang_method(
         &mut self,
         receiver: &Expr,
@@ -2748,39 +2702,15 @@ impl Checker {
         method: &Name,
         args: &[Expr],
         span: Span,
-        statement: bool,
     ) {
-        let take_ok = std::mem::take(&mut self.take_ok);
         let shown = expr_text(receiver);
-        if m.changes() {
-            match &receiver.kind {
-                ExprKind::Name(n) => {
-                    self.arg(receiver);
-                    self.writable(n);
-                }
-                _ => {
-                    self.read(receiver);
-                    self.err_help(
-                        "L0822",
-                        receiver.span,
-                        format!(
-                            "`{}` changes a collection, so it is called on a variable",
-                            m.name()
-                        ),
-                        "call it on the collection's name: `todo__point_queue.add(next__point);`",
-                    );
-                }
-            }
-        } else {
-            self.read(receiver);
-            self.need_value(receiver);
-        }
+        self.read(receiver);
+        self.need_value(receiver);
         let rty = self.ty_of(receiver, true);
         let coll = self.coll_of(&rty);
         let unknown = rty.kind == Kind::Unknown;
         let mut ok = !unknown;
         // The method belongs to this kind of value.
-        let mut applies = true;
         if m.is_text() {
             if !self.is_text(&rty) && !unknown {
                 let desc = self.describe(&rty);
@@ -2791,7 +2721,6 @@ impl Checker {
                     "call it on text, a named text type, or a view: `line__text[6 for all].find(\" \")`",
                 );
                 ok = false;
-                applies = false;
             }
         } else {
             match &coll {
@@ -2814,7 +2743,6 @@ impl Checker {
                     if let Some((msg, help)) = problem {
                         self.err_help("L0822", method.span, msg, help);
                         ok = false;
-                        applies = false;
                     }
                 }
                 None if !unknown => {
@@ -2829,7 +2757,6 @@ impl Checker {
                         "collections are named by their kind: `todo__point_queue`, `seen__point_set`",
                     );
                     ok = false;
-                    applies = false;
                 }
                 None => {}
             }
@@ -2876,44 +2803,6 @@ impl Checker {
                 _ => {}
             }
         }
-        if !applies {
-            return;
-        }
-        match (m, statement) {
-            (Method::Add, true) => {}
-            (Method::Add, false) => self.err_help(
-                "L0822",
-                span,
-                "`add` changes the collection and gives no value",
-                format!("write it as a statement: `{shown}.add(...);`"),
-            ),
-            (_, true) => {
-                let help = if m.is_take() {
-                    format!("drop the item on purpose with `null := {shown}.{}();`", m.name())
-                } else {
-                    "assign the result to a variable".to_string()
-                };
-                self.err_help(
-                    "L0612",
-                    span,
-                    format!("the result of `{}` is discarded", m.name()),
-                    help,
-                );
-            }
-            (_, false) if m.is_take() && !take_ok => self.err_help(
-                "L0822",
-                span,
-                format!(
-                    "`{shown}.{}()` changes `{shown}` and gives the item in one step, so it is the whole right side of `:=`",
-                    m.name()
-                ),
-                format!(
-                    "write `constant NEXT__... := {shown}.{0}();` or `null := {shown}.{0}();`, then use the constant",
-                    m.name()
-                ),
-            ),
-            _ => {}
-        }
     }
 
     /// `receiver.method(args)` (R85): `method(receiver, args)`, where the
@@ -2927,8 +2816,18 @@ impl Checker {
         as_statement: bool,
     ) {
         if let Some(m) = Method::find(&method.norm) {
-            self.lang_method(receiver, m, method, args, span, as_statement);
+            self.lang_method(receiver, m, method, args, span);
             return;
+        }
+        if self.lookup(&method.norm).is_none() {
+            if let Some(msg) = builtins::replaced_method(&method.norm, &expr_text(receiver)) {
+                self.read(receiver);
+                for a in args {
+                    self.read(a);
+                }
+                self.err("L0822", method.span, msg);
+                return;
+            }
         }
         if builtins::find(&method.norm).is_some() {
             self.arg(receiver);
@@ -3799,7 +3698,7 @@ fn names_in_block<'a>(b: &'a Block, out: &mut Vec<&'a Name>) {
                 d.dims.iter().for_each(|e| names_in_expr(e, out));
                 names_in_init(&d.init, out);
             }
-            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+            StmtKind::Assign { target, value } => {
                 names_in_expr(target, out);
                 names_in_expr(value, out);
             }
@@ -3924,9 +3823,7 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
 fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
     let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_assigns_root(s, root, global));
     match &s.kind {
-        StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
-            root_name(target).is_some_and(|n| n.norm == root)
-        }
+        StmtKind::Assign { target, .. } => root_name(target).is_some_and(|n| n.norm == root),
         StmtKind::Call(e) => {
             global
                 && !matches!(&e.kind, ExprKind::Call { callee, .. }
