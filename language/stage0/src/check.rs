@@ -403,6 +403,9 @@ impl Checker {
     fn ty_of(&self, e: &Expr, proofs: bool) -> Ty {
         let proven = |e: &Expr| proofs && path_of(e).is_some_and(|p| self.proven.contains(&p));
         match &e.kind {
+            // Units are checked after this checker (a conversion is never
+            // written, R25).
+            ExprKind::Convert { value, .. } => self.ty_of(value, proofs),
             ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_) => {
                 Ty::plain(0)
             }
@@ -3167,6 +3170,7 @@ impl Checker {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
+            ExprKind::Convert { value, .. } => self.expr(value),
             ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
@@ -3722,6 +3726,7 @@ pub(crate) fn fold_constant(
 /// names), for the initialization order (L0626).
 fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
     match &e.kind {
+        ExprKind::Convert { value, .. } => names_in_expr(value, out),
         ExprKind::Int(_)
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)

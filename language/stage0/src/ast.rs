@@ -169,6 +169,18 @@ pub enum ExprKind {
         start: Box<Expr>,
         length: Option<Box<Expr>>,
     },
+    /// A unit conversion (R25), never written: the unit checker wraps a
+    /// value stored where a unit of the same dimension but another scale is
+    /// wanted. The value is multiplied by `num / den` exactly and rounded
+    /// once, to the nearest whole number with ties to even.
+    Convert {
+        value: Box<Expr>,
+        num: i64,
+        den: i64,
+        /// The units converted from and to, for messages.
+        from: String,
+        to: String,
+    },
 }
 
 /// One `field := value,` line of a record literal.
@@ -379,14 +391,18 @@ pub struct TextTypeDecl {
     pub span: Span,
 }
 
-/// `unit metres;` (a base unit, its own dimension) or
-/// `unit metres_per_second is metres / seconds;` (a compound unit), declared
-/// in a recipe (R96).
+/// `unit metres;` (a base unit, its own dimension),
+/// `unit metres_per_second is metres / seconds;` (a compound unit), or
+/// `unit feet equals 381/1250 metres;` (a scaled unit, R25), declared in a
+/// recipe (R96).
 #[derive(Debug, Clone)]
 pub struct UnitDecl {
     pub name: Name,
-    /// For a compound unit: declared units joined by `*` and `/`.
+    /// For a compound or scaled unit: declared units joined by `*` and `/`.
     pub definition: Option<Expr>,
+    /// For a scaled unit (`equals`): the exact factor before the units
+    /// (`381/1250`, `1000`, `0.3048`).
+    pub factor: Option<Expr>,
     pub file: Option<String>,
     pub span: Span,
 }

@@ -120,8 +120,11 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
     program.items = items;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
-    // Units (R96) are checked at compile time only.
-    c.diags.extend(units::check(&program).0);
+    // Units (R96) are checked at compile time; the only thing that reaches
+    // the engines is a conversion (R25), wrapped around the value it
+    // converts, below.
+    let (unit_diags, unit_report) = units::check(&program);
+    c.diags.extend(unit_diags);
     // Avoid cascades: inside a function that already has a syntax error,
     // drop follow-on errors that the syntax error usually causes.
     let syntax_lines: Vec<u32> = diags
@@ -148,6 +151,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
                 .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
     }));
     diags.sort_by_key(|d| (d.file.clone(), d.span.line, d.span.col));
+    units::apply(&mut program, &unit_report);
     (program, diags)
 }
 

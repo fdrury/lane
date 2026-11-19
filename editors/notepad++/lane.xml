@@ -32,7 +32,7 @@
             <Keywords name="Folders in comment, open"></Keywords>
             <Keywords name="Folders in comment, middle"></Keywords>
             <Keywords name="Folders in comment, close"></Keywords>
-            <Keywords name="Keywords1">constant variable function procedure void record choice type unit outcome</Keywords>
+            <Keywords name="Keywords1">constant variable function procedure void record choice type unit equals outcome</Keywords>
             <Keywords name="Keywords2">in return start end leave restart if else for compare on</Keywords>
             <Keywords name="Keywords3">and or not xor rem mod is otherwise</Keywords>
             <Keywords name="Keywords4">requires ensures</Keywords>

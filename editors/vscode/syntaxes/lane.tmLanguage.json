@@ -54,7 +54,7 @@
     "keywords": {
       "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope.",
       "patterns": [
-        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit)\\b" },
+        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals)\\b" },
         { "name": "storage.type.declaration.planned.lane", "match": "\\b(outcome)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is|otherwise)\\b" },

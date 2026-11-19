@@ -1,13 +1,23 @@
-//! Unit checking (R3, R4, R44, R96). Compile time only: nothing here
-//! reaches the engines or native code.
+//! Unit checking and conversions (R3, R4, R25, R44, R96). Checking is
+//! compile time only; the one thing that reaches the engines and native
+//! code is a conversion (`ExprKind::Convert`), wrapped around a value by
+//! `apply` where it is stored.
 //!
 //! Every unit is declared in a recipe (Lane ships none): `unit metres;` is
-//! a base unit, its own dimension, and `unit metres_per_second is metres /
-//! seconds;` a compound unit, a product and quotient of declared units.
-//! `count` is built in and dimensionless. Units are compared as dimensions
-//! (each base unit's power), so `metres / seconds` is `metres_per_second`.
-//! There are no conversion factors yet (R25): `feet` and `metres` are
-//! simply different.
+//! a base unit, its own dimension, `unit metres_per_second is metres /
+//! seconds;` a compound unit, a product and quotient of declared units, and
+//! `unit feet equals 381/1250 metres;` a scaled unit (R25). `count` is built
+//! in and dimensionless. Each unit is a dimension (each base unit's power)
+//! and an exact rational scale relative to the base units, so
+//! `metres / seconds` is `metres_per_second`, and `kilometres / hours` is
+//! `metres / seconds` at a scale of 5/18.
+//!
+//! A value stored where a unit of the same dimension but another scale is
+//! wanted (an assignment, an initializer, an argument, a result, a record
+//! field, a collection item) is converted there: multiplied by the exact
+//! factor and rounded once, to the nearest whole number with ties to even.
+//! Never into a set item or a map key (two keys could become one), and
+//! never inside an operation: `+`, `-`, and comparisons need the same scale.
 //!
 //! A value's unit comes from its name (`distance__metres_i`): the part
 //! between `__` and the representation letter. Values that aren't numbers
@@ -56,6 +66,62 @@ fn combine(a: &Dim, b: &Dim, sign: i32) -> Dim {
     out
 }
 
+/// An exact positive rational: a unit's scale relative to the base units,
+/// or a conversion factor. Always in lowest terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ratio {
+    pub num: i128,
+    pub den: i128,
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.abs()
+}
+
+impl Ratio {
+    pub const ONE: Ratio = Ratio { num: 1, den: 1 };
+
+    /// `num / den` in lowest terms (`den` positive).
+    fn new(num: i128, den: i128) -> Option<Ratio> {
+        if den <= 0 {
+            return None;
+        }
+        let g = gcd(num, den).max(1);
+        Some(Ratio {
+            num: num / g,
+            den: den / g,
+        })
+    }
+
+    /// The product, or `None` if it is too large to keep exactly.
+    fn mul(self, o: Ratio) -> Option<Ratio> {
+        let (a, d) = (gcd(self.num, o.den).max(1), gcd(o.num, self.den).max(1));
+        Ratio::new(
+            (self.num / a).checked_mul(o.num / d)?,
+            (self.den / d).checked_mul(o.den / a)?,
+        )
+    }
+
+    fn div(self, o: Ratio) -> Option<Ratio> {
+        self.mul(Ratio {
+            num: o.den,
+            den: o.num,
+        })
+    }
+
+    /// `381/1250`, or `1000` for a whole number.
+    pub fn show(self) -> String {
+        if self.den == 1 {
+            self.num.to_string()
+        } else {
+            format!("{}/{}", self.num, self.den)
+        }
+    }
+}
+
 /// The unit of an expression.
 #[derive(Debug, Clone)]
 enum U {
@@ -64,16 +130,37 @@ enum U {
     Skip,
     /// A literal or a parsed number: it takes the unit its context needs.
     Flex,
-    /// A measurement, and how its unit was worked out (`kilometres_per_second
-    /// × seconds`), for messages.
-    Dim { dim: Dim, how: String },
+    /// A measurement: its dimension, its scale relative to the base units,
+    /// how its unit was worked out (`kilometres_per_second × seconds`), for
+    /// messages, and whether it may be null (a nullable name, a lookup).
+    Dim {
+        dim: Dim,
+        scale: Ratio,
+        how: String,
+        null: bool,
+    },
 }
 
 fn count_u() -> U {
     U::Dim {
         dim: Dim::new(),
+        scale: Ratio::ONE,
         how: "count".into(),
+        null: false,
     }
+}
+
+/// Where a value is stored, for conversions (R25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dest {
+    /// An assignment, initializer, argument, result, record field, or
+    /// queue item: converted if only the scale differs.
+    Converts,
+    /// A set item or a map key: never converted, since two keys could
+    /// become one.
+    Key,
+    /// A for-each item or a built-in's argument: never converted.
+    Fixed,
 }
 
 /// A unit declared in a recipe.
@@ -81,7 +168,9 @@ fn count_u() -> U {
 struct Declared {
     name: String,
     dim: Dim,
-    /// The definition of a compound unit, as written (`metres / seconds`).
+    scale: Ratio,
+    /// The definition of a compound or scaled unit, as written
+    /// (`metres / seconds`, `381/1250 metres`).
     definition: Option<String>,
     file: Option<String>,
 }
@@ -94,12 +183,31 @@ pub struct Conversion {
     pub from: String,
 }
 
+/// An implicit conversion (R25): a value stored where a unit of the same
+/// dimension but another scale is wanted.
+#[derive(Debug, Clone)]
+pub struct Implicit {
+    pub span: Span,
+    /// The value, as written.
+    pub text: String,
+    /// Where it goes ("`total__metres_i`", "parameter `x` of `f`").
+    pub dest: String,
+    pub from: String,
+    pub to: String,
+    /// The exact factor: the value is multiplied by it.
+    pub factor: Ratio,
+    /// The value's node, to wrap in `ExprKind::Convert` (its address).
+    at: usize,
+}
+
 /// What `units::check` found, beyond its diagnostics.
 #[derive(Debug, Clone, Default)]
 pub struct Report {
-    /// Each declared unit: name, dimension in base units, definition, file.
+    /// Each declared unit: name, dimension in base units (with its scale),
+    /// definition, file.
     pub units: Vec<(String, String, Option<String>, Option<String>)>,
     pub conversions: Vec<Conversion>,
+    pub implicit: Vec<Implicit>,
 }
 
 /// A function's or procedure's parameters (normalized and as written).
@@ -121,6 +229,17 @@ struct UnitChecker {
     result: Option<(U, String)>,
     diags: Vec<Diagnostic>,
     conversions: Vec<Conversion>,
+    implicit: Vec<Implicit>,
+    /// Array names and their number of sizes: module-level values and
+    /// record fields, then the current function's parameters and locals.
+    /// A whole array is never converted.
+    arrays: HashMap<String, usize>,
+    locals: HashMap<String, usize>,
+    /// Functions that return an array.
+    array_fns: HashSet<String>,
+    /// The target of the assignment being checked, as written: in
+    /// `total := total + x` (and `total += x`), `x` is the one to convert.
+    target: Option<String>,
 }
 
 /// Check the units of a whole program (recipe items included).
@@ -134,7 +253,13 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         result: None,
         diags: Vec::new(),
         conversions: Vec::new(),
+        implicit: Vec::new(),
+        arrays: HashMap::new(),
+        locals: HashMap::new(),
+        array_fns: HashSet::new(),
+        target: None,
     };
+    c.find_arrays(program);
     for item in &program.items {
         match item {
             Item::Record(r) => {
@@ -186,18 +311,173 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             .map(|d| {
                 (
                     d.name.clone(),
-                    c.base_formula(&d.dim),
+                    c.scaled_formula(&d.dim, d.scale),
                     d.definition.clone(),
                     d.file.clone(),
                 )
             })
             .collect(),
         conversions: c.conversions,
+        implicit: c.implicit,
     };
     (c.diags, report)
 }
 
-/// `lane units`: the declared units and every deliberate conversion.
+/// Wrap every value that `report` converts in `ExprKind::Convert`, so the
+/// engines and native code convert it where it is stored (R25). Run on the
+/// program `check` saw, before anything else changes it.
+pub fn apply(program: &mut Program, report: &Report) {
+    if report.implicit.is_empty() {
+        return;
+    }
+    let at: HashMap<usize, &Implicit> = report.implicit.iter().map(|i| (i.at, i)).collect();
+    for item in &mut program.items {
+        match item {
+            Item::Decl(d) => apply_decl(d, &at),
+            Item::Function(f) => {
+                for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                    apply_expr(e, &at);
+                }
+                apply_block(&mut f.body, &at);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn apply_init(init: &mut Init, at: &HashMap<usize, &Implicit>) {
+    match init {
+        Init::Expr(e) | Init::Fill { value: e, .. } => apply_expr(e, at),
+        Init::List { items, .. } => items.iter_mut().for_each(|i| apply_init(i, at)),
+    }
+}
+
+fn apply_decl(d: &mut Decl, at: &HashMap<usize, &Implicit>) {
+    d.dims.iter_mut().for_each(|e| apply_expr(e, at));
+    apply_init(&mut d.init, at);
+}
+
+fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
+    for s in &mut b.stmts {
+        match &mut s.kind {
+            StmtKind::Decl(d) => apply_decl(d, at),
+            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+                apply_expr(target, at);
+                apply_expr(value, at);
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) | StmtKind::Return(Some(e)) => {
+                apply_expr(e, at)
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                if let Some(c) = cond {
+                    apply_expr(c, at);
+                }
+            }
+            StmtKind::Context {
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                if let Some(each) = each {
+                    apply_expr(&mut each.array, at);
+                }
+                for arm in arms {
+                    apply_expr(&mut arm.cond, at);
+                    apply_block(&mut arm.body, at);
+                }
+                if let Some(b) = default {
+                    apply_block(b, at);
+                }
+            }
+            StmtKind::On {
+                value, branches, ..
+            } => {
+                apply_expr(value, at);
+                for b in branches {
+                    apply_block(&mut b.body, at);
+                }
+            }
+        }
+    }
+}
+
+/// Children first, so wrapping a node moves only that node (its children
+/// are boxed, so their addresses stay as `check` saw them).
+fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
+    match &mut e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Bits(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Decimal(_)
+        | ExprKind::Str(_)
+        | ExprKind::Name(_)
+        | ExprKind::Null
+        | ExprKind::Restarts(_) => {}
+        ExprKind::Index { indices, .. } => indices.iter_mut().for_each(|i| apply_expr(i, at)),
+        ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| apply_expr(a, at)),
+        ExprKind::Element { base, indices } => {
+            apply_expr(base, at);
+            indices.iter_mut().for_each(|i| apply_expr(i, at));
+        }
+        ExprKind::MethodCall { receiver, args, .. } => {
+            apply_expr(receiver, at);
+            args.iter_mut().for_each(|a| apply_expr(a, at));
+        }
+        ExprKind::Length { base, .. }
+        | ExprKind::Field { base, .. }
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::IsNull { value: base, .. }
+        | ExprKind::Convert { value: base, .. } => apply_expr(base, at),
+        ExprKind::Binary { lhs, rhs, .. }
+        | ExprKind::Otherwise {
+            value: lhs,
+            default: rhs,
+        } => {
+            apply_expr(lhs, at);
+            apply_expr(rhs, at);
+        }
+        ExprKind::RecordLit { fields, .. } => {
+            fields.iter_mut().for_each(|f| apply_init(&mut f.init, at))
+        }
+        ExprKind::View {
+            base,
+            start,
+            length,
+        } => {
+            apply_expr(base, at);
+            apply_expr(start, at);
+            if let Some(l) = length {
+                apply_expr(l, at);
+            }
+        }
+    }
+    if let Some(c) = at.get(&(e as *const Expr as usize)) {
+        let span = e.span;
+        let value = std::mem::replace(
+            e,
+            Expr {
+                kind: ExprKind::Null,
+                span,
+            },
+        );
+        *e = Expr {
+            kind: ExprKind::Convert {
+                value: Box::new(value),
+                // `check` only records factors that fit 64 bits.
+                num: c.factor.num as i64,
+                den: c.factor.den as i64,
+                from: c.from.clone(),
+                to: c.to.clone(),
+            },
+            span,
+        };
+    }
+}
+
+/// `lane units`: the declared units, every implicit conversion, and every
+/// deliberate conversion.
 pub fn listing(program: &Program, file: &str) -> String {
     let (_, report) = check(program);
     let mut out = String::new();
@@ -216,6 +496,30 @@ pub fn listing(program: &Program, file: &str) -> String {
                 .as_deref()
                 .map_or(String::new(), |f| format!("  ({f})"));
             out.push_str(&format!("  {name:<width$}  {what}{from}\n"));
+        }
+    }
+    if report.implicit.is_empty() {
+        out.push_str("No implicit conversions.\n");
+    } else {
+        out.push_str("Implicit conversions (R25), each computed exactly and rounded once where the value is stored, to the nearest whole number with ties to even:\n");
+        let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
+        implicit.sort_by_key(|c| (c.span.line, c.span.col));
+        for c in implicit {
+            let rounding = if c.factor.den == 1 {
+                "exact"
+            } else {
+                "can round"
+            };
+            out.push_str(&format!(
+                "  {file}:{}:{}  {} into {}: {} -> {}, × {} ({rounding})\n",
+                c.span.line,
+                c.span.col,
+                c.text,
+                c.dest,
+                c.from,
+                c.to,
+                c.factor.show()
+            ));
         }
     }
     if report.conversions.is_empty() {
@@ -272,10 +576,16 @@ impl UnitChecker {
                 } else {
                     self.by_name
                         .insert(u.name.norm.clone(), self.declared.len());
+                    let definition = match (&u.factor, &u.definition) {
+                        (Some(f), Some(d)) => Some(format!("{} {}", show_factor(f), show(d))),
+                        (Some(f), None) => Some(show_factor(f)),
+                        (None, d) => d.as_ref().map(show),
+                    };
                     self.declared.push(Declared {
                         name: u.name.norm.clone(),
                         dim: Dim::new(),
-                        definition: u.definition.as_ref().map(show),
+                        scale: Ratio::ONE,
+                        definition,
                         file: u.file.clone(),
                     });
                     valid.push(u);
@@ -288,13 +598,15 @@ impl UnitChecker {
         // Then dimensions, following definitions (and catching cycles).
         let defs: HashMap<String, &UnitDecl> =
             valid.iter().map(|u| (u.name.norm.clone(), *u)).collect();
-        let mut done: HashMap<String, Option<Dim>> = HashMap::new();
+        let mut done: HashMap<String, Option<(Dim, Ratio)>> = HashMap::new();
         for u in &valid {
             let mut path = Vec::new();
             let dim = self.resolve(&u.name.norm, &defs, &mut done, &mut path);
             let k = self.by_name[&u.name.norm];
             let broken = dim.is_none();
-            self.declared[k].dim = dim.unwrap_or_default();
+            let (dim, scale) = dim.unwrap_or((Dim::new(), Ratio::ONE));
+            self.declared[k].dim = dim;
+            self.declared[k].scale = scale;
             if broken {
                 // Unusable: forget it, so its uses aren't checked against a
                 // wrong dimension (they are still not "undeclared").
@@ -363,14 +675,15 @@ impl UnitChecker {
         true
     }
 
-    /// A unit's dimension; `None` (reported) if its definition is broken.
+    /// A unit's dimension and scale; `None` (reported) if its definition is
+    /// broken.
     fn resolve(
         &mut self,
         name: &str,
         defs: &HashMap<String, &UnitDecl>,
-        done: &mut HashMap<String, Option<Dim>>,
+        done: &mut HashMap<String, Option<(Dim, Ratio)>>,
         path: &mut Vec<String>,
-    ) -> Option<Dim> {
+    ) -> Option<(Dim, Ratio)> {
         if let Some(d) = done.get(name) {
             return d.clone();
         }
@@ -395,30 +708,80 @@ impl UnitChecker {
             done.insert(name.to_string(), None);
             return None;
         }
+        let start = self.diags.len();
+        // A scaled unit's factor (R25).
+        let factor = match &u.factor {
+            None => Some(Ratio::ONE),
+            Some(f) => self.factor(f, &u.name),
+        };
         let Some(def) = &u.definition else {
+            if let Some(f) = &u.factor {
+                if factor.is_some() {
+                    self.err(
+                        "L0711",
+                        f.span,
+                        format!(
+                            "unit `{}` needs the units its factor applies to",
+                            u.name.text
+                        ),
+                        format!(
+                            "write the factor, then the units: `unit {} equals {} metres;`",
+                            u.name.norm,
+                            show(f)
+                        ),
+                    );
+                }
+                for d in &mut self.diags[start..] {
+                    d.file.clone_from(&u.file);
+                }
+                done.insert(name.to_string(), None);
+                return None;
+            }
             let mut dim = Dim::new();
             dim.insert(name.to_string(), 1);
-            done.insert(name.to_string(), Some(dim.clone()));
-            return Some(dim);
+            done.insert(name.to_string(), Some((dim.clone(), Ratio::ONE)));
+            return Some((dim, Ratio::ONE));
         };
         path.push(name.to_string());
-        let start = self.diags.len();
-        let dim = if let ExprKind::Name(n) = &def.kind {
-            self.err(
-                "L0711",
-                def.span,
-                format!(
-                    "unit `{}` would only be another spelling of `{}`",
-                    u.name.text, n.text
-                ),
-                "each unit has one spelling (R74): use the other unit's name, or make a compound unit with `*` or `/`".into(),
-            );
-            None
-        } else {
-            self.definition_dim(def, defs, done, path)
+        let dim = match &def.kind {
+            ExprKind::Name(n) if factor == Some(Ratio::ONE) => {
+                let help = if u.factor.is_some() {
+                    "each unit has one spelling (R74): a factor of 1 makes the same unit; use the other unit's name"
+                } else {
+                    "each unit has one spelling (R74): use the other unit's name, make a compound unit with `*` or `/`, or a scaled one with `equals` and a factor"
+                };
+                self.err(
+                    "L0711",
+                    def.span,
+                    format!(
+                        "unit `{}` would only be another spelling of `{}`",
+                        u.name.text, n.text
+                    ),
+                    help.into(),
+                );
+                None
+            }
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub,
+                ..
+            } if u.factor.is_some() => {
+                self.offset_error(&u.name, def.span);
+                None
+            }
+            _ => self.definition_dim(def, defs, done, path),
+        };
+        let dim = match (dim, factor) {
+            (Some((d, s)), Some(f)) => match s.mul(f) {
+                Some(s) => Some((d, s)),
+                None => {
+                    self.too_fine(&u.name, def.span);
+                    None
+                }
+            },
+            _ => None,
         };
         let dim = match dim {
-            Some(d) if d.is_empty() => {
+            Some((d, _)) if d.is_empty() => {
                 self.err(
                     "L0711",
                     def.span,
@@ -450,11 +813,11 @@ impl UnitChecker {
         &mut self,
         e: &Expr,
         defs: &HashMap<String, &UnitDecl>,
-        done: &mut HashMap<String, Option<Dim>>,
+        done: &mut HashMap<String, Option<(Dim, Ratio)>>,
         path: &mut Vec<String>,
-    ) -> Option<Dim> {
+    ) -> Option<(Dim, Ratio)> {
         match &e.kind {
-            ExprKind::Name(n) if n.norm == "count" => Some(Dim::new()),
+            ExprKind::Name(n) if n.norm == "count" => Some((Dim::new(), Ratio::ONE)),
             ExprKind::Name(n) if defs.contains_key(&n.norm) => {
                 self.resolve(&n.norm, defs, done, path)
             }
@@ -474,7 +837,19 @@ impl UnitChecker {
             } => {
                 let l = self.definition_dim(lhs, defs, done, path);
                 let r = self.definition_dim(rhs, defs, done, path);
-                Some(combine(&l?, &r?, if *op == BinOp::Mul { 1 } else { -1 }))
+                let ((ld, ls), (rd, rs)) = (l?, r?);
+                let mul = *op == BinOp::Mul;
+                let scale = if mul { ls.mul(rs) } else { ls.div(rs) };
+                let Some(scale) = scale else {
+                    self.err(
+                        "L0711",
+                        e.span,
+                        format!("the scale of `{}` is too large to keep exactly", show(e)),
+                        "use units closer in size".into(),
+                    );
+                    return None;
+                };
+                Some((combine(&ld, &rd, if mul { 1 } else { -1 }), scale))
             }
             _ => {
                 self.err(
@@ -488,6 +863,110 @@ impl UnitChecker {
         }
     }
 
+    /// The exact positive factor of a scaled unit (R25): `1000`, `381/1250`,
+    /// or `0.3048`, read exactly. `None` (reported) otherwise.
+    fn factor(&mut self, e: &Expr, unit: &Name) -> Option<Ratio> {
+        let bad = |c: &mut Self, msg: String| {
+            c.err(
+                "L0711",
+                e.span,
+                msg,
+                "a factor is an exact positive number before the units: `unit feet equals 381/1250 metres;`, `unit kilometres equals 1000 metres;`, or `unit feet equals 0.3048 metres;`".into(),
+            );
+            None
+        };
+        fn number(e: &Expr) -> Option<Option<Ratio>> {
+            match &e.kind {
+                ExprKind::Int(s) => Some(
+                    s.replace('_', "")
+                        .parse::<i128>()
+                        .ok()
+                        .and_then(|n| Ratio::new(n, 1)),
+                ),
+                ExprKind::Decimal(s) => {
+                    let s = s.replace('_', "");
+                    let (whole, frac) = s.split_once('.').unwrap_or((&s, ""));
+                    let den = 10i128.checked_pow(frac.len() as u32);
+                    let num = format!("{whole}{frac}").parse::<i128>().ok();
+                    Some(num.zip(den).and_then(|(n, d)| Ratio::new(n, d)))
+                }
+                _ => None,
+            }
+        }
+        let value = match &e.kind {
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub,
+                ..
+            } => {
+                self.offset_error(unit, e.span);
+                return None;
+            }
+            ExprKind::Unary { op: UnOp::Neg, .. } => {
+                return bad(
+                    self,
+                    format!("the factor `{}` is negative; a factor is positive", show(e)),
+                )
+            }
+            ExprKind::Binary {
+                op: BinOp::Div,
+                lhs,
+                rhs,
+            } => match (number(lhs), number(rhs)) {
+                (Some(a), Some(b)) => match (a, b) {
+                    (Some(a), Some(b)) if b.num != 0 => a.div(b),
+                    (Some(_), Some(_)) => {
+                        return bad(self, format!("the factor `{}` divides by zero", show(e)))
+                    }
+                    _ => None,
+                },
+                _ => return bad(self, format!("`{}` is not an exact number", show(e))),
+            },
+            _ => match number(e) {
+                Some(v) => v,
+                None => return bad(self, format!("`{}` is not an exact number", show(e))),
+            },
+        };
+        match value {
+            None => {
+                self.err(
+                    "L0711",
+                    e.span,
+                    format!("the factor `{}` is too large to keep exactly", show(e)),
+                    "use a unit closer in size as the reference".into(),
+                );
+                None
+            }
+            Some(r) if r.num == 0 => bad(self, "a factor of zero would make every value 0".into()),
+            Some(r) => Some(r),
+        }
+    }
+
+    /// L0711 for an offset in a unit's conversion (an affine unit such as
+    /// degrees Celsius or Fahrenheit).
+    fn offset_error(&mut self, name: &Name, span: Span) {
+        self.err(
+            "L0711",
+            span,
+            format!(
+                "unit `{}` has an offset: a conversion is a factor only, so units with offsets (degrees Celsius or Fahrenheit) are not supported yet",
+                name.text
+            ),
+            "declare such a unit as a base unit of its own (`unit degrees_celsius;`) and convert explicitly; differences in kelvins and degrees Celsius share a scale".into(),
+        );
+    }
+
+    fn too_fine(&mut self, name: &Name, span: Span) {
+        self.err(
+            "L0711",
+            span,
+            format!(
+                "the scale of unit `{}` is too large to keep exactly",
+                name.text
+            ),
+            "use a unit closer in size as the reference".into(),
+        );
+    }
+
     // ----- units of names ---------------------------------------------------
 
     /// The unit of a number unit such as `metres_i` (not a collection).
@@ -495,13 +974,21 @@ impl UnitChecker {
         let Some(word) = names::number_unit(unit) else {
             return U::Skip;
         };
+        let null = names::nullable_base(unit).is_some();
         if word == "count" {
-            return count_u();
+            return U::Dim {
+                dim: Dim::new(),
+                scale: Ratio::ONE,
+                how: "count".into(),
+                null,
+            };
         }
         match self.by_name.get(word) {
             Some(&k) if !self.types.contains(word) => U::Dim {
                 dim: self.declared[k].dim.clone(),
+                scale: self.declared[k].scale,
                 how: word.to_string(),
+                null,
             },
             _ => U::Skip,
         }
@@ -616,25 +1103,35 @@ impl UnitChecker {
         }
     }
 
-    /// The declared unit with this dimension, if any.
-    fn unit_named(&self, dim: &Dim) -> Option<String> {
-        if dim.is_empty() {
+    /// A dimension and scale in base units, as a recipe would write it
+    /// after `equals` (`5/18 metres / seconds`).
+    fn scaled_formula(&self, dim: &Dim, scale: Ratio) -> String {
+        if scale == Ratio::ONE {
+            self.base_formula(dim)
+        } else {
+            format!("{} {}", scale.show(), self.base_formula(dim))
+        }
+    }
+
+    /// The declared unit with this dimension and scale, if any.
+    fn unit_named(&self, dim: &Dim, scale: Ratio) -> Option<String> {
+        if dim.is_empty() && scale == Ratio::ONE {
             return Some("count".into());
         }
         self.declared
             .iter()
-            .find(|d| d.dim == *dim)
+            .find(|d| d.dim == *dim && d.scale == scale)
             .map(|d| d.name.clone())
     }
 
-    fn name_of(&self, dim: &Dim) -> String {
-        self.unit_named(dim)
-            .unwrap_or_else(|| self.base_formula(dim).replace(" * ", " × "))
+    fn name_of(&self, dim: &Dim, scale: Ratio) -> String {
+        self.unit_named(dim, scale)
+            .unwrap_or_else(|| self.scaled_formula(dim, scale).replace(" * ", " × "))
     }
 
     /// "`a * b` is kilometres (kilometres_per_second × seconds)".
-    fn describe(&self, e: &Expr, dim: &Dim, how: &str) -> String {
-        let Some(name) = self.unit_named(dim) else {
+    fn describe(&self, e: &Expr, dim: &Dim, scale: Ratio, how: &str) -> String {
+        let Some(name) = self.unit_named(dim, scale) else {
             // No declared unit has this dimension: show how it arose.
             return format!("`{}` is {how}", show(e));
         };
@@ -646,31 +1143,23 @@ impl UnitChecker {
     }
 
     /// Help for a value whose unit isn't what is wanted.
-    fn mismatch_help(&self, got: &Dim, want: &Dim, dest: Option<&Expr>) -> String {
-        if self.unit_named(got).is_none() {
+    fn mismatch_help(&self, got: (&Dim, Ratio), want: &Dim, dest: Option<&Expr>) -> String {
+        if self.unit_named(got.0, got.1).is_none() {
             return format!(
                 "its unit has no name: if that is what you mean, declare one in a recipe (`unit name is {};`) and name the destination after it; otherwise fix a name or the arithmetic",
-                self.base_formula(got)
+                self.base_formula(got.0)
             );
         }
         let rename = match dest.and_then(|d| match &d.kind {
             ExprKind::Name(n) => Some(n),
             _ => None,
         }) {
-            Some(n) => match (n.text.split_once("__"), names::unit(&n.norm)) {
-                (Some((desc, _)), Some(unit)) => {
-                    let letter = names::number_unit(unit).map_or("", |w| &unit[w.len()..]);
-                    let mut suggested = format!("{desc}__{}{letter}", self.name_of(got));
-                    if !desc.chars().any(|c| c.is_ascii_lowercase()) {
-                        // A constant stays UPPER_SNAKE_CASE (R31).
-                        suggested = suggested.to_ascii_uppercase();
-                    }
-                    format!(
-                        "if it really holds {}, name it `{suggested}`; ",
-                        self.name_of(got)
-                    )
-                }
-                _ => String::new(),
+            Some(n) => match renamed(n, &self.name_of(got.0, got.1)) {
+                Some(suggested) => format!(
+                    "if it really holds {}, name it `{suggested}`; ",
+                    self.name_of(got.0, got.1)
+                ),
+                None => String::new(),
             },
             None => String::new(),
         };
@@ -685,41 +1174,140 @@ impl UnitChecker {
     // ----- checks -------------------------------------------------------------
 
     /// A value stored where `want` is expected (L0713). `dest` names the
-    /// destination, e.g. "`distance__metres_i`".
-    fn store(&mut self, want: &U, got: &U, value: &Expr, dest: &str, target: Option<&Expr>) {
-        let (U::Dim { dim: w, .. }, U::Dim { dim: g, how }) = (want, got) else {
+    /// destination, e.g. "`distance__metres_i`". A unit of the same
+    /// dimension but another scale is converted where `kind` allows it
+    /// (R25), and the conversion is recorded.
+    fn store(
+        &mut self,
+        want: &U,
+        got: &U,
+        value: &Expr,
+        dest: &str,
+        target: Option<&Expr>,
+        kind: Dest,
+    ) {
+        let (
+            U::Dim {
+                dim: w,
+                scale: ws,
+                null: wnull,
+                ..
+            },
+            U::Dim {
+                dim: g,
+                scale: gs,
+                how,
+                null: gnull,
+            },
+        ) = (want, got)
+        else {
             return;
         };
-        if w == g {
+        if w == g && ws == gs {
             return;
         }
-        let msg = format!(
-            "{}, but {dest} is {}",
-            self.describe(value, g, how),
-            self.name_of(w)
-        );
-        let help = self.mismatch_help(g, w, target);
-        self.err("L0713", value.span, msg, help);
+        let (from, to) = (self.name_of(g, *gs), self.name_of(w, *ws));
+        let msg = format!("{}, but {dest} is {to}", self.describe(value, g, *gs, how),);
+        if w != g {
+            let help = self.mismatch_help((g, *gs), w, target);
+            self.err("L0713", value.span, msg, help);
+            return;
+        }
+        // The same dimension at another scale: a conversion (R25).
+        let factor = gs
+            .div(*ws)
+            .filter(|f| i64::try_from(f.num).is_ok() && i64::try_from(f.den).is_ok());
+        let problem = match kind {
+            Dest::Key => Some((
+                format!("{msg}; a key is never converted, because two keys could become one"),
+                format!("convert it first by storing it in a variable named in {to}, and use that"),
+            )),
+            Dest::Fixed => Some((
+                format!("{msg}; units convert only where a value is stored (an assignment, a declaration, an argument, a result, a record field, or a queue item)"),
+                format!("name it in {from}, or store the value in a variable named in {to} first"),
+            )),
+            Dest::Converts if self.rank(value) > 0 => Some((
+                format!("{msg}; a whole array is never converted"),
+                "convert it item by item, in a loop that stores each one".into(),
+            )),
+            Dest::Converts if *wnull && *gnull => Some((
+                format!("{msg}; a value that may be null is never converted"),
+                "convert it where it is known to be present (after `leave ... if x is null`, or with `x otherwise 0`)".into(),
+            )),
+            Dest::Converts if factor.is_none() => Some((
+                format!("{msg}; the factor from {from} to {to} is too large to run"),
+                "convert in steps, through units closer in size".into(),
+            )),
+            Dest::Converts => None,
+        };
+        if let Some((msg, help)) = problem {
+            self.err("L0713", value.span, msg, help);
+            return;
+        }
+        self.implicit.push(Implicit {
+            span: value.span,
+            text: format!("`{}`", show(value)),
+            dest: dest.to_string(),
+            from,
+            to,
+            factor: factor.expect("checked above"),
+            at: value as *const Expr as usize,
+        });
     }
 
     /// Both sides of `op` need the same unit (L0712); the result's unit.
-    fn same(&mut self, what: &str, span: Span, l: (&Expr, U), r: (&Expr, U)) -> U {
+    /// `whole` is the operation, for messages.
+    fn same(&mut self, what: &str, whole: &Expr, l: (&Expr, U), r: (&Expr, U)) -> U {
+        let span = whole.span;
         match (l.1, r.1) {
             (U::Skip, _) | (_, U::Skip) => U::Skip,
-            (U::Flex, x) | (x, U::Flex) => x,
-            (U::Dim { dim: a, how: ha }, U::Dim { dim: b, how: hb }) => {
+            (U::Flex, x) => x,
+            (x, U::Flex) => match x {
+                U::Dim {
+                    dim, scale, how, ..
+                } => U::Dim {
+                    dim,
+                    scale,
+                    how,
+                    null: false,
+                },
+                x => x,
+            },
+            (
+                U::Dim {
+                    dim: a,
+                    scale: sa,
+                    how: ha,
+                    ..
+                },
+                U::Dim {
+                    dim: b,
+                    scale: sb,
+                    how: hb,
+                    null,
+                },
+            ) => {
+                if a == b && sa == sb {
+                    return U::Dim {
+                        dim: a,
+                        scale: sa,
+                        how: ha,
+                        null,
+                    };
+                }
                 if a == b {
-                    return U::Dim { dim: a, how: ha };
+                    self.mixed_scales(whole, (l.0, &a, sa), (r.0, &b, sb));
+                    return U::Skip;
                 }
                 let msg = format!(
                     "{what} needs the same unit on both sides: {}, but {}",
-                    self.describe(l.0, &a, &ha),
-                    self.describe(r.0, &b, &hb)
+                    self.describe(l.0, &a, sa, &ha),
+                    self.describe(r.0, &b, sb, &hb)
                 );
                 let help = if a.is_empty() || b.is_empty() {
                     "`count` only scales other units (with `*` and `/`); fix a name, multiply by a value that carries the unit, or strip the unit deliberately with `to_count(...)`".to_string()
                 } else {
-                    "fix a name or the arithmetic; units convert only where a recipe declares how (not yet supported)".to_string()
+                    "fix a name or the arithmetic".to_string()
                 };
                 self.err("L0712", span, msg, help);
                 U::Skip
@@ -727,14 +1315,51 @@ impl UnitChecker {
         }
     }
 
+    /// L0712 for an operation on the same dimension at two scales (`feet +
+    /// metres`): units convert only where a value is stored (R25).
+    fn mixed_scales(&mut self, whole: &Expr, l: (&Expr, &Dim, Ratio), r: (&Expr, &Dim, Ratio)) {
+        let (lu, ru) = (self.name_of(l.1, l.2), self.name_of(r.1, r.2));
+        let mut sides = [
+            (l.0, self.unit_named(r.1, r.2)),
+            (r.0, self.unit_named(l.1, l.2)),
+        ];
+        if self.target.as_deref() == Some(show(l.0).as_str()) {
+            // `total += x`: convert `x`, not the total.
+            sides.swap(0, 1);
+        }
+        let example = sides
+            .into_iter()
+            .find_map(|(e, other)| {
+                let ExprKind::Name(n) = &e.kind else {
+                    return None;
+                };
+                let suggested = renamed(n, &other?)?.to_ascii_lowercase();
+                Some(format!("e.g. `variable {suggested} := {};`", n.text))
+            })
+            .unwrap_or_else(|| format!("in a variable named in {ru} or {lu}"));
+        let msg = format!(
+            "`{}` mixes {lu} and {ru}; convert one first by storing it, {example}",
+            show(whole)
+        );
+        self.err(
+            "L0712",
+            whole.span,
+            msg,
+            "units convert only where a value is stored (R25), so each conversion and its rounding happen in one visible place".into(),
+        );
+    }
+
     /// An index, size, or view bound: `count` (L0714).
     fn index(&mut self, e: &Expr, what: &str) {
         let u = self.expr(e);
-        if let U::Dim { dim, how } = &u {
-            if !dim.is_empty() {
+        if let U::Dim {
+            dim, scale, how, ..
+        } = &u
+        {
+            if !dim.is_empty() || *scale != Ratio::ONE {
                 let msg = format!(
                     "{what} counts positions, so it is `count`, but {}",
-                    self.describe(e, dim, how)
+                    self.describe(e, dim, *scale, how)
                 );
                 self.err(
                     "L0714",
@@ -747,15 +1372,15 @@ impl UnitChecker {
         }
     }
 
-    fn init(&mut self, init: &Init, want: &U, dest: &str, target: Option<&Expr>) {
+    fn init(&mut self, init: &Init, want: &U, dest: &str, target: Option<&Expr>, kind: Dest) {
         match init {
             Init::Expr(e) | Init::Fill { value: e, .. } => {
                 let got = self.expr(e);
-                self.store(want, &got, e, dest, target);
+                self.store(want, &got, e, dest, target, kind);
             }
             Init::List { items, .. } => {
                 for i in items {
-                    self.init(i, want, dest, target);
+                    self.init(i, want, dest, target, kind);
                 }
             }
         }
@@ -780,22 +1405,33 @@ impl UnitChecker {
             kind: ExprKind::Name(d.name.clone()),
             span: d.name.span,
         };
-        let dest = match collection {
-            Some(_) => format!("an item of `{}`", d.name.text),
-            None => format!("`{}`", d.name.text),
+        let (dest, kind) = match &collection {
+            Some((CollKind::Queue, ..)) => {
+                (format!("an item of `{}`", d.name.text), Dest::Converts)
+            }
+            Some(_) => (format!("a key of `{}`", d.name.text), Dest::Key),
+            None => (format!("`{}`", d.name.text), Dest::Converts),
         };
-        let target = (collection.is_none()).then_some(&target);
-        self.init(&d.init, &want, &dest, target);
+        let target = collection.is_none().then_some(&target);
+        self.init(&d.init, &want, &dest, target, kind);
+        // Known from here on (the initializer can't see the name).
+        if collection.is_none() && !d.dims.is_empty() {
+            self.locals.insert(d.name.norm.clone(), d.dims.len());
+        }
     }
 
     fn function(&mut self, f: &Function) {
         if f.result.is_some() {
             self.declared_name(&f.name);
         }
+        self.locals.clear();
         for p in &f.params {
             self.declared_name(&p.name);
             for dim in p.dims.iter().flatten() {
                 self.index(dim, "an array size");
+            }
+            if !p.dims.is_empty() {
+                self.locals.insert(p.name.norm.clone(), p.dims.len());
             }
         }
         self.result = f
@@ -807,6 +1443,80 @@ impl UnitChecker {
         }
         self.block(&f.body);
         self.result = None;
+        self.locals.clear();
+    }
+
+    // ----- arrays, which are never converted whole ---------------------------
+
+    /// Find the module-level arrays, the record fields that are arrays, and
+    /// the functions that return arrays (whose `return` gives an array).
+    fn find_arrays(&mut self, program: &Program) {
+        for item in &program.items {
+            match item {
+                Item::Decl(d)
+                    if !d.dims.is_empty() && names::collection_of(&d.name.norm).is_none() =>
+                {
+                    self.arrays.insert(d.name.norm.clone(), d.dims.len());
+                }
+                Item::Record(r) => {
+                    for f in r.fields.iter().filter(|f| !f.dims.is_empty()) {
+                        let n = self.arrays.entry(f.name.norm.clone()).or_insert(0);
+                        *n = (*n).max(f.dims.len());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A function returning another array function's result returns an
+        // array too, so repeat until nothing changes.
+        loop {
+            let before = self.array_fns.len();
+            for item in &program.items {
+                let Item::Function(f) = item else { continue };
+                if f.result.is_none() || self.array_fns.contains(&f.name.norm) {
+                    continue;
+                }
+                self.locals.clear();
+                for p in f.params.iter().filter(|p| !p.dims.is_empty()) {
+                    self.locals.insert(p.name.norm.clone(), p.dims.len());
+                }
+                let mut returns = Vec::new();
+                collect_arrays_and_returns(&f.body, &mut self.locals, &mut returns);
+                if returns.iter().any(|e| self.rank(e) > 0) {
+                    self.array_fns.insert(f.name.norm.clone());
+                }
+            }
+            if self.array_fns.len() == before {
+                break;
+            }
+        }
+        self.locals.clear();
+    }
+
+    /// How many array sizes a value has (0 for a single value), as far as
+    /// names and calls tell.
+    fn rank(&self, e: &Expr) -> usize {
+        let of = |norm: &str| {
+            self.locals
+                .get(norm)
+                .or_else(|| self.arrays.get(norm))
+                .copied()
+                .unwrap_or(0)
+        };
+        match &e.kind {
+            ExprKind::Name(n) => of(&n.norm),
+            ExprKind::Index { base, indices } if names::collection_of(&base.norm).is_none() => {
+                of(&base.norm).saturating_sub(indices.len())
+            }
+            ExprKind::Element { base, indices } => self.rank(base).saturating_sub(indices.len()),
+            ExprKind::Field { field, .. } => of(&field.norm),
+            ExprKind::View { .. } => 1,
+            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
+                usize::from(self.array_fns.contains(&callee.norm))
+            }
+            ExprKind::Convert { value, .. } => self.rank(value),
+            _ => 0,
+        }
     }
 
     fn block(&mut self, b: &Block) {
@@ -820,13 +1530,25 @@ impl UnitChecker {
             StmtKind::Decl(d) => self.decl(d),
             StmtKind::Assign { target, value } => {
                 let want = self.expr(target);
+                // `m[key] := value;` stores a map's value, which is
+                // nullable only if its name says so.
+                let want = match &target.kind {
+                    ExprKind::Index { base, .. } => match self.collection(&base.norm) {
+                        Some((CollKind::Map, _, value)) => value,
+                        _ => want,
+                    },
+                    _ => want,
+                };
+                self.target = Some(show(target));
                 let got = self.expr(value);
+                self.target = None;
                 self.store(
                     &want,
                     &got,
                     value,
                     &format!("`{}`", show(target)),
                     Some(target),
+                    Dest::Converts,
                 );
             }
             StmtKind::Update { target, value } => {
@@ -842,7 +1564,14 @@ impl UnitChecker {
             StmtKind::Return(Some(e)) => {
                 let got = self.expr(e);
                 if let Some((want, name)) = self.result.clone() {
-                    self.store(&want, &got, e, &format!("the result of `{name}`"), None);
+                    self.store(
+                        &want,
+                        &got,
+                        e,
+                        &format!("the result of `{name}`"),
+                        None,
+                        Dest::Converts,
+                    );
                 }
             }
             StmtKind::Return(None) => {}
@@ -870,7 +1599,14 @@ impl UnitChecker {
                         kind: ExprKind::Name(each.item.clone()),
                         span: each.item.span,
                     };
-                    self.store(&want, &from, &each.array, &msg_dest, Some(&target));
+                    self.store(
+                        &want,
+                        &from,
+                        &each.array,
+                        &msg_dest,
+                        Some(&target),
+                        Dest::Fixed,
+                    );
                 }
                 for arm in arms {
                     self.expr(&arm.cond);
@@ -901,9 +1637,17 @@ impl UnitChecker {
                 if let Some((CollKind::Map, key, value)) = self.collection(&base.norm) {
                     for i in indices {
                         let got = self.expr(i);
-                        self.store(&key, &got, i, &format!("a key of `{}`", base.text), None);
+                        self.store(
+                            &key,
+                            &got,
+                            i,
+                            &format!("a key of `{}`", base.text),
+                            None,
+                            Dest::Key,
+                        );
                     }
-                    return value;
+                    // A lookup may find nothing.
+                    return may_be_null(value);
                 }
                 for i in indices {
                     self.index(i, "an index");
@@ -930,7 +1674,9 @@ impl UnitChecker {
                 method,
                 args,
             } => match Method::find(&method.norm) {
-                Some(m) => self.method(receiver, m, args),
+                // What a language method gives may be null (an empty
+                // collection, text not found).
+                Some(m) => may_be_null(self.method(receiver, m, args)),
                 None => {
                     let all: Vec<&Expr> = std::iter::once(&**receiver).chain(args.iter()).collect();
                     self.call(method, &all, e)
@@ -952,7 +1698,10 @@ impl UnitChecker {
                 self.expr(operand);
                 U::Skip
             }
-            ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
+            ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e),
+            // Already converted (`apply` ran): the value's own unit, so
+            // `lane units` finds the conversion again.
+            ExprKind::Convert { value, .. } => self.expr(value),
             ExprKind::RecordLit { fields, .. } => {
                 for f in fields {
                     let want = self.name_u(&f.name.norm);
@@ -965,6 +1714,7 @@ impl UnitChecker {
                         &want,
                         &format!("field `{}`", f.name.text),
                         Some(&target),
+                        Dest::Converts,
                     );
                 }
                 U::Skip
@@ -976,7 +1726,7 @@ impl UnitChecker {
             ExprKind::Otherwise { value, default } => {
                 let l = self.expr(value);
                 let r = self.expr(default);
-                self.same("`otherwise`", e.span, (value, l), (default, r))
+                self.same("`otherwise`", e, (value, l), (default, r))
             }
             ExprKind::View {
                 base,
@@ -993,14 +1743,15 @@ impl UnitChecker {
         }
     }
 
-    fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> U {
+    fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, whole: &Expr) -> U {
+        let span = whole.span;
         let l = self.expr(lhs);
         let r = self.expr(rhs);
         let what = format!("`{}`", op.symbol());
         match op {
-            BinOp::Add | BinOp::Sub => self.same(&what, span, (lhs, l), (rhs, r)),
+            BinOp::Add | BinOp::Sub => self.same(&what, whole, (lhs, l), (rhs, r)),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                self.same(&what, span, (lhs, l), (rhs, r));
+                self.same(&what, whole, (lhs, l), (rhs, r));
                 U::Skip
             }
             BinOp::Mul | BinOp::Div => {
@@ -1009,38 +1760,112 @@ impl UnitChecker {
                 match (l, r) {
                     (U::Skip, _) | (_, U::Skip) => U::Skip,
                     (U::Flex, U::Flex) => U::Flex,
-                    (U::Dim { dim, how }, U::Flex) => U::Dim { dim, how },
-                    (U::Flex, U::Dim { dim, how }) if sign == 1 => U::Dim { dim, how },
-                    (U::Flex, U::Dim { dim, how }) => U::Dim {
+                    (
+                        U::Dim {
+                            dim, scale, how, ..
+                        },
+                        U::Flex,
+                    ) => U::Dim {
+                        dim,
+                        scale,
+                        how,
+                        null: false,
+                    },
+                    (
+                        U::Flex,
+                        U::Dim {
+                            dim, scale, how, ..
+                        },
+                    ) if sign == 1 => U::Dim {
+                        dim,
+                        scale,
+                        how,
+                        null: false,
+                    },
+                    (
+                        U::Flex,
+                        U::Dim {
+                            dim, scale, how, ..
+                        },
+                    ) => U::Dim {
                         dim: combine(&Dim::new(), &dim, -1),
+                        scale: Ratio {
+                            num: scale.den,
+                            den: scale.num,
+                        },
                         how: format!("count / {}", group(&how)),
+                        null: false,
                     },
-                    (U::Dim { dim: a, how: ha }, U::Dim { dim: b, how: hb }) => U::Dim {
-                        dim: combine(&a, &b, sign),
-                        how: format!(
-                            "{} {symbol} {}",
-                            if sign == 1 && !ha.contains('/') {
-                                ha
-                            } else {
-                                group(&ha)
-                            },
-                            group(&hb)
-                        ),
-                    },
+                    (
+                        U::Dim {
+                            dim: a,
+                            scale: sa,
+                            how: ha,
+                            ..
+                        },
+                        U::Dim {
+                            dim: b,
+                            scale: sb,
+                            how: hb,
+                            ..
+                        },
+                    ) => {
+                        let scale = if sign == 1 { sa.mul(sb) } else { sa.div(sb) };
+                        // A scale too large to keep exactly isn't checked.
+                        let Some(scale) = scale else {
+                            return U::Skip;
+                        };
+                        U::Dim {
+                            dim: combine(&a, &b, sign),
+                            scale,
+                            how: format!(
+                                "{} {symbol} {}",
+                                if sign == 1 && !ha.contains('/') {
+                                    ha
+                                } else {
+                                    group(&ha)
+                                },
+                                group(&hb)
+                            ),
+                            null: false,
+                        }
+                    }
                 }
             }
             BinOp::Rem | BinOp::Mod => match (l, r) {
                 (U::Skip, _) | (_, U::Skip) => U::Skip,
                 (l, U::Flex) => l,
                 (U::Flex, r) => r,
-                (U::Dim { dim: a, how: ha }, U::Dim { dim: b, how: hb }) => {
-                    if b.is_empty() || a == b {
-                        return U::Dim { dim: a, how: ha };
+                (
+                    U::Dim {
+                        dim: a,
+                        scale: sa,
+                        how: ha,
+                        ..
+                    },
+                    U::Dim {
+                        dim: b,
+                        scale: sb,
+                        how: hb,
+                        ..
+                    },
+                ) => {
+                    if (b.is_empty() && sb == Ratio::ONE) || (a == b && sa == sb) {
+                        return U::Dim {
+                            dim: a,
+                            scale: sa,
+                            how: ha,
+                            null: false,
+                        };
+                    }
+                    if a == b {
+                        self.mixed_scales(whole, (lhs, &a, sa), (rhs, &b, sb));
+                        return U::Skip;
                     }
                     let msg = format!(
                         "the right side of {what} has the left side's unit or is `count`: {}, but {}",
-                        self.describe(lhs, &a, &ha),
-                        self.describe(rhs, &b, &hb)
+                        self.describe(lhs, &a, sa, &ha),
+                        self.describe(rhs, &b, sb, &hb)
                     );
                     self.err(
                         "L0712",
@@ -1082,6 +1907,7 @@ impl UnitChecker {
                     a,
                     &format!("parameter `{text}` of `{name}`"),
                     None,
+                    Dest::Converts,
                 );
             }
         }
@@ -1101,24 +1927,29 @@ impl UnitChecker {
                         a,
                         &format!("the argument of `{name}`"),
                         None,
+                        Dest::Fixed,
                     );
                 }
                 U::Skip
             }
             "minimum" | "maximum" if args.len() == 2 => self.same(
                 &format!("`{name}`"),
-                call.span,
+                call,
                 (args[0], arg(0)),
                 (args[1], arg(1)),
             ),
             "absolute_value" => arg(0),
             "to_count" => {
-                if let U::Dim { dim, how } = arg(0) {
-                    if !dim.is_empty() {
-                        let from = if how == self.name_of(&dim) {
+                if let U::Dim {
+                    dim, scale, how, ..
+                } = arg(0)
+                {
+                    if !dim.is_empty() || scale != Ratio::ONE {
+                        let name = self.name_of(&dim, scale);
+                        let from = if how == name {
                             how
                         } else {
-                            format!("{} ({how})", self.name_of(&dim))
+                            format!("{name} ({how})")
                         };
                         self.conversions.push(Conversion {
                             span: call.span,
@@ -1146,7 +1977,14 @@ impl UnitChecker {
                         } else {
                             format!("an item of `{}`", show(receiver))
                         };
-                        self.store(item, &got, a, &what, None);
+                        // Only a queue's new item converts: a set's items
+                        // and a map's keys are keys, and a lookup compares.
+                        let dest = match (m == Method::Add, kind) {
+                            (true, CollKind::Queue) => Dest::Converts,
+                            (true, _) => Dest::Key,
+                            (false, _) => Dest::Fixed,
+                        };
+                        self.store(item, &got, a, &what, None, dest);
                     }
                 }
                 if m == Method::IndexOf {
@@ -1176,6 +2014,69 @@ impl UnitChecker {
             }
             // A number read from text takes its unit from where it goes.
             Method::ParseInteger => U::Flex,
+        }
+    }
+}
+
+/// The same unit, as something that may be null (a lookup's result).
+fn may_be_null(u: U) -> U {
+    match u {
+        U::Dim {
+            dim, scale, how, ..
+        } => U::Dim {
+            dim,
+            scale,
+            how,
+            null: true,
+        },
+        u => u,
+    }
+}
+
+/// `name` with its unit replaced by `unit`, keeping its representation
+/// letter (`far__metres_i` to `far__kilometres_i`); `None` if it has no
+/// unit.
+fn renamed(name: &Name, unit: &str) -> Option<String> {
+    let (desc, _) = name.text.split_once("__")?;
+    let old = names::unit(&name.norm)?;
+    let letter = names::number_unit(old).map_or("", |w| &old[w.len()..]);
+    let mut suggested = format!("{desc}__{unit}{letter}");
+    if !desc.chars().any(|c| c.is_ascii_lowercase()) {
+        // A constant stays UPPER_SNAKE_CASE (R31).
+        suggested = suggested.to_ascii_uppercase();
+    }
+    Some(suggested)
+}
+
+/// Note the array declarations in a block (and the blocks inside it), and
+/// collect its `return` values.
+fn collect_arrays_and_returns<'e>(
+    b: &'e Block,
+    arrays: &mut HashMap<String, usize>,
+    returns: &mut Vec<&'e Expr>,
+) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                if !d.dims.is_empty() && names::collection_of(&d.name.norm).is_none() {
+                    arrays.insert(d.name.norm.clone(), d.dims.len());
+                }
+            }
+            StmtKind::Return(Some(e)) => returns.push(e),
+            StmtKind::Context { arms, default, .. } => {
+                for arm in arms {
+                    collect_arrays_and_returns(&arm.body, arrays, returns);
+                }
+                if let Some(d) = default {
+                    collect_arrays_and_returns(d, arrays, returns);
+                }
+            }
+            StmtKind::On { branches, .. } => {
+                for br in branches {
+                    collect_arrays_and_returns(&br.body, arrays, returns);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -1212,6 +2113,18 @@ fn group(how: &str) -> String {
     }
 }
 
+/// A factor as a recipe writes it: `381/1250`, `1000`, `0.3048`.
+fn show_factor(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Binary {
+            op: BinOp::Div,
+            lhs,
+            rhs,
+        } => format!("{}/{}", show(lhs), show(rhs)),
+        _ => show(e),
+    }
+}
+
 /// Source-like text of an expression, for messages.
 pub fn show(e: &Expr) -> String {
     let operand = |x: &Expr, parent: Option<BinOp>| -> String {
@@ -1233,6 +2146,7 @@ pub fn show(e: &Expr) -> String {
     };
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => s.clone(),
+        ExprKind::Convert { value, .. } => show(value),
         ExprKind::Bits(v) => format!("0x{v:x}"),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("{s:?}"),

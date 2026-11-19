@@ -8,7 +8,7 @@
 //! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
-//! unit      := "unit" NAME ("is" expr)? ";"        -- expr: units, `*`, `/` (R96)
+//! unit      := "unit" NAME ("is" expr | "equals" expr expr)? ";"  -- units, `*`, `/` (R96); factor (R25)
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
@@ -394,24 +394,36 @@ impl<'a> Parser<'a> {
         items
     }
 
-    /// `unit metres;` or `unit metres_per_second is metres / seconds;`
-    /// (R96). The definition is an ordinary expression, so `*`, `/`, and
-    /// parentheses follow R14; the checker allows only units in it.
+    /// `unit metres;`, `unit metres_per_second is metres / seconds;` (R96),
+    /// or `unit feet equals 381/1250 metres;` (R25). The definition and the
+    /// factor are ordinary expressions, so `*`, `/`, and parentheses follow
+    /// R14; the checker allows only units in a definition and an exact
+    /// positive number in a factor.
     fn unit_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `unit`
         let name = self.name("a unit name, such as `metres`")?;
+        let mut factor = None;
         let definition = if self.eat_kw(Kw::Is) {
             Some(self.expr()?)
+        } else if self.eat_kw(Kw::Equals) {
+            factor = Some(self.expr()?);
+            if self.peek() == &Tok::Semi {
+                // No units after the factor; the checker explains.
+                None
+            } else {
+                Some(self.expr()?)
+            }
         } else {
             None
         };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, or `unit metres_per_second is metres / seconds;`)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, or `unit feet equals 381/1250 metres;`)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
             definition,
+            factor,
             file: None,
             span: start.to(end),
         }))

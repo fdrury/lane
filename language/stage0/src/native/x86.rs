@@ -595,6 +595,11 @@ impl Asm {
         self.group3(w, 3, r);
     }
 
+    /// `imul r`: signed multiply rax by `r` into the 128-bit rdx:rax.
+    pub fn imul_wide(&mut self, w: Width, r: Reg) {
+        self.group3(w, 5, r);
+    }
+
     /// `div r`: unsigned divide rdx:rax (edx:eax) by `r`.
     pub fn div(&mut self, w: Width, r: Reg) {
         self.group3(w, 6, r);
@@ -842,6 +847,7 @@ mod tests {
         check!("49 F7 F8", |a| a.idiv(W64, R8));
         check!("F7 F9", |a| a.idiv(W32, Rcx));
         check!("48 F7 F1", |a| a.div(W64, Rcx));
+        check!("48 F7 E9", |a| a.imul_wide(W64, Rcx));
         check!("48 F7 D0", |a| a.not(W64, Rax));
         check!("48 F7 D8", |a| a.neg(W64, Rax));
         check!("41 F7 DB", |a| a.neg(W32, R11));

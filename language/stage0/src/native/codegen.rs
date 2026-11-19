@@ -4225,6 +4225,24 @@ impl<'p> Cg<'p> {
     /// Evaluate a scalar expression into rax.
     fn expr(&mut self, e: &'p Expr) -> CR<Val> {
         match &e.kind {
+            ExprKind::Convert {
+                value,
+                num,
+                den,
+                from,
+                to,
+            } => {
+                let v = self.expr(value)?;
+                if v.sc != Sc::Int {
+                    return Err(trap(
+                        "L1010",
+                        e.span,
+                        format!("only numbers convert, found a {}", v.sc.kind()),
+                    ));
+                }
+                self.convert(*num, *den, from, to, e.span);
+                Ok(Val::of(Sc::Int))
+            }
             ExprKind::Int(s) => match s.parse::<i64>() {
                 Ok(v) => {
                     self.imm(Rax, v);
@@ -4606,6 +4624,69 @@ impl<'p> Cg<'p> {
         Ok(Val::of(rsc))
     }
 
+    /// A unit conversion (R25), as the VM does it: rax = rax * num / den,
+    /// exact in 128 bits and rounded once to the nearest whole number, ties
+    /// to even, stopping with L1009 if it doesn't fit 64 bits. The
+    /// magnitude is divided unsigned (so `div` can't fault: its high half is
+    /// checked first) and the sign put back, since ties to even is
+    /// symmetric.
+    fn convert(&mut self, num: i64, den: i64, from: &str, to: &str, span: Span) {
+        let overflow = self.fail_stub(
+            "L1009",
+            span,
+            &format!("arithmetic overflow converting {from} to {to}"),
+            vec![],
+        );
+        let (magnitude, keep, up, negative, done) = (
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+            self.a.new_label(),
+        );
+        self.imm(Rcx, num);
+        self.a.imul_wide(W64, Rcx);
+        // r8 keeps the product's sign; rdx:rax becomes its magnitude.
+        self.a.mov_rr(W64, R8, Rdx);
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::Ns, magnitude);
+        self.a.not(W64, Rdx);
+        self.a.neg(W64, Rax);
+        self.a.jcc(Cond::Ne, magnitude);
+        self.a.alu_ri(Alu::Add, W64, Rdx, 1);
+        self.a.bind(magnitude);
+        // A quotient of 2^64 or more doesn't fit (and would fault `div`).
+        self.imm(Rcx, den);
+        self.a.cmp_rr(W64, Rdx, Rcx);
+        self.a.jcc(Cond::Ae, overflow);
+        self.a.div(W64, Rcx);
+        // Round: the remainder against what is left of the divisor.
+        self.a.mov_rr(W64, R9, Rcx);
+        self.a.alu_rr(Alu::Sub, W64, R9, Rdx);
+        self.a.cmp_rr(W64, Rdx, R9);
+        self.a.jcc(Cond::B, keep);
+        self.a.jcc(Cond::A, up);
+        // A tie goes to the even neighbour.
+        self.a.test_ri(W32, Rax, 1);
+        self.a.jcc(Cond::E, keep);
+        self.a.bind(up);
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.a.jcc(Cond::B, overflow);
+        self.a.bind(keep);
+        // Put the sign back: 0..=2^63-1 when positive, down to -2^63 when
+        // negative.
+        self.a.test_rr(W64, R8, R8);
+        self.a.jcc(Cond::S, negative);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::S, overflow);
+        self.a.jmp(done);
+        self.a.bind(negative);
+        self.a.neg(W64, Rax);
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::G, overflow);
+        self.a.bind(done);
+    }
+
     /// rax = rax `op` rcx on whole numbers, stopping on overflow (L1009) and
     /// division by zero (L1002).
     fn int_op(&mut self, op: BinOp, span: Span) {
@@ -4982,7 +5063,7 @@ fn mentions(e: &Expr, norm: &str) -> bool {
         }
         ExprKind::Field { base, .. } | ExprKind::Length { base, .. } => mentions(base, norm),
         ExprKind::Unary { operand, .. } => mentions(operand, norm),
-        ExprKind::IsNull { value, .. } => mentions(value, norm),
+        ExprKind::IsNull { value, .. } | ExprKind::Convert { value, .. } => mentions(value, norm),
         ExprKind::Binary { lhs, rhs, .. }
         | ExprKind::Otherwise {
             value: lhs,

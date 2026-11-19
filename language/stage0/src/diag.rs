@@ -586,8 +586,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0711",
         "Bad unit declaration",
-        "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit) \
-      or `unit metres_per_second is metres / seconds;` (a compound unit). A compound unit \
+        "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
+      `unit metres_per_second is metres / seconds;` (a compound unit), or \
+      `unit feet equals 381/1250 metres;` (a scaled unit, R25). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
       `unit metres_per_second_squared is metres / (seconds * seconds);`. A unit can't be \
@@ -595,8 +596,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       dimensionless (that is `count`), and can't be defined in terms of itself. Its name \
       is lower-case words, and can't be a built-in unit, a record, choice, or named text \
       type, or end like a representation letter or collection kind (`_i`, `_ni`, `_n`, \
-      `_set`). There are no conversion factors yet (R25): `feet` and `metres` are \
-      different units.",
+      `_set`). A scaled unit's factor is an exact positive number (`1000`, `381/1250`, or \
+      `0.3048`, read exactly) followed by the units it applies to, which may be compound \
+      (`unit knots equals 1852/3600 metres_per_second;`); a factor of 1 would be a second \
+      spelling. A factor of zero or below, and an offset, are errors: units with offsets \
+      (degrees Celsius or Fahrenheit) are not supported yet.",
     ),
     (
         "L0712",
@@ -610,7 +614,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       metres_i` is metres, but `count_i + metres_i` is an error. A literal (`3`) or a \
       number parsed from text (`parse_integer()`) takes whatever unit its context needs. \
       Fix a name, fix the arithmetic, or strip a unit deliberately with `to_count(x)`, \
-      which `lane units` lists.",
+      which `lane units` lists. Units with the same dimension but different scales (`feet` \
+      and `metres`) are different here too: units convert only where a value is stored \
+      (R25), so store one side first (`variable a__metres_i := a__feet_i;`) and the \
+      conversion and its rounding happen in one visible place.",
     ),
     (
         "L0713",
@@ -623,7 +630,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `unit kilometres_per_second is kilometres / seconds;`. A number read from \
       somewhere as a `count` gets a unit by multiplying it by one of that unit \
       (`steps__count_i * ONE__FEET_I`); a unit is stripped deliberately with \
-      `to_count(x)`, which `lane units` lists. There are no conversion factors yet (R25).",
+      `to_count(x)`, which `lane units` lists. A unit of the same dimension at another \
+      scale (`feet` stored in `metres`) converts (R25): by the exact factor from the \
+      recipes, rounded once to the nearest whole number with ties to even, and `lane units` \
+      lists every such conversion. It never converts into a set item or a map key (two \
+      keys could become one), a for-each item, or a built-in's argument, never a whole \
+      array, and never a value that may be null into a nullable one.",
     ),
     (
         "L0714",

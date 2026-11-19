@@ -428,3 +428,291 @@ fn to_count_is_listed_and_runs_on_both_engines() {
     // A bit pattern has no unit to strip.
     assert_eq!(listing.matches("strips").count(), 2, "{listing}");
 }
+
+// ----- Conversions (R25) ------------------------------------------------------
+
+/// Scaled units for the conversion tests.
+pub(crate) const CONVERSIONS: &str = "// Scaled units (R25).
+unit metres;
+unit seconds;
+unit feet equals 381/1250 metres;
+unit kilometres equals 1000 metres;
+unit inches equals 0.0254 metres;
+unit half_metres equals 1/2 metres;
+unit hours equals 3600 seconds;
+unit metres_per_second is metres / seconds;
+unit kilometres_per_hour is kilometres / hours;
+unit knots equals 1852/3600 metres_per_second;
+record Leg {
+    length__metres_i;
+    time__seconds_i;
+}
+";
+
+pub(crate) fn conversions() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "conversions.recipe".into(),
+        source: CONVERSIONS.into(),
+    }]
+}
+
+fn conversion_diags(src: &str) -> Vec<Diagnostic> {
+    diags_with(&conversions(), src)
+}
+
+/// Codes for `body` (declarations first) in `main`, with the scaled units.
+fn conversion_codes(body: &str) -> Vec<&'static str> {
+    conversion_diags(&crate::tests::main_with(body))
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+/// Every place a value converts, exact and rounded (ties to even, both
+/// ways and below zero), with compound units and scaled factors. Shared
+/// with the native differential tests.
+pub(crate) fn conversion_program() -> (String, &'static str) {
+    let src = "constant MILE__FEET_I := 5280;
+constant MILE__METRES_I := MILE__FEET_I;
+
+function doubled__metres_i(d__metres_i) {
+    return d__metres_i * 2;
+}
+
+function in_feet__feet_i(d__metres_i) {
+    return d__metres_i;
+}
+
+procedure main(void) {
+    variable k__kilometres_i := 3;
+    variable m__metres_i := k__kilometres_i;
+    variable f__feet_i := -1000;
+    variable i__inches_i := 1000;
+    variable speed__kilometres_per_hour_i := 90;
+    variable v__metres_per_second_i := speed__kilometres_per_hour_i;
+    variable wind__knots_i := 20;
+    variable flown__seconds_i := 1800;
+    variable far__kilometres_i := speed__kilometres_per_hour_i * flown__seconds_i;
+    variable halves__half_metres_i[6] := {
+        1,
+        3,
+        5,
+        -1,
+        -3,
+        -5,
+    };
+    variable row__metres_i[2] := { all k__kilometres_i };
+    variable n__metres_ni := k__kilometres_i;
+    variable q__metres_i_queue[2] := {
+        k__kilometres_i,
+        i__inches_i,
+    };
+    variable map__count_i_to_metres_i_map[2] := {};
+    variable Trip__Leg := Leg {
+        length__metres_i := k__kilometres_i,
+        time__seconds_i := 60,
+    };
+    print(MILE__METRES_I);
+    print(m__metres_i);
+    print(doubled__metres_i(k__kilometres_i));
+    print(in_feet__feet_i(100) + 1);
+    m__metres_i := f__feet_i;
+    print(m__metres_i);
+    m__metres_i := i__inches_i;
+    print(m__metres_i);
+    print(v__metres_per_second_i);
+    v__metres_per_second_i := wind__knots_i;
+    print(v__metres_per_second_i);
+    print(far__kilometres_i);
+    start context_each for half__half_metres_i in halves__half_metres_i {
+        m__metres_i := half__half_metres_i;
+        print(m__metres_i);
+        restart context_each;
+    } end context_each
+    print(row__metres_i);
+    print(n__metres_ni otherwise 0);
+    start context_items for item__metres_i in q__metres_i_queue {
+        print(item__metres_i);
+        restart context_items;
+    } end context_items
+    map__count_i_to_metres_i_map[1] := k__kilometres_i;
+    print(map__count_i_to_metres_i_map[1] otherwise 0);
+    print(Trip__Leg.length__metres_i);
+    return;
+}
+";
+    (
+        src.to_string(),
+        "1609\n3000\n6000\n329\n-305\n25\n25\n10\n45\n0\n2\n2\n0\n-2\n-2\n{3000, 3000}\n3000\n3000\n25\n3000\n3000\n",
+    )
+}
+
+#[test]
+fn scaled_units_are_declared_with_exact_factors() {
+    let (program, d) = crate::front_end_with("", &conversions());
+    assert!(d.is_empty(), "{d:#?}");
+    let listing = super::listing(&program, "main.lane");
+    for line in [
+        "feet                 381/1250 metres  (conversions.recipe)",
+        "kilometres           1000 metres  (conversions.recipe)",
+        "inches               0.0254 metres, which is 127/5000 metres",
+        "kilometres_per_hour  kilometres / hours, which is 5/18 metres / seconds",
+        "knots                1852/3600 metres_per_second, which is 463/900 metres / seconds",
+        "No implicit conversions.",
+    ] {
+        assert!(listing.contains(line), "{line}\n{listing}");
+    }
+}
+
+#[test]
+fn bad_conversions_in_recipes() {
+    let codes = |recipe: &str| -> Vec<&str> {
+        let mut r = conversions();
+        r.push(Recipe {
+            file: "bad.recipe".into(),
+            source: recipe.into(),
+        });
+        diags_with(&r, "").iter().map(|d| d.code).collect()
+    };
+    for (recipe, says) in [
+        ("unit yards equals 0 metres;\n", "zero"),
+        ("unit yards equals -3 feet;\n", "negative"),
+        ("unit yards equals 3/0 feet;\n", "divides by zero"),
+        ("unit celsius equals 1 metres + 273;\n", "offset"),
+        ("unit celsius equals (5/9) + 32 metres;\n", "offset"),
+        ("unit yards equals 3;\n", "needs the units"),
+        ("unit yards equals 1 feet;\n", "another spelling"),
+        ("unit yards equals three feet;\n", "not an exact number"),
+        ("unit yards equals 3 furlongs;\n", "not a declared unit"),
+        ("unit ratio equals 1000 count;\n", "no dimension"),
+        (
+            "unit yards equals 3 fathoms;\nunit fathoms equals 2 yards;\n",
+            "in terms of itself",
+        ),
+    ] {
+        let mut r = conversions();
+        r.push(Recipe {
+            file: "bad.recipe".into(),
+            source: recipe.into(),
+        });
+        let d = diags_with(&r, "");
+        assert_eq!(codes(recipe), vec!["L0711"], "{recipe}: {d:#?}");
+        assert!(d[0].message.contains(says), "{recipe}: {}", d[0].message);
+        assert_eq!(d[0].file.as_deref(), Some("bad.recipe"));
+    }
+    // A factor's units may be compound, and scaled units compound.
+    let fine = "unit miles equals 5280 feet;\nunit miles_per_hour is miles / hours;\nunit furlongs equals 0.125 miles;\nunit speed_units equals 3 (kilometres / hours);\n";
+    assert!(codes(fine).is_empty(), "{:?}", codes(fine));
+}
+
+#[test]
+fn conversions_run_on_both_engines() {
+    let (src, out) = conversion_program();
+    let d = conversion_diags(&src);
+    assert!(d.is_empty(), "{d:#?}");
+    assert_eq!(
+        crate::tests::run_in(&conversions(), &src, "main", ".".into()),
+        Ok(out.to_string())
+    );
+    // The result must fit (the VM's whole numbers are 128-bit).
+    let big = "    variable big__kilometres_i := 1000000000000000000000000000000000000;\n    variable m__metres_i := 0;\n    m__metres_i := big__kilometres_i;\n    print(m__metres_i);\n";
+    assert_eq!(
+        crate::tests::run_in(
+            &conversions(),
+            &crate::tests::main_with(big),
+            "main",
+            ".".into()
+        ),
+        Err(vec!["L1009"])
+    );
+}
+
+#[test]
+fn every_implicit_conversion_is_listed() {
+    let (src, _) = conversion_program();
+    let (program, d) = crate::front_end_with(&src, &conversions());
+    assert!(d.is_empty(), "{d:#?}");
+    let listing = super::listing(&program, "main.lane");
+    for line in [
+        "main.lane:2:28  `MILE__FEET_I` into `MILE__METRES_I`: feet -> metres, × 381/1250 (can round)",
+        "main.lane:9:12  `d__metres_i` into the result of `in_feet__feet_i`: metres -> feet, × 1250/381 (can round)",
+        "main.lane:14:29  `k__kilometres_i` into `m__metres_i`: kilometres -> metres, × 1000 (exact)",
+        "`k__kilometres_i` into parameter `d__metres_i` of `doubled__metres_i`: kilometres -> metres, × 1000 (exact)",
+        "`speed__kilometres_per_hour_i` into `v__metres_per_second_i`: kilometres_per_hour -> metres_per_second, × 5/18 (can round)",
+        "`wind__knots_i` into `v__metres_per_second_i`: knots -> metres_per_second, × 463/900 (can round)",
+        "`speed__kilometres_per_hour_i * flown__seconds_i` into `far__kilometres_i`: 5/18 metres -> kilometres, × 1/3600 (can round)",
+        "`half__half_metres_i` into `m__metres_i`: half_metres -> metres, × 1/2 (can round)",
+        "`k__kilometres_i` into an item of `q__metres_i_queue`: kilometres -> metres, × 1000 (exact)",
+        "`k__kilometres_i` into `map__count_i_to_metres_i_map[1]`: kilometres -> metres",
+        "`k__kilometres_i` into field `length__metres_i`: kilometres -> metres",
+        "`k__kilometres_i` into `n__metres_ni`: kilometres -> metres",
+    ] {
+        assert!(listing.contains(line), "{line}\n{listing}");
+    }
+    assert_eq!(listing.matches(" -> ").count(), 16, "{listing}");
+}
+
+#[test]
+fn conversions_only_where_a_value_is_stored() {
+    let decls = "    variable a__feet_i := 1;\n    variable b__metres_i := 2;\n    variable fs__feet_i[2] := { all 3 };\n    variable on__flag := false;\n";
+    let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
+    // Operations need the same scale: the message says how to convert.
+    for line in [
+        "    b__metres_i := a__feet_i + b__metres_i;\n",
+        "    b__metres_i := b__metres_i - a__feet_i;\n",
+        "    on__flag := a__feet_i < b__metres_i;\n",
+        "    on__flag := a__feet_i == b__metres_i;\n",
+        "    b__metres_i += a__feet_i;\n",
+        "    b__metres_i := minimum(a__feet_i, b__metres_i);\n",
+        "    b__metres_i := b__metres_i rem a__feet_i;\n",
+    ] {
+        assert_eq!(check(line), vec!["L0712"], "{line}");
+    }
+    let d = conversion_diags(&crate::tests::main_with(&format!(
+        "{decls}    b__metres_i := a__feet_i + b__metres_i;\n"
+    )));
+    assert_eq!(
+        d[0].message,
+        "`a__feet_i + b__metres_i` mixes feet and metres; convert one first by storing it, e.g. `variable a__metres_i := a__feet_i;`"
+    );
+    // `total += x` converts `x`.
+    let d = conversion_diags(&crate::tests::main_with(&format!(
+        "{decls}    b__metres_i += a__feet_i;\n"
+    )));
+    assert!(
+        d[0].message
+            .ends_with("e.g. `variable a__metres_i := a__feet_i;`"),
+        "{}",
+        d[0].message
+    );
+    // `*` and `/` combine scales; a literal only scales the value.
+    for line in [
+        "    variable n__count_i := (a__feet_i * b__metres_i) / (b__metres_i * a__feet_i);\n",
+        "    b__metres_i := (a__feet_i * 1250) / 381;\n",
+    ] {
+        assert!(check(line).is_empty(), "{line}: {:?}", check(line));
+    }
+    // Never into a key, a whole array, a for-each item, a built-in, or
+    // from a value that may be null into one that may be null.
+    for line in [
+        "    variable s__metres_i_set[2] := {\n        a__feet_i,\n    };\n",
+        "    variable m__metres_i_to_count_i_map[2] := {};\n    m__metres_i_to_count_i_map[a__feet_i] := 1;\n",
+        "    variable m__metres_i_to_count_i_map[2] := {};\n    print(m__metres_i_to_count_i_map.contains(a__feet_i));\n",
+        "    variable bs__metres_i[2] := fs__feet_i;\n",
+        "    start context_each for x__metres_i in fs__feet_i {\n        restart context_each;\n    } end context_each\n",
+        "    variable n__feet_ni := null;\n    variable o__metres_ni := n__feet_ni;\n",
+    ] {
+        assert_eq!(check(line), vec!["L0713"], "{line}");
+    }
+    let d = conversion_diags(&crate::tests::main_with(&format!(
+        "{decls}    variable m__metres_i_to_count_i_map[2] := {{}};\n    m__metres_i_to_count_i_map[a__feet_i] := 1;\n"
+    )));
+    assert!(
+        d[0].message
+            .ends_with("a key is never converted, because two keys could become one"),
+        "{}",
+        d[0].message
+    );
+    // A value known present converts into a nullable.
+    assert!(check("    variable o__metres_ni := a__feet_i;\n").is_empty());
+}

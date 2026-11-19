@@ -818,6 +818,82 @@ fn units_are_compile_time_only() {
     );
 }
 
+/// Unit conversions (R25): the same exact factors and the same rounding
+/// (ties to even) as the VM, through a 128-bit product.
+#[test]
+fn unit_conversions_match_the_vm() {
+    let recipes = crate::units::tests::conversions();
+    let (src, out) = crate::units::tests::conversion_program();
+    recipes_ok("conversions", &src, &recipes, out);
+    // The product needs more than 64 bits, the result doesn't; the
+    // smallest and largest whole numbers.
+    let wide = "procedure main(void) {
+    variable f__feet_i := 9223372036854775807;
+    variable m__metres_i := f__feet_i;
+    variable k__kilometres_i := -9223372036854775;
+    print(m__metres_i);
+    f__feet_i := -9223372036854775807 - 1;
+    m__metres_i := f__feet_i;
+    print(m__metres_i);
+    m__metres_i := k__kilometres_i;
+    print(m__metres_i);
+    return;
+}
+";
+    recipes_ok(
+        "conversions_wide",
+        wide,
+        &recipes,
+        "2811283796833335666\n-2811283796833335666\n-9223372036854775000\n",
+    );
+}
+
+/// A converted value beyond 64 bits stops natively with L1009 (the VM's
+/// whole numbers are 128-bit), above and below zero.
+#[test]
+fn conversions_beyond_64_bits_stop() {
+    let recipes = crate::units::tests::conversions();
+    for (k, value) in ["9223372036854776", "-9223372036854776"].iter().enumerate() {
+        let src = format!(
+            "procedure main(void) {{
+    variable k__kilometres_i := {value};
+    variable m__metres_i := 0;
+    print(1);
+    m__metres_i := k__kilometres_i;
+    print(m__metres_i);
+    return;
+}}
+"
+        );
+        let dir = Dir::new(&format!("conversion_overflow{k}"), &[]);
+        let o = native_with(
+            &format!("conversion_overflow{k}"),
+            &src,
+            &recipes,
+            "main",
+            &dir.0,
+        );
+        assert_eq!(o.stdout, "1\n");
+        assert_eq!(error_at(&o), ("L1009".to_string(), 5), "{}", o.stderr);
+        assert!(
+            o.stderr
+                .contains("arithmetic overflow converting kilometres to metres"),
+            "{}",
+            o.stderr
+        );
+    }
+    // A product beyond 64 bits whose result fits, as on the VM.
+    let src = "procedure main(void) {
+    variable i__inches_i := 9223372036854775807;
+    variable h__half_metres_i := 0;
+    h__half_metres_i := i__inches_i;
+    print(h__half_metres_i);
+    return;
+}
+";
+    recipes_ok("conversion_fits", src, &recipes, "468547299472222611\n");
+}
+
 /// The dual-engine tests of `main.rs` for these features, natively.
 #[test]
 fn named_text_types_match_the_vm() {

@@ -1434,8 +1434,60 @@ impl<'a> Interp<'a> {
         Ok(Value::Bits { value, width })
     }
 
+    /// A unit conversion (R25), shared with the VM: `v * num / den`, computed
+    /// exactly and rounded once to the nearest whole number, ties to even
+    /// (unbiased, and the IEEE 754 default). `null` stays `null`.
+    pub(crate) fn convert(
+        v: Value,
+        num: i64,
+        den: i64,
+        from: &str,
+        to: &str,
+        span: Span,
+    ) -> R<Value> {
+        let x = match v {
+            Value::Int(x) => x,
+            Value::Null => return Ok(Value::Null),
+            v => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("only numbers convert, found a {}", v.kind()),
+                ))
+            }
+        };
+        let overflow = || {
+            rt(
+                "L1009",
+                span,
+                format!("arithmetic overflow converting {from} to {to}"),
+            )
+        };
+        let p = x.checked_mul(num as i128).ok_or_else(overflow)?;
+        let den = den as i128;
+        let (q, r) = (p / den, (p % den).abs());
+        // `r` against `den - r`: below half, above half, or a tie.
+        let up = match r.cmp(&(den - r)) {
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Equal => q % 2 != 0,
+        };
+        let q = if up { q + p.signum() } else { q };
+        Ok(Value::Int(q))
+    }
+
     fn eval(&mut self, e: &Expr) -> R<Value> {
         match &e.kind {
+            ExprKind::Convert {
+                value,
+                num,
+                den,
+                from,
+                to,
+            } => {
+                let v = self.eval(value)?;
+                Self::convert(v, *num, *den, from, to, e.span)
+            }
             ExprKind::Int(s) => s
                 .parse::<i128>()
                 .map(Value::Int)

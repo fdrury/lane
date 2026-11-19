@@ -176,6 +176,20 @@ also named in the arguments (`grid := step(grid);`), or is module-level,
 the result goes to a temporary first and is copied once. `return f(x);`
 hands the caller's destination straight to `f`.
 
+## Unit conversions
+
+Units are checked when compiling (R96); what reaches code generation is
+a conversion node (`ExprKind::Convert`, R25) around a whole number stored
+where a unit of the same dimension and another scale is wanted. It is
+compiled like the VM's `Interp::convert`: `imul` by the factor's
+numerator into the 128-bit rdx:rax, then the magnitude is divided by the
+denominator with an unsigned `div` (its high half is checked against the
+denominator first, so `div` can't fault), rounded to the nearest whole
+number with ties to even, and given its sign back. A result outside
+64 bits stops with L1009 ("arithmetic overflow converting feet to
+metres"), at the same point as the VM would, which stops only beyond
+128 bits.
+
 ## Code generation
 
 One fixed template per operation, no optimisation (13.1):
@@ -200,7 +214,7 @@ One fixed template per operation, no optimisation (13.1):
 ## Run-time checks
 
 Bounds (L1001, also of views), division by zero (L1002), overflow
-(L1009), `requires`/`ensures` (L1013/L1014, with "called from line N"),
+(L1009, also of a unit conversion), `requires`/`ensures` (L1013/L1014, with "called from line N"),
 negative shifts (L1015), bit-pattern sizes (L1017), array and text lengths
 (L1011, also text that doesn't fit a named text type), full collections
 (L1018), `character_from_code` (L1019), and files (L1008). Each check jumps to a stub at the end of its function,

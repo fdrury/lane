@@ -189,6 +189,8 @@ enum Op {
     ViewPathTop(u32, bool),
     /// Pop an array or collection; push the items a for-each visits.
     Items,
+    /// Pop a number; push it converted by `conversions[id]` (R25).
+    Convert(u32),
 }
 
 struct Failure {
@@ -226,6 +228,9 @@ pub struct Ir {
     label_sets: Vec<Vec<OnLabel>>,
     /// The kind of each collection made by `MakeCollection`.
     specs: Vec<Spec>,
+    /// Each unit conversion: the factor's numerator and denominator, and
+    /// the units, for messages.
+    conversions: Vec<(i64, i64, String, String)>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -285,6 +290,7 @@ pub fn compile(program: &Program) -> Ir {
             views: Vec::new(),
             label_sets: Vec::new(),
             specs: Vec::new(),
+            conversions: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -961,6 +967,20 @@ impl Compiler {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
+            ExprKind::Convert {
+                value,
+                num,
+                den,
+                from,
+                to,
+            } => {
+                self.expr(value);
+                self.ir
+                    .conversions
+                    .push((*num, *den, from.clone(), to.clone()));
+                let id = (self.ir.conversions.len() - 1) as u32;
+                self.emit(Op::Convert(id), e.span);
+            }
             ExprKind::Int(s) => match s.parse::<i128>() {
                 Ok(v) => self.constant(Value::Int(v), e.span),
                 Err(_) => {
@@ -1687,6 +1707,12 @@ impl<'a> Vm<'a> {
                     let v = self.pop();
                     let items = collections::items_of(v, span)?;
                     self.stack.push(Value::Array(items));
+                }
+                Op::Convert(id) => {
+                    let (num, den, from, to) = &self.ir.conversions[*id as usize];
+                    let v = self.pop();
+                    let v = Interp::convert(v, *num, *den, from, to, span)?;
+                    self.stack.push(v);
                 }
             }
         }

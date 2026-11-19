@@ -49,13 +49,20 @@ COMMANDS
       program's folder. A recipe declares the records (grouped values),
       choices (named alternatives), and units that the programs in its
       folder share. Lane ships no units: `unit metres;` declares one, and
-      `unit metres_per_second is metres / seconds;` one made of others.
+      `unit metres_per_second is metres / seconds;` one made of others,
+      and `unit feet equals 381/1250 metres;` one that converts.
       A value's unit is in its name (`speed__metres_per_second_i`), and
-      the checker makes sure the arithmetic agrees with it.
+      the checker makes sure the arithmetic agrees with it. A value
+      stored where another unit of the same kind is wanted (feet into
+      metres) is converted there, by the exact factor, rounded once to
+      the nearest whole number (ties to even); `+`, `-`, and comparisons
+      never convert, so store one side first.
 
   units <file.lane>
-      Lists the units the program's recipes declare, and every place the
-      program deliberately strips a unit with `to_count(...)`.
+      Lists the units the program's recipes declare, every place a value
+      is converted to another unit (with the exact factor, and whether it
+      can round), and every place the program deliberately strips a unit
+      with `to_count(...)`.
 
   explain <CODE>
       Full explanation of an error code, with how to fix it.

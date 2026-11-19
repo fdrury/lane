@@ -108,7 +108,7 @@ meaning.
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; review concerns open |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions and SI prefixes are declared in `.recipe` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. Every implicit conversion is listed in the compiler report. | Decided; "only when exact" proposal open |
+| R25 | Unit conversions and SI prefixes are declared in `.recipe` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. Every implicit conversion is listed in the compiler report. | Decided; implemented in stage 0 for scale factors (4.5); quantity kinds, SI prefixes, and offsets (°C/°F) not yet; "only when exact" proposal open |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle; syntax open |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -240,10 +240,11 @@ are built in: `count` (a plain number of things), `flag`, `character`,
 published as examples to copy, outside the language.
 
 A recipe declares:
-- **Units:** a base unit is its own dimension (`unit metres;`), and a
+- **Units:** a base unit is its own dimension (`unit metres;`), a
   compound unit is a product and quotient of declared units
-  (`unit metres_per_second is metres / seconds;`). Later: exact rational
-  conversion factors (R25) and a complete LaTeX rendering for display.
+  (`unit metres_per_second is metres / seconds;`), and a scaled unit has
+  an exact rational conversion factor (`unit feet equals 381/1250
+  metres;`, R25). Later: a complete LaTeX rendering for display.
   Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
@@ -251,20 +252,18 @@ A recipe declares:
 - **Declared operations** (R4).
 - **Records and choices** (section 8).
 
-Sketch (the `unit ...;` and `unit ... is ...;` lines are implemented;
-the blocks with conversions and renderings are provisional):
+Sketch (the `unit ...;`, `unit ... is ...;`, and `unit ... equals ...;`
+lines are implemented; renderings, quantities, types, and operations are
+provisional):
 ```
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
+unit feet equals 381/1250 metres;
+unit knots equals 1852/3600 metres_per_second;
 
 unit feet {
-    equals 381/1250 metres;
     render "\mathrm{ft}";
-}
-unit knots {
-    equals 1852/3600 metres_per_second;
-    render "\mathrm{kt}";
 }
 
 quantity distance measures length;
@@ -293,13 +292,18 @@ which recipes apply.
   dimension. `unit metres_per_second is metres / seconds;` declares a
   compound unit from declared units and `count`, with `*`, `/`, and
   parentheses under R14 (no precedence: `metres / (seconds * seconds)`;
-  `a * b / c` is L0301 and `a / b / c` L0302). Every recipe in the folder
-  shares the units, and order doesn't matter. L0711 rejects a unit
-  declared twice (names ignore case), a component that isn't a declared
-  unit, a unit defined as one other unit (a second spelling, R74), a
-  dimensionless one (that is `count`), a cycle, and a name that is
-  built in, is a record, choice, or named text type, or ends like a
-  representation letter or collection kind.
+  `a * b / c` is L0301 and `a / b / c` L0302). `unit feet equals
+  381/1250 metres;` declares a scaled unit (R25, 4.5): an exact positive
+  factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
+  exactly), then the units it applies to, which may be compound
+  (`unit knots equals 1852/3600 metres_per_second;`). Every recipe in
+  the folder shares the units, and order doesn't matter. L0711 rejects a
+  unit declared twice (names ignore case), a component that isn't a
+  declared unit, a unit defined as one other unit (a second spelling,
+  R74; also with a factor of 1), a dimensionless one (that is `count`),
+  a cycle, a factor of zero or below, an offset (`equals 1 kelvins +
+  273`), and a name that is built in, is a record, choice, or named text
+  type, or ends like a representation letter or collection kind.
 - **A value's unit comes from its name**: the part between `__` and the
   representation letter (`kilometres_per_second` in
   `speed__kilometres_per_second_i`). `count` is dimensionless. Flags,
@@ -309,19 +313,26 @@ which recipes apply.
   A name whose unit no recipe declares is L0710, reported once per unit
   with the line to add (`unit teaspoons;`, or a likely compound
   definition for `x_per_y`, `square_x`, `cubic_x`).
-- **Units are compared as dimensions** (each base unit's power) after
-  expanding compound units, so `metres / seconds` is `metres_per_second`.
-  There are no conversion factors yet (R25, 4.5): `feet` and `metres` are
-  simply different units.
+- **A unit is a dimension and a scale:** each base unit's power, after
+  expanding compound units, and an exact rational scale relative to the
+  base units, so `metres / seconds` is `metres_per_second`, and
+  `kilometres / hours` (with `unit kilometres equals 1000 metres;` and
+  `unit hours equals 3600 seconds;`) is metres per second at 5/18. A
+  compound unit built from scaled units gets its scale from them.
+  `feet` and `metres` have the same dimension and different scales:
+  they convert where a value is stored (4.5), and nowhere else.
 - **Rules.** `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`,
-  `maximum`, `otherwise`, `+=`, and `-=` need the same unit on both sides
-  (L0712). `*` and `/` multiply and divide dimensions; `count` only
+  `maximum`, `otherwise`, `+=`, and `-=` need the same unit on both sides,
+  dimension and scale (L0712; a mismatch of scale only says how to
+  convert by storing one side first). `*` and `/` multiply and divide
+  dimensions and multiply scales; `count` only
   scales, so `count_i * metres_i` is metres and `count_i + metres_i` is an
   error. `rem` and `mod` keep the left side's unit, and the right side
   has it or is `count` (L0712). Negation, `absolute_value`, and `x++` keep
   the unit. Assignments, initializers, arguments, results (a function's
   name carries its unit, R66), record fields, for-each items, collection
-  items, and map keys take the destination's unit (L0713). Array indices,
+  items, and map keys take the destination's unit (L0713), converting
+  where 4.5 allows. Array indices,
   sizes, capacities, and a view's start and length are `count` (L0714).
 - **Literals are unit-flexible:** `3` takes the unit its context needs
   (`distance__metres_i + 5`); in `*` and `/` it scales (`5 * distance`
@@ -340,8 +351,10 @@ which recipes apply.
   "`speed__kilometres_per_second_i * flown__seconds_i` is kilometres
   (kilometres_per_second × seconds), but `distance__metres_i` is metres",
   with help to rename, declare a compound unit, or convert explicitly.
-- Units cost nothing at run time: the engines and native code ignore
-  `unit` lines.
+- Units cost nothing at run time, except conversions (4.5): the engines
+  and native code ignore `unit` lines, and the unit checker wraps each
+  converted value in a conversion node (`ExprKind::Convert`) that they
+  run.
 
 **Named text types (R95, implemented in stage 0, not native):**
 `type wire_name is text[2];` names a text of a fixed length. A value
@@ -389,13 +402,48 @@ Conversions declared in recipes apply implicitly, under these rules:
 - **Every implicit conversion appears in the compiler report**, and the
   editor can highlight it.
 
-Not implemented yet: stage 0 has no conversion factors, so units with
-different names are different (4.3).
+**Stage 0 (implemented, scale factors only):** a unit is a dimension
+and an exact rational scale (4.3). Conversions happen only at
+**destinations**: an assignment, an initializer, an argument to a
+parameter, `return`, a record field, and a queue item.
+- A value whose unit has the destination's dimension but another scale
+  is multiplied by the exact factor (the ratio of the scales, in lowest
+  terms) and **rounded once**, at the destination, to the nearest whole
+  number, **ties to even**: unbiased, so rounding errors don't drift one
+  way over many conversions, and the IEEE 754 default, so the result
+  matches what most other tools would compute. `-2.5` rounds to `-2`,
+  `3.5` to `4`.
+- **Never into a key:** a set item or a map key is never converted (and
+  neither is a lookup with `contains` or `index_of`), because two keys
+  could become one. That is L0713, as is a whole array (convert item by
+  item), a for-each item, a built-in's argument, a value that may be
+  null stored into a nullable one, and a factor whose numerator or
+  denominator needs more than 64 bits.
+- **Operations never convert:** `+ - == != < <= > >= minimum maximum
+  otherwise += -= rem mod` need the same scale, and a mismatch of scale
+  only gets a targeted L0712: "`a__feet_i + b__metres_i` mixes feet and
+  metres; convert one first by storing it, e.g. `variable a__metres_i :=
+  a__feet_i;`". `*` and `/` multiply scales, so `kilometres_per_hour *
+  seconds` is metres at 5/18, converted where it is stored.
+- **Reported:** `lane units <file>` lists every implicit conversion: the
+  location, the value and its destination, from and to, the exact
+  factor, and whether it can round (any factor that isn't a whole
+  number can).
+- **Run time:** the VM and the tree-walker multiply by the numerator in
+  their exact 128-bit intermediates, then divide by the denominator with
+  ties-to-even rounding; native code does the same with a 128-bit
+  `imul` and an unsigned `div` of the magnitude. A result that doesn't
+  fit is L1009 ("arithmetic overflow converting feet to metres"; 64 bits
+  natively, as for all whole numbers). Only `_i` values run today.
+- **Not yet:** quantity kinds (torque and energy share a dimension, so
+  they would convert today if declared that way), SI prefixes, and
+  affine units such as °C and °F: an offset in a recipe is L0711.
 
 **Open:** the review proposed allowing implicit conversion only when it
 is exact, requiring an explicit `as unit` with a stated rounding
-otherwise, and defining what happens where there is no destination
-(`compare`, `==`).
+otherwise; `lane units` already marks each conversion that can round.
+Where there is no destination (`compare`, `==`), stage 0 doesn't
+convert.
 
 ### 4.6 Rendering (Icing)
 
@@ -1467,10 +1515,14 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
   in any unit, deliberately stripping its unit); the text helpers
   `starts_with`, `find`, `find_last`, and `parse_integer` (10.6).
-- **Units** (R96, section 4.3): declared in recipes (`unit metres;`,
-  `unit metres_per_second is metres / seconds;`) and checked as
-  dimensions when compiling (L0710-L0714); `lane units <file>` lists the
-  units and every `to_count`. Nothing at run time.
+- **Units** (R96, R25, sections 4.3 and 4.5): declared in recipes
+  (`unit metres;`, `unit metres_per_second is metres / seconds;`,
+  `unit feet equals 381/1250 metres;`) and checked as dimensions and
+  scales when compiling (L0710-L0714); a value stored where a unit of
+  the same dimension and another scale is wanted converts there, exactly
+  and rounded once (ties to even), on every engine and natively.
+  `lane units` lists the units, every implicit conversion, and every
+  `to_count`.
 - **Records, choices, nullable values, `on`, and methods** (R79-R85,
   R91, R94; section 8): in the checker, the tree-walker, and the VM, with
   the program folder's `.recipe` files read first (section 4.3), and in
@@ -1483,7 +1535,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   native back end (`native/README.md`).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
-- **Not yet:** unit conversions, quantity kinds, and domain types in
+- **Not yet:** quantity kinds, affine units, and domain types in
   recipes, fixed point, outcomes, `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug.
 

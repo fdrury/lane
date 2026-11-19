@@ -42,8 +42,9 @@ pub enum Kw {
     Choice,
     // Named text types and collections (R88, R92, R95).
     Type,
-    // Units in recipes (R96).
+    // Units in recipes (R96), and their conversions (R25).
     Unit,
+    Equals,
     Queue,
     Set,
     Map,
@@ -167,6 +168,8 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // Units, declared in recipes (R96): `unit metres;` or
     // `unit metres_per_second is metres / seconds;`.
     current("unit", KeywordKind::Declaration, Kw::Unit),
+    // A unit's conversion (R25): `unit feet equals 381/1250 metres;`.
+    current("equals", KeywordKind::Declaration, Kw::Equals),
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
@@ -750,7 +753,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 39] = [
+    const ALL_KW: [Kw; 40] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -785,6 +788,7 @@ mod tests {
         Kw::Choice,
         Kw::Type,
         Kw::Unit,
+        Kw::Equals,
         Kw::Queue,
         Kw::Set,
         Kw::Map,
@@ -828,11 +832,12 @@ mod tests {
             Kw::Choice => 31,
             Kw::Type => 32,
             Kw::Unit => 33,
-            Kw::Queue => 34,
-            Kw::Set => 35,
-            Kw::Map => 36,
-            Kw::Compare => 37,
-            Kw::Use => 38,
+            Kw::Equals => 34,
+            Kw::Queue => 35,
+            Kw::Set => 36,
+            Kw::Map => 37,
+            Kw::Compare => 38,
+            Kw::Use => 39,
         }
     }
 
