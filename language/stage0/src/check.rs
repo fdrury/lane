@@ -2913,7 +2913,7 @@ impl Checker {
                             what(want)
                         ),
                     )
-                    .with_help("array parameters are declared `name[]` (any length) or `name[32]` (exactly 32)"),
+                    .with_help("array parameters are declared `name[]` (any length; one `[]` per dimension); require a size with `requires name.length == 32;`"),
                 );
             }
         }
