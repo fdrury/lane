@@ -298,10 +298,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0412",
-        "`for` needs an array",
+        "`for` needs an array or a collection",
         "`start context_each for item in array { ... }` visits each element of an array \
-      (R76). `restart` moves to the next element and `leave` stops early. The current \
-      position is `context_each.restarts()`.",
+      (R76), or each item of a collection (R92): a queue oldest first, a set in sorted \
+      order, and a map's keys in sorted order. `restart` moves to the next item and \
+      `leave` stops early. The current position is `context_each.restarts()`. The items \
+      are copied when the context starts, so changing the collection inside doesn't \
+      change what is visited.",
     ),
     (
         "L0905",
@@ -484,7 +487,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0612",
         "Result discarded",
         "A function's result must be used. Assign it or use it in an expression. To ignore \
-      a result on purpose, say so: `null := f(...);`.",
+      a result on purpose, say so: `null := f(...);`, or for a collection's take, \
+      `null := todo__point_queue.take_first();`.",
     ),
     (
         "L0614",
@@ -564,8 +568,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1001",
         "Index out of bounds (run time)",
-        "An array index was outside the array. The prover will rule this out at compile \
-      time; stage 0 checks it while running.",
+        "An array index was outside the array, or a view (`line__text[6 for 7]`, R84) \
+      reached past its end: a view needs 0 <= start and start + length <= the array's \
+      length. The prover will rule this out at compile time; stage 0 checks it while \
+      running.",
     ),
     (
         "L1002",
@@ -607,6 +613,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Arrays and text must be the same length to compare or assign.",
     ),
     (
+        "L1018",
+        "Collection full (run time)",
+        "An item was added to a collection that already holds as many items as its \
+      capacity (R92): `add` on a full queue or set, a new key stored in a full map, or a \
+      collection copied into a smaller one. The prover will show this can't happen; until \
+      then stage 0 checks it while running. Declare a larger capacity, or take items out \
+      first.",
+    ),
+    (
+        "L1019",
+        "Not a character code (run time)",
+        "`character_from_code(n)` gives the ASCII character with code `n`, the inverse of \
+      `character_code`. Lane text is 7-bit ASCII (R21), so `n` must be in 0..127.",
+    ),
+    (
         "L1012",
         "Decimal numbers not supported yet",
         "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \
@@ -627,19 +648,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0801",
-        "Only records and choices in a recipe",
+        "Only type declarations in a recipe",
         "Before checking a program, stage 0 reads every `*.recipe` file in the program's \
-      folder: a recipe applies to its folder. For now a recipe holds only `record` and \
-      `choice` declarations; constants, variables, functions, and procedures go in `.lane` \
-      files. (Units and types come later, and the build file, the bakery, will control \
-      which recipes apply.)",
+      folder: a recipe applies to its folder. For now a recipe holds only `record`, \
+      `choice`, and named text type (`type wire_name is text[2];`) declarations; constants, \
+      variables, functions, and procedures go in `.lane` files. (Units and numeric types \
+      come later, and the build file, the bakery, will control which recipes apply.)",
     ),
     (
         "L0802",
-        "Records and choices belong in a recipe",
-        "Types are declared in `.recipe` files (R79, R80), so every program in a folder shares \
-      them. Move the `record` or `choice` declaration to a file such as `types.recipe` in \
-      the program's folder.",
+        "Types belong in a recipe",
+        "Types are declared in `.recipe` files (R79, R80, R95), so every program in a folder \
+      shares them. Move the `record`, `choice`, or `type` declaration to a file such as \
+      `types.recipe` in the program's folder.",
     ),
     (
         "L0803",
@@ -758,6 +779,76 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`null := f(...);` deliberately ignores the result of a function call (it replaces \
       L0612 for that call). The right side must be a call to a function; a procedure has \
       no result to discard, so call it directly.",
+    ),
+    (
+        "L0819",
+        "Named text type",
+        "A recipe may name a text of a fixed length (R95): `type wire_name is text[2];`. \
+      A value whose unit is `wire_name` (`target__wire_name`) is then text of exactly 2 \
+      characters, padded with spaces, and takes no representation letter. The name is \
+      lower case like a unit, can't look like a built-in unit (`text`, `flag`, `bits32`, \
+      ...), a representation letter (`_i`, `_n`), or a collection kind (`_queue`, `_set`, \
+      `_map`), and the size is a positive whole number. Only text types can be named for \
+      now; ranged numeric types come later.",
+    ),
+    (
+        "L0820",
+        "Collection declaration",
+        "A collection is an ordinary variable whose name ends with its kind (R92): \
+      `variable todo__point_queue[256] := {};`. The one number in brackets is its \
+      capacity, a positive constant: all memory is static (R5). It starts empty (`{}`), \
+      with its items one per line (a queue or set), or as a copy of another collection of \
+      the same kind. A map starts empty; add entries with `m[key] := value;`. A \
+      collection is one value: a parameter takes no brackets (the capacity travels with \
+      it), and collections can't be record fields or array elements yet.",
+    ),
+    (
+        "L0821",
+        "Collection item types",
+        "A collection's name says what it holds (R95): `todo__point_queue` holds `point` \
+      records, `seen__count_i_set` whole numbers, and `signals__wire_name_to_count_i_map` \
+      maps `wire_name` keys to `count_i` values (the key type comes before `_to_`). Items \
+      are records, choices, named text types, numbers, characters, flags, or bit \
+      patterns. They can't be nullable (a take or peek gives null when there is nothing), \
+      can't be collections, and can't be plain `text` (name a length with \
+      `type name is text[N];`). Set items and map keys are kept sorted (R88), so they \
+      must be exact: no `_q`, `_r`, or `_f`.",
+    ),
+    (
+        "L0822",
+        "Collection method",
+        "Collections have the same methods (R92): `add(x)` puts an item at the end of a \
+      queue or in its place in a set (a map stores with `m[key] := value;`); \
+      `take_first()` / `take_last()` remove and give the first or last item, or null; \
+      `peek_first()` / `peek_last()` look without removing; `index_of(x)` gives an item's \
+      position in a set, or null. First means oldest in a queue and smallest in a set or \
+      map; on a map the takes and peeks give the value. `size()` is the item count and \
+      `.length` the capacity (R58). `add` is a statement (`q.add(x);`). A take changes its \
+      collection and gives the item in one step, a documented exception, so it stands \
+      alone as the whole right side of `:=`: `variable next__point_n := q.take_first();` \
+      or `null := q.take_first();`. Only a map is indexed (`m[key]`, which gives a \
+      nullable value), and its values are replaced as a whole.",
+    ),
+    (
+        "L0823",
+        "View misuse",
+        "A view (R84) is a read-only window into an array: `line__text[6 for 7]` is the 7 \
+      elements from position 6, and `line__text[6 for all]` runs to the end. It is read \
+      where it is written: passed to a `name[]` parameter or a text method, looped over \
+      with `for`, compared with `==` / `!=` (equal lengths), or copied into an array on \
+      the right of `:=` (text is padded). It can't be stored, returned, assigned to, or \
+      made from a single value. Its bounds are checked when it is made (L1001).",
+    ),
+    (
+        "L0824",
+        "Text method",
+        "The text helpers work on text, a named text type, or a view of one (R85 call \
+      style): `t.starts_with(other)` gives a flag, `t.find(other)` the first position \
+      (`_ni`, or null), and `t.parse_integer()` reads an optional `-` and digits from the \
+      start (null if there are none). `other` is text or a single character. Trailing \
+      spaces are padding, so they never match: `\"ab  \".find(\" \")` is null, and a text \
+      pattern's own trailing spaces are dropped. A character such as `\" \"` matches \
+      itself.",
     ),
     (
         "L0818",

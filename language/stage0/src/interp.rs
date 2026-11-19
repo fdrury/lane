@@ -10,8 +10,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::builtins;
+use crate::builtins::{self, Method};
+use crate::collections::{self, Collection, Spec};
 use crate::diag::Diagnostic;
+use crate::names;
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +38,8 @@ pub enum Value {
     },
     /// A record (R79): its fields in declaration order.
     Record(Box<RecordValue>),
+    /// A queue, set, or map (R92).
+    Collection(Box<Collection>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,16 +59,28 @@ pub struct RecordInfo {
     pub texts: Vec<String>,
 }
 
-/// The record types (by lowercased name) and choice members (by lowercased
-/// name, with their values) declared in a program's recipes. Shared by
-/// both engines.
-pub(crate) fn program_types(
-    program: &Program,
-) -> (HashMap<String, Rc<RecordInfo>>, HashMap<String, Value>) {
+/// The types declared in a program's recipes, as the engines need them.
+pub(crate) struct ProgramTypes {
+    /// Record types, by lowercased name.
+    pub records: HashMap<String, Rc<RecordInfo>>,
+    /// Choice members, by lowercased name, with their values.
+    pub members: HashMap<String, Value>,
+    /// Named text types (R95), by lowercased name, with their sizes.
+    pub texts: HashMap<String, usize>,
+}
+
+/// The types declared in a program's recipes. Shared by both engines.
+pub(crate) fn program_types(program: &Program) -> ProgramTypes {
     let mut records = HashMap::new();
     let mut members = HashMap::new();
+    let mut texts = HashMap::new();
     for item in &program.items {
         match item {
+            Item::TextType(t) => {
+                if let ExprKind::Int(s) = &t.size.kind {
+                    texts.insert(t.name.norm.clone(), s.parse().unwrap_or(1));
+                }
+            }
             Item::Record(r) => {
                 records.insert(
                     r.name.norm.clone(),
@@ -89,7 +105,11 @@ pub(crate) fn program_types(
             _ => {}
         }
     }
-    (records, members)
+    ProgramTypes {
+        records,
+        members,
+        texts,
+    }
 }
 
 /// Does an `on` branch label match the value?
@@ -212,6 +232,7 @@ impl Value {
             Value::Null => "null",
             Value::Choice { .. } => "choice",
             Value::Record(_) => "record",
+            Value::Collection(c) => c.kind_word(),
         }
     }
 
@@ -259,6 +280,7 @@ impl Value {
                     .collect();
                 format!("{} {{ {} }}", r.info.name, parts.join(", "))
             }
+            Value::Collection(c) => c.display(),
         }
     }
 }
@@ -290,6 +312,7 @@ pub struct Interp<'a> {
     records: HashMap<String, Rc<RecordInfo>>,
     record_decls: HashMap<String, &'a RecordDecl>,
     members: HashMap<String, Value>,
+    texts: HashMap<String, usize>,
     globals: HashMap<String, Value>,
     frames: Vec<Vec<HashMap<String, Value>>>,
     base_dir: PathBuf,
@@ -304,12 +327,13 @@ pub(crate) fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diag
 
 impl<'a> Interp<'a> {
     pub fn new(program: &'a Program, base_dir: PathBuf, out: &'a mut dyn Write) -> R<Self> {
-        let (records, members) = program_types(program);
+        let types = program_types(program);
         let mut it = Interp {
             functions: HashMap::new(),
-            records,
+            records: types.records,
             record_decls: HashMap::new(),
-            members,
+            members: types.members,
+            texts: types.texts,
             globals: HashMap::new(),
             frames: Vec::new(),
             base_dir,
@@ -393,15 +417,57 @@ impl<'a> Interp<'a> {
 
     /// The starting value of a declaration or record field named `norm`.
     fn fitted(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) -> R<Value> {
+        if let Some(spec) = names::unit(norm).and_then(|u| collections::spec_for(u, &self.texts)) {
+            // A collection (R92): the one size is its capacity.
+            let capacity = self.int(&dims[0])?;
+            return self.make_collection(spec, capacity, init, span);
+        }
         let mut sizes = Vec::new();
         for dim in dims {
             let n = self.int(dim)?;
             sizes.push(n as usize);
         }
         let v = self.init_value(init, &sizes)?;
-        match bits_width(norm) {
-            Some(w) => Self::size_bits(v, w, span),
+        let v = match bits_width(norm) {
+            Some(w) => Self::size_bits(v, w, span)?,
+            None => v,
+        };
+        // A named text type (R95) pads each text to its size.
+        match collections::text_size(norm, &self.texts) {
+            Some(n) => collections::fit_text_at(v, dims.len(), n, span),
             None => Ok(v),
+        }
+    }
+
+    /// A collection's starting value: empty (`{}`), the listed items, or a
+    /// copy of another collection.
+    fn make_collection(&mut self, spec: Spec, capacity: i128, init: &Init, span: Span) -> R<Value> {
+        if capacity <= 0 {
+            return Err(rt("L0615", span, "a capacity must be positive"));
+        }
+        let mut c = Collection::new(spec, capacity as usize);
+        match init {
+            Init::List { items, .. } => {
+                for item in items {
+                    let Init::Expr(e) = item else {
+                        return Err(rt("L0820", item.span(), "one item per line"));
+                    };
+                    let v = self.arg_value(e)?;
+                    c.add(v, e.span)?;
+                }
+                Ok(Value::Collection(Box::new(c)))
+            }
+            Init::Expr(e) => {
+                let v = self.arg_value(e)?;
+                let mut target = Value::Collection(Box::new(c));
+                Self::store_into(&mut target, v, span)?;
+                Ok(target)
+            }
+            Init::Fill { span, .. } => Err(rt(
+                "L0820",
+                *span,
+                "a collection starts empty (`{}`) or with a list of items",
+            )),
         }
     }
 
@@ -455,9 +521,17 @@ impl<'a> Interp<'a> {
                     chars.resize(n, Value::Char(b' '));
                     return Ok(Value::Array(chars));
                 }
-                let v = self.arg_value(e)?;
-                if let (Some(&n), Value::Array(items)) = (sizes.first(), &v) {
-                    if items.len() != n {
+                let mut v = self.arg_value(e)?;
+                if let (Some(&n), Value::Array(items)) = (sizes.first(), &mut v) {
+                    // Text copied from a view is padded, like a literal (R84).
+                    let text = matches!(e.kind, ExprKind::View { .. })
+                        && items.iter().all(|x| matches!(x, Value::Char(_)));
+                    if text {
+                        if items.len() > n {
+                            return Err(rt("L0620", e.span, "text is longer than the array"));
+                        }
+                        items.resize(n, Value::Char(b' '));
+                    } else if items.len() != n {
                         return Err(rt(
                             "L1011",
                             e.span,
@@ -584,6 +658,19 @@ impl<'a> Interp<'a> {
             *v = value;
             return Ok(());
         }
+        // Collections copy their items; the target keeps its capacity.
+        if let (Value::Collection(a), Value::Collection(b)) = (&mut *v, &value) {
+            return a.assign(b, span);
+        }
+        // A single character stored in text is a text of one (R21).
+        let value = match (&*v, value) {
+            (Value::Array(a), Value::Char(c))
+                if !a.is_empty() && a.iter().all(|x| matches!(x, Value::Char(_))) =>
+            {
+                Value::Array(vec![Value::Char(c)])
+            }
+            (_, other) => other,
+        };
         if let (Value::Record(a), Value::Record(b)) = (&*v, &value) {
             if a.info.name != b.info.name {
                 return Err(rt(
@@ -677,8 +764,37 @@ impl<'a> Interp<'a> {
                 self.declare(&d.name.norm, v);
                 Ok(Flow::Normal)
             }
+            StmtKind::Update {
+                value:
+                    Expr {
+                        kind:
+                            ExprKind::MethodCall {
+                                receiver,
+                                method,
+                                args,
+                            },
+                        span,
+                    },
+                ..
+            } if Method::find(&method.norm).is_some() => {
+                // `q.add(item);` changes the collection in place.
+                let m = Method::find(&method.norm).expect("checked");
+                self.lang_method(receiver, m, args, *span)?;
+                Ok(Flow::Normal)
+            }
             StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
                 let v = self.arg_value(value)?;
+                if let ExprKind::Index { base, indices } = &target.kind {
+                    if matches!(self.get(&base.norm), Some(Value::Collection(_))) {
+                        // `m[key] := value;` inserts or updates (R92).
+                        let key = self.arg_value(&indices[0])?;
+                        let Some(Value::Collection(c)) = self.get_mut(&base.norm) else {
+                            unreachable!("checked above");
+                        };
+                        c.set(key, v, target.span)?;
+                        return Ok(Flow::Normal);
+                    }
+                }
                 let p = self.place(target)?;
                 self.write_place(&p, v)?;
                 Ok(Flow::Normal)
@@ -801,16 +917,7 @@ impl<'a> Interp<'a> {
         let Some(body) = body else {
             return Ok(Flow::Normal);
         };
-        let items = match self.arg_value(&fe.array)? {
-            Value::Array(items) => items,
-            v => {
-                return Err(rt(
-                    "L1010",
-                    fe.array.span,
-                    format!("`for ... in` needs an array, found a {}", v.kind()),
-                ))
-            }
-        };
+        let items = collections::items_of(self.arg_value(&fe.array)?, fe.array.span)?;
         for item in items {
             let mut scope = HashMap::new();
             scope.insert(fe.item.norm.clone(), item);
@@ -877,6 +984,41 @@ impl<'a> Interp<'a> {
         self.call_user(f, values, span)
     }
 
+    /// A language-provided method (collections and text). A receiver that
+    /// is a plain name is used in place: `add` and the takes change it.
+    /// Otherwise the receiver is evaluated first, then the arguments.
+    fn lang_method(
+        &mut self,
+        receiver: &Expr,
+        m: Method,
+        args: &[Expr],
+        span: Span,
+    ) -> R<Option<Value>> {
+        let named = match &receiver.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(n),
+            _ => None,
+        };
+        let owned = match named {
+            Some(_) => None,
+            None => Some(self.arg_value(receiver)?),
+        };
+        let mut values = Vec::with_capacity(args.len());
+        for a in args {
+            values.push(self.arg_value(a)?);
+        }
+        if let Some(v) = owned {
+            return collections::read(m, &v, &values, span).map(Some);
+        }
+        let n = named.expect("a name");
+        let not_declared = || rt("L0605", n.span, format!("`{}` is not declared", n.text));
+        if m.changes() {
+            let v = self.get_mut(&n.norm).ok_or_else(not_declared)?;
+            return collections::change(m, v, values, span);
+        }
+        let v = self.get(&n.norm).ok_or_else(not_declared)?;
+        collections::read(m, v, &values, span).map(Some)
+    }
+
     fn arg_value(&mut self, a: &Expr) -> R<Value> {
         if let ExprKind::Name(n) = &a.kind {
             if let Some(v) = self.get(&n.norm) {
@@ -918,6 +1060,11 @@ impl<'a> Interp<'a> {
         }
         let mut scope = HashMap::new();
         for (p, v) in f.params.iter().zip(values) {
+            // A named text type's parameter holds text of its size (R95).
+            let v = match collections::text_size(&p.name.norm, &self.texts) {
+                Some(n) => collections::fit_text_at(v, p.dims.len(), n, span)?,
+                None => v,
+            };
             scope.insert(p.name.norm.clone(), v);
         }
         self.frames.push(vec![scope]);
@@ -1015,6 +1162,10 @@ impl<'a> Interp<'a> {
                     format!("expected a character, found a {}", v.kind()),
                 )),
             },
+            "character_from_code" => {
+                let n = int_arg(self, 0)?;
+                collections::character_from_code(n, args[0].span).map(Some)
+            }
             "minimum" | "maximum" => {
                 let a = self.eval(&args[0])?;
                 let b = self.eval(&args[1])?;
@@ -1305,6 +1456,14 @@ impl<'a> Interp<'a> {
                 .cloned()
                 .ok_or_else(|| rt("L0605", n.span, format!("`{}` is not declared", n.text))),
             ExprKind::Index { base, indices } => {
+                if matches!(self.get(&base.norm), Some(Value::Collection(_))) {
+                    // `m[key]`: the value, or null (R92).
+                    let key = self.arg_value(&indices[0])?;
+                    let Some(Value::Collection(c)) = self.get(&base.norm) else {
+                        unreachable!("checked above");
+                    };
+                    return c.get(key, e.span);
+                }
                 let mut idx = Vec::new();
                 for i in indices {
                     idx.push(self.int(i)?);
@@ -1324,9 +1483,38 @@ impl<'a> Interp<'a> {
                 receiver,
                 method,
                 args,
-            } => self
-                .call_on(Some(receiver), method, args, e.span)?
-                .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),
+            } => match Method::find(&method.norm) {
+                Some(m) => self
+                    .lang_method(receiver, m, args, e.span)?
+                    .ok_or_else(|| rt("L0611", e.span, "`add` has no value")),
+                None => self
+                    .call_on(Some(receiver), method, args, e.span)?
+                    .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),
+            },
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => {
+                // A plain array name is read in place, not copied first.
+                let owned = match &base.kind {
+                    ExprKind::Name(_) => None,
+                    _ => Some(self.arg_value(base)?),
+                };
+                let start = self.int(start)?;
+                let length = match length {
+                    Some(l) => Some(self.int(l)?),
+                    None => None,
+                };
+                let array = match (&owned, &base.kind) {
+                    (Some(v), _) => v,
+                    (None, ExprKind::Name(n)) => self.get(&n.norm).ok_or_else(|| {
+                        rt("L0605", n.span, format!("`{}` is not declared", n.text))
+                    })?,
+                    (None, _) => unreachable!("only names are read in place"),
+                };
+                collections::view(array, start, length, e.span)
+            }
             ExprKind::RecordLit { ty, fields, .. } => {
                 let (Some(info), Some(decl)) = (
                     self.records.get(&ty.norm).cloned(),
@@ -1366,6 +1554,11 @@ impl<'a> Interp<'a> {
                         &owned
                     }
                 };
+                if let Value::Collection(c) = value {
+                    // R58: the capacity, or how many items are in it now.
+                    let n = if *used { c.len() } else { c.capacity };
+                    return Ok(Value::Int(n as i128));
+                }
                 let Value::Array(items) = value else {
                     return Err(rt("L1010", base.span, "`.length` needs an array"));
                 };

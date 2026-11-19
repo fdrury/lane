@@ -21,9 +21,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::builtins;
+use crate::builtins::{self, Method};
 use crate::diag::Diagnostic;
-use crate::names;
+use crate::names::{self, CollKind};
 use crate::span::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,8 @@ enum Kind {
     Plain,
     Record(String),
     Choice(String),
+    /// A queue, set, or map (R92), by its full unit (`point_queue`).
+    Collection(String),
     /// The `null` literal.
     Null,
 }
@@ -173,6 +175,11 @@ pub struct Checker {
     proven: Vec<String>,
     /// Paths that would be proven, but are assigned in the branch.
     killed: Vec<String>,
+    /// Named text types (R95) and their sizes.
+    texts: HashMap<String, usize>,
+    /// The expression being checked is the whole right side of `:=`, where
+    /// a `take_first()` / `take_last()` may change its collection (R92).
+    take_ok: bool,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -195,6 +202,8 @@ impl Checker {
             choices: HashMap::new(),
             proven: Vec::new(),
             killed: Vec::new(),
+            texts: HashMap::new(),
+            take_ok: false,
             diags: Vec::new(),
         }
     }
@@ -242,7 +251,61 @@ impl Checker {
     }
 
     fn is_type(&self, unit: &str) -> bool {
-        self.records.contains_key(unit) || self.choices.contains_key(unit)
+        self.records.contains_key(unit)
+            || self.choices.contains_key(unit)
+            || self.texts.contains_key(unit)
+    }
+
+    /// The size of the named text type a value name holds
+    /// (`name__wire_name`, or nullable `name__wire_name_n`).
+    fn text_size(&self, norm: &str) -> Option<usize> {
+        let unit = names::unit(norm)?;
+        let base = unit.strip_suffix("_n").unwrap_or(unit);
+        self.texts.get(base).copied()
+    }
+
+    /// How many array dimensions a value named `norm` has, given its
+    /// `declared` sizes: a named text type adds its characters, and a
+    /// collection's one size is its capacity, not a dimension.
+    fn value_dims(&self, norm: &str, declared: usize) -> usize {
+        if names::collection_of(norm).is_some() {
+            return 0;
+        }
+        declared + usize::from(self.text_size(norm).is_some())
+    }
+
+    /// The type of a value whose unit is `unit` (a collection's item).
+    fn unit_ty(&self, unit: &str) -> Ty {
+        let norm = format!("x__{unit}");
+        self.name_full_ty(&norm, self.value_dims(&norm, 0))
+    }
+
+    /// A collection unit's kind, item type (a map: key type), and a map's
+    /// value type.
+    fn coll_parts(&self, unit: &str) -> Option<(CollKind, Ty, Option<Ty>)> {
+        let (kind, inner) = names::collection(unit)?;
+        if kind == CollKind::Map {
+            let (key, value) = names::map_parts(inner)?;
+            return Some((kind, self.unit_ty(key), Some(self.unit_ty(value))));
+        }
+        Some((kind, self.unit_ty(inner), None))
+    }
+
+    fn coll_of(&self, ty: &Ty) -> Option<(CollKind, Ty, Option<Ty>)> {
+        match &ty.kind {
+            Kind::Collection(unit) => self.coll_parts(unit),
+            _ => None,
+        }
+    }
+
+    /// Text: a character array, a named text type, or a view of one.
+    fn is_text(&self, ty: &Ty) -> bool {
+        ty.dims == Some(1)
+            && matches!(ty.kind, Kind::Plain | Kind::Unknown)
+            && ty
+                .unit
+                .as_deref()
+                .is_none_or(|u| u == "text" || u == "character" || self.texts.contains_key(u))
     }
 
     /// The type a name gives its value: (kind, nullable, unit).
@@ -250,6 +313,13 @@ impl Checker {
         let Some(unit) = names::unit(norm) else {
             return (Kind::Unknown, false, None);
         };
+        if names::collection(unit).is_some() {
+            return (
+                Kind::Collection(unit.to_string()),
+                false,
+                Some(unit.to_string()),
+            );
+        }
         if let Some(k) = self.type_kind(unit) {
             return (k, false, Some(unit.to_string()));
         }
@@ -281,6 +351,14 @@ impl Checker {
                 self.choices.get(c).map_or(c.as_str(), |t| t.text.as_str())
             ),
             Kind::Null => return "`null`".into(),
+            Kind::Collection(unit) => match (names::collection(unit), self.coll_parts(unit)) {
+                (Some((CollKind::Map, inner)), _) => match names::map_parts(inner) {
+                    Some((k, v)) => format!("map from `{k}` to `{v}`"),
+                    None => "map".into(),
+                },
+                (Some((kind, inner)), _) => format!("{} of `{inner}`", kind.word()),
+                _ => "collection".into(),
+            },
             Kind::Plain => match &ty.unit {
                 Some(u) => format!("`__{u}` value"),
                 None => "plain value".into(),
@@ -323,6 +401,21 @@ impl Checker {
                 },
                 _ => Ty::unknown(),
             },
+            ExprKind::Index { base, .. }
+                if self
+                    .lookup(&base.norm)
+                    .is_some_and(|s| matches!(s.ty, Kind::Collection(_))) =>
+            {
+                // `m[key]`: the value, or null if the key is missing.
+                let unit = self.lookup(&base.norm).and_then(|s| s.unit.clone());
+                match unit.and_then(|u| self.coll_parts(&u)) {
+                    Some((CollKind::Map, _, Some(value))) => Ty {
+                        nullable: true,
+                        ..value
+                    },
+                    _ => Ty::unknown(),
+                }
+            }
             ExprKind::Index { base, indices } => match self.lookup(&base.norm) {
                 Some(sym) if sym.kind != SymKind::Function => Ty {
                     kind: sym.ty.clone(),
@@ -362,6 +455,15 @@ impl Checker {
                     ..b
                 }
             }
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if Method::find(&method.norm).is_some() => {
+                self.lang_method_ty(receiver, Method::find(&method.norm).expect("checked"))
+            }
+            ExprKind::View { base, .. } => Ty {
+                nullable: false,
+                ..self.ty_of(base, proofs)
+            },
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.lookup(&callee.norm) {
                     Some(sym)
@@ -402,6 +504,36 @@ impl Checker {
         }
     }
 
+    /// The type of a language-provided method's result.
+    fn lang_method_ty(&self, receiver: &Expr, m: Method) -> Ty {
+        let plain = |unit: Option<&str>, nullable: bool| Ty {
+            kind: Kind::Plain,
+            nullable,
+            dims: Some(0),
+            unit: unit.map(str::to_string),
+        };
+        match m {
+            Method::Add => Ty::unknown(),
+            Method::TakeFirst | Method::TakeLast | Method::PeekFirst | Method::PeekLast => {
+                match self.coll_of(&self.ty_of(receiver, true)) {
+                    // On a map they give the value (R92).
+                    Some((CollKind::Map, _, Some(value))) => Ty {
+                        nullable: true,
+                        ..value
+                    },
+                    Some((_, item, _)) => Ty {
+                        nullable: true,
+                        ..item
+                    },
+                    None => Ty::unknown(),
+                }
+            }
+            Method::IndexOf | Method::Find => plain(Some("count_i"), true),
+            Method::StartsWith => plain(Some("flag"), false),
+            Method::ParseInteger => plain(None, true),
+        }
+    }
+
     // ----- names --------------------------------------------------------------
 
     fn check_value_name(&mut self, name: &Name, is_constant: bool) {
@@ -422,8 +554,13 @@ impl Checker {
         self.check_representation(name);
     }
 
-    /// R70: numeric names carry a representation letter.
+    /// R70: numeric names carry a representation letter. A collection's
+    /// name is checked part by part (R95).
     fn check_representation(&mut self, name: &Name) {
+        if let Some((kind, inner)) = names::collection_of(&name.norm) {
+            self.check_collection_name(name, kind, inner);
+            return;
+        }
         let problem = names::representation_problem(&name.norm, &|u| self.is_type(u));
         if let Some(msg) = problem {
             self.diags.push(
@@ -433,8 +570,72 @@ impl Checker {
         }
     }
 
+    /// `todo__point_queue`, `seen__point_set`,
+    /// `signals__wire_name_to_count_i_map`: the item (or key and value)
+    /// types must be types a collection can hold (R92, R95).
+    fn check_collection_name(&mut self, name: &Name, kind: CollKind, inner: &str) {
+        let parts: Vec<(&str, &str, bool)> = match kind {
+            CollKind::Map => match names::map_parts(inner) {
+                Some((key, value)) => vec![("key", key, true), ("value", value, false)],
+                None => {
+                    self.err_help(
+                        "L0821",
+                        name.span,
+                        format!("`{}` doesn't say its key and value types", name.text),
+                        "a map's name gives the key type, `_to_`, then the value type: `signals__wire_name_to_count_i_map`",
+                    );
+                    return;
+                }
+            },
+            // A set is sorted by its items, so they are keys too.
+            CollKind::Set => vec![("item", inner, true)],
+            CollKind::Queue => vec![("item", inner, false)],
+        };
+        for (role, unit, exact) in parts {
+            if let Some(problem) = self.unit_problem(unit, exact) {
+                self.err_help(
+                    "L0821",
+                    name.span,
+                    format!("the {role} type `{unit}` of `{}`: {problem}", name.text),
+                    "e.g. `todo__point_queue`, `seen__count_i_set`, `signals__wire_name_to_count_i_map`",
+                );
+            }
+        }
+    }
+
+    /// What is wrong with `unit` as a collection's item, key, or value type.
+    fn unit_problem(&self, unit: &str, exact: bool) -> Option<String> {
+        if names::collection(unit).is_some() {
+            return Some("a collection can't hold collections".into());
+        }
+        if unit == "text" {
+            return Some(
+                "text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                    .into(),
+            );
+        }
+        if names::nullable_base(unit).is_some() && !self.is_type(unit) {
+            return Some(
+                "items can't be nullable (a take or a peek already gives null when there is nothing)"
+                    .into(),
+            );
+        }
+        if let Some(p) = names::representation_problem(&format!("x__{unit}"), &|u| self.is_type(u))
+        {
+            return Some(p);
+        }
+        let inexact = ["_q", "_r", "_f"].iter().any(|s| unit.ends_with(s));
+        if exact && inexact {
+            return Some(
+                "keys must be exact: `_q`, `_r`, and `_f` numbers carry error, so they can't be ordered or looked up reliably (use `_i`)"
+                    .into(),
+            );
+        }
+        None
+    }
+
     fn declare_global(&mut self, name: &Name, sym: Sym) {
-        if builtins::find(&name.norm).is_some() {
+        if builtins::find(&name.norm).is_some() || Method::find(&name.norm).is_some() {
             self.err(
                 "L0604",
                 name.span,
@@ -585,12 +786,86 @@ impl Checker {
         true
     }
 
-    /// Declare the records and choices from recipes, and check them.
+    /// `type wire_name is text[2];` (R95): a lower-case name that reads as
+    /// a unit, made from `text` with a positive size.
+    fn check_text_type(&mut self, t: &TextTypeDecl) {
+        if !names::check_shape(&t.name.text, t.name.span, &mut self.diags) {
+            return;
+        }
+        let norm = &t.name.norm;
+        let reserved = names::NON_NUMERIC_UNITS.contains(&norm.as_str())
+            || names::collection(norm).is_some()
+            || names::nullable_base(norm).is_some()
+            || ["_i", "_q", "_r", "_f"].iter().any(|s| norm.ends_with(s));
+        let problem = if norm.contains("__") || norm.starts_with(names::CONTEXT_PREFIX) {
+            Some(format!("`{}` is not a type name", t.name.text))
+        } else if t.name.text.chars().any(|c| c.is_ascii_uppercase()) {
+            Some(format!(
+                "a named text type is written in lower case, like a unit: `{}`",
+                norm
+            ))
+        } else if reserved {
+            Some(format!(
+                "`{}` reads as a built-in unit, a representation letter, or a collection kind",
+                t.name.text
+            ))
+        } else {
+            None
+        };
+        if let Some(msg) = problem {
+            self.err_help(
+                "L0819",
+                t.name.span,
+                msg,
+                "e.g. `type wire_name is text[2];`, then `name__wire_name`",
+            );
+            return;
+        }
+        if self.is_type(norm) {
+            self.err(
+                "L0604",
+                t.name.span,
+                format!(
+                    "type `{}` is already declared (names ignore case)",
+                    t.name.text
+                ),
+            );
+            return;
+        }
+        if t.base.norm != "text" {
+            self.err_help(
+                "L0819",
+                t.base.span,
+                format!("a named type is made from `text`, not `{}`", t.base.text),
+                "named number types with ranges come later; for now write `type name is text[N];`",
+            );
+        }
+        let size = match &t.size.kind {
+            ExprKind::Int(s) => s.parse::<usize>().ok().filter(|&n| n > 0),
+            _ => None,
+        };
+        if size.is_none() {
+            self.err_help(
+                "L0819",
+                t.size.span,
+                "a named text type's size is a positive whole number",
+                "recipes have no constants yet: write the size, e.g. `text[16]`",
+            );
+        }
+        self.texts.insert(norm.clone(), size.unwrap_or(1));
+    }
+
+    /// Declare the records, choices, and named text types from recipes,
+    /// and check them.
     fn check_types(&mut self, program: &Program) {
         // Names first, so fields may use any type.
         for item in &program.items {
             let start = self.diags.len();
             match item {
+                Item::TextType(t) => {
+                    self.check_text_type(t);
+                    self.tag(start, &t.file);
+                }
                 Item::Record(r) => {
                     if self.check_type_name(&r.name) {
                         self.records.insert(
@@ -717,8 +992,19 @@ impl Checker {
                 );
                 continue;
             }
+            if names::collection_of(&f.name.norm).is_some() {
+                self.err_help(
+                    "L0820",
+                    f.name.span,
+                    format!(
+                        "field `{}` is a collection, which a record can't hold yet",
+                        f.name.text
+                    ),
+                    "declare the collection as a variable, and pass it beside the record",
+                );
+            }
             let (kind, nullable, unit) = self.name_ty(&f.name.norm);
-            let sizes = f
+            let mut sizes: Vec<usize> = f
                 .dims
                 .iter()
                 .map(|d| match &d.kind {
@@ -726,9 +1012,13 @@ impl Checker {
                     _ => 1,
                 })
                 .collect();
+            // A named text type is an array of its characters (R95).
+            if let Some(n) = self.text_size(&f.name.norm) {
+                sizes.push(n);
+            }
             fields.push(FieldTy {
                 name: f.name.clone(),
-                dims: f.dims.len(),
+                dims: sizes.len(),
                 sizes,
                 kind,
                 nullable,
@@ -800,7 +1090,7 @@ impl Checker {
                     };
                     let sym = Sym::value(
                         kind,
-                        d.dims.len(),
+                        self.value_dims(&d.name.norm, d.dims.len()),
                         true,
                         Self::const_int(&d.init, d.is_const),
                     )
@@ -856,7 +1146,10 @@ impl Checker {
                         .map(|p| {
                             (
                                 p.name.text.clone(),
-                                self.name_full_ty(&p.name.norm, p.dims.len()),
+                                self.name_full_ty(
+                                    &p.name.norm,
+                                    self.value_dims(&p.name.norm, p.dims.len()),
+                                ),
                             )
                         })
                         .collect();
@@ -865,7 +1158,7 @@ impl Checker {
                     }
                     self.declare_global(&f.name, sym);
                 }
-                Item::Record(_) | Item::Choice(_) => {}
+                Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
             }
         }
         // Pass 2: check bodies and initializers.
@@ -873,7 +1166,7 @@ impl Checker {
             match item {
                 Item::Decl(d) => self.check_decl_body(d),
                 Item::Function(f) => self.check_function(f),
-                Item::Record(_) | Item::Choice(_) => {}
+                Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
             }
         }
         self.check_recursion(program);
@@ -926,6 +1219,10 @@ impl Checker {
     }
 
     fn check_decl_body(&mut self, d: &Decl) {
+        if let Some((kind, _)) = names::collection_of(&d.name.norm) {
+            self.check_collection_decl(d, kind);
+            return;
+        }
         let mut sizes = Vec::new();
         for dim in &d.dims {
             self.expr(dim);
@@ -942,8 +1239,132 @@ impl Checker {
                 }
             }
         }
+        // A named text type is an array of its characters (R95).
+        if let Some(n) = self.text_size(&d.name.norm) {
+            sizes.push(n);
+        }
         let want = self.name_full_ty(&d.name.norm, 0);
+        // `x := q.take_first();` changes `q` in the one place it may (R92).
+        self.take_ok =
+            matches!(&d.init, Init::Expr(e) if matches!(e.kind, ExprKind::MethodCall { .. }));
         self.check_init(&d.init, &sizes, &want, &d.name.text);
+        self.take_ok = false;
+    }
+
+    /// A positive constant size or capacity.
+    fn const_size(&mut self, dim: &Expr) -> Option<usize> {
+        let size = match &dim.kind {
+            ExprKind::Int(s) => s.parse::<i128>().ok(),
+            ExprKind::Name(n) => self.lookup(&n.norm).and_then(|s| s.int_value),
+            _ => None,
+        };
+        match size {
+            Some(v) if v > 0 => Some(v as usize),
+            _ => None,
+        }
+    }
+
+    /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
+    /// and an empty list, the starting items one per line, or another
+    /// collection of the same kind.
+    fn check_collection_decl(&mut self, d: &Decl, kind: CollKind) {
+        let want = self.name_full_ty(&d.name.norm, 0);
+        for dim in &d.dims {
+            self.expr(dim);
+        }
+        let capacity = match d.dims.as_slice() {
+            [dim] => {
+                let c = self.const_size(dim);
+                if c.is_none() {
+                    self.err(
+                        "L0615",
+                        dim.span,
+                        "a collection's capacity must be a positive constant",
+                    );
+                }
+                c
+            }
+            _ => {
+                self.err_help(
+                    "L0820",
+                    d.name.span,
+                    format!("a {} has one capacity in brackets", kind.word()),
+                    format!("e.g. `variable {}[256] := {{}};`", d.name.text),
+                );
+                None
+            }
+        };
+        match &d.init {
+            Init::List { items, open, close } => {
+                if kind == CollKind::Map && !items.is_empty() {
+                    self.err_help(
+                        "L0820",
+                        open.to(*close),
+                        "a map starts empty: `{}`",
+                        "add its entries with `m[key] := value;`",
+                    );
+                    return;
+                }
+                if let Some(c) = capacity.filter(|&c| items.len() > c) {
+                    self.err(
+                        "L0820",
+                        open.to(*close),
+                        format!("{} items don't fit in a capacity of {c}", items.len()),
+                    );
+                }
+                self.check_list_layout(items, *open, *close);
+                let item_ty = self.coll_of(&want).map(|(_, item, _)| item);
+                for item in items {
+                    match item {
+                        Init::Expr(e) => {
+                            self.read(e);
+                            self.need_value(e);
+                            if let Some(t) = &item_ty {
+                                let what = format!("an item of `{}`", d.name.text);
+                                self.check_store(t, e, &what, true);
+                            }
+                        }
+                        _ => self.err(
+                            "L0820",
+                            item.span(),
+                            "a collection lists its items, one per line",
+                        ),
+                    }
+                }
+            }
+            Init::Fill { span, .. } => self.err_help(
+                "L0820",
+                *span,
+                "a collection starts empty or with its items, not filled",
+                format!(
+                    "write `{}[...] := {{}};`; `{{ all ... }}` is for arrays",
+                    d.name.text
+                ),
+            ),
+            Init::Expr(e) => {
+                self.read(e);
+                self.check_store(&want, e, &d.name.text, true);
+            }
+        }
+    }
+
+    /// Layout (R42): one item per line, closing brace on its own line.
+    fn check_list_layout(&mut self, items: &[Init], open: Span, close: Span) {
+        let mut prev_line = open.line;
+        for item in items {
+            let s = item.span();
+            if s.line == prev_line {
+                self.diags.push(Diagnostic::error(
+                    "L0603",
+                    s,
+                    "each array item goes on its own line",
+                ));
+            }
+            prev_line = s.end_line;
+        }
+        if !items.is_empty() && close.line == prev_line {
+            self.err("L0603", close, "the closing `}` goes on its own line");
+        }
     }
 
     /// Check an initializer for an array of `sizes` (empty for a single
@@ -972,22 +1393,27 @@ impl Checker {
                     );
                 }
             }
-            // An array may be initialized from a call or another array; the
-            // sizes must match (checked at run time in stage 0).
+            // An array may be initialized from a call, another array, or a
+            // view; the sizes must match (checked at run time in stage 0),
+            // and text from a view is padded.
             (
                 Init::Expr(
                     e @ Expr {
                         kind:
                             ExprKind::Call { .. }
                             | ExprKind::Name(_)
+                            | ExprKind::Index { .. }
                             | ExprKind::Field { .. }
-                            | ExprKind::MethodCall { .. },
+                            | ExprKind::Element { .. }
+                            | ExprKind::MethodCall { .. }
+                            | ExprKind::View { .. }
+                            | ExprKind::Null,
                         ..
                     },
                 ),
                 Some(_),
             ) => {
-                self.arg(e);
+                self.read(e);
                 self.check_store(want, e, what, true);
             }
             (Init::Expr(e), Some(_)) => {
@@ -1014,22 +1440,7 @@ impl Checker {
                         .with_help("list every item, or use a fill form such as `{ all 0 }`"),
                     );
                 }
-                // Layout (R42): one item per line, closing brace on its own line.
-                let mut prev_line = open.line;
-                for item in items {
-                    let s = item.span();
-                    if s.line == prev_line {
-                        self.diags.push(Diagnostic::error(
-                            "L0603",
-                            s,
-                            "each array item goes on its own line",
-                        ));
-                    }
-                    prev_line = s.end_line;
-                }
-                if !items.is_empty() && close.line == prev_line {
-                    self.err("L0603", *close, "the closing `}` goes on its own line");
-                }
+                self.check_list_layout(items, *open, *close);
                 for item in items {
                     self.check_init(item, &sizes[1..], want, what);
                 }
@@ -1165,8 +1576,17 @@ impl Checker {
             for d in p.dims.iter().flatten() {
                 self.expr(d);
             }
-            let sym = Sym::value(SymKind::Param, p.dims.len(), false, None)
-                .typed(self.name_ty(&p.name.norm));
+            if names::collection_of(&p.name.norm).is_some() && !p.dims.is_empty() {
+                self.err_help(
+                    "L0820",
+                    p.name.span,
+                    format!("collection parameter `{}` takes no brackets", p.name.text),
+                    "a collection is one value; its capacity travels with it",
+                );
+            }
+            let dims = self.value_dims(&p.name.norm, p.dims.len());
+            let sym =
+                Sym::value(SymKind::Param, dims, false, None).typed(self.name_ty(&p.name.norm));
             self.declare_local(&p.name, sym);
         }
         for e in &f.requires {
@@ -1351,7 +1771,7 @@ impl Checker {
                 };
                 let sym = Sym::value(
                     kind,
-                    d.dims.len(),
+                    self.value_dims(&d.name.norm, d.dims.len()),
                     false,
                     Self::const_int(&d.init, d.is_const),
                 )
@@ -1360,21 +1780,42 @@ impl Checker {
             }
             StmtKind::Assign { target, value } => {
                 self.place(target);
-                // A whole array may be assigned (`b := a;`), as from a call.
-                self.arg(value);
-                let want = self.ty_of(target, false);
+                // A whole array may be assigned (`b := a;`), as from a call,
+                // and a view copied into an array (R84). A take changes its
+                // collection only as the whole right side (R92).
+                self.take_ok = matches!(value.kind, ExprKind::MethodCall { .. });
+                self.read(value);
+                self.take_ok = false;
+                let want = self.target_ty(target);
                 self.check_store(&want, value, &target_text(target), true);
+                if matches!(value.kind, ExprKind::View { .. }) && want.dims == Some(0) {
+                    self.err_help(
+                        "L0823",
+                        value.span,
+                        format!(
+                            "a view is an array, and `{}` is a single value",
+                            target_text(target)
+                        ),
+                        "copy a view into an array or text, or index it: `line__text[6]`",
+                    );
+                }
             }
             StmtKind::Update { target, value } => {
-                self.place(target);
                 let ExprKind::MethodCall {
                     receiver,
                     method,
                     args,
                 } = &value.kind
                 else {
+                    self.place(target);
                     return;
                 };
+                if let Some(m) = Method::find(&method.norm) {
+                    // `q.add(item);` (R92).
+                    self.lang_method(receiver, m, method, args, value.span, true);
+                    return;
+                }
+                self.place(target);
                 let Some(sym) = self.lookup(&method.norm).cloned() else {
                     self.method_call(receiver, method, args, value.span, true);
                     return;
@@ -1437,6 +1878,17 @@ impl Checker {
                 }
             }
             StmtKind::Discard(e) => match &e.kind {
+                ExprKind::MethodCall {
+                    receiver,
+                    method,
+                    args,
+                } if Method::find(&method.norm).is_some() => {
+                    // `null := q.take_first();` drops the item on purpose.
+                    let m = Method::find(&method.norm).expect("checked");
+                    self.take_ok = true;
+                    self.lang_method(receiver, m, method, args, e.span, false);
+                    self.take_ok = false;
+                }
                 ExprKind::Call { callee, args }
                 | ExprKind::MethodCall {
                     method: callee,
@@ -1527,21 +1979,58 @@ impl Checker {
                 }
                 self.contexts.push(name.norm.clone());
                 // R76: the item of a for-each is a read-only copy of each
-                // element, visible only inside the body.
+                // element, visible only inside the body. A collection gives
+                // its items in order: a queue oldest first, a set sorted, a
+                // map its keys sorted (R92).
                 if let Some(fe) = each {
-                    self.arg(&fe.array);
+                    self.read(&fe.array);
                     let array = self.ty_of(&fe.array, true);
-                    if array.dims == Some(0) {
-                        self.err("L0412", fe.array.span, "`for ... in` needs an array");
+                    let collection = self.coll_of(&array).map(|(_, item, _)| item);
+                    if array.dims == Some(0) && collection.is_none() {
+                        self.err(
+                            "L0412",
+                            fe.array.span,
+                            "`for ... in` needs an array or a collection",
+                        );
                     }
                     self.check_value_name(&fe.item, false);
                     self.scopes.push(HashMap::new());
-                    let item_dims = array.dims.map_or(0, |d| d.saturating_sub(1));
-                    let item_ty = self.name_ty(&fe.item.norm);
-                    let element = Ty {
-                        dims: Some(item_dims),
-                        ..array
+                    let element = match collection {
+                        Some(item) => item,
+                        None => Ty {
+                            dims: Some(array.dims.map_or(0, |d| d.saturating_sub(1))),
+                            ..array
+                        },
                     };
+                    let item_dims = element.dims.unwrap_or(0);
+                    let item_ty = self.name_ty(&fe.item.norm);
+                    let special = |k: &Kind| {
+                        matches!(k, Kind::Record(_) | Kind::Choice(_) | Kind::Collection(_))
+                    };
+                    let kinds_differ = item_ty.0 != element.kind
+                        && (special(&item_ty.0) || special(&element.kind))
+                        && item_ty.0 != Kind::Unknown
+                        && element.kind != Kind::Unknown;
+                    if kinds_differ {
+                        let (w, g) = (
+                            self.describe(&Ty {
+                                kind: item_ty.0.clone(),
+                                nullable: false,
+                                dims: Some(0),
+                                unit: item_ty.2.clone(),
+                            }),
+                            self.describe(&Ty {
+                                dims: Some(0),
+                                ..element.clone()
+                            }),
+                        );
+                        self.err_help(
+                            "L0818",
+                            fe.item.span,
+                            format!("`{}` holds a {w}, but the items are {g}s", fe.item.text),
+                            "name the item after what the array or collection holds",
+                        );
+                    }
                     let want = Ty {
                         kind: item_ty.0.clone(),
                         nullable: item_ty.1,
@@ -1619,7 +2108,12 @@ impl Checker {
     fn check_on_cases(&mut self, name: &Name, value: &Expr, branches: &[OnBranch]) {
         let ty = self.ty_of(value, false);
         let labels: Vec<&OnLabel> = branches.iter().flat_map(|b| b.labels.iter()).collect();
-        if ty.dims.is_some_and(|d| d > 0) {
+        let text_value = ty.dims == Some(1)
+            && ty
+                .unit
+                .as_deref()
+                .is_some_and(|u| self.texts.contains_key(u));
+        if ty.dims.is_some_and(|d| d > 0) && !text_value {
             self.err_help(
                 "L0812",
                 value.span,
@@ -1774,14 +2268,99 @@ impl Checker {
         }
     }
 
+    /// The type a value assigned to `target` must have. `m[key] := value;`
+    /// stores a value, never null (R92).
+    fn target_ty(&self, target: &Expr) -> Ty {
+        let t = self.ty_of(target, false);
+        match &target.kind {
+            ExprKind::Index { base, .. } if self.is_collection_name(&base.norm) => Ty {
+                nullable: false,
+                ..t
+            },
+            _ => t,
+        }
+    }
+
+    fn is_collection_name(&self, norm: &str) -> bool {
+        self.lookup(norm)
+            .is_some_and(|s| matches!(s.ty, Kind::Collection(_)))
+    }
+
+    /// Does a path go through a map's value (`m[key].field`)?
+    fn through_collection(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Index { base, .. } => self.is_collection_name(&base.norm),
+            ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => {
+                self.through_collection(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// `m[key]` (R92): only a map is indexed, by one key of its key type.
+    fn collection_index(&mut self, base: &Name, indices: &[Expr], span: Span) {
+        let unit = self.lookup(&base.norm).and_then(|s| s.unit.clone());
+        let Some((kind, key, _)) = unit.and_then(|u| self.coll_parts(&u)) else {
+            return;
+        };
+        for i in indices {
+            self.read(i);
+            self.need_value(i);
+        }
+        if kind != CollKind::Map {
+            self.err_help(
+                "L0822",
+                span,
+                format!("`{}` is a {}, which isn't indexed", base.text, kind.word()),
+                "look at its ends with `peek_first()` / `peek_last()`, or visit every item with `for`",
+            );
+            return;
+        }
+        match indices {
+            [k] => {
+                let what = format!("a key of `{}`", base.text);
+                self.check_store(&key, k, &what, true);
+            }
+            _ => self.err(
+                "L0609",
+                span,
+                format!("a map takes one key, but {} were given", indices.len()),
+            ),
+        }
+    }
+
     /// A writable place: an assignment target.
     fn place(&mut self, target: &Expr) {
         let (name, indices) = match &target.kind {
             ExprKind::Name(n) => (n, &[][..]),
+            ExprKind::Index { base, indices } if self.is_collection_name(&base.norm) => {
+                self.collection_index(base, indices, target.span);
+                self.writable(base);
+                return;
+            }
             ExprKind::Index { base, indices } => (base, &indices[..]),
+            ExprKind::View { .. } => {
+                self.view(target);
+                self.err_help(
+                    "L0823",
+                    target.span,
+                    "a view is read-only, so it can't be assigned to",
+                    "assign to the array's elements, or build the new text in a variable",
+                );
+                return;
+            }
             ExprKind::Field { .. } | ExprKind::Element { .. } => {
                 // A field or element of a variable: check the path, then
                 // the variable it belongs to.
+                if self.through_collection(target) {
+                    self.err_help(
+                        "L0822",
+                        target.span,
+                        "a map's value is changed as a whole",
+                        "read it into a variable, change that, and store it back: `m[key] := value;`",
+                    );
+                    return;
+                }
                 self.expr(target);
                 match root_name(target) {
                     Some(root) => {
@@ -1856,6 +2435,10 @@ impl Checker {
         if sym.kind == SymKind::Function || sym.dims == usize::MAX || sym.dims == count {
             return;
         }
+        // An element of an array of a named text type is a whole text.
+        if count + 1 == sym.dims && self.text_size(&name.norm).is_some() {
+            return;
+        }
         if sym.dims == 0 {
             self.err(
                 "L0609",
@@ -1889,6 +2472,263 @@ impl Checker {
         }
     }
 
+    /// An expression that is read where it is written: anything, a whole
+    /// array by name, or a view (R84). Used for arguments, for-each arrays,
+    /// the right side of `:=`, and `==` / `!=`.
+    fn read(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::View { .. } => self.view(e),
+            _ => self.arg(e),
+        }
+    }
+
+    /// `array[start for length]` or `array[start for all]` (R84).
+    fn view(&mut self, e: &Expr) {
+        let ExprKind::View {
+            base,
+            start,
+            length,
+        } = &e.kind
+        else {
+            return;
+        };
+        match &base.kind {
+            // A row of a multi-dimensional array: `grid__count_i[1][0 for 3]`.
+            ExprKind::Index {
+                base: array,
+                indices,
+            } if !self.is_collection_name(&array.norm) => {
+                for i in indices {
+                    self.index(i);
+                }
+                match self.lookup(&array.norm).cloned() {
+                    None => self.err(
+                        "L0605",
+                        array.span,
+                        format!("`{}` is not declared", array.text),
+                    ),
+                    Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self.err(
+                        "L0609",
+                        array.span,
+                        format!(
+                            "`{}` has {} dimension(s); index fewer to take a view",
+                            array.text, sym.dims
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+            _ => {
+                self.read(base);
+                self.need_value(base);
+            }
+        }
+        let b = self.ty_of(base, true);
+        let not_array = matches!(b.kind, Kind::Collection(_) | Kind::Null) || b.dims == Some(0);
+        if not_array {
+            let desc = self.describe(&b);
+            self.err_help(
+                "L0823",
+                base.span,
+                format!(
+                    "a view is a window into an array, and {} is a {desc}",
+                    self.show(base)
+                ),
+                "view an array or text: `line__text[6 for 7]`",
+            );
+        }
+        self.index(start);
+        if let Some(l) = length {
+            self.index(l);
+        }
+    }
+
+    /// Text or a single character, as the argument of a text method.
+    fn is_text_or_character(&self, e: &Expr) -> bool {
+        if matches!(
+            e.kind,
+            ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_)
+        ) {
+            return false;
+        }
+        let t = self.ty_of(e, true);
+        if t.kind == Kind::Unknown || t.dims.is_none() {
+            return true;
+        }
+        let character = t.dims == Some(0)
+            && t.kind == Kind::Plain
+            && t.unit.as_deref().is_none_or(|u| u == "character");
+        character || self.is_text(&t)
+    }
+
+    /// A language-provided method (R85 call style): a collection's `add`,
+    /// takes, peeks, and `index_of` (R92), or a text helper. `statement`:
+    /// written `x.f(args);`.
+    fn lang_method(
+        &mut self,
+        receiver: &Expr,
+        m: Method,
+        method: &Name,
+        args: &[Expr],
+        span: Span,
+        statement: bool,
+    ) {
+        let take_ok = std::mem::take(&mut self.take_ok);
+        let shown = expr_text(receiver);
+        if m.changes() {
+            match &receiver.kind {
+                ExprKind::Name(n) => {
+                    self.arg(receiver);
+                    self.writable(n);
+                }
+                _ => {
+                    self.read(receiver);
+                    self.err_help(
+                        "L0822",
+                        receiver.span,
+                        format!(
+                            "`{}` changes a collection, so it is called on a variable",
+                            m.name()
+                        ),
+                        "call it on the collection's name: `todo__point_queue.add(next__point);`",
+                    );
+                }
+            }
+        } else {
+            self.read(receiver);
+            self.need_value(receiver);
+        }
+        let rty = self.ty_of(receiver, true);
+        let coll = self.coll_of(&rty);
+        let unknown = rty.kind == Kind::Unknown;
+        let mut ok = !unknown;
+        // The method belongs to this kind of value.
+        let mut applies = true;
+        if m.is_text() {
+            if !self.is_text(&rty) && !unknown {
+                let desc = self.describe(&rty);
+                self.err_help(
+                    "L0824",
+                    method.span,
+                    format!("`{}` works on text, and `{shown}` is a {desc}", m.name()),
+                    "call it on text, a named text type, or a view: `line__text[6 for all].find(\" \")`",
+                );
+                ok = false;
+                applies = false;
+            }
+        } else {
+            match &coll {
+                Some((kind, ..)) => {
+                    let problem = match (m, kind) {
+                        (Method::Add, CollKind::Map) => Some((
+                            "a map has no `add`".to_string(),
+                            "store a value under its key: `m[key] := value;`",
+                        )),
+                        (Method::IndexOf, CollKind::Queue | CollKind::Map) => Some((
+                            format!("`index_of` is for sets, and `{shown}` is a {}", kind.word()),
+                            "a set is sorted, so an item's position means something",
+                        )),
+                        _ => None,
+                    };
+                    if let Some((msg, help)) = problem {
+                        self.err_help("L0822", method.span, msg, help);
+                        ok = false;
+                        applies = false;
+                    }
+                }
+                None if !unknown => {
+                    let desc = self.describe(&rty);
+                    self.err_help(
+                        "L0822",
+                        method.span,
+                        format!(
+                            "`{}` belongs to a queue, set, or map, and `{shown}` is a {desc}",
+                            m.name()
+                        ),
+                        "collections are named by their kind: `todo__point_queue`, `seen__point_set`",
+                    );
+                    ok = false;
+                    applies = false;
+                }
+                None => {}
+            }
+        }
+        if args.len() != m.arity() {
+            self.err(
+                "L0618",
+                span,
+                format!(
+                    "`{}` takes {} argument(s) but {} were given",
+                    m.name(),
+                    m.arity(),
+                    args.len()
+                ),
+            );
+            ok = false;
+        }
+        for a in args {
+            self.read(a);
+            self.need_value(a);
+        }
+        if let (true, Some(a)) = (ok, args.first()) {
+            match (m, &coll) {
+                (Method::Add | Method::IndexOf, Some((_, item, _))) => {
+                    let what = format!("an item of `{shown}`");
+                    let item = item.clone();
+                    self.check_store(&item, a, &what, true);
+                }
+                (Method::StartsWith | Method::Find, _) if !self.is_text_or_character(a) => {
+                    let desc = self.describe(&self.ty_of(a, true));
+                    self.err_help(
+                        "L0824",
+                        a.span,
+                        format!("`{}` looks for text or a character, not a {desc}", m.name()),
+                        "trailing spaces of text are padding, so they never match; a character such as `\" \"` matches itself",
+                    );
+                }
+                _ => {}
+            }
+        }
+        if !applies {
+            return;
+        }
+        match (m, statement) {
+            (Method::Add, true) => {}
+            (Method::Add, false) => self.err_help(
+                "L0822",
+                span,
+                "`add` changes the collection and gives no value",
+                format!("write it as a statement: `{shown}.add(...);`"),
+            ),
+            (_, true) => {
+                let help = if m.is_take() {
+                    format!("drop the item on purpose with `null := {shown}.{}();`", m.name())
+                } else {
+                    "assign the result to a variable".to_string()
+                };
+                self.err_help(
+                    "L0612",
+                    span,
+                    format!("the result of `{}` is discarded", m.name()),
+                    help,
+                );
+            }
+            (_, false) if m.is_take() && !take_ok => self.err_help(
+                "L0822",
+                span,
+                format!(
+                    "`{shown}.{}()` changes `{shown}` and gives the item in one step, so it is the whole right side of `:=`",
+                    m.name()
+                ),
+                format!(
+                    "write `constant NEXT__... := {shown}.{0}();` or `null := {shown}.{0}();`, then use the constant",
+                    m.name()
+                ),
+            ),
+            _ => {}
+        }
+    }
+
     /// `receiver.method(args)` (R85): `method(receiver, args)`, where the
     /// method's first parameter must take the receiver.
     fn method_call(
@@ -1899,6 +2739,10 @@ impl Checker {
         span: Span,
         as_statement: bool,
     ) {
+        if let Some(m) = Method::find(&method.norm) {
+            self.lang_method(receiver, m, method, args, span, as_statement);
+            return;
+        }
         if builtins::find(&method.norm).is_some() {
             self.arg(receiver);
             for a in args {
@@ -2005,11 +2849,16 @@ impl Checker {
         }
         let builtin = builtins::find(&callee.norm);
         for (i, a) in args.iter().enumerate() {
-            self.arg(a);
+            // Arguments are read where they are written, so views go here.
+            self.read(a);
             if let Some(b) = builtin {
                 self.need_value(a);
                 let t = self.ty_of(a, true);
-                if b.name != "print" && matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+                let special = matches!(
+                    t.kind,
+                    Kind::Record(_) | Kind::Choice(_) | Kind::Collection(_)
+                );
+                if b.name != "print" && special {
                     let desc = self.describe(&t);
                     self.err_help(
                         "L0810",
@@ -2030,7 +2879,14 @@ impl Checker {
             ) else {
                 continue;
             };
-            if want != got {
+            // A single character passed as a named text type is a text of
+            // one, padded on the way in (R95).
+            let text_param = sym.params.get(i).is_some_and(|p| {
+                p.1.unit
+                    .as_deref()
+                    .is_some_and(|u| self.texts.contains_key(u))
+            });
+            if want != got && !(text_param && want == got + 1 && self.is_text_or_character(a)) {
                 let what = |n: usize| match n {
                     0 => "a single value".to_string(),
                     1 => "an array".to_string(),
@@ -2111,13 +2967,33 @@ impl Checker {
                     n.span,
                     format!("`{}` is a function; call it with `( )`", n.text),
                 ),
-                Some(sym) if sym.dims > 0 && sym.dims != usize::MAX => self.err(
-                    "L0609",
-                    n.span,
-                    format!("`{}` is an array; index it", n.text),
-                ),
+                // A named text type is one value, though it is stored as
+                // its characters (R95).
+                Some(sym)
+                    if sym.dims > 0
+                        && sym.dims != usize::MAX
+                        && !(sym.dims == 1 && self.text_size(&n.norm).is_some()) =>
+                {
+                    self.err(
+                        "L0609",
+                        n.span,
+                        format!("`{}` is an array; index it", n.text),
+                    )
+                }
                 Some(_) => {}
             },
+            ExprKind::Index { base, indices } if self.is_collection_name(&base.norm) => {
+                self.collection_index(base, indices, e.span);
+            }
+            ExprKind::View { .. } => {
+                self.view(e);
+                self.err_help(
+                    "L0823",
+                    e.span,
+                    "a view is read where it is written, so it can't be used here",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[0 for 4];`",
+                );
+            }
             ExprKind::Index { base, indices } => {
                 for i in indices {
                     self.index(i);
@@ -2246,6 +3122,8 @@ impl Checker {
                 // A bare array name is allowed here (it is not indexed).
                 ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                     None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                    // A collection's capacity and size (R58).
+                    Some(sym) if matches!(sym.ty, Kind::Collection(_)) => {}
                     Some(sym) if sym.dims == 0 => self.err(
                         "L0609",
                         n.span,
@@ -2275,8 +3153,9 @@ impl Checker {
                     }
                 }
                 _ => {
-                    self.expr(base);
-                    if self.ty_of(base, true).dims == Some(0) {
+                    self.read(base);
+                    let t = self.ty_of(base, true);
+                    if t.dims == Some(0) && !matches!(t.kind, Kind::Collection(_)) {
                         self.err_help(
                             "L0609",
                             base.span,
@@ -2341,7 +3220,16 @@ impl Checker {
                     );
                     return;
                 }
-                self.value(lhs);
+                // `==` and `!=` compare whole arrays and views too (R21, R84).
+                let operand = |this: &mut Self, side: &Expr| {
+                    if equality {
+                        this.read(side);
+                        this.need_value(side);
+                    } else {
+                        this.value(side);
+                    }
+                };
+                operand(self, lhs);
                 // Conditions stop early, so the right side of
                 // `x is not null and ...` knows `x` is present (and of
                 // `x is null or ...`).
@@ -2351,9 +3239,21 @@ impl Checker {
                     _ => Vec::new(),
                 };
                 let marks = self.enter_region(&known, None);
-                self.value(rhs);
+                operand(self, rhs);
                 self.leave_region(marks);
                 let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
+                if [&lt, &rt]
+                    .iter()
+                    .any(|t| matches!(t.kind, Kind::Collection(_)))
+                {
+                    self.err_help(
+                        "L0810",
+                        e.span,
+                        format!("`{}` is not defined for collections", op.symbol()),
+                        "compare their sizes, or look items up one at a time",
+                    );
+                    return;
+                }
                 let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
                 if special(&lt.kind) || special(&rt.kind) {
                     if !equality {

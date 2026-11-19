@@ -119,7 +119,7 @@ meaning.
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
-| R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and later the item count of a container. Mixing them up is an error (L0215). | Decided; implemented |
+| R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
@@ -144,19 +144,19 @@ meaning.
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices and nullables; outcomes wait on R38) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0, natively too |
-| R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays. | Decided; not yet implemented |
-| R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). | Decided; not yet implemented |
+| R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0 (not native) |
+| R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). See 10.4. | Decided; implemented in stage 0 (not native) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented in stage 0, natively too |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
-| R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided |
-| R89 | A collection's organization is part of its name, after the element type: `todo__point_fifo`, `undo__edit_lifo`, `seen__point_set`, `signal__count_i_map`. | Decided in principle; exact suffixes and key syntax open |
+| R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0 (not native) |
+| R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0 (not native) |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
-| R92 | Collections are `queue`, `set`, and `map` (the separate `fifo`/`lifo` kinds are collapsed into `queue`). Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. | Decided |
+| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue; a map stores with `m[key] := value;`); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. See 10.5. | Decided; implemented in stage 0 (not native) |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; implemented in stage 0, natively too |
-| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; not yet implemented |
+| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0 (not native) |
 
 ---
 
@@ -249,10 +249,21 @@ operation distance / duration gives speed;
 
 **Stage 0** implements a first slice. Before checking a program it reads
 every `*.recipe` file in the program's own folder (not parent folders
-yet), in file-name order, and those recipes hold only `record` and
-`choice` declarations (anything else is L0801; a `record` or `choice` in
-a `.lane` file is L0802). Problems in a recipe are reported with the
-recipe's file name. The bakery will later say which recipes apply.
+yet), in file-name order, and those recipes hold only `record`,
+`choice`, and named text type declarations (anything else is L0801; one
+of these in a `.lane` file is L0802). Problems in a recipe are reported
+with the recipe's file name. The bakery will later say which recipes
+apply.
+
+**Named text types (R95, implemented in stage 0, not native):**
+`type wire_name is text[2];` names a text of a fixed length. A value
+whose unit is `wire_name` (`target__wire_name`, nullable
+`target__wire_name_n`) is text of exactly 2 characters, padded with
+spaces (also when it arrives as a parameter or a map key), and takes no
+representation letter. The type name is lower case
+like a unit and can't look like a built-in unit, a representation
+letter, or a collection kind (L0819). Only text types can be named so
+far; ranged numeric types come with units.
 
 Ranges live in recipe types; the owner leans away from per-variable
 ranges (reopened by the review, see Open questions). A variable stores
@@ -564,8 +575,8 @@ or `sum of ...`, compiled to plain loops.
 ### 6.1b Problems that are usually recursive (no recursion, R5)
 
 - **Explicit stack:** depth-first search, flood fill, tree walks, and
-  backtracking use a fixed-capacity stack (built-in container) and a
-  loop. A mechanical transformation.
+  backtracking use a queue as a stack (`add` and `take_last`, R92) and a
+  loop. A mechanical transformation (AoC 2015 day 7 does this).
 - **Iterative algorithms:** breadth-first search (queue), bottom-up
   dynamic programming instead of memoized recursion, bottom-up merge
   sort or heap sort instead of quicksort, next-permutation instead of
@@ -809,7 +820,10 @@ user function or procedure whose first parameter takes `x` (the same
 record or choice, or the same unit and array shape; L0808). The statement
 `x.f(args);` means `x := f(x, args);`, so `f` must be a function whose
 result has `x`'s type (its name carries `x`'s unit, L0809). `.length`,
-`.size()`, and `.restarts()` keep their meanings.
+`.size()`, and `.restarts()` keep their meanings. The language-provided
+methods of collections (10.5) and text (10.6) use the same call style;
+their names (`add`, `find`, ...) are reserved, so no procedure may use
+them.
 
 **Object orientation (DO-332):** records, encapsulation, composition,
 and type invariants are in. Inheritance, dynamic dispatch, overloading,
@@ -817,8 +831,8 @@ hidden constructors and destructors, and exceptions are out. Most
 DO-332 object-oriented objectives therefore don't apply.
 
 **No generics (R16):** the language provides containers (arrays, and
-proposed fixed-capacity queue, stack, heap, set, and map) and operations
-on every numeric type (`minimum`, `maximum`, `absolute_value`, `clamp`).
+the fixed-capacity queue, set, and map of 10.5) and operations on every
+numeric type (`minimum`, `maximum`, `absolute_value`, `clamp`).
 Algorithms over different record types are written per type.
 
 ---
@@ -896,12 +910,114 @@ variable history__volts_q[64] := { all 0 };
   error, never truncated silently.
 - Every operation touches all N characters, so its time doesn't depend
   on content.
-- Text compares only at equal lengths. Parts are compared through
-  constant-length slices (syntax open).
-- A 1-character literal (`"("`) is a character. UTF-8 is handled as byte
-  arrays.
+- Text compares only at equal lengths, whole (`a__text == b__text`) or
+  through views (`line__text[0 for 4] == "turn"`, 10.4).
+- A 1-character literal (`"("`) is a character; stored in text it is a
+  text of one. UTF-8 is handled as byte arrays.
 - `text.length` is the capacity; `text.size()` is the used length, up to
   the last non-space (R58).
+- A named text type (`type wire_name is text[2];`, R95, section 4.3)
+  fixes a text's length once, in the recipe, for keys and fields.
+
+### 10.4 Views (R84, implemented in stage 0, not native)
+
+`line__text[6 for 7]` is a read-only window of 7 elements starting at
+position 6; `line__text[6 for all]` runs to the end. A row of a
+multi-dimensional array can be viewed too: `grid__count_i[1][0 for 3]`.
+- A view is read where it is written: as an argument (a `name[]`
+  parameter, a text method, `print`), as the array of a for-each, on the
+  right of `:=` to copy into an array (text is padded, R21), and in `==`
+  / `!=` (equal lengths). It can't be stored as a value, returned,
+  assigned to, or made from a single value (L0823).
+- Bounds are checked when the view is made: `0 <= start` and
+  `start + length <= array.length`, otherwise L1001 (the prover will
+  rule this out).
+- Stage 0 copies the window; since views are only ever read, the copy
+  behaves exactly like a pointer and a length. A plain array name is
+  read in place, so only the window is copied.
+
+### 10.5 Collections (R83, R88, R89, R92, R95, implemented in stage 0, not native)
+
+Collections are ordinary variables. The kind is the last word of the
+name, the capacity is in brackets, and they start empty with `{}` (a
+queue or set may list its starting items, one per line):
+```
+variable todo__point_queue[256] := {};
+variable seen__point_set[4096] := {};
+variable signals__wire_name_to_count_i_map[1024] := {};
+```
+- **Item types.** The unit before the kind is the item type (`point`, a
+  record; `count_i`; `character`; a named text type). A map's key type
+  comes before `_to_` and its value type after it; the key is everything
+  before the first `_to_`. Items can't be nullable, plain `text`, or
+  collections. Set items and map keys must be exact: no `_q`, `_r`, or
+  `_f` (L0821).
+- **Declarations** (L0820): exactly one capacity, a positive constant
+  (all memory is static); `{}`, the listed items (not for a map), or
+  another collection of the same kind (copied; the new one keeps its own
+  capacity). A collection is one value: a parameter takes no brackets,
+  since the capacity travels with it. Collections can't be record fields
+  or array elements yet.
+- **Order (R88).** Sets and maps are always sorted by key: numbers
+  numerically, characters and text by ASCII, records field by field in
+  declaration order (never memory layout; a null field comes first),
+  choices by member order, flags false first, bit patterns by value.
+- **Methods (R92, L0822).** `add(x)` puts an item at the end of a queue
+  or in its place in a set; adding an item a set already holds does
+  nothing. `take_first()` / `take_last()` remove and return an item,
+  `peek_first()` / `peek_last()` return it without removing; each gives
+  a nullable result, null when empty. First is the oldest and last the
+  newest in a queue; in a set or map, first is the smallest key and last
+  the largest. **On a map, takes and peeks give the value** (the key of
+  the smallest or largest entry is found by iterating). `index_of(x)` on
+  a set gives the position in sorted order (`_ni`), or null.
+  `.size()` is the item count and `.length` the capacity (R58).
+- **Maps index like arrays:** `m["ab"] := 5;` inserts or updates, and
+  `v__count_ni := m["ab"];` gives a nullable value, null if the key is
+  missing. A map's value is replaced as a whole (`m[k].field := ...` is
+  L0822). Keys and items are fitted to their type: `m["a"]` with
+  `wire_name` keys looks up `"a "`.
+- **Removing.** There is no general `remove` yet: the takes remove the
+  first or last entry. `remove(key)` is planned for maps and sets.
+- **Takes change two things in one line**, a documented exception: a
+  take is the whole right side of `:=` (`variable next__point_n :=
+  todo__point_queue.take_first();`, or `null := q.take_first();` to drop
+  it), never inside a larger expression. `add` is a statement,
+  `q.add(x);`. Both need a variable the code may write (L0606, L0614).
+- **Iteration.** `start context_x for item__point in seen__point_set
+  {…}` visits the items in sorted order; a queue gives its items oldest
+  first; **a map gives its keys in sorted order** (read the value with
+  `m[key]`). The items are copied when the context starts, so changing
+  the collection inside doesn't change what is visited.
+- **Full collections.** Adding to a full collection, storing a new key
+  in a full map, or copying a collection into a smaller one stops with
+  L1018, standing in for the proof that it can't happen.
+- **Implementation.** A queue is a ring buffer of `capacity` slots. A set
+  or map is a sorted array searched by binary search: lookups are
+  O(log n), and inserting or removing (other than at the end) is O(n),
+  since the later items move. Nothing hashes, so behaviour is
+  deterministic and the worst case is predictable.
+
+### 10.6 Text helpers (R85 call style, implemented in stage 0, not native)
+
+Language-provided methods on text, a named text type, or a view of one:
+- `t.starts_with(other)` gives a flag;
+- `t.find(other)` gives the first position of `other` in `t` (`_ni`), or
+  null;
+- `t.parse_integer()` reads an optional leading `-` and digits, stopping
+  at the first other character, and gives a nullable whole number (null
+  if there are no digits). Combined with views it parses inside a line:
+  `line__text[COMMA__COUNT_I + 1 for all].parse_integer()`.
+
+`other` is text or a single character (L0824). Trailing spaces are
+padding, so they never match: `t` is searched only up to its last
+non-space, and a text pattern's own trailing spaces are dropped (write a
+character, `" "`, to look for a space). `character_from_code(n)` is the
+inverse of `character_code`; codes outside 0..127 stop with L1019.
+
+There is no `split_words`: its result would need a language-defined
+record and a capacity chosen for the caller, and `find` with views
+covers the AoC uses in a few lines.
 
 ---
 
@@ -1188,22 +1304,28 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   fixed template per operation, run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
-  every test program and AoC 2015 day (days 7 and 9 also in their
-  versions from before records). MD5: about 25x faster than the
-  VM (1.5 µs per hash); day 9 (records) about 25x. Design and differences:
+  every test program and AoC 2015 day (days 6, 7, and 9 also in their
+  versions from before collections and views). MD5: about 25x faster
+  than the VM (1.5 µs per hash); day 9 (records) about 25x. Design and
+  differences:
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
-  `minimum`, `maximum`, `absolute_value`, `to_bits8/16/32/64`,
-  `to_count`.
+  `character_from_code`, `minimum`, `maximum`, `absolute_value`,
+  `to_bits8/16/32/64`, `to_count`; the text helpers `starts_with`,
+  `find`, and `parse_integer` (10.6).
 - **Records, choices, nullable values, `on`, and methods** (R79-R85,
   R91, R94; section 8): in the checker, the tree-walker, and the VM, with
   the program folder's `.recipe` files read first (section 4.3), and in
   the native back end: records and nullable values are laid out in
   memory and passed by address, choices are their member's position.
   Nullable text and bit patterns are not native yet (L0701).
+- **Named text types, views, collections, and text helpers** (R84, R88,
+  R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
+  and the VM, with the semantics shared in `collections.rs`. The native
+  back end rejects them (L0701).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
-  nested arrays, records, choice members, and `null`.
+  nested arrays, records, choice members, collections, and `null`.
 - **Not yet:** units and domain types in recipes, fixed point, outcomes,
   `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug. Next:
@@ -1286,10 +1408,12 @@ with the current value.
 ### 13.8b Standard library (direction)
 
 The usual non-recursive algorithm forms ship with the language:
-fixed-capacity stack, queue, heap, set, and map; breadth-first and
-depth-first search with explicit stacks; iterative sorting (merge, heap);
+fixed-capacity queue, set, and map (R92, in stage 0; a queue is also the
+stack, and a set the priority queue); breadth-first and depth-first
+search with explicit stacks; iterative sorting (merge, heap);
 next-permutation; bottom-up dynamic-programming helpers; and line, word,
-and number parsing (the AoC findings). With no user generics (R16),
+and number parsing (the AoC findings; `find`, `starts_with`, and
+`parse_integer` are in stage 0). With no user generics (R16),
 these are language-provided. No lambdas (R69): users write ordinary
 functions, and there are no built-in one-off forms such as
 `count of … where …`.
@@ -1309,29 +1433,22 @@ functions, and there are no built-in one-off forms such as
 **From the AoC 2015 samples** (full list with code examples:
 `projects/advent-of-code/2015/README.md`, "Findings for the language
 design", to be addressed together):
-- text-keyed maps (records are done, R79);
-- text slices and partial comparison;
-- copying of large arrays and records through calls;
+- copying of large arrays, records, and collections through calls (the
+  stage 0 VM copies each argument);
 - shared parsing helpers (imports / standard library);
 - counted and for-each loops (proposal in 6.1);
-- hand-sized stacks replacing recursion;
 - case-insensitive collisions (better error);
 - `return … if`;
 - `read_file` treated as pure;
 - a result name equal to a parameter name (resolved by R66).
 
 **Data types (from the 2026-11-18 sessions; proposals awaiting owner choice)**
-- **Containers:** three structures: a ring buffer (`fifo`, `lifo`), a
-  heap (priority queue), and a sorted set/map (a map is a set of keys
-  with a value attached to each). Membership via a nullable `index_of`
-  instead of a separate `contains` (owner idea). Linked lists: not
-  planned (a pointer structure; index-based lists in a fixed pool could
-  come later if a real need appears).
-  Declared with the kind as the declaration word:
-  `fifo todo__point[256] := …;`. Open: map syntax, the empty initializer
-  (candidates `{}`, or no initializer because containers always start
-  empty), take-in-one-or-two-lines, and bounded worst-case lookup time
-  for maps (hash probing vs. sorted).
+- **Containers:** decided and in stage 0 (R92, section 10.5): `queue`,
+  `set`, and `map`, with membership through a nullable `index_of`. Still
+  open: `remove(key)` for sets and maps, collections as record fields
+  and array elements, a map literal for pre-filling, and the native
+  layout. Linked lists: not planned (a pointer structure; index-based
+  lists in a fixed pool could come later if a real need appears).
 - **Constructors (open, leaning no):** records are built with a literal
   naming every field; "constructors" are ordinary functions that return
   a record (`function new_wheel__wheel_state(...)`), with no hidden calls.
@@ -1402,8 +1519,8 @@ design", to be addressed together):
    accepted, so there is still one way to write each unit. Also open:
    whether prefixed units need explicit
    renderings.
-6. Syntax for records, choices, outcomes, `compare` labels, bit
-   operations, array operations, slices, variants, and test doubles.
+6. Syntax for outcomes, `compare` labels, array operations, variants,
+   and test doubles.
 7. The **dispatch-header** alternative to arms on the start line.
 8. Exempting comparisons inside `and`/`or` from mandatory parentheses.
 
@@ -1458,6 +1575,7 @@ design", to be addressed together):
 22. **Calibration** storage class.
 23. **Concurrency and timing architecture** (11.1).
 24. Details of C calling Lane (R54).
-25. Fixed-capacity containers (queue, stack, heap, set, map) and sort.
+25. Sorting arrays and a `remove(key)` for sets and maps (the containers
+    themselves are R92).
 26. Conflicts between libraries' recipes.
 27. Writing a formal grammar and a compact language reference.

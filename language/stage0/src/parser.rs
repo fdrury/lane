@@ -4,9 +4,10 @@
 //!
 //! ```text
 //! program   := item*
-//! recipe    := (record | choice)*                  -- `.recipe` files
+//! recipe    := (record | choice | texttype)*       -- `.recipe` files
 //! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
+//! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
@@ -30,9 +31,10 @@
 //!            | operand "otherwise" operand
 //! operand   := unary ("is" "not"? "null")?
 //! unary     := "-" primary | "not" primary | primary
-//! primary   := base ("." NAME ("(" args ")")? | ("[" expr "]")+)*
+//! primary   := base ("." NAME ("(" args ")")? | bracket+)*
+//! bracket   := "[" expr "]" | "[" expr "for" (expr | "all") "]"   -- a view (R84)
 //! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
-//!            | NAME ("(" args ")" | ("[" expr "]")+)?
+//!            | NAME ("(" args ")" | bracket+)?
 //!            | TYPE "{" (NAME ":=" init ",")+ "}"  -- record literal
 //!
 //! A record literal is not recognized directly in a `start` line's
@@ -270,6 +272,7 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Procedure)
                 | Tok::Keyword(Kw::Record)
                 | Tok::Keyword(Kw::Choice)
+                | Tok::Keyword(Kw::Type)
                     if self.span().col == 1 =>
                 {
                     return
@@ -301,20 +304,24 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
                     self.function().map(Item::Function)
                 }
-                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => {
+                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) | Tok::Keyword(Kw::Type) => {
                     // Parsed anyway, so uses of the type don't cascade.
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0802",
                             span,
-                            "records and choices are declared in a `.recipe` file",
+                            "records, choices, and named text types are declared in a `.recipe` file",
                         )
                         .with_help(
                             "move this declaration to a `.recipe` file in the program's folder",
                         ),
                     );
-                    self.type_decl()
+                    if self.at_kw(Kw::Type) {
+                        self.text_type_decl()
+                    } else {
+                        self.type_decl()
+                    }
                 }
                 Tok::Keyword(Kw::Use) | Tok::Keyword(Kw::Compare) => {
                     let span = self.span();
@@ -347,19 +354,21 @@ impl<'a> Parser<'a> {
         program
     }
 
-    /// A `.recipe` file: `record` and `choice` declarations only (for now).
+    /// A `.recipe` file: `record`, `choice`, and `type` declarations only
+    /// (for now).
     pub fn parse_recipe(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         while *self.peek() != Tok::Eof {
             let item = match self.peek() {
                 Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
+                Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0801",
                             span,
-                            "a recipe holds only `record` and `choice` declarations",
+                            "a recipe holds only `record`, `choice`, and `type` declarations",
                         )
                         .with_help("constants, variables, and functions go in `.lane` files"),
                     );
@@ -375,6 +384,28 @@ impl<'a> Parser<'a> {
             }
         }
         items
+    }
+
+    /// `type wire_name is text[2];` (R95).
+    fn text_type_decl(&mut self) -> PResult<Item> {
+        let start = self.bump().span; // `type`
+        let name = self.name("a type name, such as `wire_name`")?;
+        self.expect_kw(
+            Kw::Is,
+            "`is` (a named text type is `type name is text[N];`)",
+        )?;
+        let base = self.name("`text`")?;
+        self.expect(Tok::LBracket, "`[` and the number of characters")?;
+        let size = self.expr()?;
+        self.expect(Tok::RBracket, "`]`")?;
+        let end = self.expect(Tok::Semi, "`;`")?;
+        Ok(Item::TextType(TextTypeDecl {
+            name,
+            base,
+            size,
+            file: None,
+            span: start.to(end),
+        }))
     }
 
     /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
@@ -928,6 +959,8 @@ impl<'a> Parser<'a> {
                             | ExprKind::Index { .. }
                             | ExprKind::Field { .. }
                             | ExprKind::Element { .. }
+                            // Rejected by the checker with a clearer message.
+                            | ExprKind::View { .. }
                     ) {
                         self.diags.push(Diagnostic::error(
                             "L0201",
@@ -1233,18 +1266,28 @@ impl<'a> Parser<'a> {
                 // An element of an array that is not a plain name, such
                 // as an array field (`cities.names__character[3]`).
                 let mut indices = Vec::new();
-                while self.eat(&Tok::LBracket) {
-                    indices.push(self.inner_expr()?);
-                    self.expect(Tok::RBracket, "`]`")?;
+                let mut view = None;
+                while *self.peek() == Tok::LBracket {
+                    let (index, tail) = self.bracket()?;
+                    if tail.is_some() {
+                        view = Some((index, tail));
+                        break;
+                    }
+                    indices.push(index);
                 }
-                let span = e.span.to(self.prev_span());
-                e = Expr {
-                    kind: ExprKind::Element {
-                        base: Box::new(e),
-                        indices,
-                    },
-                    span,
-                };
+                if !indices.is_empty() {
+                    let span = e.span.to(self.prev_span());
+                    e = Expr {
+                        kind: ExprKind::Element {
+                            base: Box::new(e),
+                            indices,
+                        },
+                        span,
+                    };
+                }
+                if let Some((start, tail)) = view {
+                    e = self.make_view(e, start, tail);
+                }
                 continue;
             }
             if *self.peek() != Tok::Dot {
@@ -1329,6 +1372,40 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(e)
+    }
+
+    /// One `[...]`: an index, or a view's start and length (R84):
+    /// `[6 for 7]` gives `Some(Some(7))`, `[6 for all]` gives `Some(None)`.
+    #[allow(clippy::type_complexity)]
+    fn bracket(&mut self) -> PResult<(Expr, Option<Option<Expr>>)> {
+        self.expect(Tok::LBracket, "`[`")?;
+        let index = self.inner_expr()?;
+        let tail = if self.eat_kw(Kw::For) {
+            if self.eat_kw(Kw::All) {
+                Some(None)
+            } else {
+                Some(Some(self.inner_expr()?))
+            }
+        } else {
+            None
+        };
+        self.expect(
+            Tok::RBracket,
+            "`]` (a view is written `[start for length]`)",
+        )?;
+        Ok((index, tail))
+    }
+
+    fn make_view(&mut self, base: Expr, start: Expr, tail: Option<Option<Expr>>) -> Expr {
+        let span = base.span.to(self.prev_span());
+        Expr {
+            kind: ExprKind::View {
+                base: Box::new(base),
+                start: Box::new(start),
+                length: tail.flatten().map(Box::new),
+            },
+            span,
+        }
     }
 
     /// Arguments after `(`, up to and including `)`.
@@ -1471,17 +1548,33 @@ impl<'a> Parser<'a> {
                 }
                 if *self.peek() == Tok::LBracket {
                     let mut indices = Vec::new();
-                    while self.eat(&Tok::LBracket) {
-                        indices.push(self.inner_expr()?);
-                        self.expect(Tok::RBracket, "`]`")?;
+                    let mut view = None;
+                    while *self.peek() == Tok::LBracket {
+                        let (index, tail) = self.bracket()?;
+                        if tail.is_some() {
+                            view = Some((index, tail));
+                            break;
+                        }
+                        indices.push(index);
                     }
                     let end = self.prev_span();
-                    return Ok(Expr {
-                        kind: ExprKind::Index {
-                            base: name,
-                            indices,
-                        },
-                        span: start.to(end),
+                    let base = if indices.is_empty() {
+                        Expr {
+                            span: name.span,
+                            kind: ExprKind::Name(name),
+                        }
+                    } else {
+                        Expr {
+                            kind: ExprKind::Index {
+                                base: name,
+                                indices,
+                            },
+                            span: start.to(end),
+                        }
+                    };
+                    return Ok(match view {
+                        Some((first, tail)) => self.make_view(base, first, tail),
+                        None => base,
                     });
                 }
                 Ok(Expr {

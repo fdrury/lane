@@ -100,6 +100,13 @@ register:
   an assignment evaluates the value first, then the path, then stores,
   as the VM does.
 
+Named text types, collections (`queue`, `set`, `map`), views
+(`line__text[6 for 7]`), the text methods (`starts_with`, `find`,
+`parse_integer`), and `character_from_code` (R84, R92, R95) are not
+compiled natively yet: a check before compiling names the first use
+(L0701). The AoC 2015 days 6, 7, and 9 use them, so the differential
+tests also run their earlier versions from `testdata/`.
+
 Arrays have static sizes from their declarations. A `name[]` parameter
 takes any length: the caller passes a pointer and one length per
 dimension, and the parameter is read-only. An array result uses a result

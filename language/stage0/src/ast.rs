@@ -161,6 +161,14 @@ pub enum ExprKind {
         value: Box<Expr>,
         default: Box<Expr>,
     },
+    /// `line__text[6 for 7]` or `line__text[6 for all]` (`length` is
+    /// `None`): a read-only window into an array (R84). It is read where it
+    /// is written and never stored.
+    View {
+        base: Box<Expr>,
+        start: Box<Expr>,
+        length: Option<Box<Expr>>,
+    },
 }
 
 /// One `field := value,` line of a record literal.
@@ -359,12 +367,25 @@ pub struct ChoiceDecl {
     pub span: Span,
 }
 
+/// `type wire_name is text[2];`, declared in a recipe (R95): a value whose
+/// unit is `wire_name` is text of exactly that many characters.
+#[derive(Debug, Clone)]
+pub struct TextTypeDecl {
+    pub name: Name,
+    /// The type it is made from; only `text` for now.
+    pub base: Name,
+    pub size: Expr,
+    pub file: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub enum Item {
     Decl(Decl),
     Function(Function),
     Record(RecordDecl),
     Choice(ChoiceDecl),
+    TextType(TextTypeDecl),
 }
 
 #[derive(Debug, Clone, Default)]

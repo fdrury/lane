@@ -1,0 +1,663 @@
+//! Language-provided collections (R88, R92, R95), views (R84), and text
+//! helpers, shared by the tree-walker and the VM so both behave the same.
+//!
+//! - A **queue** is a ring buffer of `capacity` slots: the oldest item is
+//!   at `head`. Adding and taking at either end are O(1).
+//! - A **set** or **map** keeps its items (a map: its keys, with a value
+//!   beside each) in a sorted array and finds them by binary search, so a
+//!   lookup is O(log n). Inserting or removing shifts the items after the
+//!   position, so it is O(n). Sorted order is by value (R88): numbers
+//!   numerically, characters and text by ASCII, records field by field in
+//!   declaration order (never memory layout), and choices by member order.
+//!
+//! Nothing here hashes, so every run is deterministic. Capacities are
+//! fixed when the collection is declared; adding to a full collection
+//! stops with L1018, standing in for the proof that it never happens.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+use crate::builtins::Method;
+use crate::diag::Diagnostic;
+use crate::interp::{rt, Interp, Value, R};
+use crate::names::{self, CollKind};
+use crate::span::Span;
+
+/// How a value is fitted when it is stored as a collection item, a map
+/// key or value, or in a named text type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Any,
+    /// A named text type of this many characters (R95): shorter text is
+    /// padded with spaces, and a single character is a text of one.
+    Text(usize),
+    /// A bit pattern of this width.
+    Bits(u8),
+}
+
+/// What a collection holds, from its name's unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spec {
+    pub kind: CollKind,
+    /// The item of a queue or set, or the key of a map.
+    pub item: Fit,
+    /// The value of a map.
+    pub value: Fit,
+}
+
+/// The fit for values whose unit is `unit`.
+pub fn fit_for(unit: &str, texts: &HashMap<String, usize>) -> Fit {
+    if let Some(&n) = texts.get(unit) {
+        return Fit::Text(n);
+    }
+    match unit {
+        "bits8" => Fit::Bits(8),
+        "bits16" => Fit::Bits(16),
+        "bits32" => Fit::Bits(32),
+        "bits64" => Fit::Bits(64),
+        _ => Fit::Any,
+    }
+}
+
+/// The collection a unit names (`point_queue`, `wire_name_to_count_i_map`).
+pub fn spec_for(unit: &str, texts: &HashMap<String, usize>) -> Option<Spec> {
+    let (kind, inner) = names::collection(unit)?;
+    if kind == CollKind::Map {
+        let (key, value) = names::map_parts(inner)?;
+        return Some(Spec {
+            kind,
+            item: fit_for(key, texts),
+            value: fit_for(value, texts),
+        });
+    }
+    Some(Spec {
+        kind,
+        item: fit_for(inner, texts),
+        value: Fit::Any,
+    })
+}
+
+/// The number of characters of the named text type that a value name
+/// holds (`name__wire_name`, or nullable `name__wire_name_n`).
+pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
+    let unit = names::unit(norm)?;
+    let base = unit.strip_suffix("_n").unwrap_or(unit);
+    texts.get(base).copied()
+}
+
+pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
+    match f {
+        Fit::Any => Ok(v),
+        Fit::Text(n) => fit_text(v, n, span),
+        Fit::Bits(w) => Interp::size_bits(v, w, span),
+    }
+}
+
+/// Fit a value into a text of exactly `n` characters: pad shorter text
+/// with spaces (R21). Longer text is an error, never truncated.
+pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
+    match v {
+        Value::Null => Ok(Value::Null),
+        Value::Char(c) => fit_text(Value::Array(vec![Value::Char(c)]), n, span),
+        Value::Array(mut items) if items.iter().all(|x| matches!(x, Value::Char(_))) => {
+            if items.len() > n {
+                return Err(rt(
+                    "L1011",
+                    span,
+                    format!(
+                        "text of {} characters doesn't fit in a text of {n}",
+                        items.len()
+                    ),
+                )
+                .with_help("text longer than its type is never truncated silently"));
+            }
+            items.resize(n, Value::Char(b' '));
+            Ok(Value::Array(items))
+        }
+        other => Err(rt(
+            "L1010",
+            span,
+            format!("expected text, found a {}", other.kind()),
+        )),
+    }
+}
+
+/// `fit_text` on every element `depth` arrays down (an array of a named
+/// text type).
+pub fn fit_text_at(v: Value, depth: usize, n: usize, span: Span) -> R<Value> {
+    if depth == 0 {
+        return fit_text(v, n, span);
+    }
+    match v {
+        Value::Array(items) => Ok(Value::Array(
+            items
+                .into_iter()
+                .map(|i| fit_text_at(i, depth - 1, n, span))
+                .collect::<R<Vec<_>>>()?,
+        )),
+        other => Ok(other),
+    }
+}
+
+/// The order of sets and map keys (R88). `null` (a nullable field of a
+/// record) comes before any value.
+pub fn order(a: &Value, b: &Value, span: Span) -> R<Ordering> {
+    Ok(match (a, b) {
+        (Value::Null, Value::Null) => Ordering::Equal,
+        (Value::Null, _) => Ordering::Less,
+        (_, Value::Null) => Ordering::Greater,
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Char(x), Value::Char(y)) => x.cmp(y),
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Bits { value: x, .. }, Value::Bits { value: y, .. }) => x.cmp(y),
+        (Value::Choice { index: x, .. }, Value::Choice { index: y, .. }) => x.cmp(y),
+        (Value::Array(x), Value::Array(y)) => {
+            for (p, q) in x.iter().zip(y) {
+                let o = order(p, q, span)?;
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+        // Field by field, in declaration order.
+        (Value::Record(x), Value::Record(y)) if x.info.name == y.info.name => {
+            for (p, q) in x.fields.iter().zip(&y.fields) {
+                let o = order(p, q, span)?;
+                if o != Ordering::Equal {
+                    return Ok(o);
+                }
+            }
+            Ordering::Equal
+        }
+        _ => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("cannot order a {} and a {}", a.kind(), b.kind()),
+            ))
+        }
+    })
+}
+
+/// A queue, set, or map with a fixed capacity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Collection {
+    pub spec: Spec,
+    pub capacity: usize,
+    /// A queue: a ring buffer of `capacity` slots, the oldest item at
+    /// `head`. A set or map: the items (keys) in sorted order.
+    items: Vec<Value>,
+    head: usize,
+    count: usize,
+    /// A map: the value of each key, in the same order as `items`.
+    values: Vec<Value>,
+}
+
+impl Collection {
+    pub fn new(spec: Spec, capacity: usize) -> Collection {
+        let items = match spec.kind {
+            CollKind::Queue => vec![Value::Null; capacity],
+            CollKind::Set | CollKind::Map => Vec::with_capacity(capacity),
+        };
+        let values = match spec.kind {
+            CollKind::Map => Vec::with_capacity(capacity),
+            _ => Vec::new(),
+        };
+        Collection {
+            spec,
+            capacity,
+            items,
+            head: 0,
+            count: 0,
+            values,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn kind_word(&self) -> &'static str {
+        self.spec.kind.word()
+    }
+
+    fn full(&self, span: Span) -> Diagnostic {
+        rt(
+            "L1018",
+            span,
+            format!(
+                "the {} is full: it holds at most {} items",
+                self.kind_word(),
+                self.capacity
+            ),
+        )
+        .with_help(
+            "the prover will rule this out at compile time; until then, declare a larger capacity",
+        )
+    }
+
+    /// Binary search: `Ok(position)` of `key`, or `Err(position)` where it
+    /// would go.
+    fn search(&self, key: &Value, span: Span) -> R<Result<usize, usize>> {
+        let (mut low, mut high) = (0, self.count);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match order(&self.items[middle], key, span)? {
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+                Ordering::Equal => return Ok(Ok(middle)),
+            }
+        }
+        Ok(Err(low))
+    }
+
+    /// `add(item)`: at the end of a queue, or in its place in a set (an
+    /// item already in a set is not added again).
+    pub fn add(&mut self, item: Value, span: Span) -> R<()> {
+        let item = fit(self.spec.item, item, span)?;
+        match self.spec.kind {
+            CollKind::Queue => {
+                if self.count == self.capacity {
+                    return Err(self.full(span));
+                }
+                let at = (self.head + self.count) % self.capacity;
+                self.items[at] = item;
+                self.count += 1;
+                Ok(())
+            }
+            CollKind::Set => match self.search(&item, span)? {
+                Ok(_) => Ok(()),
+                Err(at) => {
+                    if self.count == self.capacity {
+                        return Err(self.full(span));
+                    }
+                    // O(n): the items after `at` move up one place.
+                    self.items.insert(at, item);
+                    self.count += 1;
+                    Ok(())
+                }
+            },
+            CollKind::Map => Err(rt("L1010", span, "a map adds with `m[key] := value;`")),
+        }
+    }
+
+    /// The position of the first or last item, if there is one.
+    fn end(&self, last: bool) -> Option<usize> {
+        if self.count == 0 {
+            return None;
+        }
+        Some(match (self.spec.kind, last) {
+            (CollKind::Queue, false) => self.head,
+            (CollKind::Queue, true) => (self.head + self.count - 1) % self.capacity,
+            (_, false) => 0,
+            (_, true) => self.count - 1,
+        })
+    }
+
+    /// `peek_first()` / `peek_last()`: the item (a map: the value), or
+    /// null if empty.
+    pub fn peek(&self, last: bool) -> Value {
+        match self.end(last) {
+            None => Value::Null,
+            Some(at) if self.spec.kind == CollKind::Map => self.values[at].clone(),
+            Some(at) => self.items[at].clone(),
+        }
+    }
+
+    /// `take_first()` / `take_last()`: remove the item and return it (a
+    /// map: its value), or null if empty.
+    pub fn take(&mut self, last: bool) -> Value {
+        let Some(at) = self.end(last) else {
+            return Value::Null;
+        };
+        self.count -= 1;
+        match self.spec.kind {
+            CollKind::Queue => {
+                if !last {
+                    self.head = (self.head + 1) % self.capacity;
+                }
+                std::mem::replace(&mut self.items[at], Value::Null)
+            }
+            // O(n) when taking the first: the rest move down one place.
+            CollKind::Set => self.items.remove(at),
+            CollKind::Map => {
+                self.items.remove(at);
+                self.values.remove(at)
+            }
+        }
+    }
+
+    /// `s.index_of(item)`: the item's position in sorted order, or null.
+    pub fn index_of(&self, item: Value, span: Span) -> R<Value> {
+        let item = fit(self.spec.item, item, span)?;
+        Ok(match self.search(&item, span)? {
+            Ok(at) => Value::Int(at as i128),
+            Err(_) => Value::Null,
+        })
+    }
+
+    /// `m[key]`: the value, or null if the key is missing.
+    pub fn get(&self, key: Value, span: Span) -> R<Value> {
+        let key = fit(self.spec.item, key, span)?;
+        Ok(match self.search(&key, span)? {
+            Ok(at) => self.values[at].clone(),
+            Err(_) => Value::Null,
+        })
+    }
+
+    /// `m[key] := value;`: update the key's value, or insert the key.
+    pub fn set(&mut self, key: Value, value: Value, span: Span) -> R<()> {
+        let key = fit(self.spec.item, key, span)?;
+        let value = fit(self.spec.value, value, span)?;
+        match self.search(&key, span)? {
+            Ok(at) => {
+                let slot = &mut self.values[at];
+                Interp::store_into(slot, value, span)
+            }
+            Err(at) => {
+                if self.count == self.capacity {
+                    return Err(self.full(span));
+                }
+                // O(n): the keys after `at` move up one place.
+                self.items.insert(at, key);
+                self.values.insert(at, value);
+                self.count += 1;
+                Ok(())
+            }
+        }
+    }
+
+    /// The items in iteration order: a queue oldest first, a set in
+    /// sorted order, a map's keys in sorted order.
+    pub fn items(&self) -> Vec<Value> {
+        match self.spec.kind {
+            CollKind::Queue => (0..self.count)
+                .map(|k| self.items[(self.head + k) % self.capacity].clone())
+                .collect(),
+            CollKind::Set | CollKind::Map => self.items.clone(),
+        }
+    }
+
+    /// `a := b;` between collections: copy the items; `a` keeps its own
+    /// capacity.
+    pub fn assign(&mut self, other: &Collection, span: Span) -> R<()> {
+        if other.spec.kind != self.spec.kind {
+            return Err(rt(
+                "L1010",
+                span,
+                format!(
+                    "cannot store a {} where a {} is held",
+                    other.kind_word(),
+                    self.kind_word()
+                ),
+            ));
+        }
+        if other.count > self.capacity {
+            return Err(self.full(span));
+        }
+        let mut fresh = Collection::new(self.spec, self.capacity);
+        match self.spec.kind {
+            CollKind::Queue => {
+                for (k, item) in other.items().into_iter().enumerate() {
+                    fresh.items[k] = item;
+                }
+            }
+            CollKind::Set | CollKind::Map => {
+                fresh.items = other.items.clone();
+                fresh.values = other.values.clone();
+            }
+        }
+        fresh.count = other.count;
+        *self = fresh;
+        Ok(())
+    }
+
+    pub fn display(&self) -> String {
+        let keys = self.items();
+        let parts: Vec<String> = match self.spec.kind {
+            CollKind::Map => keys
+                .iter()
+                .zip(&self.values)
+                .map(|(k, v)| format!("{} := {}", k.display(), v.display()))
+                .collect(),
+            _ => keys.iter().map(Value::display).collect(),
+        };
+        format!("{{{}}}", parts.join(", "))
+    }
+}
+
+/// The items a for-each visits (R76): an array's elements, or a
+/// collection's items in order (a map: its keys).
+pub fn items_of(v: Value, span: Span) -> R<Vec<Value>> {
+    match v {
+        Value::Array(items) => Ok(items),
+        Value::Collection(c) => Ok(c.items()),
+        v => Err(rt(
+            "L1010",
+            span,
+            format!(
+                "`for ... in` needs an array or a collection, found a {}",
+                v.kind()
+            ),
+        )),
+    }
+}
+
+/// `array[start for length]` (or `[start for all]`): a copy of the window.
+/// Views are only ever read, so a copy behaves exactly like the window.
+pub fn view(base: &Value, start: i128, length: Option<i128>, span: Span) -> R<Value> {
+    let Value::Array(items) = base else {
+        return Err(rt(
+            "L1010",
+            span,
+            format!("a view needs an array, found a {}", base.kind()),
+        ));
+    };
+    let n = items.len() as i128;
+    if start < 0 || start > n {
+        return Err(rt(
+            "L1001",
+            span,
+            format!("a view starts at {start}, outside 0..{n}"),
+        ));
+    }
+    let length = length.unwrap_or(n - start);
+    if length < 0 || start + length > n {
+        return Err(rt(
+            "L1001",
+            span,
+            format!("the view [{start} for {length}] goes past the end of an array of {n}"),
+        ));
+    }
+    Ok(Value::Array(
+        items[start as usize..(start + length) as usize].to_vec(),
+    ))
+}
+
+/// The characters of a text that are data. Trailing spaces are padding
+/// (R21), so they never match; a single character is itself, even a space.
+fn text_bytes(v: &Value, span: Span) -> R<Vec<u8>> {
+    match v {
+        Value::Char(c) => Ok(vec![*c]),
+        Value::Array(items) => {
+            let mut bytes = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::Char(c) => bytes.push(*c),
+                    other => {
+                        return Err(rt(
+                            "L1010",
+                            span,
+                            format!("expected text, found an array of {}s", other.kind()),
+                        ))
+                    }
+                }
+            }
+            while bytes.last() == Some(&b' ') {
+                bytes.pop();
+            }
+            Ok(bytes)
+        }
+        other => Err(rt(
+            "L1010",
+            span,
+            format!("expected text, found a {}", other.kind()),
+        )),
+    }
+}
+
+/// `t.find(other)`: the first position of `other` in `t`.
+pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
+    let (t, p) = (text_bytes(t, span)?, text_bytes(other, span)?);
+    if p.len() > t.len() {
+        return Ok(None);
+    }
+    Ok((0..=t.len() - p.len()).find(|&i| t[i..i + p.len()] == p[..]))
+}
+
+/// `t.parse_integer()`: an optional `-` and digits at the start of `t`,
+/// stopping at the first character that isn't a digit. `None` if there
+/// are no digits.
+pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
+    let bytes = text_bytes(t, span)?;
+    let negative = bytes.first() == Some(&b'-');
+    let digits = &bytes[usize::from(negative)..];
+    let count = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+    if count == 0 {
+        return Ok(None);
+    }
+    let mut value: i128 = 0;
+    for d in &digits[..count] {
+        value = value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(i128::from(d - b'0')))
+            .ok_or_else(|| rt("L1009", span, "the number is too large"))?;
+    }
+    Ok(Some(if negative { -value } else { value }))
+}
+
+/// `character_from_code(n)`: the ASCII character with code `n`.
+pub fn character_from_code(n: i128, span: Span) -> R<Value> {
+    if (0..=127).contains(&n) {
+        Ok(Value::Char(n as u8))
+    } else {
+        Err(rt(
+            "L1019",
+            span,
+            format!("{n} is not an ASCII code (0..127)"),
+        ))
+    }
+}
+
+fn collection(v: &Value, m: Method, span: Span) -> R<&Collection> {
+    match v {
+        Value::Collection(c) => Ok(c),
+        other => Err(rt(
+            "L1010",
+            span,
+            format!(
+                "`{}` needs a collection, found a {}",
+                m.name(),
+                other.kind()
+            ),
+        )),
+    }
+}
+
+/// A method that only reads its receiver (R85 call style).
+pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value> {
+    let arg = |k: usize| args.get(k).cloned().unwrap_or(Value::Null);
+    match m {
+        Method::PeekFirst | Method::PeekLast => {
+            Ok(collection(receiver, m, span)?.peek(m == Method::PeekLast))
+        }
+        Method::IndexOf => collection(receiver, m, span)?.index_of(arg(0), span),
+        Method::StartsWith => {
+            let (t, p) = (text_bytes(receiver, span)?, text_bytes(&arg(0), span)?);
+            Ok(Value::Bool(t.starts_with(&p)))
+        }
+        Method::Find => Ok(match find(receiver, &arg(0), span)? {
+            Some(at) => Value::Int(at as i128),
+            None => Value::Null,
+        }),
+        Method::ParseInteger => Ok(match parse_integer(receiver, span)? {
+            Some(n) => Value::Int(n),
+            None => Value::Null,
+        }),
+        Method::Add | Method::TakeFirst | Method::TakeLast => Err(rt(
+            "L0621",
+            span,
+            format!("`{}` changes a collection variable", m.name()),
+        )),
+    }
+}
+
+/// A method called on a variable: `add` and the takes change it; the
+/// others read it. Returns the result (none for `add`).
+pub fn change(m: Method, receiver: &mut Value, args: Vec<Value>, span: Span) -> R<Option<Value>> {
+    if !m.changes() {
+        return read(m, receiver, &args, span).map(Some);
+    }
+    let Value::Collection(c) = receiver else {
+        return Err(rt(
+            "L1010",
+            span,
+            format!(
+                "`{}` needs a collection, found a {}",
+                m.name(),
+                receiver.kind()
+            ),
+        ));
+    };
+    match m {
+        Method::Add => {
+            let item = args.into_iter().next().unwrap_or(Value::Null);
+            c.add(item, span)?;
+            Ok(None)
+        }
+        Method::TakeLast => Ok(Some(c.take(true))),
+        _ => Ok(Some(c.take(false))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(s: &str) -> Value {
+        Value::Array(s.bytes().map(Value::Char).collect())
+    }
+
+    #[test]
+    fn text_helpers_ignore_trailing_padding() {
+        let s = Span::default();
+        let t = text("ab cd   ");
+        assert_eq!(find(&t, &text("cd"), s).unwrap(), Some(3));
+        assert_eq!(find(&t, &Value::Char(b' '), s).unwrap(), Some(2));
+        assert_eq!(find(&text("ab  "), &Value::Char(b' '), s).unwrap(), None);
+        assert_eq!(parse_integer(&text("-42,7"), s).unwrap(), Some(-42));
+        assert_eq!(parse_integer(&text("x1"), s).unwrap(), None);
+        assert_eq!(parse_integer(&text("-"), s).unwrap(), None);
+    }
+
+    #[test]
+    fn queue_is_a_ring_buffer() {
+        let s = Span::default();
+        let spec = Spec {
+            kind: CollKind::Queue,
+            item: Fit::Any,
+            value: Fit::Any,
+        };
+        let mut q = Collection::new(spec, 2);
+        q.add(Value::Int(1), s).unwrap();
+        q.add(Value::Int(2), s).unwrap();
+        assert_eq!(q.add(Value::Int(3), s).unwrap_err().code, "L1018");
+        assert_eq!(q.take(false), Value::Int(1));
+        q.add(Value::Int(3), s).unwrap();
+        assert_eq!(q.items(), vec![Value::Int(2), Value::Int(3)]);
+        assert_eq!(q.take(true), Value::Int(3));
+        assert_eq!(q.take(true), Value::Int(2));
+        assert_eq!(q.take(true), Value::Null);
+    }
+}

@@ -16,11 +16,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::builtins::Method;
+use crate::collections::{self, Collection, Spec};
 use crate::diag::Diagnostic;
 use crate::interp::{
     bits_width, field_ref, label_matches, mask, navigate_mut, program_types, rt, Interp,
     RecordInfo, RecordValue, Step, Value, R,
 };
+use crate::names;
 use crate::span::Span;
 
 const MAX_INDICES: usize = 8;
@@ -37,6 +40,7 @@ enum Builtin {
     ReadFile,
     FileLength,
     CharacterCode,
+    CharacterFromCode,
     Minimum,
     Maximum,
     ToBits(u8),
@@ -51,6 +55,7 @@ impl Builtin {
             "read_file" => Builtin::ReadFile,
             "file_length" => Builtin::FileLength,
             "character_code" => Builtin::CharacterCode,
+            "character_from_code" => Builtin::CharacterFromCode,
             "minimum" => Builtin::Minimum,
             "maximum" => Builtin::Maximum,
             "to_bits8" => Builtin::ToBits(8),
@@ -73,6 +78,8 @@ struct DeclInfo {
     pad_text: bool,
     /// Bit width from a `__bitsN` name.
     bits: Option<u8>,
+    /// A named text type (R95): (array depth, characters).
+    text: Option<(u8, u32)>,
 }
 
 /// One step of a path: `n` indices (popped from the stack), or a field.
@@ -146,8 +153,33 @@ enum Op {
     CheckParamLen(u32, u8),
     /// Raise a fixed run-time error (e.g. decimals in stage 0).
     Fail(u32),
+    /// Fit the parameter in the slot to a named text type: (slot, array
+    /// depth, characters).
+    FitText(u32, u8, u32),
     /// Reached the end of a function without `return`.
     FallOff(u32),
+    /// Pop `n` items, then the capacity; push a new collection of the
+    /// numbered kind holding them (R92).
+    MakeCollection(u32, u32),
+    /// Pop a collection, then the capacity; push a new collection of the
+    /// numbered kind with a copy of its items.
+    CopyCollection(u32),
+    /// Pop a key; push the map's value for it, or null.
+    MapLoad(Slot),
+    /// Pop a key, then a value; insert or update the key in the map.
+    MapStore(Slot),
+    /// Pop the arguments; run a language-provided method on the value in
+    /// the slot (changing it for `add` and the takes); push any result.
+    MethodAt(Slot, Method, u8),
+    /// Pop the arguments, then the receiver; push the method's result.
+    MethodTop(Method, u8),
+    /// Pop the length (if `true`) and the start; push a view of the array
+    /// in the slot (R84).
+    ViewAt(Slot, bool),
+    /// Pop the length (if `true`), the start, and an array; push a view.
+    ViewTop(bool),
+    /// Pop an array or collection; push the items a for-each visits.
+    Items,
 }
 
 struct Failure {
@@ -180,6 +212,8 @@ pub struct Ir {
     paths: Vec<Vec<PStep>>,
     /// The labels of each `on` branch.
     label_sets: Vec<Vec<OnLabel>>,
+    /// The kind of each collection made by `MakeCollection`.
+    specs: Vec<Spec>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -218,10 +252,13 @@ struct Compiler {
     record_index: HashMap<String, u32>,
     record_decls: HashMap<String, RecordDecl>,
     members: HashMap<String, Value>,
+    /// Named text types and their sizes (R95).
+    texts: HashMap<String, usize>,
 }
 
 pub fn compile(program: &Program) -> Ir {
-    let (record_infos, members) = program_types(program);
+    let types = program_types(program);
+    let record_infos = types.records;
     let mut c = Compiler {
         ir: Ir {
             code: Vec::new(),
@@ -234,6 +271,7 @@ pub fn compile(program: &Program) -> Ir {
             layouts: Vec::new(),
             paths: Vec::new(),
             label_sets: Vec::new(),
+            specs: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -245,7 +283,8 @@ pub fn compile(program: &Program) -> Ir {
         result_name: None,
         record_index: HashMap::new(),
         record_decls: HashMap::new(),
-        members,
+        members: types.members,
+        texts: types.texts,
     };
     for item in &program.items {
         if let Item::Record(r) = item {
@@ -364,6 +403,12 @@ impl Compiler {
                 }
             }
         }
+        // A named text type's parameter holds text of its size (R95).
+        for (k, p) in f.params.iter().enumerate() {
+            if let Some(fit) = self.text_fit(&p.name.norm, p.dims.len()) {
+                self.emit(Op::FitText(k as u32, fit.0, fit.1), p.name.span);
+            }
+        }
         // Preconditions, checked on entry (stage 0; proven later).
         for c in &f.requires {
             self.expr(c);
@@ -428,11 +473,63 @@ impl Compiler {
         self.scopes.pop();
     }
 
+    /// The collection a value name holds, numbered for `MakeCollection`.
+    fn spec(&mut self, norm: &str) -> Option<u32> {
+        let spec = names::unit(norm).and_then(|u| collections::spec_for(u, &self.texts))?;
+        self.ir.specs.push(spec);
+        Some((self.ir.specs.len() - 1) as u32)
+    }
+
+    /// A named text type's fit for a value name with `depth` array sizes.
+    fn text_fit(&self, norm: &str, depth: usize) -> Option<(u8, u32)> {
+        collections::text_size(norm, &self.texts).map(|n| (depth as u8, n as u32))
+    }
+
+    /// Push a collection's starting value: its capacity, then its items
+    /// or the collection it copies (R92).
+    fn collection_value(&mut self, spec: u32, dims: &[Expr], init: &Init, span: Span) {
+        self.expr(&dims[0]);
+        match init {
+            Init::List { items, .. } => {
+                for item in items {
+                    if let Init::Expr(e) = item {
+                        self.expr(e);
+                    }
+                }
+                self.emit(Op::MakeCollection(spec, items.len() as u32), span);
+            }
+            Init::Expr(e) => {
+                self.expr(e);
+                self.emit(Op::CopyCollection(spec), span);
+            }
+            Init::Fill { span, .. } => {
+                let id = self.failure(
+                    "L0820",
+                    "a collection starts empty (`{}`) or with a list of items".into(),
+                    false,
+                );
+                self.emit(Op::Fail(id), *span);
+            }
+        }
+    }
+
     fn decl(&mut self, d: &Decl, slot: Slot) {
+        if let Some(spec) = self.spec(&d.name.norm) {
+            self.collection_value(spec, &d.dims, &d.init, d.span);
+            let info = DeclInfo {
+                sizes: 0,
+                pad_text: false,
+                bits: None,
+                text: None,
+            };
+            self.emit(Op::Declare(slot, info), d.span);
+            return;
+        }
         let mut info = DeclInfo {
             sizes: 0,
             pad_text: false,
             bits: bits_width(&d.name.norm),
+            text: self.text_fit(&d.name.norm, d.dims.len()),
         };
         match &d.init {
             Init::Fill { value, span } => {
@@ -447,7 +544,7 @@ impl Compiler {
                 if let Some(first) = d.dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    info.pad_text = matches!(e.kind, ExprKind::Str(_));
+                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. });
                 }
                 self.expr(e);
             }
@@ -462,6 +559,7 @@ impl Compiler {
             sizes: 0,
             pad_text: false,
             bits: bits_width(norm),
+            text: self.text_fit(norm, dims.len()),
         };
         match init {
             Init::Fill { value, span } => {
@@ -476,7 +574,7 @@ impl Compiler {
                 if let Some(first) = dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    info.pad_text = matches!(e.kind, ExprKind::Str(_));
+                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. });
                 }
                 self.expr(e);
             }
@@ -542,6 +640,7 @@ impl Compiler {
                         sizes: 1,
                         pad_text: matches!(e.kind, ExprKind::Str(_)),
                         bits: None,
+                        text: None,
                     };
                     self.emit(Op::Fit(info), e.span);
                 }
@@ -568,8 +667,19 @@ impl Compiler {
                     .expect("scope")
                     .insert(d.name.norm.clone(), slot);
             }
+            StmtKind::Update { value, .. } if self.lang_method(value).is_some() => {
+                // `q.add(item);` changes the collection in place.
+                self.expr(value);
+            }
             StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
                 match &target.kind {
+                    ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
+                        // `m[key] := value;` (R92): the value, then the key.
+                        self.expr(value);
+                        self.expr(&indices[0]);
+                        let slot = self.resolve(&base.norm);
+                        self.emit(Op::MapStore(slot), target.span);
+                    }
                     ExprKind::Name(n) => {
                         self.expr(value);
                         let slot = self.resolve(&n.norm);
@@ -710,6 +820,8 @@ impl Compiler {
                     let slot = self.next_local;
                     self.next_local += 1;
                     self.expr(&fe.array);
+                    // A collection's items, in order (R92).
+                    self.emit(Op::Items, fe.array.span);
                     self.emit(Op::Set(Slot::Local(slot)), fe.array.span);
                     slot
                 });
@@ -774,6 +886,40 @@ impl Compiler {
 
     fn call(&mut self, callee: &Name, args: &[Expr], span: Span) {
         self.call_on(None, callee, args, span);
+    }
+
+    /// Does the name hold a collection (by its unit)?
+    fn is_collection(&self, norm: &str) -> bool {
+        names::collection_of(norm).is_some()
+    }
+
+    /// The language-provided method a method call names, if any.
+    fn lang_method(&self, e: &Expr) -> Option<Method> {
+        match &e.kind {
+            ExprKind::MethodCall { method, .. } => Method::find(&method.norm),
+            _ => None,
+        }
+    }
+
+    /// A language-provided method (collections and text). A receiver that
+    /// is a plain name is used in place (`add` and the takes change it);
+    /// otherwise the receiver is evaluated first, then the arguments.
+    fn method(&mut self, receiver: &Expr, m: Method, args: &[Expr], span: Span) {
+        let at = match &receiver.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(&n.norm)),
+            _ => {
+                self.expr(receiver);
+                None
+            }
+        };
+        for a in args {
+            self.expr(a);
+        }
+        let op = match at {
+            Some(slot) => Op::MethodAt(slot, m, args.len() as u8),
+            None => Op::MethodTop(m, args.len() as u8),
+        };
+        self.emit(op, span);
     }
 
     /// A call, or with `receiver` the method call `receiver.f(args)`,
@@ -850,7 +996,35 @@ impl Compiler {
                 receiver,
                 method,
                 args,
-            } => self.call_on(Some(receiver), method, args, e.span),
+            } => match Method::find(&method.norm) {
+                Some(m) => self.method(receiver, m, args, e.span),
+                None => self.call_on(Some(receiver), method, args, e.span),
+            },
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => {
+                // A plain array name is read in place, not copied first.
+                let at = match &base.kind {
+                    ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
+                        Some(self.resolve(&n.norm))
+                    }
+                    _ => {
+                        self.expr(base);
+                        None
+                    }
+                };
+                self.expr(start);
+                if let Some(l) = length {
+                    self.expr(l);
+                }
+                let op = match at {
+                    Some(slot) => Op::ViewAt(slot, length.is_some()),
+                    None => Op::ViewTop(length.is_some()),
+                };
+                self.emit(op, e.span);
+            }
             ExprKind::RecordLit { ty, fields, .. } => {
                 let decl = self.record_decls[&ty.norm].clone();
                 let mut layout = Vec::new();
@@ -881,6 +1055,12 @@ impl Compiler {
                 self.expr(default);
                 let end = self.here();
                 self.patch(start, end);
+            }
+            ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
+                // `m[key]`: the value, or null (R92).
+                self.expr(&indices[0]);
+                let slot = self.resolve(&base.norm);
+                self.emit(Op::MapLoad(slot), e.span);
             }
             ExprKind::Index { base, indices } => {
                 for i in indices {
@@ -1365,6 +1545,91 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Op::Fail(id) | Op::FallOff(id) => return Err(self.failure(*id, span)),
+                Op::FitText(slot, depth, n) => {
+                    let caller = self.frames.last().map_or(span, |f| f.call_span);
+                    let slot = self.slot_mut(Slot::Local(*slot));
+                    let v = std::mem::replace(slot, Value::Null);
+                    *slot = collections::fit_text_at(v, *depth as usize, *n as usize, caller)?;
+                }
+                Op::MakeCollection(spec, n) => {
+                    let start = self.stack.len() - *n as usize;
+                    let items: Vec<Value> = self.stack.drain(start..).collect();
+                    let mut c = self.new_collection(*spec, span)?;
+                    for item in items {
+                        c.add(item, span)?;
+                    }
+                    self.stack.push(Value::Collection(Box::new(c)));
+                }
+                Op::CopyCollection(spec) => {
+                    let v = self.pop();
+                    let c = self.new_collection(*spec, span)?;
+                    let mut target = Value::Collection(Box::new(c));
+                    Interp::store_into(&mut target, v, span)?;
+                    self.stack.push(target);
+                }
+                Op::MapLoad(slot) => {
+                    let key = self.pop();
+                    let v = match self.slot_ref(*slot) {
+                        Value::Collection(c) => c.get(key, span)?,
+                        other => {
+                            return Err(rt(
+                                "L1010",
+                                span,
+                                format!("indexing a {} with a key", other.kind()),
+                            ))
+                        }
+                    };
+                    self.stack.push(v);
+                }
+                Op::MapStore(slot) => {
+                    let key = self.pop();
+                    let v = self.pop();
+                    match self.slot_mut(*slot) {
+                        Value::Collection(c) => c.set(key, v, span)?,
+                        other => {
+                            return Err(rt(
+                                "L1010",
+                                span,
+                                format!("indexing a {} with a key", other.kind()),
+                            ))
+                        }
+                    }
+                }
+                Op::MethodAt(slot, m, argc) => {
+                    let start = self.stack.len() - *argc as usize;
+                    let args: Vec<Value> = self.stack.drain(start..).collect();
+                    let result = if m.changes() {
+                        collections::change(*m, self.slot_mut(*slot), args, span)?
+                    } else {
+                        Some(collections::read(*m, self.slot_ref(*slot), &args, span)?)
+                    };
+                    if let Some(v) = result {
+                        self.stack.push(v);
+                    }
+                }
+                Op::MethodTop(m, argc) => {
+                    let start = self.stack.len() - *argc as usize;
+                    let args: Vec<Value> = self.stack.drain(start..).collect();
+                    let receiver = self.pop();
+                    let v = collections::read(*m, &receiver, &args, span)?;
+                    self.stack.push(v);
+                }
+                Op::ViewAt(slot, has_length) => {
+                    let (start, length) = self.view_bounds(*has_length, span)?;
+                    let v = collections::view(self.slot_ref(*slot), start, length, span)?;
+                    self.stack.push(v);
+                }
+                Op::ViewTop(has_length) => {
+                    let (start, length) = self.view_bounds(*has_length, span)?;
+                    let base = self.pop();
+                    let v = collections::view(&base, start, length, span)?;
+                    self.stack.push(v);
+                }
+                Op::Items => {
+                    let v = self.pop();
+                    let items = collections::items_of(v, span)?;
+                    self.stack.push(Value::Array(items));
+                }
             }
         }
     }
@@ -1385,7 +1650,8 @@ impl<'a> Vm<'a> {
                 }
             };
             if let Value::Array(items) = &mut v {
-                if info.pad_text {
+                // A text literal or a view of text is padded (R21, R84).
+                if info.pad_text && items.iter().all(|x| matches!(x, Value::Char(_))) {
                     if items.len() > size {
                         return Err(rt("L0620", span, "text is longer than the array"));
                     }
@@ -1407,7 +1673,37 @@ impl<'a> Vm<'a> {
         if let Some(w) = info.bits {
             v = Interp::size_bits(v, w, span)?;
         }
+        if let Some((depth, n)) = info.text {
+            v = collections::fit_text_at(v, depth as usize, n as usize, span)?;
+        }
         Ok(v)
+    }
+
+    /// A new, empty collection: pop its capacity.
+    fn new_collection(&mut self, spec: u32, span: Span) -> R<Collection> {
+        match self.pop() {
+            Value::Int(n) if n > 0 => Ok(Collection::new(self.ir.specs[spec as usize], n as usize)),
+            _ => Err(rt("L0615", span, "a capacity must be positive")),
+        }
+    }
+
+    /// Pop a view's length (if it has one) and start.
+    fn view_bounds(&mut self, has_length: bool, span: Span) -> R<(i128, Option<i128>)> {
+        let int = |v: Value| match v {
+            Value::Int(i) => Ok(i),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a number, found a {}", v.kind()),
+            )),
+        };
+        let length = if has_length {
+            Some(int(self.pop())?)
+        } else {
+            None
+        };
+        let start = int(self.pop())?;
+        Ok((start, length))
     }
 
     /// Pop the indices of a path (pushed root first).
@@ -1510,6 +1806,10 @@ impl<'a> Vm<'a> {
                     format!("expected a character, found a {}", v.kind()),
                 )),
             },
+            Builtin::CharacterFromCode => {
+                let n = int(next())?;
+                collections::character_from_code(n, span).map(Some)
+            }
             Builtin::Minimum | Builtin::Maximum => {
                 let a = next();
                 let c = next();
@@ -1587,6 +1887,10 @@ fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i128], span: Span) -> 
 
 /// `.length` (fixed size) or `.size()` (used length of padded text).
 fn length(v: &Value, used: bool, span: Span) -> R<i128> {
+    if let Value::Collection(c) = v {
+        // R58: the capacity, or how many items are in it now.
+        return Ok(if used { c.len() } else { c.capacity } as i128);
+    }
     let Value::Array(items) = v else {
         return Err(rt("L1010", span, "`.length` needs an array"));
     };

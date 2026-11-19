@@ -38,6 +38,13 @@ pub const ALL: &[Builtin] = &[
         summary: "character_code(character): ASCII code of a character",
     },
     Builtin {
+        name: "character_from_code",
+        is_procedure: false,
+        arity: 1,
+        summary: "character_from_code(code): the character with an ASCII code in 0..127 \
+                  (the inverse of character_code)",
+    },
+    Builtin {
         name: "minimum",
         is_procedure: false,
         arity: 2,
@@ -89,4 +96,70 @@ pub const ALL: &[Builtin] = &[
 
 pub fn find(norm: &str) -> Option<&'static Builtin> {
     ALL.iter().find(|b| b.name == norm)
+}
+
+/// Language-provided methods (R85 call style): the collection methods
+/// (R92) and the text helpers. `x.add(item)` is a statement; the others
+/// give a value. Their names are reserved, so no procedure may use them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// `q.add(item);`: at the end of a queue, in order in a set.
+    Add,
+    /// Remove and return the first item (oldest; smallest key), or null.
+    TakeFirst,
+    /// Remove and return the last item (newest; largest key), or null.
+    TakeLast,
+    PeekFirst,
+    PeekLast,
+    /// `s.index_of(item)`: the position in sorted order, or null.
+    IndexOf,
+    /// `t.starts_with(other)`: a flag.
+    StartsWith,
+    /// `t.find(other)`: the first position of `other` in `t`, or null.
+    Find,
+    /// `t.parse_integer()`: an optional `-` and digits at the start.
+    ParseInteger,
+}
+
+pub const METHODS: &[(&str, Method, usize)] = &[
+    ("add", Method::Add, 1),
+    ("take_first", Method::TakeFirst, 0),
+    ("take_last", Method::TakeLast, 0),
+    ("peek_first", Method::PeekFirst, 0),
+    ("peek_last", Method::PeekLast, 0),
+    ("index_of", Method::IndexOf, 1),
+    ("starts_with", Method::StartsWith, 1),
+    ("find", Method::Find, 1),
+    ("parse_integer", Method::ParseInteger, 0),
+];
+
+impl Method {
+    pub fn find(norm: &str) -> Option<Method> {
+        METHODS.iter().find(|m| m.0 == norm).map(|m| m.1)
+    }
+
+    pub fn name(self) -> &'static str {
+        METHODS.iter().find(|m| m.1 == self).map_or("", |m| m.0)
+    }
+
+    pub fn arity(self) -> usize {
+        METHODS.iter().find(|m| m.1 == self).map_or(0, |m| m.2)
+    }
+
+    /// Methods that change the collection they are called on.
+    pub fn changes(self) -> bool {
+        matches!(self, Method::Add | Method::TakeFirst | Method::TakeLast)
+    }
+
+    pub fn is_take(self) -> bool {
+        matches!(self, Method::TakeFirst | Method::TakeLast)
+    }
+
+    /// The text helpers (the others belong to collections).
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Method::StartsWith | Method::Find | Method::ParseInteger
+        )
+    }
 }

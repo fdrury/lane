@@ -128,6 +128,55 @@ pub fn unit(norm: &str) -> Option<&str> {
     norm.split_once("__").map(|(_, u)| u)
 }
 
+/// The three kinds of collection (R92).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollKind {
+    Queue,
+    Set,
+    Map,
+}
+
+impl CollKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            CollKind::Queue => "queue",
+            CollKind::Set => "set",
+            CollKind::Map => "map",
+        }
+    }
+}
+
+/// A collection's unit names its kind last (R89, R95): `point_queue`,
+/// `point_set`, `wire_name_to_count_i_map`. Returns the kind and what comes
+/// before it (the element type, or for a map `key_to_value`).
+pub fn collection(unit: &str) -> Option<(CollKind, &str)> {
+    for (suffix, kind) in [
+        ("_queue", CollKind::Queue),
+        ("_set", CollKind::Set),
+        ("_map", CollKind::Map),
+    ] {
+        if let Some(inner) = unit.strip_suffix(suffix) {
+            if !inner.is_empty() {
+                return Some((kind, inner));
+            }
+        }
+    }
+    None
+}
+
+/// The collection a value name holds, if any (`seen__point_set`).
+pub fn collection_of(norm: &str) -> Option<(CollKind, &str)> {
+    unit(norm).and_then(collection)
+}
+
+/// A map's key and value types: `wire_name_to_count_i` is keyed by
+/// `wire_name` and holds `count_i`. The key is everything before the first
+/// `_to_`, so a key type's own name can't contain `_to_`.
+pub fn map_parts(inner: &str) -> Option<(&str, &str)> {
+    let (key, value) = inner.split_once("_to_")?;
+    (!key.is_empty() && !value.is_empty()).then_some((key, value))
+}
+
 /// A nullable unit (R82): `n` before a number's representation letter
 /// (`position_ni`), or a final `_n` on anything else (`flag_n`, `point_n`).
 /// Returns the unit without the nullable mark (`position_i`, `flag`).
@@ -162,7 +211,7 @@ pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Opt
         return match letter {
             Some("n") | None => None,
             Some(l) => Some(format!(
-                "`__{base}` is a record or choice, not a number, so it takes no representation letter (found `_{l}`; a nullable one ends in `_n`)"
+                "`__{base}` is a type from a recipe (a record, choice, or named text type), not a number, so it takes no representation letter (found `_{l}`; a nullable one ends in `_n`)"
             )),
         };
     }
@@ -225,6 +274,23 @@ mod tests {
         assert!(is_capitalized_words("Front__Wheel_State"));
         assert!(!is_capitalized_words("front__Wheel_State"));
         assert!(!is_capitalized_words("WHEEL_STATE"));
+    }
+
+    #[test]
+    fn collection_units_name_their_kind_last() {
+        assert_eq!(collection("point_queue"), Some((CollKind::Queue, "point")));
+        assert_eq!(collection("count_i_set"), Some((CollKind::Set, "count_i")));
+        assert_eq!(
+            collection_of("signals__wire_name_to_count_i_map"),
+            Some((CollKind::Map, "wire_name_to_count_i"))
+        );
+        assert_eq!(
+            map_parts("wire_name_to_count_i"),
+            Some(("wire_name", "count_i"))
+        );
+        assert_eq!(map_parts("count_i"), None);
+        assert_eq!(collection("set"), None);
+        assert_eq!(collection("count_i"), None);
     }
 
     #[test]

@@ -18,15 +18,15 @@ set cpo&vim
 syn case match
 
 " --- Keywords --------------------------------------------------------------
-syn keyword laneDeclaration constant variable function procedure void record choice
+syn keyword laneDeclaration constant variable function procedure void record choice type
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is otherwise
 syn keyword laneContract    requires ensures
 syn keyword laneLiteral     true false null
 syn keyword laneOther       out all use
+syn keyword laneCollection  queue set map
 " Planned keywords (not reserved by the compiler yet).
 syn keyword laneDeclaration outcome
-syn keyword laneCollection  fifo lifo set map
 
 " --- Names -----------------------------------------------------------------
 " A name is description__unit_rep: description words, the `__` separator,

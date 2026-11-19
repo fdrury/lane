@@ -11,6 +11,7 @@
 mod ast;
 mod builtins;
 mod check;
+mod collections;
 mod diag;
 mod help;
 mod interp;
@@ -96,6 +97,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
             match &mut item {
                 ast::Item::Record(d) => d.file = Some(r.file.clone()),
                 ast::Item::Choice(d) => d.file = Some(r.file.clone()),
+                ast::Item::TextType(d) => d.file = Some(r.file.clone()),
                 _ => {}
             }
             items.push(item);
@@ -1055,6 +1057,7 @@ procedure main(void) {
             include_str!("names.rs"),
             include_str!("interp.rs"),
             include_str!("vm.rs"),
+            include_str!("collections.rs"),
             include_str!("main.rs"),
             include_str!("native/codegen.rs"),
             include_str!("native/runtime.rs"),
@@ -1805,7 +1808,7 @@ variable Count__Count_I := 0;
     }
 
     #[test]
-    fn aoc_days_7_and_9_use_records_choices_and_nullables() {
+    fn aoc_days_6_7_and_9_use_records_collections_and_views() {
         let recipes = vec![super::Recipe {
             file: "aoc2015.recipe".into(),
             source: include_str!("../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
@@ -1813,6 +1816,28 @@ variable Count__Count_I := 0;
         let dir = std::env::temp_dir().join(format!("lane-aoc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("input_day06.txt"),
+            "[AoC example removed]\n[AoC example removed]\n\
+             [AoC example removed]\n",
+        )
+        .unwrap();
+        // Day 6 runs on the VM only: a million-cell grid takes the
+        // tree-walker half a minute in a debug build. The constructs it uses
+        // (views, `starts_with`, `find`, `parse_integer`, `on` over a
+        // choice) are run on both engines by the tests above.
+        let day06 = include_str!("../../../projects/advent-of-code/2015/day06.lane");
+        let mut out = Vec::new();
+        let result = super::run_program(
+            super::Engine::Vm,
+            day06,
+            &recipes,
+            "solve",
+            dir.clone(),
+            &mut out,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(String::from_utf8(out).unwrap(), "[AoC example removed]\n[AoC example removed]\n");
         std::fs::write(
             dir.join("input_day07.txt"),
             "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
@@ -1859,5 +1884,555 @@ variable Count__Count_I := 0;
 true
 "
         );
+    }
+
+    // ----- named text types, collections, views, text helpers -------------
+    // (R84, R85, R88, R92, R95)
+
+    const MORE_TYPES: &str = "type wire_name is text[2];
+
+record Point {
+    x__count_i;
+    y__count_i;
+}
+
+record Link {
+    from__wire_name;
+    to__wire_name_n;
+}
+";
+
+    /// The test types plus a named text type and two more records.
+    fn more() -> Vec<super::Recipe> {
+        let mut r = types();
+        r.push(super::Recipe {
+            file: "more.recipe".into(),
+            source: MORE_TYPES.into(),
+        });
+        r
+    }
+
+    fn more_run(src: &str) -> Result<String, Vec<&'static str>> {
+        run_in(&more(), src, "main", std::path::PathBuf::from("."))
+    }
+
+    fn more_codes(src: &str) -> Vec<&'static str> {
+        super::front_end_with(src, &more())
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    /// Codes for a recipe on its own (and an empty program).
+    fn recipe_codes(recipe: &str) -> Vec<&'static str> {
+        let r = vec![super::Recipe {
+            file: "bad.recipe".into(),
+            source: recipe.into(),
+        }];
+        super::front_end_with("", &r)
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    }
+
+    #[test]
+    fn named_text_types() {
+        let src = main_with(
+            "    variable name__wire_name := \"a\";
+    print(name__wire_name.length);
+    print(name__wire_name.size());
+    print(name__wire_name == \"a \");
+    name__wire_name := \"xy\";
+    print(name__wire_name);
+    name__wire_name := \"q\";
+    print(name__wire_name == \"q \");
+    variable names__wire_name[2] := { all \"b\" };
+    names__wire_name[1] := \"cd\";
+    print(names__wire_name[0] == \"b \");
+    print(names__wire_name[1]);
+    variable link__link := Link {
+        from__wire_name := \"e\",
+        to__wire_name_n := null,
+    };
+    link__link.to__wire_name_n := \"fg\";
+    print(link__link);
+    start context_to on link__link.to__wire_name_n {
+        null {
+            leave context_to;
+        }
+        not null {
+            print(link__link.to__wire_name_n == \"fg\");
+            leave context_to;
+        }
+    } end context_to
+    variable maybe__wire_name_n := null;
+    print(maybe__wire_name_n is null);
+",
+        );
+        assert_eq!(
+            more_run(&src).unwrap(),
+            "2\n1\ntrue\nxy\ntrue\ntrue\ncd\n\
+             Link { from__wire_name := e, to__wire_name_n := fg }\ntrue\ntrue\n"
+        );
+        // A parameter of a named text type is padded on the way in.
+        let second = "function second__character(name__wire_name) {
+    return name__wire_name[1];
+}
+";
+        let src = format!(
+            "{second}{}",
+            main_with(
+                "    print(second__character(\"q\") == \" \");\n    print(second__character(\"qr\"));\n"
+            )
+        );
+        assert_eq!(more_run(&src).unwrap(), "true\nr\n");
+        // Text never silently loses characters.
+        let src = format!(
+            "{second}{}",
+            main_with("    print(second__character(\"qrs\"));\n")
+        );
+        assert_eq!(more_run(&src).unwrap_err(), vec!["L1011"]);
+        let long =
+            main_with("    variable name__wire_name := \"a\";\n    name__wire_name := \"abc\";\n");
+        assert_eq!(more_run(&long).unwrap_err(), vec!["L1011"]);
+        assert_eq!(
+            more_codes(&main_with("    variable name__wire_name := \"abc\";\n")),
+            vec!["L0620"]
+        );
+        // A named text type takes no representation letter.
+        assert_eq!(
+            more_codes(&main_with("    variable name__wire_name_i := \"a\";\n")),
+            vec!["L0409"]
+        );
+        // The declaration: lower case, from `text`, a positive size, a name
+        // that can't be mistaken for a unit, and only in a recipe.
+        for bad in [
+            "type Wire_Name is text[2];\n",
+            "type count_i is text[2];\n",
+            "type flag is text[2];\n",
+            "type point_set is text[2];\n",
+            "type tag is count[2];\n",
+            "type tag is text[0];\n",
+        ] {
+            assert_eq!(recipe_codes(bad), vec!["L0819"], "{bad}");
+        }
+        assert_eq!(
+            recipe_codes("type tag is text[2];\nrecord Tag {\n    a__count_i;\n}\n"),
+            vec!["L0604"]
+        );
+        assert!(codes("type tag is text[2];\n").contains(&"L0802"));
+    }
+
+    #[test]
+    fn queues_sets_and_maps() {
+        let src = format!(
+            "function with_origin__point_set(points__point_set) {{
+    variable result__point_set[4] := points__point_set;
+    result__point_set.add(Point {{
+        x__count_i := 0,
+        y__count_i := 0,
+    }});
+    return result__point_set;
+}}
+function total__count_i(numbers__count_i_queue) {{
+    variable sum__count_i := 0;
+    start context_each for n__count_i in numbers__count_i_queue {{
+        sum__count_i += n__count_i;
+        restart context_each;
+    }} end context_each
+    return sum__count_i;
+}}
+{}",
+            main_with(
+                "    variable todo__count_i_queue[3] := {
+        5,
+        6,
+    };
+    todo__count_i_queue.add(7);
+    print(todo__count_i_queue);
+    print(todo__count_i_queue.size());
+    print(todo__count_i_queue.length);
+    variable first__count_ni := todo__count_i_queue.take_first();
+    print(first__count_ni otherwise 0);
+    todo__count_i_queue.add(8);
+    print(todo__count_i_queue.peek_first() otherwise 0);
+    print(todo__count_i_queue.peek_last() otherwise 0);
+    null := todo__count_i_queue.take_last();
+    print(todo__count_i_queue);
+    print(total__count_i(todo__count_i_queue));
+    variable empty__count_i_queue[2] := {};
+    constant NOTHING__COUNT_NI := empty__count_i_queue.take_last();
+    print(NOTHING__COUNT_NI is null);
+    variable seen__count_i_set[8] := {
+        30,
+        -4,
+        12,
+    };
+    seen__count_i_set.add(12);
+    seen__count_i_set.add(0);
+    print(seen__count_i_set);
+    print(seen__count_i_set.index_of(12) otherwise -1);
+    print(seen__count_i_set.index_of(5) is null);
+    constant SMALLEST__COUNT_NI := seen__count_i_set.take_first();
+    print(SMALLEST__COUNT_NI otherwise 0);
+    variable names__wire_name_set[4] := {
+        \"b\",
+        \"ab\",
+        \"B\",
+    };
+    print(names__wire_name_set);
+    variable points__point_set[4] := {
+        Point {
+            x__count_i := 2,
+            y__count_i := 1,
+        },
+        Point {
+            x__count_i := 1,
+            y__count_i := 5,
+        },
+        Point {
+            x__count_i := 1,
+            y__count_i := 2,
+        },
+    };
+    points__point_set.with_origin__point_set();
+    start context_points for p__point in points__point_set {
+        print((p__point.x__count_i * 10) + p__point.y__count_i);
+        restart context_points;
+    } end context_points
+    variable gates__gate_set[3] := {
+        NOT__GATE,
+        AND__GATE,
+    };
+    print(gates__gate_set);
+    variable signals__wire_name_to_count_i_map[3] := {};
+    signals__wire_name_to_count_i_map[\"x\"] := 1;
+    signals__wire_name_to_count_i_map[\"ab\"] := 2;
+    signals__wire_name_to_count_i_map[\"x\"] := 3;
+    print(signals__wire_name_to_count_i_map);
+    print(signals__wire_name_to_count_i_map[\"x\"] otherwise 0);
+    print(signals__wire_name_to_count_i_map[\"zz\"] is null);
+    print(signals__wire_name_to_count_i_map.size());
+    start context_keys for key__wire_name in signals__wire_name_to_count_i_map {
+        print(key__wire_name);
+        restart context_keys;
+    } end context_keys
+    constant LARGEST__COUNT_NI := signals__wire_name_to_count_i_map.take_last();
+    print(LARGEST__COUNT_NI otherwise 0);
+    print(signals__wire_name_to_count_i_map);
+",
+            )
+        );
+        assert_eq!(
+            more_run(&src).unwrap(),
+            "{5, 6, 7}\n3\n3\n5\n6\n8\n{6, 7}\n13\ntrue\n\
+             {-4, 0, 12, 30}\n2\ntrue\n-4\n{B, ab, b}\n0\n12\n15\n21\n\
+             {AND__GATE, NOT__GATE}\n{ab := 2, x := 3}\n3\ntrue\n2\nab\nx\n3\n{ab := 2}\n"
+        );
+    }
+
+    #[test]
+    fn collection_errors() {
+        let check = |body: &str| more_codes(&main_with(body));
+        // Declarations: one capacity, starting empty or with items.
+        assert_eq!(
+            check("    variable q__count_i_queue := {};\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            check("    variable q__count_i_queue[2][3] := {};\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            check("    variable m__wire_name_to_count_i_map[2] := {\n        \"a\",\n    };\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            check("    variable q__count_i_queue[1] := {\n        1,\n        2,\n    };\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            check("    variable q__count_i_queue[2] := { all 0 };\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            more_codes("function f__count_i(q__count_i_queue[]) {\n    return 1;\n}\n"),
+            vec!["L0820"]
+        );
+        assert_eq!(
+            recipe_codes("record Bag {\n    items__count_i_queue[4];\n}\n"),
+            vec!["L0820"]
+        );
+        // What a collection holds: exact keys, no nullable items, no
+        // collections, sized text, and a representation letter.
+        for bad in [
+            "s__count_q_set",
+            "m__count_i_map",
+            "m__count_r_to_count_i_map",
+            "q__text_queue",
+            "q__count_ni_queue",
+            "q__count_i_set_queue",
+            "q__count_queue",
+        ] {
+            assert_eq!(
+                check(&format!("    variable {bad}[2] := {{}};\n")),
+                vec!["L0821"],
+                "{bad}"
+            );
+        }
+        // Values may carry error; only keys must be exact.
+        assert!(check("    variable m__wire_name_to_volts_q_map[2] := {};\n").is_empty());
+        let header = "    variable q__count_i_queue[2] := {};
+    variable m__wire_name_to_point_map[2] := {};
+    variable n__count_i := 1;
+";
+        let with = |body: &str| check(&format!("{header}{body}"));
+        assert!(with("").is_empty());
+        // Methods belong to the right kinds, and a take stands alone on
+        // the right of `:=`.
+        assert_eq!(
+            with("    m__wire_name_to_point_map.add(1);\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(
+            with("    print(q__count_i_queue.index_of(1) otherwise 0);\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(
+            with("    print(q__count_i_queue.take_first() otherwise 0);\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(
+            with("    null := q__count_i_queue.add(1);\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(with("    n__count_i.add(1);\n"), vec!["L0822"]);
+        assert_eq!(with("    print(q__count_i_queue[0]);\n"), vec!["L0822"]);
+        assert_eq!(
+            with("    m__wire_name_to_point_map[\"a\"].x__count_i := 1;\n"),
+            vec!["L0822"]
+        );
+        assert_eq!(with("    q__count_i_queue.take_first();\n"), vec!["L0612"]);
+        assert_eq!(with("    q__count_i_queue.add();\n"), vec!["L0618"]);
+        assert_eq!(
+            with("    q__count_i_queue.add(Point {\n        x__count_i := 1,\n        y__count_i := 2,\n    });\n"),
+            vec!["L0818"]
+        );
+        assert_eq!(
+            with("    print(q__count_i_queue == q__count_i_queue);\n"),
+            vec!["L0810"]
+        );
+        // A map's value may be missing.
+        assert_eq!(
+            with("    print(m__wire_name_to_point_map[\"a\"].x__count_i);\n"),
+            vec!["L0815"]
+        );
+        // Method names are reserved.
+        assert_eq!(
+            more_codes("procedure add(void) {\n    return;\n}\n"),
+            vec!["L0604"]
+        );
+        // Parameters are read-only, and functions don't change globals.
+        assert_eq!(
+            more_codes(
+                "function first__count_ni(q__count_i_queue) {
+    variable x__count_ni := q__count_i_queue.take_first();
+    return x__count_ni;
+}
+"
+            ),
+            vec!["L0606"]
+        );
+        assert_eq!(
+            more_codes(
+                "variable g__count_i_queue[2] := {};
+function f__count_i(a__count_i) {
+    g__count_i_queue.add(a__count_i);
+    return 1;
+}
+"
+            ),
+            vec!["L0614"]
+        );
+    }
+
+    #[test]
+    fn a_full_collection_stops_with_l1018() {
+        for body in [
+            "    variable q__count_i_queue[1] := {};\n    q__count_i_queue.add(1);\n    q__count_i_queue.add(2);\n",
+            "    variable s__count_i_set[1] := {};\n    s__count_i_set.add(1);\n    s__count_i_set.add(1);\n    s__count_i_set.add(2);\n",
+            "    variable m__count_i_to_count_i_map[1] := {};\n    m__count_i_to_count_i_map[1] := 1;\n    m__count_i_to_count_i_map[1] := 2;\n    m__count_i_to_count_i_map[2] := 3;\n",
+            "    variable big__count_i_queue[3] := {\n        1,\n        2,\n        3,\n    };\n    variable small__count_i_queue[2] := big__count_i_queue;\n",
+        ] {
+            let src = main_with(&format!("{body}    print(0);\n"));
+            assert_eq!(more_run(&src).unwrap_err(), vec!["L1018"], "{body}");
+        }
+    }
+
+    #[test]
+    fn views() {
+        let src = format!(
+            "function count_spaces__count_i(text__text[]) {{
+    variable n__count_i := 0;
+    start context_each for c__character in text__text {{
+        start context_space if c__character == \" \" {{
+            n__count_i++;
+            leave context_space;
+        }} end context_space
+        restart context_each;
+    }} end context_each
+    return n__count_i;
+}}
+{}",
+            main_with(
+                "    variable line__text[16] := \"turn on 0,0\";
+    print(line__text[5 for 2]);
+    print(line__text[5 for 2] == \"on\");
+    print(line__text[0 for 4] != \"togg\");
+    print(count_spaces__count_i(line__text[0 for 8]));
+    print(count_spaces__count_i(line__text[8 for all]));
+    variable word__text[6] := line__text[5 for 2];
+    print(word__text);
+    print(word__text.size());
+    word__text := line__text[0 for 4];
+    print(word__text);
+    print(line__text[8 for all].length);
+    start context_letters for letter__character in line__text[0 for 4] {
+        print(letter__character);
+        restart context_letters;
+    } end context_letters
+    variable grid__count_i[2][4] := { all 1 };
+    grid__count_i[1][2] := 9;
+    print(grid__count_i[1][1 for 3]);
+    print(line__text[16 for 0].length);
+",
+            )
+        );
+        assert_eq!(
+            more_run(&src).unwrap(),
+            "on\ntrue\ntrue\n2\n5\non\n2\nturn\n8\nt\nu\nr\nn\n{1, 9, 1}\n0\n"
+        );
+        // Bounds are checked when the view is made.
+        for view in ["[10 for 7]", "[17 for all]", "[-1 for 2]", "[2 for -1]"] {
+            let src = main_with(&format!(
+                "    variable line__text[16] := \"turn on\";\n    print(line__text{view});\n"
+            ));
+            assert_eq!(more_run(&src).unwrap_err(), vec!["L1001"], "{view}");
+        }
+        // Views are read where they are written: never stored, returned,
+        // assigned to, or made from a single value.
+        let check = |body: &str| {
+            more_codes(&main_with(&format!(
+                "    variable line__text[16] := \"turn on\";\n{body}"
+            )))
+        };
+        assert_eq!(check("    line__text[0 for 2] := \"ab\";\n"), vec!["L0823"]);
+        assert_eq!(
+            check("    variable c__character := line__text[0 for 1];\n"),
+            vec!["L0823"]
+        );
+        assert_eq!(
+            check(
+                "    variable c__character := \"a\";\n    c__character := line__text[0 for 1];\n"
+            ),
+            vec!["L0823"]
+        );
+        assert_eq!(
+            check("    variable n__count_i := 5;\n    print(n__count_i[0 for 1]);\n"),
+            vec!["L0823"]
+        );
+        assert_eq!(
+            check("    print(character_code(line__text[0 for 1]) + 1);\n"),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            more_codes("function f__text(t__text[]) {\n    return t__text[0 for 2];\n}\n"),
+            vec!["L0823"]
+        );
+    }
+
+    #[test]
+    fn text_helpers() {
+        let src = main_with(
+            "    variable line__text[24] := \"turn on 12,-34 through\";
+    print(line__text.starts_with(\"turn on\"));
+    print(line__text.starts_with(\"turn off\"));
+    print(line__text.find(\",\") otherwise -1);
+    print(line__text.find(\"x\") is null);
+    print(line__text.find(\" \") otherwise -1);
+    print(line__text[18 for all].find(\" \") is null);
+    variable pattern__text[8] := \"on\";
+    print(line__text.find(pattern__text) otherwise -1);
+    print(line__text[8 for all].parse_integer() otherwise 0);
+    print(line__text[11 for all].parse_integer() otherwise 0);
+    print(line__text.parse_integer() is null);
+    print(line__text[18 for all].starts_with(\"ou\"));
+    variable name__wire_name := \"ab\";
+    print(name__wire_name.starts_with(\"a\"));
+    print(character_from_code(character_code(\"a\") + 1));
+",
+        );
+        assert_eq!(
+            more_run(&src).unwrap(),
+            "true\nfalse\n10\ntrue\n4\ntrue\n5\n12\n-34\ntrue\ntrue\ntrue\nb\n"
+        );
+        let wrong = main_with("    print(character_from_code(200));\n");
+        assert_eq!(more_run(&wrong).unwrap_err(), vec!["L1019"]);
+        let check = |body: &str| {
+            more_codes(&main_with(&format!(
+                "    variable line__text[16] := \"turn on\";\n    variable n__count_i := 5;\n{body}"
+            )))
+        };
+        assert_eq!(
+            check("    print(n__count_i.find(\"a\") is null);\n"),
+            vec!["L0824"]
+        );
+        assert_eq!(
+            check("    print(line__text.find(3) is null);\n"),
+            vec!["L0824"]
+        );
+        assert_eq!(
+            check("    print(line__text.find(n__count_i) is null);\n"),
+            vec!["L0824"]
+        );
+        assert_eq!(
+            check("    print(line__text.find() is null);\n"),
+            vec!["L0618"]
+        );
+        assert_eq!(check("    line__text.find(\"a\");\n"), vec!["L0612"]);
+        assert_eq!(
+            check("    print(line__text.take_first() is null);\n"),
+            vec!["L0822"]
+        );
+    }
+
+    #[test]
+    fn collections_views_and_text_types_are_rejected_natively() {
+        for (body, what) in [
+            ("    variable q__count_i_queue[2] := {};\n", "collections"),
+            (
+                "    variable name__wire_name := \"a\";\n",
+                "named text type",
+            ),
+            (
+                "    variable line__text[8] := \"ab\";\n    print(line__text[0 for 1]);\n",
+                "views",
+            ),
+            (
+                "    print(character_from_code(65));\n",
+                "character_from_code",
+            ),
+        ] {
+            let src = main_with(body);
+            let (program, diags) = super::front_end_with(&src, &more());
+            assert!(diags.is_empty(), "{diags:#?}");
+            let e = crate::native::codegen::build(&program, "main", "main.lane", &src)
+                .err()
+                .unwrap();
+            assert_eq!(e.code, "L0701");
+            assert!(e.message.contains(what), "{}", e.message);
+        }
     }
 }

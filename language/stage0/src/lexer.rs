@@ -40,6 +40,11 @@ pub enum Kw {
     Otherwise,
     Record,
     Choice,
+    // Named text types and collections (R88, R92, R95).
+    Type,
+    Queue,
+    Set,
+    Map,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
     Use,
@@ -152,15 +157,19 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("otherwise", KeywordKind::Operator, Kw::Otherwise),
     current("record", KeywordKind::Declaration, Kw::Record),
     current("choice", KeywordKind::Declaration, Kw::Choice),
+    // Named text types in recipes (R95) and the collection kinds (R92).
+    // A collection's kind is the last word of its name
+    // (`todo__point_queue`), so the kinds never stand alone in code; they
+    // are reserved so they keep that one meaning.
+    current("type", KeywordKind::Declaration, Kw::Type),
+    current("queue", KeywordKind::Collection, Kw::Queue),
+    current("set", KeywordKind::Collection, Kw::Set),
+    current("map", KeywordKind::Collection, Kw::Map),
     // Reserved, but the constructs are not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
     current("use", KeywordKind::Other, Kw::Use),
-    // Planned (R38, R92). Not reserved yet.
+    // Planned (R38). Not reserved yet.
     planned("outcome", KeywordKind::Declaration),
-    planned("fifo", KeywordKind::Collection),
-    planned("lifo", KeywordKind::Collection),
-    planned("set", KeywordKind::Collection),
-    planned("map", KeywordKind::Collection),
 ];
 
 /// `lane keywords [--json]`: print the shared keyword list.
@@ -736,7 +745,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 34] = [
+    const ALL_KW: [Kw; 38] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -769,6 +778,10 @@ mod tests {
         Kw::Otherwise,
         Kw::Record,
         Kw::Choice,
+        Kw::Type,
+        Kw::Queue,
+        Kw::Set,
+        Kw::Map,
         Kw::Compare,
         Kw::Use,
     ];
@@ -807,8 +820,12 @@ mod tests {
             Kw::Otherwise => 29,
             Kw::Record => 30,
             Kw::Choice => 31,
-            Kw::Compare => 32,
-            Kw::Use => 33,
+            Kw::Type => 32,
+            Kw::Queue => 33,
+            Kw::Set => 34,
+            Kw::Map => 35,
+            Kw::Compare => 36,
+            Kw::Use => 37,
         }
     }
 

@@ -801,14 +801,18 @@ fn aoc_days_1_to_5() {
 fn aoc_day_6() {
     let input =
         "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc("06", day!("06"), "solve", input, "[AoC example removed]\n[AoC example removed]\n");
+    // Day 6 now uses views, text helpers, and records, which the native
+    // back end rejects (below); its earlier version keeps the native
+    // coverage.
+    let day06 = include_str!("testdata/aoc2015_day06_flat.lane");
+    aoc("06", day06, "solve", input, "[AoC example removed]\n[AoC example removed]\n");
 }
 
 /// A day that uses the records and choices in `aoc2015.recipe`.
 fn aoc_typed(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
     let recipes = [Recipe {
         file: "aoc2015.recipe".into(),
-        source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
+        source: include_str!("testdata/aoc2015_records.recipe").into(),
     }];
     let file = format!("input_day{day}.txt");
     let name = format!("day{day}_{entry}_typed");
@@ -827,17 +831,36 @@ fn aoc_days_7_to_10() {
     let circuit = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
     let wires = "[AoC example removed]\n";
-    // Days 7 and 9 use records, choices, and nullable values; their
-    // versions from before records stay as extra coverage.
-    aoc_typed("07", day!("07"), "example", circuit, wires);
-    aoc_typed("07", day!("07"), "solve", circuit, "0\n0\n");
+    // Days 7 and 9 now use collections and views, which aren't native yet
+    // (L0701). Their versions with records but no collections, and their
+    // versions from before records, are kept as coverage.
+    aoc_typed(
+        "07",
+        include_str!("testdata/aoc2015_day07_records.lane"),
+        "example",
+        circuit,
+        wires,
+    );
+    aoc_typed(
+        "07",
+        include_str!("testdata/aoc2015_day07_records.lane"),
+        "solve",
+        circuit,
+        "0\n0\n",
+    );
     let day07 = include_str!("testdata/aoc2015_day07_flat.lane");
     aoc("07", day07, "example", circuit, wires);
     aoc("07", day07, "solve", circuit, "0\n0\n");
     let strings = "[AoC example removed]";
     aoc("08", day!("08"), "solve", strings, "[AoC example removed]");
     let routes = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc_typed("09", day!("09"), "solve", routes, "[AoC example removed]\n");
+    aoc_typed(
+        "09",
+        include_str!("testdata/aoc2015_day09_records.lane"),
+        "solve",
+        routes,
+        "[AoC example removed]\n",
+    );
     let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
     aoc("09", day09, "solve", routes, "[AoC example removed]\n");
     aoc(
