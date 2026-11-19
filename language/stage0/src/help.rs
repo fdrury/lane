@@ -36,6 +36,15 @@ COMMANDS
       --engine tree  runs on the original, slower interpreter. Results are
                      identical; it exists to cross-check the VM.
 
+  build <file.lane> --start <procedure> [-o out.exe]
+      Checks the program, then compiles it to a Windows x86-64 program
+      (an .exe) that starts at that procedure. Lane writes the machine
+      code and the .exe itself: no C compiler or linker is involved. The
+      .exe goes next to the .lane file unless you name it with -o, and
+      the files it reads are relative to the .exe's folder. It prints the
+      same output and the same errors as `lane run`, much faster. Whole
+      numbers are 64-bit in a native program (the VM uses 128 bits).
+
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 
@@ -59,9 +68,9 @@ WHERE YOUR PROGRAM RUNS: TARGETS
   to install.
 
   Today (stage 0) Lane runs programs on its built-in virtual machine, on
-  this computer. Native targets, which produce real executables, are
-  being built: first "this Windows PC" (x86-64), then Linux, then
-  microcontrollers. `lane preheat` shows which work on this machine.
+  this computer, and `lane build` makes executables for "this Windows
+  PC" (x86-64). Linux and microcontrollers come next. `lane preheat`
+  shows which work on this machine.
 
 LEARN MORE
   - The design notes describe every rule and why it exists:

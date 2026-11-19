@@ -3,6 +3,7 @@
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json]
 //!   lane run <file.lane> --start <procedure> [--engine vm|tree]
+//!   lane build <file.lane> --start <procedure> [-o out.exe]
 //!   lane explain <CODE>
 //!   lane preheat
 //!   lane help
@@ -117,7 +118,7 @@ pub fn run_source_with(
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane build <file.lane> --start <procedure> [-o out.exe]\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -252,6 +253,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        "build" => native::build_command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
         _ => usage(),
     }
@@ -260,6 +262,254 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::check_source;
+
+    // Runnable programs, shared with the native back end's differential
+    // tests (`native/mod.rs`), which run each on the VM and natively.
+    pub(crate) const CONTEXTS_GUARDS_AND_CALLS: &str = r#"
+function sum_to__count_i(limit__count_i) {
+    variable total__count_i := 0;
+    variable index__count_i := 1;
+    start context_sum {
+        leave context_sum if index__count_i > limit__count_i;
+        total__count_i := total__count_i + index__count_i;
+        index__count_i := index__count_i + 1;
+        restart context_sum;
+    } end context_sum
+    return total__count_i;
+}
+
+function double__count_i(value__count_i) {
+    return value__count_i * 2;
+}
+
+procedure main(void) {
+    variable result__count_i := sum_to__count_i(10);
+    result__count_i := double__count_i(result__count_i);
+    print(result__count_i);
+    variable grid__count_i[2][3] := { all 7 };
+    grid__count_i[1][2] := 9;
+    print(grid__count_i[1][2] + grid__count_i[0][0]);
+    print(-7 mod 3);
+    print(-7 / 2);
+    variable name__text[8] := "lane";
+    print(name__text);
+    return;
+}
+"#;
+
+    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    print(a__count_i[2]);\n    return;\n}\n";
+
+    pub(crate) const CHECK_DIVIDE: &str = "procedure main(void) {\n    print(7 / 2);\n    print(7 rem 3);\n    print(-7 rem 3);\n    print(7 mod 3);\n    print(-7 mod 3);\n    return;\n}\n";
+
+    pub(crate) const CHECK_ZERO: &str = "procedure main(void) {\n    variable z__count_i := 0;\n    print(7 / z__count_i);\n    return;\n}\n";
+
+    pub(crate) const CHECK_ORDERED: &str = "procedure main(void) {
+    variable n__count_i := 5;
+    variable a__count_i[2] := { all 0 };
+    variable i__count_i := 2;
+    start context_a if n__count_i > 3 {
+        print(1);
+        leave context_a;
+    } else if n__count_i > 4 {
+        print(2);
+        leave context_a;
+    } else {
+        print(3);
+        leave context_a;
+    } end context_a
+    start context_b if i__count_i >= 2 {
+        print(4);
+        leave context_b;
+    } else if a__count_i[i__count_i] == 0 {
+        print(5);
+        leave context_b;
+    } else {
+        print(6);
+        leave context_b;
+    } end context_b
+    return;
+}
+";
+
+    pub(crate) const IF_AND_WHILE: &str = r#"
+procedure main(void) {
+    variable count__count_i := 12;
+    start context_clamp if count__count_i > 10 {
+        count__count_i := 10;
+        leave context_clamp;
+    } else {
+        // already within the limit
+        leave context_clamp;
+    } end context_clamp
+    print(count__count_i);
+    variable total__count_i := 0;
+    start context_add if total__count_i < 5 {
+        total__count_i := total__count_i + 2;
+        restart context_add;
+    } else {
+        // reached the target
+        leave context_add;
+    } end context_add
+    print(total__count_i);
+    start context_skipped if total__count_i < 0 {
+        print(999);
+        leave context_skipped;
+    } else {
+        // never negative
+        leave context_skipped;
+    } end context_skipped
+    return;
+}
+"#;
+
+    pub(crate) const ARMS_FLAGS_AND_CONTRACTS: &str = r#"
+function sign_of__count_i(value__count_i)
+ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
+{
+    start context_pick if value__count_i > 0 {
+        return 1;
+    } else if value__count_i < 0 {
+        return -1;
+    } else {
+        return 0;
+    } end context_pick
+}
+
+function half__count_i(value__count_i)
+requires (value__count_i mod 2) == 0;
+{
+    return value__count_i / 2;
+}
+
+procedure main(void) {
+    print(sign_of__count_i(-5));
+    variable seen__flag := false;
+    start context_mark if sign_of__count_i(3) == 1 {
+        seen__flag := true;
+        leave context_mark;
+    } else {
+        // not positive: leave the flag unset
+        leave context_mark;
+    } end context_mark
+    print(seen__flag);
+    print(half__count_i(8));
+    print(half__count_i(7));
+    return;
+}
+"#;
+
+    pub(crate) const INCREMENTS: &str = "procedure main(void) {\n    variable n__count_i := 1;\n    n__count_i++;\n    n__count_i++;\n    n__count_i--;\n    print(n__count_i);\n    return;\n}\n";
+
+    pub(crate) const COMPOUND_ASSIGNMENT: &str = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i += 5;\n    n__count_i -= (2 + 1);\n    print(n__count_i);\n    return;\n}\n";
+
+    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.size());\n    print(grid__count_i.length);\n    print(grid__count_i[0].length);\n    return;\n}\n";
+
+    pub(crate) const BIT_PATTERNS: &str = r#"
+procedure main(void) {
+    variable a__bits32 := 0xffffffff;
+    variable b__bits32 := 0x0000000f;
+    print(a__bits32 +% 0x00000001);
+    print(b__bits32 << 4);
+    print(b__bits32 <<% 30);
+    print(b__bits32 >>% 2);
+    print((a__bits32 xor b__bits32) and 0x00ff00ff);
+    print(not b__bits32);
+    print(to_count(0x10 +% b__bits32));
+    variable c__bits8 := to_bits8(200);
+    print(c__bits8 *% 0x02);
+    print(17 mod 5);
+    return;
+}
+"#;
+
+    pub(crate) const BITS_PLUS: &str = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n    return;\n}\n";
+
+    pub(crate) const BITS_SHIFT: &str = "procedure main(void) {\n    variable a__bits32 := 0x80000001;\n    print(a__bits32 << 32);\n    print(a__bits32 >> 40);\n    print(a__bits32 <<% 33);\n    return;\n}\n";
+
+    pub(crate) const ARRAY_RESULTS: &str = "function double_all__count_i(values__count_i[]) {
+    variable out__count_i[3] := values__count_i;
+    variable i__count_i := 0;
+    start context_each if i__count_i < 3 {
+        out__count_i[i__count_i] := values__count_i[i__count_i] * 2;
+        i__count_i++;
+        restart context_each;
+    } end context_each
+    return out__count_i;
+}
+procedure main(void) {
+    variable v__count_i[3] := {
+        1,
+        2,
+        3,
+    };
+    v__count_i := double_all__count_i(v__count_i);
+    variable w__count_i[3] := double_all__count_i(v__count_i);
+    print(w__count_i);
+    return;
+}
+";
+
+    pub(crate) const ARRAY_COPY: &str = "procedure main(void) {
+    variable a__count_i[3] := { all 7 };
+    variable b__count_i[3] := { all 0 };
+    b__count_i := a__count_i;
+    print(b__count_i);
+    return;
+}
+";
+
+    pub(crate) const ARRAY_PARAMETERS: &str = r#"
+function total__count_i(values__count_i[]) {
+    variable sum__count_i := 0;
+    start context_each for value__count_i in values__count_i {
+        sum__count_i += value__count_i;
+        restart context_each;
+    } end context_each
+    return sum__count_i;
+}
+
+function first_of_three__count_i(values__count_i[])
+requires values__count_i.length == 3;
+{
+    return values__count_i[0];
+}
+
+procedure main(void) {
+    variable short__count_i[2] := { all 5 };
+    variable long__count_i[4] := { all 1 };
+    print(total__count_i(short__count_i));
+    print(total__count_i(long__count_i));
+    print(first_of_three__count_i(long__count_i));
+    return;
+}
+"#;
+
+    pub(crate) const FOR_EACH_AND_RESTARTS: &str = r#"
+procedure main(void) {
+    variable word__text[8] := "lane";
+    start context_letters for letter__character in word__text {
+        start context_stop if letter__character == " " {
+            leave context_letters;
+        } end context_stop
+        print(context_letters.restarts());
+        print(letter__character);
+        restart context_letters;
+    } end context_letters
+    start context_ten if context_ten.restarts() < 3 {
+        print(context_ten.restarts() * 10);
+        restart context_ten;
+    } end context_ten
+    variable grid__count_i[2][3] := { all 7 };
+    start context_rows for row__count_i in grid__count_i {
+        start context_cells for cell__count_i in row__count_i {
+            print((context_rows.restarts() * 10) + context_cells.restarts());
+            restart context_cells;
+        } end context_cells
+        restart context_rows;
+    } end context_rows
+    return;
+}
+"#;
 
     fn codes(src: &str) -> Vec<&'static str> {
         check_source(src).iter().map(|d| d.code).collect()
@@ -424,76 +674,20 @@ procedure scan(void) {
 
     #[test]
     fn runs_contexts_guards_and_calls() {
-        let src = r#"
-function sum_to__count_i(limit__count_i) {
-    variable total__count_i := 0;
-    variable index__count_i := 1;
-    start context_sum {
-        leave context_sum if index__count_i > limit__count_i;
-        total__count_i := total__count_i + index__count_i;
-        index__count_i := index__count_i + 1;
-        restart context_sum;
-    } end context_sum
-    return total__count_i;
-}
-
-function double__count_i(value__count_i) {
-    return value__count_i * 2;
-}
-
-procedure main(void) {
-    variable result__count_i := sum_to__count_i(10);
-    result__count_i := double__count_i(result__count_i);
-    print(result__count_i);
-    variable grid__count_i[2][3] := { all 7 };
-    grid__count_i[1][2] := 9;
-    print(grid__count_i[1][2] + grid__count_i[0][0]);
-    print(-7 mod 3);
-    print(-7 / 2);
-    variable name__text[8] := "lane";
-    print(name__text);
-    return;
-}
-"#;
+        let src = CONTEXTS_GUARDS_AND_CALLS;
         assert_eq!(run(src).unwrap(), "110\n16\n2\n-3\nlane\n");
     }
 
     #[test]
     fn runtime_checks_stand_in_for_proofs() {
-        let bounds = "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    print(a__count_i[2]);\n    return;\n}\n";
+        let bounds = CHECK_BOUNDS;
         assert_eq!(run(bounds).unwrap_err(), vec!["L1001"]);
-        let divide = "procedure main(void) {\n    print(7 / 2);\n    print(7 rem 3);\n    print(-7 rem 3);\n    print(7 mod 3);\n    print(-7 mod 3);\n    return;\n}\n";
+        let divide = CHECK_DIVIDE;
         assert_eq!(run(divide).unwrap(), "3\n1\n-1\n1\n2\n");
-        let zero = "procedure main(void) {\n    variable z__count_i := 0;\n    print(7 / z__count_i);\n    return;\n}\n";
+        let zero = CHECK_ZERO;
         assert_eq!(run(zero).unwrap_err(), vec!["L1002"]);
         // R55: first match wins, and later conditions are not evaluated.
-        let ordered = "procedure main(void) {
-    variable n__count_i := 5;
-    variable a__count_i[2] := { all 0 };
-    variable i__count_i := 2;
-    start context_a if n__count_i > 3 {
-        print(1);
-        leave context_a;
-    } else if n__count_i > 4 {
-        print(2);
-        leave context_a;
-    } else {
-        print(3);
-        leave context_a;
-    } end context_a
-    start context_b if i__count_i >= 2 {
-        print(4);
-        leave context_b;
-    } else if a__count_i[i__count_i] == 0 {
-        print(5);
-        leave context_b;
-    } else {
-        print(6);
-        leave context_b;
-    } end context_b
-    return;
-}
-";
+        let ordered = CHECK_ORDERED;
         assert_eq!(
             run(ordered).unwrap(),
             "1
@@ -504,76 +698,13 @@ procedure main(void) {
 
     #[test]
     fn context_entry_condition_makes_if_and_while() {
-        let src = r#"
-procedure main(void) {
-    variable count__count_i := 12;
-    start context_clamp if count__count_i > 10 {
-        count__count_i := 10;
-        leave context_clamp;
-    } else {
-        // already within the limit
-        leave context_clamp;
-    } end context_clamp
-    print(count__count_i);
-    variable total__count_i := 0;
-    start context_add if total__count_i < 5 {
-        total__count_i := total__count_i + 2;
-        restart context_add;
-    } else {
-        // reached the target
-        leave context_add;
-    } end context_add
-    print(total__count_i);
-    start context_skipped if total__count_i < 0 {
-        print(999);
-        leave context_skipped;
-    } else {
-        // never negative
-        leave context_skipped;
-    } end context_skipped
-    return;
-}
-"#;
+        let src = IF_AND_WHILE;
         assert_eq!(run(src).unwrap(), "10\n6\n");
     }
 
     #[test]
     fn arms_flags_and_contracts() {
-        let src = r#"
-function sign_of__count_i(value__count_i)
-ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
-{
-    start context_pick if value__count_i > 0 {
-        return 1;
-    } else if value__count_i < 0 {
-        return -1;
-    } else {
-        return 0;
-    } end context_pick
-}
-
-function half__count_i(value__count_i)
-requires (value__count_i mod 2) == 0;
-{
-    return value__count_i / 2;
-}
-
-procedure main(void) {
-    print(sign_of__count_i(-5));
-    variable seen__flag := false;
-    start context_mark if sign_of__count_i(3) == 1 {
-        seen__flag := true;
-        leave context_mark;
-    } else {
-        // not positive: leave the flag unset
-        leave context_mark;
-    } end context_mark
-    print(seen__flag);
-    print(half__count_i(8));
-    print(half__count_i(7));
-    return;
-}
-"#;
+        let src = ARMS_FLAGS_AND_CONTRACTS;
         let mut out = Vec::new();
         let result = super::run_source(src, "main", std::path::PathBuf::from("."), &mut out);
         assert_eq!(String::from_utf8(out).unwrap(), "-1\ntrue\n4\n");
@@ -595,13 +726,13 @@ procedure main(void) {
 
     #[test]
     fn increments_only_as_statements() {
-        let ok = "procedure main(void) {\n    variable n__count_i := 1;\n    n__count_i++;\n    n__count_i++;\n    n__count_i--;\n    print(n__count_i);\n    return;\n}\n";
+        let ok = INCREMENTS;
         assert_eq!(run(ok).unwrap(), "2\n");
         let inside = "procedure main(void) {\n    variable n__count_i := 1;\n    print(n__count_i++);\n    return;\n}\n";
         assert!(codes(inside).contains(&"L0111"));
         let prefix = "procedure main(void) {\n    variable n__count_i := 1;\n    ++n__count_i;\n    return;\n}\n";
         assert!(codes(prefix).contains(&"L0111"));
-        let compound = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i += 5;\n    n__count_i -= (2 + 1);\n    print(n__count_i);\n    return;\n}\n";
+        let compound = COMPOUND_ASSIGNMENT;
         assert_eq!(run(compound).unwrap(), "12\n");
         let unparenthesized = "procedure main(void) {\n    variable n__count_i := 10;\n    n__count_i -= 2 + 1;\n    return;\n}\n";
         assert!(codes(unparenthesized).contains(&"L0114"));
@@ -621,7 +752,7 @@ procedure main(void) {
 
     #[test]
     fn length_is_capacity_size_is_used() {
-        let src = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[3][5] := { all 0 };\n    print(name__text.length);\n    print(name__text.size());\n    print(grid__count_i.length);\n    print(grid__count_i[0].length);\n    return;\n}\n";
+        let src = LENGTH_AND_SIZE;
         assert_eq!(run(src).unwrap(), "8\n4\n3\n5\n");
         let mixed = "procedure main(void) {
     variable t__text[4] := \"ab\";
@@ -634,30 +765,14 @@ procedure main(void) {
 
     #[test]
     fn bit_patterns_shift_rotate_and_wrap() {
-        let src = r#"
-procedure main(void) {
-    variable a__bits32 := 0xffffffff;
-    variable b__bits32 := 0x0000000f;
-    print(a__bits32 +% 0x00000001);
-    print(b__bits32 << 4);
-    print(b__bits32 <<% 30);
-    print(b__bits32 >>% 2);
-    print((a__bits32 xor b__bits32) and 0x00ff00ff);
-    print(not b__bits32);
-    print(to_count(0x10 +% b__bits32));
-    variable c__bits8 := to_bits8(200);
-    print(c__bits8 *% 0x02);
-    print(17 mod 5);
-    return;
-}
-"#;
+        let src = BIT_PATTERNS;
         assert_eq!(
             run(src).unwrap(),
             "0x00000000\n0x000000f0\n0xc0000003\n0xc0000003\n0x00ff00f0\n0xfffffff0\n31\n0x90\n2\n"
         );
-        let plus = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n    return;\n}\n";
+        let plus = BITS_PLUS;
         assert_eq!(run(plus).unwrap_err(), vec!["L1010"]);
-        let shift = "procedure main(void) {\n    variable a__bits32 := 0x80000001;\n    print(a__bits32 << 32);\n    print(a__bits32 >> 40);\n    print(a__bits32 <<% 33);\n    return;\n}\n";
+        let shift = BITS_SHIFT;
         assert_eq!(run(shift).unwrap(), "0x00000000\n0x00000000\n0x00000003\n");
         let percent = "procedure main(void) {\n    print(7 % 3);\n    return;\n}\n";
         assert!(codes(percent).contains(&"L0116"));
@@ -665,28 +780,7 @@ procedure main(void) {
 
     #[test]
     fn functions_return_arrays() {
-        let src = "function double_all__count_i(values__count_i[]) {
-    variable out__count_i[3] := values__count_i;
-    variable i__count_i := 0;
-    start context_each if i__count_i < 3 {
-        out__count_i[i__count_i] := values__count_i[i__count_i] * 2;
-        i__count_i++;
-        restart context_each;
-    } end context_each
-    return out__count_i;
-}
-procedure main(void) {
-    variable v__count_i[3] := {
-        1,
-        2,
-        3,
-    };
-    v__count_i := double_all__count_i(v__count_i);
-    variable w__count_i[3] := double_all__count_i(v__count_i);
-    print(w__count_i);
-    return;
-}
-";
+        let src = ARRAY_RESULTS;
         assert_eq!(
             run(src).unwrap(),
             "{4, 8, 12}
@@ -696,14 +790,7 @@ procedure main(void) {
 
     #[test]
     fn whole_local_arrays_can_be_copied() {
-        let src = "procedure main(void) {
-    variable a__count_i[3] := { all 7 };
-    variable b__count_i[3] := { all 0 };
-    b__count_i := a__count_i;
-    print(b__count_i);
-    return;
-}
-";
+        let src = ARRAY_COPY;
         assert_eq!(
             run(src).unwrap(),
             "{7, 7, 7}
@@ -766,31 +853,7 @@ procedure main(void) {
 
     #[test]
     fn array_parameters_any_length_or_exact() {
-        let src = r#"
-function total__count_i(values__count_i[]) {
-    variable sum__count_i := 0;
-    start context_each for value__count_i in values__count_i {
-        sum__count_i += value__count_i;
-        restart context_each;
-    } end context_each
-    return sum__count_i;
-}
-
-function first_of_three__count_i(values__count_i[])
-requires values__count_i.length == 3;
-{
-    return values__count_i[0];
-}
-
-procedure main(void) {
-    variable short__count_i[2] := { all 5 };
-    variable long__count_i[4] := { all 1 };
-    print(total__count_i(short__count_i));
-    print(total__count_i(long__count_i));
-    print(first_of_three__count_i(long__count_i));
-    return;
-}
-"#;
+        let src = ARRAY_PARAMETERS;
         // Any length works; a required size is a precondition.
         assert_eq!(run(src).unwrap_err(), vec!["L1013"]);
         let exact = "function f__count_i(values__count_i[3]) {
@@ -806,32 +869,7 @@ procedure main(void) {
 
     #[test]
     fn for_each_and_restarts() {
-        let src = r#"
-procedure main(void) {
-    variable word__text[8] := "lane";
-    start context_letters for letter__character in word__text {
-        start context_stop if letter__character == " " {
-            leave context_letters;
-        } end context_stop
-        print(context_letters.restarts());
-        print(letter__character);
-        restart context_letters;
-    } end context_letters
-    start context_ten if context_ten.restarts() < 3 {
-        print(context_ten.restarts() * 10);
-        restart context_ten;
-    } end context_ten
-    variable grid__count_i[2][3] := { all 7 };
-    start context_rows for row__count_i in grid__count_i {
-        start context_cells for cell__count_i in row__count_i {
-            print((context_rows.restarts() * 10) + context_cells.restarts());
-            restart context_cells;
-        } end context_cells
-        restart context_rows;
-    } end context_rows
-    return;
-}
-"#;
+        let src = FOR_EACH_AND_RESTARTS;
         assert_eq!(
             run(src).unwrap(),
             "0\nl\n1\na\n2\nn\n3\ne\n0\n10\n20\n0\n1\n2\n10\n11\n12\n"

@@ -1062,6 +1062,16 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   0.265 ms to 0.048 ms per hash). `lane run file.lane --start <procedure>`.
 - **Tree-walking interpreter**, kept as a cross-check (`--engine tree`).
   Every test runs on both engines and requires identical output.
+- **Native back end, phase 1** (`lane build file.lane --start <procedure>`):
+  Windows x86-64 executables written by Lane itself (x86-64 encoder,
+  PE32+ writer, kernel32 only). Machine types come from declarations and
+  names (whole numbers are 64-bit with overflow checks; see 14x), one
+  fixed template per operation, run-time checks with the VM's exact
+  error reports, and a stack sized from the call graph. Differential
+  tests require identical output, errors, and exit codes to the VM on
+  every test program and AoC 2015 day. MD5: about 25x faster than the
+  VM (1.5 µs per hash). Design and differences:
+  `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `minimum`, `maximum`, `absolute_value`, `to_bits8/16/32/64`,

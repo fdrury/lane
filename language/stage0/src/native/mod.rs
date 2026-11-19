@@ -1,13 +1,20 @@
-//! Native back end groundwork: an x86-64 encoder and a PE32+ writer.
+//! Native back end: Lane to Windows x86-64 executables.
 //!
 //! Lane stands alone (R52): no C compiler, no external linker, no libc.
-//! The compiler writes machine code and executable files itself. This
-//! module is not wired to the front end yet; `lane native-selftest`
-//! exercises it end to end.
+//! The compiler writes machine code and executable files itself:
+//! `codegen` turns the checked syntax tree into machine code with the
+//! `x86` encoder, `runtime` adds the support routines (output, files,
+//! error reports), and `pe` writes the executable. `lane build` drives it;
+//! `lane native-selftest` exercises the encoder and writer alone. See
+//! `README.md` in this folder for the design.
 
-// Parts of the encoder API are not used until code generation exists.
+pub mod codegen;
+#[cfg(all(test, windows))]
+mod differential;
+// Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]
 pub mod pe;
+pub mod runtime;
 #[allow(dead_code)]
 pub mod x86;
 
@@ -158,6 +165,72 @@ pub fn selftest_command(args: &[String]) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `lane build <file.lane> --start <procedure> [-o out.exe]`.
+pub fn build_command(args: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: lane build <file.lane> --start <procedure> [-o out.exe]");
+        ExitCode::from(2)
+    };
+    let Some(file) = args.first() else {
+        return usage();
+    };
+    let mut entry = None;
+    let mut output = None;
+    let mut k = 1;
+    while k < args.len() {
+        match (args[k].as_str(), args.get(k + 1)) {
+            ("--start", Some(e)) => entry = Some(e.clone()),
+            ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
+            _ => return usage(),
+        }
+        k += 2;
+    }
+    let Some(entry) = entry else {
+        eprintln!("lane build needs `--start <procedure>` (there is no implicit `main`)");
+        return ExitCode::from(2);
+    };
+    let source = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot read `{file}`: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // By default the executable goes next to the source, where the files
+    // it reads are (paths are relative to the executable's folder).
+    let output = output.unwrap_or_else(|| std::path::Path::new(file).with_extension("exe"));
+    let (program, diags) = crate::front_end(&source);
+    for d in &diags {
+        eprint!("{}", crate::diag::render_human(d, file, &source));
+    }
+    if diags
+        .iter()
+        .any(|d| d.severity == crate::diag::Severity::Error)
+    {
+        return ExitCode::from(1);
+    }
+    let built = match codegen::build(&program, &entry, file, &source) {
+        Ok(b) => b,
+        Err(d) => {
+            eprint!("{}", crate::diag::render_human(&d, file, &source));
+            return ExitCode::from(1);
+        }
+    };
+    if let Err(e) = std::fs::write(&output, &built.exe) {
+        eprintln!("error: cannot write {}: {e}", output.display());
+        return ExitCode::from(1);
+    }
+    eprintln!(
+        "built {} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
+        output.display(),
+        built.exe.len(),
+        built.code_bytes,
+        built.functions,
+        built.stack_bytes / 1024
+    );
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

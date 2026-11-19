@@ -432,6 +432,35 @@ impl Asm {
         self.seal();
     }
 
+    /// `mov word [mem], src16` (the low 16 bits of `src`).
+    pub fn store16(&mut self, mem: Mem, src: Reg) {
+        self.u8(0x66);
+        self.op_rm(false, &[0x89], src.num(), mem, false);
+        self.seal();
+    }
+
+    /// `rep movsb`: copy `rcx` bytes from `[rsi]` to `[rdi]`, upwards.
+    pub fn rep_movsb(&mut self) {
+        self.bytes(&[0xF3, 0xA4]);
+    }
+
+    /// `rep stos`: store `rcx` copies of the low `bytes` (1, 2, 4, or 8)
+    /// bytes of `rax` at `[rdi]`, upwards.
+    pub fn rep_stos(&mut self, bytes: u32) {
+        match bytes {
+            1 => self.bytes(&[0xF3, 0xAA]),
+            2 => self.bytes(&[0x66, 0xF3, 0xAB]),
+            4 => self.bytes(&[0xF3, 0xAB]),
+            _ => self.bytes(&[0xF3, 0x48, 0xAB]),
+        }
+    }
+
+    /// `repe cmpsb`: compare `[rsi]` with `[rdi]` byte by byte while equal,
+    /// for at most `rcx` bytes. ZF is left unchanged when `rcx` is 0.
+    pub fn repe_cmpsb(&mut self) {
+        self.bytes(&[0xF3, 0xA6]);
+    }
+
     /// `movzx dst32, byte [mem]`; the upper 32 bits are zeroed too.
     pub fn load_u8(&mut self, dst: Reg, mem: Mem) {
         self.op_rm(false, &[0x0F, 0xB6], dst.num(), mem, false);
@@ -736,6 +765,14 @@ mod tests {
         check!("0F B6 01", |a| a.load_u8(Rax, Mem::Base(Rcx, 0)));
         check!("44 0F B6 42 03", |a| a.load_u8(R8, Mem::Base(Rdx, 3)));
         check!("0F B7 06", |a| a.load_u16(Rax, Mem::Base(Rsi, 0)));
+        check!("66 89 01", |a| a.store16(Mem::Base(Rcx, 0), Rax));
+        check!("66 44 89 41 02", |a| a.store16(Mem::Base(Rcx, 2), R8));
+        check!("F3 A4", |a| a.rep_movsb());
+        check!("F3 AA", |a| a.rep_stos(1));
+        check!("66 F3 AB", |a| a.rep_stos(2));
+        check!("F3 AB", |a| a.rep_stos(4));
+        check!("F3 48 AB", |a| a.rep_stos(8));
+        check!("F3 A6", |a| a.repe_cmpsb());
         check!("48 8D 44 24 20", |a| a.lea(Rax, Mem::Base(Rsp, 0x20)));
         check!("4C 8D 4C 24 28", |a| a.lea(R9, Mem::Base(Rsp, 0x28)));
     }

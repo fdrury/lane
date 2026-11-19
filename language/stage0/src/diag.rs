@@ -532,6 +532,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `procedure solve(void)`.",
     ),
     (
+        "L0701",
+        "Not supported by the native back end yet",
+        "`lane build` compiles a subset of what `lane run` runs. Native code needs each \
+      value's machine type when compiling, so a value must keep one type, its name must \
+      agree with it (`__flag`, `__character`, `__text`, `__bits32`, `_i`), arguments must \
+      match their parameters' types, and array results need a size known when compiling. \
+      Fixed point, fractions, and floats (`_q`, `_r`, `_f`) are not supported natively \
+      yet. `lane run` still runs the program. See language/stage0/src/native/README.md.",
+    ),
+    (
         "L0624",
         "Parameters are passed by value",
         "Every parameter is a read-only copy (R37). A function returns one value (which may be \
@@ -562,12 +572,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1008",
         "Cannot read file (run time)",
-        "The file could not be read, or is not ASCII. Paths are relative to the program file.",
+        "The file could not be read, or is not ASCII. Paths are relative to the program file \
+      (for a program built with `lane build`, to the executable).",
     ),
     (
         "L1009",
         "Arithmetic overflow (run time)",
-        "A result exceeded the stage 0 interpreter's 128-bit range. Range proofs will rule \
+        "A result exceeded the stage 0 interpreter's 128-bit range (64-bit in a program \
+      built with `lane build`). Range proofs will rule \
       this out at compile time.",
     ),
     (
