@@ -168,19 +168,19 @@ meaning.
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). See 10.4. | Decided; implemented in stage 0, natively too |
-| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; the statement shorthand is being removed |
+| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
-| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; replacing `take_*`/`peek_*` and the method statement |
+| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; implemented in stage 0, natively too (`x := x.add(...)` runs in place) |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
-| R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; being implemented |
+| R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 
 ---
 
@@ -463,6 +463,16 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
 ```
 - `constant` or `variable`, then the name, then `:=` and a mandatory
   starting value.
+- **Declarations come first in every block (R97, L0627):** a function
+  or procedure body, a context arm, a for-each body, and an `on` branch
+  list their declarations before any other statement. An initializer
+  can call functions, including ones that return arrays, records, or
+  collections, so a declaration carries its computation (`variable
+  input__text[20000] := read_file("input.txt");`; declared text is
+  padded from any text, as an assignment pads it). A value that needs
+  earlier statements is declared first in a nested context, or as a
+  `variable` at the top that is assigned later. The error names the
+  line where the block's logic starts.
 - Base types don't exist in user code (R2). Even a yes/no value has a
   declared type (`flag`).
 
@@ -720,8 +730,8 @@ analyse statically. Users write ordinary functions.
 ### 6.1b Problems that are usually recursive (no recursion, R5)
 
 - **Explicit stack:** depth-first search, flood fill, tree walks, and
-  backtracking use a queue as a stack (`add` and `take_last`, R92) and a
-  loop. A mechanical transformation (AoC 2015 day 7 does this).
+  backtracking use a queue as a stack (`q := q.add(x);`, then `last()`
+  and `q := q.without_last();`, R92) and a loop. A mechanical transformation (AoC 2015 day 7 does this).
 - **Iterative algorithms:** breadth-first search (queue), bottom-up
   dynamic programming instead of memoized recursion, bottom-up merge
   sort or heap sort instead of quicksort, next-permutation instead of
@@ -994,10 +1004,12 @@ Front_Left__Wheel_State.braked__wheel_state(2000);
 
 **Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
 user function or procedure whose first parameter takes `x` (the same
-record or choice, or the same unit and array shape; L0808). The statement
-`x.f(args);` means `x := f(x, args);`, so `f` must be a function whose
-result has `x`'s type (its name carries `x`'s unit, L0809). `.length`,
-`.size()`, and `.restarts()` keep their meanings. The language-provided
+record or choice, or the same unit and array shape; L0808), in
+expressions only. There is no statement form: `x.f(args);` would change
+`x` on a line that shows no assignment, so it is an error whose fix-it
+is the assignment `x := x.f(args);` (L0809, R37). A procedure is called
+directly, `f(x, args);`. `.length`, `.size()`, and `.restarts()` keep
+their meanings. The language-provided
 methods of collections (10.5) and text (10.6) use the same call style;
 their names (`add`, `find`, ...) are reserved, so no procedure may use
 them.
@@ -1155,14 +1167,16 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   numerically, characters and text by ASCII, records field by field in
   declaration order (never memory layout; a null field comes first),
   choices by member order, flags false first, bit patterns by value.
-- **Methods (R92, L0822).** `add(x)` puts an item at the end of a queue
-  or in its place in a set; adding an item a set already holds does
-  nothing. `take_first()` / `take_last()` remove and return an item,
-  `peek_first()` / `peek_last()` return it without removing; each gives
-  a nullable result, null when empty. First is the oldest and last the
-  newest in a queue; in a set or map, first is the smallest key and last
-  the largest. **On a map, takes and peeks give the value** (the key of
-  the smallest or largest entry is found by iterating). `index_of(x)` on
+- **Methods (R92, L0822).** No method changes its collection: a change
+  is an assignment (R37). `q := q.add(x);` puts an item at the end of a
+  queue or in its place in a set; adding an item a set already holds
+  changes nothing. `first()` / `last()` give the first or last item, a
+  nullable result, null when empty; `q := q.without_first();` / `q :=
+  q.without_last();` remove it (an empty collection stays empty). First
+  is the oldest and last the newest in a queue; in a set or map, first is
+  the smallest key and last the largest. **On a map, `first()` and
+  `last()` give the value** (the key of the smallest or largest entry is
+  found by iterating). `index_of(x)` on
   a set gives the position in sorted order (`_ni`), or null.
   `contains(x)` gives a flag: whether a set holds the item, or a map the
   key (fitted to its type as `index_of` fits an item; a queue has none).
@@ -1172,13 +1186,23 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   missing. A map's value is replaced as a whole (`m[k].field := ...` is
   L0822). Keys and items are fitted to their type: `m["a"]` with
   `wire_name` keys looks up `"a "`.
-- **Removing.** There is no general `remove` yet: the takes remove the
-  first or last entry. `remove(key)` is planned for maps and sets.
-- **Takes change two things in one line**, a documented exception: a
-  take is the whole right side of `:=` (`variable next__point_n :=
-  todo__point_queue.take_first();`, or `null := q.take_first();` to drop
-  it), never inside a larger expression. `add` is a statement,
-  `q.add(x);`. Both need a variable the code may write (L0606, L0614).
+- **Removing.** There is no general `remove` yet: `without_first()` and
+  `without_last()` remove the first or last entry. `remove(key)` is
+  planned for maps and sets.
+- **No hidden changes.** Reading and removing are two lines:
+  `constant NEXT__POINT_N := todo__point_queue.first();`, then
+  `todo__point_queue := todo__point_queue.without_first();`. The statement
+  `q.add(x);` is an error with the fix-it `q := q.add(x);` (L0809), and
+  the old names (`take_first`, `peek_last`, ...) are errors that name
+  their replacement (L0822). The assignment needs a variable the code may
+  write (L0606, L0614). `null := q.first();` discards nothing (L0817).
+- **In place.** `x := x.add(item);`, `x := x.without_first();`, and `x :=
+  x.without_last();`, with the same variable on both sides, change `x` in
+  place in the tree-walker, the VM, and natively: nothing can see `x`
+  between the read and the store, so the result is the same as storing
+  a changed copy, without the copy. Elsewhere (`variable r[8] :=
+  q.add(x);`, `print(q.without_first())`) the method gives a changed copy
+  with the receiver's capacity.
 - **Iteration.** `start context_x for item__point in seen__point_set
   {…}` visits the items in sorted order; a queue gives its items oldest
   first; **a map gives its keys in sorted order** (read the value with
@@ -1189,9 +1213,9 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   L1018, standing in for the proof that it can't happen.
 - **Implementation.** A queue is a ring buffer of `capacity` slots. A set
   or map is a sorted array searched by binary search: lookups are
-  O(log n). The sorted items start at a moving position, so
-  `take_first()` and `take_last()` (and the peeks) are O(1), and a set
-  drains as a priority queue in linear time. Inserting is O(n): the
+  O(log n). The sorted items start at a moving position, so `first()`,
+  `last()`, and removing either end in place are O(1), and a set drains
+  as a priority queue in linear time. Inserting is O(n): the
   items on the nearer side of the position move one place. Nothing
   hashes, so behaviour is deterministic and the worst case is
   predictable.
