@@ -288,6 +288,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       elements. A parameter without brackets takes a single value.",
     ),
     (
+        "L0413",
+        "Parameters take any length",
+        "An array parameter is written `name[]`, never `name[32]` (R75): one way to declare       it. When a function needs a particular size, add a precondition such as       `requires name.length == 16;`.",
+    ),
+    (
         "L0412",
         "`for` needs an array",
         "`start context_each for item in array { ... }` visits each element of an array \

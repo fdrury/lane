@@ -776,7 +776,9 @@ function total__count_i(values__count_i[]) {
     return sum__count_i;
 }
 
-function first_of_three__count_i(values__count_i[3]) {
+function first_of_three__count_i(values__count_i[])
+requires values__count_i.length == 3;
+{
     return values__count_i[0];
 }
 
@@ -789,8 +791,13 @@ procedure main(void) {
     return;
 }
 "#;
-        // Any length works; the exact-size parameter rejects 4 elements.
-        assert_eq!(run(src).unwrap_err(), vec!["L1011"]);
+        // Any length works; a required size is a precondition.
+        assert_eq!(run(src).unwrap_err(), vec!["L1013"]);
+        let exact = "function f__count_i(values__count_i[3]) {
+    return values__count_i[0];
+}
+";
+        assert!(codes(exact).contains(&"L0413"));
         let scalar_to_array = "function f__count_i(values__count_i[]) {\n    return values__count_i[0];\n}\nprocedure main(void) {\n    print(f__count_i(3));\n    return;\n}\n";
         assert!(codes(scalar_to_array).contains(&"L0411"));
         let array_to_scalar = "function f__count_i(value__count_i) {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    print(f__count_i(a__count_i));\n    return;\n}\n";

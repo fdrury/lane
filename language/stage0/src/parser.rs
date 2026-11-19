@@ -443,8 +443,22 @@ impl<'a> Parser<'a> {
                     if self.eat(&Tok::RBracket) {
                         dims.push(None);
                     } else {
-                        dims.push(Some(self.expr()?));
+                        // R75: parameters take any length; a required size
+                        // is a precondition, not a second syntax.
+                        let size = self.expr()?;
                         self.expect(Tok::RBracket, "`]`")?;
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0413",
+                                size.span,
+                                "array parameters take any length: write `name[]`",
+                            )
+                            .with_help(format!(
+                                "if a size is required, add `requires {}.length == ...;`",
+                                pname.text
+                            )),
+                        );
+                        dims.push(None);
                     }
                 }
                 params.push(Param { name: pname, dims });
