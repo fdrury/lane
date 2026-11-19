@@ -879,6 +879,26 @@ procedure main(void) {
     }
 
     #[test]
+    fn restarts_le_warns() {
+        let src = "procedure main(void) {
+    start context_a if context_a.restarts() <= 3 {
+        restart context_a;
+    } end context_a
+    return;
+}
+";
+        assert_eq!(codes(src), vec!["L0905"]);
+        let fine = "procedure main(void) {
+    start context_a if context_a.restarts() < 3 {
+        restart context_a;
+    } end context_a
+    return;
+}
+";
+        assert!(codes(fine).is_empty());
+    }
+
+    #[test]
     fn parameters_are_read_only() {
         let src =
             "function f__count_i(a__count_i) {\n    a__count_i := 1;\n    return a__count_i;\n}\n";

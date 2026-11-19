@@ -300,6 +300,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       position is `context_each.restarts()`.",
     ),
     (
+        "L0905",
+        "`restarts() <=` (warning)",
+        "`.restarts()` starts at 0, so `context_x.restarts() < N` runs exactly N times and       `<= N` runs N + 1 times, a classic off-by-one. If N + 1 passes are intended, say so       with `< N + 1`.",
+    ),
+    (
         "L0407",
         "One name per function",
         "Functions no longer have a separate result name: write `function name__unit_i(...)` \

@@ -79,7 +79,7 @@ meaning.
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided |
-| R18 | Angles are stored in turns (binary angular measurement); radians are available with a declared conversion error. | Decided; turns vs. radians reopened by review |
+| R18 | Angles have both units, `turns` and `radians`. The standard math library is written in turns: wrapping and common fractions are exact, especially with `_r` fractions, where 1/360 turn is exact. Radians come from a declared conversion whose 2π factor carries a declared error, so kinematics written in radians still works. | Decided |
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. | Decided; implemented |
@@ -120,7 +120,7 @@ meaning.
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and later the item count of a container. Mixing them up is an error (L0215). | Decided; implemented |
-| R59 | If floating point is allowed (open), it is always visible: float literals end in `f` (`0.5f`) and float-typed names end in `_f` (`altitude__metres_f`). | Decided, conditional on allowing floats |
+| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
@@ -139,6 +139,7 @@ meaning.
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented |
+| R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 
 ---
 
@@ -1271,14 +1272,10 @@ design", to be addressed together):
 **Numbers and accuracy**
 
 
-9. **Floating point:** keep the ban, or allow it on targets with an FPU
-   under strict rules? An `f` suffix (`0.5f`) would mark float literals,
-   with a warning wherever fixed point would do. Proposed built-ins:
-   `nearest_fraction(x, tolerance)` and `simplify_fraction(f, tolerance)`
-   (continued fractions, bounded iterations).
+9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
 10. **Error tracking redesign** for feedback loops (5.4).
 11. **Implicit conversion only when exact** (4.5).
-12. **Turns vs. radians**, and modular (wrapping) arithmetic types.
+12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind).
 13. Units of intermediate results in expressions.
 13a. **Array sizes on parameters and results** (needed for native code):
     explicit in the signature (`has_gap_repeat(line__text[32], ...)`;

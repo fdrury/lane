@@ -969,7 +969,20 @@ impl Checker {
                 _ => self.expr(base),
             },
             ExprKind::Unary { operand, .. } => self.expr(operand),
-            ExprKind::Binary { lhs, rhs, .. } => {
+            ExprKind::Binary { op, lhs, rhs } => {
+                // `x.restarts() <= N` runs N + 1 times: a classic off-by-one.
+                let restarts_le = (*op == BinOp::Le && matches!(lhs.kind, ExprKind::Restarts(_)))
+                    || (*op == BinOp::Ge && matches!(rhs.kind, ExprKind::Restarts(_)));
+                if restarts_le {
+                    self.diags.push(
+                        Diagnostic::warning(
+                            "L0905",
+                            e.span,
+                            "`restarts() <= N` runs N + 1 times",
+                        )
+                        .with_help("`restarts() < N` runs exactly N times; if N + 1 is intended, write `< N + 1`"),
+                    );
+                }
                 self.expr(lhs);
                 self.expr(rhs);
             }
