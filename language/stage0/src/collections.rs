@@ -4,9 +4,11 @@
 //! - A **queue** is a ring buffer of `capacity` slots: the oldest item is
 //!   at `head`. Adding and taking at either end are O(1).
 //! - A **set** or **map** keeps its items (a map: its keys, with a value
-//!   beside each) in a sorted array and finds them by binary search, so a
-//!   lookup is O(log n). Inserting or removing shifts the items after the
-//!   position, so it is O(n). Sorted order is by value (R88): numbers
+//!   beside each) in a sorted ring (`VecDeque`) and finds them by binary
+//!   search, so a lookup is O(log n). Taking or peeking the first or last
+//!   is O(1), so a set drains as a priority queue in O(n) overall.
+//!   Inserting shifts the items on the nearer side of the position, so it
+//!   is O(n) (at most n/2 moves). Sorted order is by value (R88): numbers
 //!   numerically, characters and text by ASCII, records field by field in
 //!   declaration order (never memory layout), and choices by member order.
 //!
@@ -15,7 +17,7 @@
 //! stops with L1018, standing in for the proof that it never happens.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::builtins::Method;
 use crate::diag::Diagnostic;
@@ -83,6 +85,21 @@ pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
     let unit = names::unit(norm)?;
     let base = unit.strip_suffix("_n").unwrap_or(unit);
     texts.get(base).copied()
+}
+
+/// Does a parameter named `norm` with `dims` dimensions take text
+/// (`name__text[]`, `name__character[]`), so that a single character passed
+/// to it is a text of one (R21)?
+pub fn is_text_param(norm: &str, dims: usize) -> bool {
+    dims == 1 && matches!(names::unit(norm), Some("text" | "character"))
+}
+
+/// A single character passed where text is expected becomes a text of one.
+pub fn char_as_text(v: Value) -> Value {
+    match v {
+        Value::Char(c) => Value::Array(vec![Value::Char(c)]),
+        other => other,
+    }
 }
 
 pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
@@ -186,23 +203,24 @@ pub struct Collection {
     pub spec: Spec,
     pub capacity: usize,
     /// A queue: a ring buffer of `capacity` slots, the oldest item at
-    /// `head`. A set or map: the items (keys) in sorted order.
-    items: Vec<Value>,
+    /// `head`. A set or map: the items (keys) in sorted order, in a ring
+    /// of its own, so removing the smallest or largest moves nothing.
+    items: VecDeque<Value>,
     head: usize,
     count: usize,
     /// A map: the value of each key, in the same order as `items`.
-    values: Vec<Value>,
+    values: VecDeque<Value>,
 }
 
 impl Collection {
     pub fn new(spec: Spec, capacity: usize) -> Collection {
         let items = match spec.kind {
-            CollKind::Queue => vec![Value::Null; capacity],
-            CollKind::Set | CollKind::Map => Vec::with_capacity(capacity),
+            CollKind::Queue => VecDeque::from(vec![Value::Null; capacity]),
+            CollKind::Set | CollKind::Map => VecDeque::with_capacity(capacity),
         };
         let values = match spec.kind {
-            CollKind::Map => Vec::with_capacity(capacity),
-            _ => Vec::new(),
+            CollKind::Map => VecDeque::with_capacity(capacity),
+            _ => VecDeque::new(),
         };
         Collection {
             spec,
@@ -272,7 +290,7 @@ impl Collection {
                     if self.count == self.capacity {
                         return Err(self.full(span));
                     }
-                    // O(n): the items after `at` move up one place.
+                    // O(n): the items on the nearer side of `at` move one place.
                     self.items.insert(at, item);
                     self.count += 1;
                     Ok(())
@@ -319,11 +337,11 @@ impl Collection {
                 }
                 std::mem::replace(&mut self.items[at], Value::Null)
             }
-            // O(n) when taking the first: the rest move down one place.
-            CollKind::Set => self.items.remove(at),
+            // O(1) at either end: the ring's start moves instead.
+            CollKind::Set => self.items.remove(at).unwrap_or(Value::Null),
             CollKind::Map => {
                 self.items.remove(at);
-                self.values.remove(at)
+                self.values.remove(at).unwrap_or(Value::Null)
             }
         }
     }
@@ -359,7 +377,7 @@ impl Collection {
                 if self.count == self.capacity {
                     return Err(self.full(span));
                 }
-                // O(n): the keys after `at` move up one place.
+                // O(n): the keys on the nearer side of `at` move one place.
                 self.items.insert(at, key);
                 self.values.insert(at, value);
                 self.count += 1;
@@ -375,7 +393,7 @@ impl Collection {
             CollKind::Queue => (0..self.count)
                 .map(|k| self.items[(self.head + k) % self.capacity].clone())
                 .collect(),
-            CollKind::Set | CollKind::Map => self.items.clone(),
+            CollKind::Set | CollKind::Map => self.items.iter().cloned().collect(),
         }
     }
 
@@ -516,13 +534,14 @@ pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
     Ok((0..=t.len() - p.len()).find(|&i| t[i..i + p.len()] == p[..]))
 }
 
-/// `t.parse_integer()`: an optional `-` and digits at the start of `t`,
-/// stopping at the first character that isn't a digit. `None` if there
-/// are no digits.
+/// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
+/// start of `t`, stopping at the first character that isn't a digit.
+/// `None` if there are no digits.
 pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
     let bytes = text_bytes(t, span)?;
     let negative = bytes.first() == Some(&b'-');
-    let digits = &bytes[usize::from(negative)..];
+    let signed = negative || bytes.first() == Some(&b'+');
+    let digits = &bytes[usize::from(signed)..];
     let count = digits.iter().take_while(|b| b.is_ascii_digit()).count();
     if count == 0 {
         return Ok(None);
@@ -639,6 +658,9 @@ mod tests {
         assert_eq!(parse_integer(&text("-42,7"), s).unwrap(), Some(-42));
         assert_eq!(parse_integer(&text("x1"), s).unwrap(), None);
         assert_eq!(parse_integer(&text("-"), s).unwrap(), None);
+        assert_eq!(parse_integer(&text("+42,7"), s).unwrap(), Some(42));
+        assert_eq!(parse_integer(&text("+"), s).unwrap(), None);
+        assert_eq!(parse_integer(&text("+-1"), s).unwrap(), None);
     }
 
     #[test]

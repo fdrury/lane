@@ -1702,7 +1702,8 @@ function plus_one__count_i(value__count_i) {
         );
         assert_eq!(unchecked, vec!["L0815"; 6], "{unchecked:?}");
         // A check doesn't hold where the variable is assigned, nor for
-        // array elements, nor after `leave ... if x is null;`.
+        // array elements, nor after a `leave ... if x is null;` once the
+        // variable may be assigned again.
         let lost = check(
             "    variable n__count_ni := find__count_ni(1);
     start context_a if n__count_ni is not null {
@@ -1717,6 +1718,7 @@ function plus_one__count_i(value__count_i) {
     } end context_b
     start context_c {
         leave context_c if n__count_ni is null;
+        n__count_ni := find__count_ni(2);
         print(n__count_ni + 1);
         leave context_c;
     } end context_c
@@ -2791,5 +2793,305 @@ function f__count_i(a__count_i) {
         assert!(help(case, "L0607").contains("ignore case"));
         let unit = "function digit_value(c__character) {\n    return 1;\n}\n";
         assert!(help(unit, "L0405").contains("digit_value__count_i"));
+    }
+
+    // ----- found while writing AoC 2015 days 19-25 -------------------------
+
+    /// Module-level initializers that call functions (natively too).
+    pub(crate) const MODULE_INIT_CALLS: &str = r#"function twice__count_i(x__count_i) {
+    return x__count_i * 2;
+}
+
+constant SIX__COUNT_I := twice__count_i(3);
+constant TWELVE__COUNT_I := twice__count_i(SIX__COUNT_I);
+variable total__count_i := twice__count_i(TWELVE__COUNT_I) + 1;
+constant TABLE__COUNT_I[3] := make_table__count_i(SIX__COUNT_I);
+
+function make_table__count_i(x__count_i) {
+    variable t__count_i[3] := { all x__count_i };
+    t__count_i[2] := plus_six__count_i(1);
+    return t__count_i;
+}
+
+function plus_six__count_i(x__count_i) {
+    return x__count_i + SIX__COUNT_I;
+}
+
+procedure main(void) {
+    print(SIX__COUNT_I);
+    print(TWELVE__COUNT_I);
+    total__count_i++;
+    print(total__count_i);
+    print(TABLE__COUNT_I[0] + TABLE__COUNT_I[2]);
+    return;
+}
+"#;
+
+    #[test]
+    fn module_initializers_may_call_functions() {
+        assert_eq!(run(MODULE_INIT_CALLS).unwrap(), "6\n12\n26\n13\n");
+        // Real recursion is still found.
+        let cycle = "function f__count_i(x__count_i) {\n    return f__count_i(x__count_i);\n}\nconstant A__COUNT_I := f__count_i(1);\n";
+        assert_eq!(codes(cycle), vec!["L0619"]);
+        // An initializer uses only values declared above it, directly or
+        // through the functions it calls (L0626).
+        let later = "constant A__COUNT_I := B__COUNT_I + 1;\nconstant B__COUNT_I := 2;\n";
+        assert_eq!(codes(later), vec!["L0626"]);
+        let through = "function plus_b__count_i(x__count_i) {\n    return x__count_i + B__COUNT_I;\n}\nconstant A__COUNT_I := plus_b__count_i(1);\nconstant B__COUNT_I := 2;\n";
+        let d = check_source(through);
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].code, "L0626");
+        assert!(d[0].message.contains("through `plus_b__count_i`"), "{d:#?}");
+        let itself = "function plus_a__count_i(x__count_i) {\n    return x__count_i + A__COUNT_I;\n}\nconstant A__COUNT_I := plus_a__count_i(1);\n";
+        assert_eq!(codes(itself), vec!["L0626"]);
+        // Declared above: fine, also from a function declared anywhere.
+        let fine = "constant B__COUNT_I := 2;\nconstant A__COUNT_I := plus_b__count_i(1);\nfunction plus_b__count_i(x__count_i) {\n    return x__count_i + B__COUNT_I;\n}\n";
+        assert!(codes(fine).is_empty(), "{:?}", codes(fine));
+    }
+
+    /// A case clash (R28, L0607) is reported once, with no follow-on errors
+    /// from finding the outer name instead of the new one.
+    #[test]
+    fn a_case_clash_is_reported_once() {
+        let local = "constant PLAYER__HIT_POINTS_I := 50;
+procedure main(void) {
+    variable player__hit_points_i := 10;
+    player__hit_points_i -= 3;
+    player__hit_points_i := player__hit_points_i + 1;
+    print(player__hit_points_i);
+    return;
+}
+";
+        assert_eq!(codes(local), vec!["L0607"]);
+        let in_function = "constant PLAYER__HIT_POINTS_I := 50;
+function hurt__hit_points_i(damage__hit_points_i) {
+    variable player__hit_points_i := 10;
+    player__hit_points_i -= damage__hit_points_i;
+    return player__hit_points_i;
+}
+";
+        assert_eq!(codes(in_function), vec!["L0607"]);
+        let global_variable = "variable boss__hit_points_i := 50;
+function hurt__hit_points_i(damage__hit_points_i) {
+    variable BOSS__HIT_POINTS_I := 10;
+    BOSS__HIT_POINTS_I -= damage__hit_points_i;
+    return BOSS__HIT_POINTS_I;
+}
+";
+        let d = codes(global_variable);
+        assert!(
+            d.contains(&"L0607") && !d.contains(&"L0614") && !d.contains(&"L0606"),
+            "{d:?}"
+        );
+    }
+
+    /// `leave context_x if x is null;` proves `x` present for the rest of
+    /// the block (R82), until the first statement that may assign it.
+    pub(crate) const LEAVE_PROVES_PRESENT: &str = r#"function half__count_ni(x__count_i) {
+    start context_even if (x__count_i rem 2) == 0 {
+        return x__count_i / 2;
+    } end context_even
+    return null;
+}
+
+procedure main(void) {
+    variable total__count_i := 0;
+    start context_walk if context_walk.restarts() < 6 {
+        variable h__count_ni := half__count_ni(context_walk.restarts());
+        restart context_walk if h__count_ni is null;
+        total__count_i += h__count_ni;
+        restart context_walk;
+    } end context_walk
+    print(total__count_i);
+    variable a__count_ni := half__count_ni(8);
+    variable b__count_ni := half__count_ni(6);
+    start context_both {
+        leave context_both if (a__count_ni is null) or (b__count_ni is null);
+        print(a__count_ni * b__count_ni);
+        leave context_both;
+    } end context_both
+    return;
+}
+"#;
+
+    #[test]
+    fn leave_if_null_proves_present() {
+        assert_eq!(run(LEAVE_PROVES_PRESENT).unwrap(), "3\n12\n");
+        let header = "function find__count_ni(x__count_i) {\n    return null;\n}\n";
+        let check = |body: &str| codes(&format!("{header}{}", main_with(body)));
+        // The proof ends at an assignment, and with its block.
+        let ended = check(
+            "    variable n__count_ni := find__count_ni(1);
+    start context_a {
+        leave context_a if n__count_ni is null;
+        print(n__count_ni + 1);
+        n__count_ni := find__count_ni(2);
+        print(n__count_ni + 1);
+        leave context_a;
+    } end context_a
+    print(n__count_ni + 1);
+",
+        );
+        assert_eq!(ended, vec!["L0815", "L0815"], "{ended:?}");
+        // `and` proves nothing when it is false, and `is not null` proves
+        // nothing on the lines after it.
+        let not_proven = check(
+            "    variable n__count_ni := find__count_ni(1);
+    variable m__count_ni := find__count_ni(2);
+    start context_a {
+        leave context_a if (n__count_ni is null) and (m__count_ni is null);
+        leave context_a if m__count_ni is not null;
+        print(n__count_ni + 1);
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(not_proven, vec!["L0815"], "{not_proven:?}");
+    }
+
+    /// A single character passed to a `name__text[]` or
+    /// `name__character[]` parameter is a text of one (R21), and
+    /// `parse_integer` reads a leading `+` (natively too).
+    pub(crate) const CHARACTER_AS_TEXT: &str = r#"function count_of__count_i(line__text[], pattern__text[]) {
+    variable total__count_i := 0;
+    start context_scan for c__character in line__text {
+        start context_hit if c__character == pattern__text[0] {
+            total__count_i++;
+            leave context_hit;
+        } end context_hit
+        restart context_scan;
+    } end context_scan
+    return total__count_i + (pattern__text.length * 100);
+}
+
+function last__character(letters__character[]) {
+    return letters__character[letters__character.length - 1];
+}
+
+procedure show(line__text[]) {
+    print(line__text);
+    print(line__text.length);
+    return;
+}
+
+procedure main(void) {
+    variable line__text[8] := "aYbYcY";
+    print(count_of__count_i(line__text, "Y"));
+    print(count_of__count_i(line__text, "YY"));
+    variable y__character := "Y";
+    print(count_of__count_i(line__text, y__character));
+    print(count_of__count_i(line__text, line__text[1]));
+    print(last__character("q"));
+    print(line__text.count_of__count_i("a"));
+    show("z");
+    variable signed__text[8] := "+42,-7";
+    print(signed__text.parse_integer() otherwise 0);
+    print(signed__text[4 for all].parse_integer() otherwise 0);
+    print(signed__text[3 for all].parse_integer() is null);
+    return;
+}
+"#;
+
+    #[test]
+    fn a_character_is_a_text_of_one_and_plus_signs_parse() {
+        assert_eq!(
+            run(CHARACTER_AS_TEXT).unwrap(),
+            "103\n203\n103\n103\nq\n101\nz\n1\n42\n-7\ntrue\n"
+        );
+        // Still one value, not an array, for a parameter of numbers.
+        let numbers = "function sum__count_i(a__count_i[]) {\n    return a__count_i[0];\n}\nprocedure main(void) {\n    print(sum__count_i(3));\n    return;\n}\n";
+        assert_eq!(codes(numbers), vec!["L0411"]);
+    }
+
+    /// A sorted set as a priority queue, and a map, with takes from the
+    /// front between inserts (the start of the sorted items moves; natively
+    /// too, where inserts move the nearer side).
+    pub(crate) const PRIORITY_QUEUE: &str = r#"procedure main(void) {
+    variable got__count_ni := null;
+    variable s__count_i_set[6] := {};
+    s__count_i_set.add(5);
+    s__count_i_set.add(3);
+    s__count_i_set.add(9);
+    got__count_ni := s__count_i_set.take_first();
+    print(got__count_ni otherwise -1);
+    s__count_i_set.add(1);
+    print(s__count_i_set);
+    got__count_ni := s__count_i_set.take_first();
+    print(got__count_ni otherwise -1);
+    got__count_ni := s__count_i_set.take_first();
+    print(got__count_ni otherwise -1);
+    s__count_i_set.add(7);
+    s__count_i_set.add(8);
+    s__count_i_set.add(20);
+    s__count_i_set.add(30);
+    s__count_i_set.add(25);
+    print(s__count_i_set);
+    print(s__count_i_set.index_of(20) otherwise -1);
+    got__count_ni := s__count_i_set.take_first();
+    print(got__count_ni otherwise -1);
+    got__count_ni := s__count_i_set.take_first();
+    print(got__count_ni otherwise -1);
+    s__count_i_set.add(26);
+    s__count_i_set.add(10);
+    s__count_i_set.add(10);
+    print(s__count_i_set);
+    print(s__count_i_set.peek_first() otherwise -1);
+    print(s__count_i_set.peek_last() otherwise -1);
+    print(s__count_i_set.size());
+    variable t__count_i_set[8] := s__count_i_set;
+    t__count_i_set.add(1);
+    print(t__count_i_set);
+    null := s__count_i_set.take_first();
+    variable total__count_i := 0;
+    start context_each for item__count_i in s__count_i_set {
+        total__count_i += item__count_i;
+        restart context_each;
+    } end context_each
+    print(total__count_i);
+    got__count_ni := s__count_i_set.take_last();
+    print(got__count_ni otherwise -1);
+    start context_drain {
+        variable next__count_ni := s__count_i_set.take_first();
+        leave context_drain if next__count_ni is null;
+        print(next__count_ni);
+        restart context_drain;
+    } end context_drain
+    s__count_i_set.add(4);
+    s__count_i_set.add(2);
+    print(s__count_i_set);
+    variable m__count_i_to_count_i_map[4] := {};
+    m__count_i_to_count_i_map[5] := 50;
+    m__count_i_to_count_i_map[1] := 10;
+    got__count_ni := m__count_i_to_count_i_map.take_first();
+    print(got__count_ni otherwise -1);
+    m__count_i_to_count_i_map[3] := 30;
+    m__count_i_to_count_i_map[9] := 90;
+    m__count_i_to_count_i_map[7] := 70;
+    got__count_ni := m__count_i_to_count_i_map.take_first();
+    print(got__count_ni otherwise -1);
+    m__count_i_to_count_i_map[4] := 40;
+    print(m__count_i_to_count_i_map);
+    print(m__count_i_to_count_i_map[7] otherwise -1);
+    m__count_i_to_count_i_map[7] := 77;
+    got__count_ni := m__count_i_to_count_i_map.take_first();
+    print(got__count_ni otherwise -1);
+    got__count_ni := m__count_i_to_count_i_map.take_first();
+    print(got__count_ni otherwise -1);
+    m__count_i_to_count_i_map[8] := 80;
+    print(m__count_i_to_count_i_map);
+    print(m__count_i_to_count_i_map[9] otherwise -1);
+    variable u__count_i_to_count_i_map[4] := m__count_i_to_count_i_map;
+    print(u__count_i_to_count_i_map.peek_first() otherwise -1);
+    print(u__count_i_to_count_i_map);
+    return;
+}
+"#;
+
+    #[test]
+    fn sets_and_maps_take_from_the_front() {
+        assert_eq!(
+            run(PRIORITY_QUEUE).unwrap(),
+            "3\n{1, 5, 9}\n1\n5\n{7, 8, 9, 20, 25, 30}\n3\n7\n8\n{9, 10, 20, 25, 26, 30}\n9\n30\n6\n{1, 9, 10, 20, 25, 26, 30}\n111\n30\n10\n20\n25\n26\n{2, 4}\n10\n30\n{4 := 40, 5 := 50, 7 := 70, 9 := 90}\n70\n40\n50\n{7 := 77, 8 := 80, 9 := 90}\n90\n77\n{7 := 77, 8 := 80, 9 := 90}\n"
+        );
     }
 }

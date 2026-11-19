@@ -3963,6 +3963,27 @@ impl<'p> Cg<'p> {
                     words.push(Word::Slot(t));
                     words.push(Word::K(n as i64));
                 }
+                Ty::A(Sc::Char, pdims) if pdims.len() == 1 && !self.is_array(arg)? => {
+                    // A single character passed as text is a text of one
+                    // (VM: `CharAsText`, R21).
+                    let v = self.expr(arg)?;
+                    if v.sc != Sc::Char {
+                        return Err(unsupported(
+                            arg.span,
+                            format!("argument {} of `{fname}` must be text", k + 1),
+                        ));
+                    }
+                    let c = self.temp();
+                    self.a.store(W64, c.mem(0), Rax);
+                    let buf = self.temp_array(Sc::Char, &[1], arg.span)?;
+                    self.addr_of(Rdi, buf.base);
+                    self.a.load(W64, Rax, c.mem(0));
+                    self.a.store8(Mem::Base(Rdi, 0), Rax);
+                    let t = self.temp();
+                    self.a.store(W64, t.mem(0), Rdi);
+                    words.push(Word::Slot(t));
+                    words.push(Word::K(1));
+                }
                 Ty::A(pe, pdims) => {
                     if !self.is_array(arg)? {
                         return Err(unsupported(

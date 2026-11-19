@@ -102,7 +102,7 @@ pub struct Runtime {
     pub text_find: Label,
     /// `parse_integer(rcx = text, rdx = length) -> rax = value, rdx =
     /// 1 (a number), 0 (no digits), or 2 (too large for 64 bits)`: an
-    /// optional `-` and the digits that follow it.
+    /// optional sign (`-` or `+`) and the digits that follow it.
     pub parse_integer: Label,
     flush: Label,
     write: Label,
@@ -673,8 +673,10 @@ impl Runtime {
         a.ret();
 
         // parse_integer(rcx = text, rdx = length): r8 = 1 if negative,
-        // r9 = position, r10 = the first digit's position.
-        let (digits, top, end, positive, none, too_large) = (
+        // r9 = position, r10 = the first digit's position. A leading `-`
+        // or `+` is a sign.
+        let (plus, digits, top, end, positive, none, too_large) = (
+            a.new_label(),
             a.new_label(),
             a.new_label(),
             a.new_label(),
@@ -689,8 +691,13 @@ impl Runtime {
         a.jcc(Cond::E, none);
         a.load_u8(Rax, Mem::Base(Rcx, 0));
         a.cmp_ri(W32, Rax, b'-' as i32);
-        a.jcc(Cond::Ne, digits);
+        a.jcc(Cond::Ne, plus);
         a.mov_ri(W32, R8, 1);
+        a.mov_ri(W32, R9, 1);
+        a.jmp(digits);
+        a.bind(plus);
+        a.cmp_ri(W32, Rax, b'+' as i32);
+        a.jcc(Cond::Ne, digits);
         a.mov_ri(W32, R9, 1);
         a.bind(digits);
         a.alu_rr(Alu::Xor, W32, Rax, Rax);

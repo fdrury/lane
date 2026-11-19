@@ -1028,7 +1028,13 @@ impl<'a> Interp<'a> {
         self.eval(a)
     }
 
-    fn call_user(&mut self, f: &Function, values: Vec<Value>, span: Span) -> R<Option<Value>> {
+    fn call_user(&mut self, f: &Function, mut values: Vec<Value>, span: Span) -> R<Option<Value>> {
+        // A single character passed as text is a text of one (R21).
+        for (p, v) in f.params.iter().zip(values.iter_mut()) {
+            if collections::is_text_param(&p.name.norm, p.dims.len()) {
+                *v = collections::char_as_text(std::mem::replace(v, Value::Null));
+            }
+        }
         // R75: `name[32]` parameters take exactly that many elements.
         for (p, v) in f.params.iter().zip(&values) {
             for (depth, d) in p.dims.iter().enumerate() {

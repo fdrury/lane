@@ -1265,6 +1265,38 @@ fn text_and_collection_errors_match_the_vm() {
     }
 }
 
+/// Fixes found while writing AoC 2015 days 19-25: module initializers
+/// that call functions, `leave ... if x is null;` proofs, a character
+/// passed as text, `parse_integer` with `+`, and sets and maps taken from
+/// the front between inserts.
+#[test]
+fn aoc_days_19_to_25_fixes_match_the_vm() {
+    ok(
+        "module_init_calls",
+        shared::MODULE_INIT_CALLS,
+        "main",
+        &[],
+        "6\n12\n26\n13\n",
+    );
+    ok(
+        "leave_proves",
+        shared::LEAVE_PROVES_PRESENT,
+        "main",
+        &[],
+        "3\n12\n",
+    );
+    ok(
+        "character_as_text",
+        shared::CHARACTER_AS_TEXT,
+        "main",
+        &[],
+        "103\n203\n103\n103\nq\n101\nz\n1\n42\n-7\ntrue\n",
+    );
+    let o = same("priority_queue", shared::PRIORITY_QUEUE, "main", &[]);
+    assert_eq!(o.exit, 0, "{}", o.stderr);
+    assert!(o.stdout.starts_with("3\n{1, 5, 9}\n"), "{}", o.stdout);
+}
+
 #[test]
 fn builds_are_deterministic() {
     let a = build(KITCHEN_SINK, "main").unwrap();

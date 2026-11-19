@@ -7,9 +7,13 @@
 //! `[count][head][capacity]` (8 bytes each), then `capacity` item slots,
 //! then (a map) `capacity` value slots, starting at the next multiple of 8.
 //! A queue is a ring buffer: its oldest item is at `head`. A set keeps its
-//! items, and a map its keys, sorted (R88), and finds them by binary search;
-//! inserting moves the later items up one place (`std; rep movsb`), taking
-//! the first moves the rest down. The capacity is in the block because a
+//! items, and a map its keys (and the values beside them), sorted (R88) in
+//! the slots from `head` on, never wrapping, and finds them by binary
+//! search. Taking the first moves `head` up one place, so it is O(1) like
+//! taking the last; inserting moves the items on the nearer side: those
+//! before the position down one place (and `head` with them) when there is
+//! room below, otherwise those after it up one place (`std; rep movsb`).
+//! An emptied set or map starts at slot 0 again. The capacity is in the block because a
 //! parameter takes a collection of any capacity.
 //!
 //! **Order** (R88) is a generated routine per key type: numbers signed,
@@ -907,6 +911,10 @@ impl<'p> Cg<'p> {
         self.a.store(W64, pd.mem(0), Rax);
         self.a.load(W64, Rcx, ps.mem(0));
         self.a.load(W64, Rdx, pd.mem(0));
+        // The source's head, read before the header is written.
+        let hs = self.temp();
+        self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+        self.a.store(W64, hs.mem(0), Rax);
         self.a.load(W64, Rax, Mem::Base(Rcx, COUNT));
         self.a.store(W64, Mem::Base(Rdx, COUNT), Rax);
         self.a.store_imm(W64, Mem::Base(Rdx, HEAD), 0);
@@ -915,7 +923,7 @@ impl<'p> Cg<'p> {
         if ty.kind == CollKind::Queue {
             // From the head to the end of the ring, then from its start.
             let first_fits = self.a.new_label();
-            self.a.load(W64, R9, Mem::Base(Rcx, HEAD));
+            self.a.load(W64, R9, hs.mem(0));
             self.a.load(W64, R10, Mem::Base(Rcx, COUNT));
             self.a.load(W64, R11, Mem::Base(Rcx, CAPACITY));
             self.a.alu_rr(Alu::Sub, W64, R11, R9);
@@ -936,7 +944,11 @@ impl<'p> Cg<'p> {
             self.a.rep_movsb();
             return;
         }
-        self.a.lea(Rsi, Mem::Base(Rcx, ITEMS));
+        // A set's or map's items start at the source's `head`.
+        self.a.load(W64, Rsi, hs.mem(0));
+        self.a.imul_rri(W64, Rsi, Rsi, isize);
+        self.a.alu_rr(Alu::Add, W64, Rsi, Rcx);
+        self.a.alu_ri(Alu::Add, W64, Rsi, ITEMS);
         self.a.lea(Rdi, Mem::Base(Rdx, ITEMS));
         self.a.imul_rri(W64, Rcx, Rax, isize);
         self.a.rep_movsb();
@@ -945,6 +957,9 @@ impl<'p> Cg<'p> {
             self.a.load(W64, Rcx, ps.mem(0));
             self.values_offset(Rsi, Rcx, ty, src.cap);
             self.a.alu_rr(Alu::Add, W64, Rsi, Rcx);
+            self.a.load(W64, R9, hs.mem(0));
+            self.a.imul_rri(W64, R9, R9, vsize);
+            self.a.alu_rr(Alu::Add, W64, Rsi, R9);
             self.a.load(W64, Rdx, pd.mem(0));
             self.values_offset(Rdi, Rdx, ty, Some(cap));
             self.a.alu_rr(Alu::Add, W64, Rdi, Rdx);
@@ -968,9 +983,10 @@ impl<'p> Cg<'p> {
     fn slot_addr(&mut self, c: &CollRef, p: Loc, at: Loc, value: bool) {
         self.a.load(W64, Rcx, p.mem(0));
         self.a.load(W64, Rax, at.mem(0));
+        // A set's or map's sorted items start at `head` and never wrap.
+        self.a.alu_rm(Alu::Add, W64, Rax, Mem::Base(Rcx, HEAD));
         if c.ty.kind == CollKind::Queue {
             let inside = self.a.new_label();
-            self.a.alu_rm(Alu::Add, W64, Rax, Mem::Base(Rcx, HEAD));
             self.a.load(W64, Rdx, Mem::Base(Rcx, CAPACITY));
             self.a.cmp_rr(W64, Rax, Rdx);
             self.a.jcc(Cond::B, inside);
@@ -1002,19 +1018,68 @@ impl<'p> Cg<'p> {
         let search = self.routine(true, ty.item);
         self.addr_of(R8, key);
         self.a.load(W64, Rcx, p.mem(0));
+        // The sorted items start at `head` (positions are counted from it).
+        self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+        self.a.imul_rri(W64, Rax, Rax, ty.item.size() as i32);
         self.a.load(W64, Rdx, Mem::Base(Rcx, COUNT));
+        self.a.alu_rr(Alu::Add, W64, Rcx, Rax);
         self.a.alu_ri(Alu::Add, W64, Rcx, ITEMS);
         self.a.call(search);
     }
 
-    /// Move the items from position `at` on (and a map's values) up one
-    /// place, the last first.
+    /// Open a gap at position `at` (counted from `head`) of a set or map,
+    /// moving the items (and a map's values) on the nearer side (VM:
+    /// `VecDeque::insert`): those before `at` down one place, with `head`
+    /// one lower, when there is room below and they are fewer or there is
+    /// no room at the end; otherwise those from `at` on up one place, the
+    /// last first.
     fn open_gap(&mut self, c: &CollRef, p: Loc, at: Loc) {
         let mut parts = vec![(c.ty.item.size() as i32, false)];
         if c.ty.kind == CollKind::Map {
             parts.push((c.ty.value.size() as i32, true));
         }
-        for (size, values) in parts {
+        let (down, up, done) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
+        self.a.load(W64, Rcx, p.mem(0));
+        self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::E, up);
+        self.a.load(W64, Rdx, Mem::Base(Rcx, COUNT));
+        self.a.alu_rr(Alu::Add, W64, Rdx, Rax);
+        self.a.alu_rm(Alu::Cmp, W64, Rdx, Mem::Base(Rcx, CAPACITY));
+        self.a.jcc(Cond::Ae, down);
+        self.a.load(W64, Rdx, Mem::Base(Rcx, COUNT));
+        self.a.alu_rm(Alu::Sub, W64, Rdx, at.mem(0));
+        self.a.load(W64, Rax, at.mem(0));
+        self.a.cmp_rr(W64, Rax, Rdx);
+        self.a.jcc(Cond::B, down);
+        self.a.jmp(up);
+        // Down: the `at` items from `head` move one place lower.
+        self.a.bind(down);
+        for &(size, values) in &parts {
+            self.a.load(W64, Rcx, p.mem(0));
+            if values {
+                self.values_offset(R8, Rcx, &c.ty, c.cap);
+            } else {
+                self.imm(R8, ITEMS as i64);
+            }
+            self.a.alu_rr(Alu::Add, W64, R8, Rcx);
+            self.a.load(W64, Rsi, Mem::Base(Rcx, HEAD));
+            self.a.imul_rri(W64, Rsi, Rsi, size);
+            self.a.alu_rr(Alu::Add, W64, Rsi, R8);
+            self.a.mov_rr(W64, Rdi, Rsi);
+            self.a.alu_ri(Alu::Sub, W64, Rdi, size);
+            self.a.load(W64, Rcx, at.mem(0));
+            self.a.imul_rri(W64, Rcx, Rcx, size);
+            self.a.rep_movsb();
+        }
+        self.a.load(W64, Rcx, p.mem(0));
+        self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+        self.a.alu_ri(Alu::Sub, W64, Rax, 1);
+        self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
+        self.a.jmp(done);
+        // Up: the items from `at` on move one place higher, the last first.
+        self.a.bind(up);
+        for &(size, values) in &parts {
             self.a.load(W64, Rcx, p.mem(0));
             if values {
                 self.values_offset(R8, Rcx, &c.ty, c.cap);
@@ -1026,18 +1091,28 @@ impl<'p> Cg<'p> {
             self.a.alu_rm(Alu::Sub, W64, Rax, at.mem(0));
             self.a.imul_rri(W64, Rax, Rax, size);
             self.a.load(W64, Rdx, at.mem(0));
+            self.a.alu_rm(Alu::Add, W64, Rdx, Mem::Base(Rcx, HEAD));
             self.a.imul_rri(W64, Rdx, Rdx, size);
             self.a.alu_rr(Alu::Add, W64, Rdx, R8);
+            // Whole 8-byte words when the size allows (a backward copy is
+            // not a fast string copy, so fewer steps matter).
+            let word = if size % 8 == 0 { 8 } else { 1 };
             self.a.mov_rr(W64, Rsi, Rdx);
             self.a.alu_rr(Alu::Add, W64, Rsi, Rax);
-            self.a.alu_ri(Alu::Sub, W64, Rsi, 1);
+            self.a.alu_ri(Alu::Sub, W64, Rsi, word);
             self.a.mov_rr(W64, Rdi, Rsi);
             self.a.alu_ri(Alu::Add, W64, Rdi, size);
             self.a.mov_rr(W64, Rcx, Rax);
             self.a.std();
-            self.a.rep_movsb();
+            if word == 8 {
+                self.a.shift_ri(Shift::Shr, W64, Rcx, 3);
+                self.a.rep_movsq();
+            } else {
+                self.a.rep_movsb();
+            }
             self.a.cld();
         }
+        self.a.bind(done);
     }
 
     /// count := count + 1 for the collection in slot `p`.
@@ -1148,25 +1223,21 @@ impl<'p> Cg<'p> {
                     self.a.bind(inside);
                     self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
                 } else {
-                    // The rest move down one place (O(n)).
-                    let mut parts = vec![(c.ty.item.size() as i32, false)];
-                    if is_map {
-                        parts.push((c.ty.value.size() as i32, true));
-                    }
-                    for (size, values) in parts {
-                        self.a.load(W64, Rcx, p.mem(0));
-                        if values {
-                            self.values_offset(Rdi, Rcx, &c.ty, c.cap);
-                        } else {
-                            self.imm(Rdi, ITEMS as i64);
-                        }
-                        self.a.alu_rr(Alu::Add, W64, Rdi, Rcx);
-                        self.a.lea(Rsi, Mem::Base(Rdi, size));
-                        self.a.load(W64, Rcx, Mem::Base(Rcx, COUNT));
-                        self.a.imul_rri(W64, Rcx, Rcx, size);
-                        self.a.rep_movsb();
-                    }
+                    // The sorted items now start one place later (O(1)).
+                    self.a.load(W64, Rax, Mem::Base(Rcx, HEAD));
+                    self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                    self.a.store(W64, Mem::Base(Rcx, HEAD), Rax);
                 }
+            }
+            if c.ty.kind != CollKind::Queue {
+                // Empty again: the items start at the bottom, so later
+                // inserts have room above them.
+                let kept = self.a.new_label();
+                self.a.load(W64, Rax, Mem::Base(Rcx, COUNT));
+                self.a.test_rr(W64, Rax, Rax);
+                self.a.jcc(Cond::Ne, kept);
+                self.a.store_imm(W64, Mem::Base(Rcx, HEAD), 0);
+                self.a.bind(kept);
             }
         }
         self.a.bind(done);

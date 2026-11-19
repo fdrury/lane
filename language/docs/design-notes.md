@@ -690,6 +690,13 @@ dedicated mechanism:
 Stage 0 still accepts module-level variables. The `day03` solution uses
 one, which records and array results now make unnecessary.
 
+Module-level constants and variables are initialized once, in
+declaration order, before the start procedure runs. An initializer may
+call functions (`constant SIX__COUNT_I := twice__count_i(3);`); it has
+no caller, so it is no part of the recursion check (L0619). It may use
+only values declared above it, directly or through the functions it
+calls (L0626), the same on both engines and natively.
+
 ### 7.4 Errors and absence (R38, R82)
 
 - No exceptions and no NaN. Absence is explicit: only a nullable value
@@ -764,12 +771,16 @@ One family, each a generalization of the last:
    - inside a context arm whose condition proves it: `if x is not null`,
      also through `and` (`if (a is not null) and (b is not null)`), and in
      later arms or `else` after `if x is null { ... }`;
-   - on the right of `x is not null and ...` or `x is null or ...`.
+   - on the right of `x is not null and ...` or `x is null or ...`;
+   - after `leave context_x if x is null;` (or `restart`), for the rest
+     of the block, since those lines run only when the condition was
+     false; also through `or` (`leave context_x if (x is null) or (y is
+     null);` proves both).
    A proof covers a variable, parameter, or field path
    (`route.best__cost_ni`), never an array element or a call (copy those
-   into a constant first). It holds in statement order until the first
-   statement of the branch that may assign to that variable: an
-   assignment, a method statement `x.f();`, or a nested context with an
+   into a constant first). It holds in statement order, at most to the
+   end of its block, until the first statement that may assign to that
+   variable: an assignment, a method statement `x.f();`, or a nested context with an
    assignment anywhere inside it (for a module-level variable, also a
    call to one of the program's procedures; built-ins such as `print`
    write no variables). The proof ends before that statement and stays ended
@@ -779,7 +790,6 @@ One family, each a generalization of the last:
    `x.f();`, which are evaluated before the store. So a walk is fine:
    `start context_walk if x is not null { total += x; x := next(x);
    restart context_walk; }`, since `restart` checks the condition again.
-   `leave context_x if x is null;` proves nothing for the lines after it.
    When unsure, the checker rejects the use and says how to check the
    value.
 
@@ -959,8 +969,11 @@ variable history__volts_q[64] := { all 0 };
   on content.
 - Text compares only at equal lengths, whole (`a__text == b__text`) or
   through views (`line__text[0 for 4] == "turn"`, 10.4).
-- A 1-character literal (`"("`) is a character; stored in text it is a
-  text of one. UTF-8 is handled as byte arrays.
+- A 1-character literal (`"("`) is a character; stored in text, or
+  passed to a `name__text[]` or `name__character[]` parameter
+  (`count_of__count_i(line__text, "Y")`), it is a text of one. So is any
+  other character value, such as `line__text[3]`. UTF-8 is handled as
+  byte arrays.
 - `text.length` is the capacity; `text.size()` is the used length, up to
   the last non-space (R58).
 - A named text type (`type wire_name is text[2];`, R95, section 4.3)
@@ -1043,9 +1056,12 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   L1018, standing in for the proof that it can't happen.
 - **Implementation.** A queue is a ring buffer of `capacity` slots. A set
   or map is a sorted array searched by binary search: lookups are
-  O(log n), and inserting or removing (other than at the end) is O(n),
-  since the later items move. Nothing hashes, so behaviour is
-  deterministic and the worst case is predictable.
+  O(log n). The sorted items start at a moving position, so
+  `take_first()` and `take_last()` (and the peeks) are O(1), and a set
+  drains as a priority queue in linear time. Inserting is O(n): the
+  items on the nearer side of the position move one place. Nothing
+  hashes, so behaviour is deterministic and the worst case is
+  predictable.
 
 ### 10.6 Text helpers (R85 call style, implemented in stage 0 and natively)
 
@@ -1053,9 +1069,10 @@ Language-provided methods on text, a named text type, or a view of one:
 - `t.starts_with(other)` gives a flag;
 - `t.find(other)` gives the first position of `other` in `t` (`_ni`), or
   null;
-- `t.parse_integer()` reads an optional leading `-` and digits, stopping
-  at the first other character, and gives a nullable whole number (null
-  if there are no digits). Combined with views it parses inside a line:
+- `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
+  digits, stopping at the first other character, and gives a nullable
+  whole number (null if there are no digits). Combined with views it
+  parses inside a line:
   `line__text[COMMA__COUNT_I + 1 for all].parse_integer()`.
 
 `other` is text or a single character (L0824). Trailing spaces are

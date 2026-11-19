@@ -1,0 +1,100 @@
+//! Runs the real `lane` binary: `lane run` and `lane check` report each
+//! diagnostic exactly once, on both engines, for errors found when
+//! checking, warnings beside a successful run, and errors found while
+//! running.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+/// A fresh folder holding `main.lane` with `source`, removed when dropped.
+struct Program(PathBuf);
+
+impl Program {
+    fn new(name: &str, source: &str) -> Program {
+        let dir = std::env::temp_dir().join(format!("lane-cli-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.lane"), source).unwrap();
+        Program(dir)
+    }
+
+    fn file(&self) -> String {
+        self.0.join("main.lane").display().to_string()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Standard error of `lane <args>`.
+fn stderr_of(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(args)
+        .output()
+        .expect("run lane");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+fn count(text: &str, code: &str) -> usize {
+    text.matches(&format!("[{code}]")).count()
+}
+
+#[test]
+fn each_diagnostic_is_reported_once() {
+    let cases = [
+        (
+            "check_error",
+            "function twice__count_i(x__count_i) {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "L0605",
+        ),
+        (
+            "warning",
+            "procedure main(void) {\n    variable Total__count_i := 3;\n    print(Total__count_i);\n    return;\n}\n",
+            "L0902",
+        ),
+        (
+            "run_error",
+            "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    variable k__count_i := 2;\n    print(a__count_i[k__count_i]);\n    return;\n}\n",
+            "L1001",
+        ),
+    ];
+    for (name, source, code) in cases {
+        let p = Program::new(name, source);
+        let file = p.file();
+        for engine in ["vm", "tree"] {
+            let run = stderr_of(&["run", &file, "--start", "main", "--engine", engine]);
+            let headers: Vec<&str> = run
+                .lines()
+                .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
+                .collect();
+            assert!(
+                !headers.is_empty(),
+                "{name} ({engine}): no diagnostic:\n{run}"
+            );
+            let mut seen = headers.clone();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(
+                seen.len(),
+                headers.len(),
+                "{name} ({engine}): a diagnostic is repeated:\n{run}"
+            );
+            assert_eq!(count(&run, code), 1, "{name} ({engine}):\n{run}");
+        }
+        // Check reports what `run` reports before running.
+        if name != "run_error" {
+            let check = stderr_of(&["check", &file]);
+            let run = stderr_of(&["run", &file, "--start", "main"]);
+            let headers = |t: &str| -> Vec<String> {
+                t.lines()
+                    .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
+                    .map(String::from)
+                    .collect()
+            };
+            assert_eq!(headers(&run), headers(&check), "{name}");
+        }
+    }
+}

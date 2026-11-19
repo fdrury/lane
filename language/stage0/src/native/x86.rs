@@ -444,6 +444,12 @@ impl Asm {
         self.bytes(&[0xF3, 0xA4]);
     }
 
+    /// `rep movsq`: copy `rcx` 8-byte words from `[rsi]` to `[rdi]`
+    /// (downwards after [`Asm::std`]).
+    pub fn rep_movsq(&mut self) {
+        self.bytes(&[0xF3, 0x48, 0xA5]);
+    }
+
     /// `rep stos`: store `rcx` copies of the low `bytes` (1, 2, 4, or 8)
     /// bytes of `rax` at `[rdi]`, upwards.
     pub fn rep_stos(&mut self, bytes: u32) {

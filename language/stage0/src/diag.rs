@@ -290,7 +290,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Array argument mismatch",
         "Array parameters say so (R75): `name[]` takes an array of any length (its length \
       travels with it, available as `name.length`), and `name[32]` takes exactly 32 \
-      elements. A parameter without brackets takes a single value.",
+      elements. A parameter without brackets takes a single value. One exception, as \
+      when storing (R21): a single character (`\"Y\"`, `line__text[3]`) passed to a text \
+      parameter (`name__text[]`, `name__character[]`, or a named text type) is a text of one.",
     ),
     (
         "L0413",
@@ -582,6 +584,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (-9223372036854775808 to 9223372036854775807).",
     ),
     (
+        "L0626",
+        "Module-level value used before it is initialized",
+        "Module-level constants and variables are initialized once, in the order they are \
+      declared, before the start procedure runs. An initializer may call functions \
+      (`constant SIX__COUNT_I := twice__count_i(3);`), but it may use only values declared \
+      above it, directly or through the functions it calls, since the later ones hold \
+      nothing yet. Move the declaration it needs above it.",
+    ),
+    (
         "L1001",
         "Index out of bounds (run time)",
         "An array index was outside the array, or a view (`line__text[6 for 7]`, R84) \
@@ -775,10 +786,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - `on x { null { ... } not null { ... } }`: inside `not null`, `x` is present;\n\
       - a context whose condition proves it: `start context_c if x is not null { ... }` \
       (also through `and`, and in later arms after `if x is null { ... }`);\n\
+      - an early exit: after `leave context_c if x is null;` (or `restart`, or `if (x is \
+      null) or (y is null)`), `x` is present for the rest of the block;\n\
       - a default: `x otherwise 0`, which is never null.\n\
       The check is simple and deliberately conservative: a proof covers a variable or \
       field path, not an array element or a call. It holds, in statement order, until \
-      the first statement of the branch that may assign to the variable: an assignment, \
+      the end of the block or the first statement that may assign to the variable: an assignment, \
       `x.f();`, or a nested context with an assignment anywhere inside it (or, for a \
       module-level variable, a call to one of the program's procedures; `print` and the \
       other built-ins write no variables). It ends before that statement, so none \
@@ -786,9 +799,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the receiver and arguments of `x.f();`), which is evaluated before the store. A \
       walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
       fine, since `restart` checks the condition again. After the assignment, check the \
-      value again or give a default. `leave ... if x is null;` does not prove anything \
-      for the lines after it. Copy an element or a call result into a constant to test \
-      it once.",
+      value again or give a default. Copy an element or a call result into a constant to \
+      test it once.",
     ),
     (
         "L0816",
@@ -868,7 +880,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Text method",
         "The text helpers work on text, a named text type, or a view of one (R85 call \
       style): `t.starts_with(other)` gives a flag, `t.find(other)` the first position \
-      (`_ni`, or null), and `t.parse_integer()` reads an optional `-` and digits from the \
+      (`_ni`, or null), and `t.parse_integer()` reads an optional sign (`-` or `+`) and digits from the \
       start (null if there are none). `other` is text or a single character. Trailing \
       spaces are padding, so they never match: `\"ab  \".find(\" \")` is null, and a text \
       pattern's own trailing spaces are dropped. A character such as `\" \"` matches \

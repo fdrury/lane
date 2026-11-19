@@ -31,6 +31,11 @@ use crate::diag::Diagnostic;
 use crate::names::{self, CollKind};
 use crate::span::Span;
 
+/// The call-graph node of module-level initializers (`constant X :=
+/// f(3);`). It can't be a function's name, and it is never a root of the
+/// recursion check, since nothing calls it.
+const MODULE_INIT: &str = "(module initializers)";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SymKind {
     Constant,
@@ -722,6 +727,15 @@ impl Checker {
                         "names ignore case, so this also clashes with any spelling of it outside this block (`LIMIT__COUNT_I` and `limit__count_i` are one name); choose a different name",
                     ),
                 );
+                // The clash is reported once. The new name is still declared
+                // here, so its uses in this block find it rather than the
+                // outer name, and nothing follows only from the clash
+                // (a read-only outer constant, L0606; a global, L0614; a
+                // different type).
+                self.scopes
+                    .last_mut()
+                    .expect("scope")
+                    .insert(name.norm.clone(), sym);
             }
             return;
         }
@@ -1214,12 +1228,83 @@ impl Checker {
         // Pass 2: check bodies and initializers.
         for item in &program.items {
             match item {
-                Item::Decl(d) => self.check_decl_body(d),
+                Item::Decl(d) => {
+                    // A module initializer has no caller, so its calls
+                    // belong to no function of the call graph.
+                    self.current = MODULE_INIT.to_string();
+                    self.check_decl_body(d);
+                }
                 Item::Function(f) => self.check_function(f),
                 Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
             }
         }
         self.check_recursion(program);
+        self.check_init_order(program);
+    }
+
+    /// Module-level values are initialized in declaration order, so an
+    /// initializer may use only values declared before it: directly, or
+    /// through the functions it calls (L0626).
+    fn check_init_order(&mut self, program: &Program) {
+        let mut position: HashMap<&str, usize> = HashMap::new();
+        let mut functions: HashMap<&str, &Function> = HashMap::new();
+        for (k, item) in program.items.iter().enumerate() {
+            match item {
+                Item::Decl(d) => {
+                    position.entry(d.name.norm.as_str()).or_insert(k);
+                }
+                Item::Function(f) => {
+                    functions.entry(f.name.norm.as_str()).or_insert(f);
+                }
+                _ => {}
+            }
+        }
+        for (k, item) in program.items.iter().enumerate() {
+            let Item::Decl(d) = item else { continue };
+            let mut direct = Vec::new();
+            for e in &d.dims {
+                names_in_expr(e, &mut direct);
+            }
+            names_in_init(&d.init, &mut direct);
+            // A breadth-first walk through the functions called, keeping
+            // the first function through which each name was reached.
+            let mut queue: Vec<(&Name, Option<&str>)> =
+                direct.into_iter().map(|n| (n, None)).collect();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut at = 0;
+            while at < queue.len() {
+                let (n, via) = queue[at];
+                at += 1;
+                if !seen.insert(n.norm.as_str()) {
+                    continue;
+                }
+                if let Some(&p) = position.get(n.norm.as_str()) {
+                    if p >= k {
+                        let (span, how) = match via {
+                            Some(f) => (d.name.span, format!(" (through `{f}`)")),
+                            None => (n.span, String::new()),
+                        };
+                        self.err_help(
+                            "L0626",
+                            span,
+                            format!("`{}` is used before it is initialized{how}", n.text),
+                            format!(
+                                "module-level values are initialized in order: declare `{}` before `{}`",
+                                n.text, d.name.text
+                            ),
+                        );
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(f) = functions.get(n.norm.as_str()) {
+                    let mut inner = Vec::new();
+                    names_in_function(f, &mut inner);
+                    let via = via.or(Some(f.name.text.as_str()));
+                    queue.extend(inner.into_iter().map(|m| (m, via)));
+                }
+            }
+        }
     }
 
     /// Recursion is not allowed (R5: the stack must be statically bounded).
@@ -1675,6 +1760,8 @@ impl Checker {
 
     fn block(&mut self, b: &Block) {
         self.scopes.push(HashMap::new());
+        // Proofs made by statements of this block end with it.
+        let marks = self.enter_region(&[]);
         let mut terminated = false;
         for s in &b.stmts {
             if terminated {
@@ -1689,10 +1776,19 @@ impl Checker {
             for i in after {
                 self.end_proof(i);
             }
+            // R82: the lines after `leave context_x if x is null;` run only
+            // when the condition was false, so `x` is present there.
+            if let StmtKind::Leave { cond: Some(c), .. } | StmtKind::Restart { cond: Some(c), .. } =
+                &s.kind
+            {
+                let known = not_null_when(c, false);
+                self.proven.extend(known);
+            }
             if is_terminator(s) {
                 terminated = true;
             }
         }
+        self.leave_region(marks);
         self.scopes.pop();
     }
 
@@ -2621,9 +2717,12 @@ impl Checker {
         if t.kind == Kind::Unknown || t.dims.is_none() {
             return true;
         }
+        // A character, or one element of text (`line__text[3]`).
         let character = t.dims == Some(0)
             && t.kind == Kind::Plain
-            && t.unit.as_deref().is_none_or(|u| u == "character");
+            && t.unit
+                .as_deref()
+                .is_none_or(|u| u == "character" || u == "text");
         character || self.is_text(&t)
     }
 
@@ -2946,11 +3045,13 @@ impl Checker {
                 continue;
             };
             // A single character passed as a named text type is a text of
-            // one, padded on the way in (R95).
+            // one, padded on the way in (R95); passed as a `name__text[]`
+            // or `name__character[]` parameter, it is a text of one too
+            // (R21), as when it is stored in text.
             let text_param = sym.params.get(i).is_some_and(|p| {
-                p.1.unit
-                    .as_deref()
-                    .is_some_and(|u| self.texts.contains_key(u))
+                p.1.unit.as_deref().is_some_and(|u| {
+                    self.texts.contains_key(u) || (want == 1 && (u == "text" || u == "character"))
+                })
             });
             if want != got && !(text_param && want == got + 1 && self.is_text_or_character(a)) {
                 let what = |n: usize| match n {
@@ -3566,6 +3667,130 @@ pub(crate) fn fold_constant(
 
 /// The variable or field path an expression names, if it is one:
 /// `x`, `route.best__cost_ni`. Array elements and calls are not paths.
+/// Every name an expression mentions as a value or a callee (not field
+/// names), for the initialization order (L0626).
+fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Bits(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Decimal(_)
+        | ExprKind::Str(_)
+        | ExprKind::Null
+        | ExprKind::Restarts(_) => {}
+        ExprKind::Name(n) => out.push(n),
+        ExprKind::Index { base, indices } => {
+            out.push(base);
+            indices.iter().for_each(|i| names_in_expr(i, out));
+        }
+        ExprKind::Call { callee, args } => {
+            out.push(callee);
+            args.iter().for_each(|a| names_in_expr(a, out));
+        }
+        ExprKind::Length { base, .. } => names_in_expr(base, out),
+        ExprKind::Unary { operand, .. } => names_in_expr(operand, out),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            names_in_expr(lhs, out);
+            names_in_expr(rhs, out);
+        }
+        ExprKind::Field { base, .. } => names_in_expr(base, out),
+        ExprKind::Element { base, indices } => {
+            names_in_expr(base, out);
+            indices.iter().for_each(|i| names_in_expr(i, out));
+        }
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            names_in_expr(receiver, out);
+            out.push(method);
+            args.iter().for_each(|a| names_in_expr(a, out));
+        }
+        ExprKind::RecordLit { fields, .. } => {
+            fields.iter().for_each(|f| names_in_init(&f.init, out));
+        }
+        ExprKind::IsNull { value, .. } => names_in_expr(value, out),
+        ExprKind::Otherwise { value, default } => {
+            names_in_expr(value, out);
+            names_in_expr(default, out);
+        }
+        ExprKind::View {
+            base,
+            start,
+            length,
+        } => {
+            names_in_expr(base, out);
+            names_in_expr(start, out);
+            if let Some(l) = length {
+                names_in_expr(l, out);
+            }
+        }
+    }
+}
+
+fn names_in_init<'a>(i: &'a Init, out: &mut Vec<&'a Name>) {
+    match i {
+        Init::Expr(e) | Init::Fill { value: e, .. } => names_in_expr(e, out),
+        Init::List { items, .. } => items.iter().for_each(|i| names_in_init(i, out)),
+    }
+}
+
+fn names_in_block<'a>(b: &'a Block, out: &mut Vec<&'a Name>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                d.dims.iter().for_each(|e| names_in_expr(e, out));
+                names_in_init(&d.init, out);
+            }
+            StmtKind::Assign { target, value } | StmtKind::Update { target, value } => {
+                names_in_expr(target, out);
+                names_in_expr(value, out);
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) => names_in_expr(e, out),
+            StmtKind::Return(v) => v.iter().for_each(|e| names_in_expr(e, out)),
+            StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                cond.iter().for_each(|e| names_in_expr(e, out));
+            }
+            StmtKind::Context {
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                if let Some(fe) = each {
+                    names_in_expr(&fe.array, out);
+                }
+                for a in arms {
+                    names_in_expr(&a.cond, out);
+                    names_in_block(&a.body, out);
+                }
+                if let Some(d) = default {
+                    names_in_block(d, out);
+                }
+            }
+            StmtKind::On {
+                value, branches, ..
+            } => {
+                names_in_expr(value, out);
+                branches.iter().for_each(|b| names_in_block(&b.body, out));
+            }
+        }
+    }
+}
+
+/// Every name a function's contracts and body mention. Locals never shadow
+/// module-level names (L0607), so a module-level name found here is that
+/// value.
+fn names_in_function<'a>(f: &'a Function, out: &mut Vec<&'a Name>) {
+    for p in &f.params {
+        p.dims.iter().flatten().for_each(|e| names_in_expr(e, out));
+    }
+    f.requires.iter().for_each(|e| names_in_expr(e, out));
+    f.ensures.iter().for_each(|e| names_in_expr(e, out));
+    names_in_block(&f.body, out);
+}
+
 fn path_of(e: &Expr) -> Option<String> {
     match &e.kind {
         ExprKind::Name(n) => Some(n.norm.clone()),

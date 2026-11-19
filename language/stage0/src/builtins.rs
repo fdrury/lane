@@ -117,7 +117,8 @@ pub enum Method {
     StartsWith,
     /// `t.find(other)`: the first position of `other` in `t`, or null.
     Find,
-    /// `t.parse_integer()`: an optional `-` and digits at the start.
+    /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
+    /// start.
     ParseInteger,
 }
 

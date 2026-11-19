@@ -156,6 +156,9 @@ enum Op {
     /// Fit the parameter in the slot to a named text type: (slot, array
     /// depth, characters).
     FitText(u32, u8, u32),
+    /// A single character in the parameter slot becomes a text of one
+    /// (a `name__text[]` parameter, R21).
+    CharAsText(u32),
     /// Reached the end of a function without `return`.
     FallOff(u32),
     /// Pop `n` items, then the capacity; push a new collection of the
@@ -403,6 +406,12 @@ impl Compiler {
         self.next_local = 0;
         for p in &f.params {
             self.declare_local(&p.name.norm);
+        }
+        // A single character passed as text is a text of one (R21).
+        for (k, p) in f.params.iter().enumerate() {
+            if collections::is_text_param(&p.name.norm, p.dims.len()) {
+                self.emit(Op::CharAsText(k as u32), p.name.span);
+            }
         }
         // R75: exact-size array parameters are checked on entry.
         for (k, p) in f.params.iter().enumerate() {
@@ -1568,6 +1577,13 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Op::Fail(id) | Op::FallOff(id) => return Err(self.failure(*id, span)),
+                Op::CharAsText(slot) => {
+                    let slot = self.slot_mut(Slot::Local(*slot));
+                    if matches!(slot, Value::Char(_)) {
+                        let v = std::mem::replace(slot, Value::Null);
+                        *slot = collections::char_as_text(v);
+                    }
+                }
                 Op::FitText(slot, depth, n) => {
                     let caller = self.frames.last().map_or(span, |f| f.call_span);
                     let slot = self.slot_mut(Slot::Local(*slot));

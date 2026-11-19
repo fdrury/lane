@@ -143,10 +143,14 @@ register:
 - **Queue:** a ring buffer; its oldest item is at `head`. `add` writes at
   `head + count` (wrapping), `take_first` moves the head on, `take_last`
   only lowers the count.
-- **Set and map:** the items (a map's keys) are kept sorted, with a map's
-  value at the same position. A lookup is a binary search; `add` and a new
-  key move the later items up one place (`std; rep movsb; cld`), and
-  `take_first` moves the rest down.
+- **Set and map:** the items (a map's keys) are kept sorted in the slots
+  from `head` on (never wrapping), with a map's value at the same
+  position. A lookup is a binary search from `head`; `take_first` moves
+  `head` up one place and `take_last` lowers the count, both O(1). `add`
+  and a new key move the nearer side: the items before the position down
+  one place (with `head`) when there is room below and they are fewer or
+  the end is full, otherwise the later items up one place (`std; rep
+  movsq` or `movsb; cld`). An emptied set or map starts at slot 0 again.
 - **Order (R88):** one generated comparison routine per key type, and a
   search routine that calls it, emitted after the program: whole numbers
   signed; characters, flags, bit patterns, and choices unsigned; named
