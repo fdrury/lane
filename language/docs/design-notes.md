@@ -31,8 +31,8 @@ staying inside safe bounds. Tools follow a bakery theme (R48); the
 language and core libraries keep plain names.
 
 Current implementation: `language/stage0`, a Rust bootstrap front end
-and tree-walking interpreter (section 13.7). Practice programs live in
-`projects/advent-of-code/`.
+with a VM, a tree-walking interpreter, and a first native back end
+(section 13.7). Practice programs live in `projects/advent-of-code/`.
 
 ## 2. Principles
 
@@ -70,7 +70,7 @@ meaning.
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
-| R9 | Conditionals are the arms of a named context (R47). Every arm ends in `leave`, `restart`, or `return`. The earlier requirement that guards be exclusive and exhaustive is retired (R49, R55). | Decided; implemented |
+| R9 | Conditionals are the arms of a named context (R47). Every arm ends in `leave`, `restart`, or `return`. Guards need not be exclusive or exhaustive (R49, R55). | Decided; implemented |
 | R10 | Contexts, arms, and function bodies are delimited by braces, which are always required. | Decided |
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
 | R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open |
@@ -90,7 +90,7 @@ meaning.
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle; syntax open |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
-| R29 | Units are spelled out in names (`metre_per_second`, `megawatt`), after a double underscore `__`. | Decided |
+| R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. Applies to keywords, the standard recipe, and documentation. | Decided |
 | R31 | Constants are written UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case has no meaning to the compiler. | Decided; implemented as warnings |
 | R32 | Zero-based indexing everywhere. | Decided; implemented |
@@ -119,7 +119,7 @@ meaning.
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
 | R57 | No overloading of names or operators. | Decided |
-| R58 | `.length` (no parentheses) is a fixed capacity, a compile-time property: `array.length`, also on a row: `grid[0].length`. `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
+| R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[0].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
@@ -155,7 +155,7 @@ meaning.
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue; a map stores with `m[key] := value;`); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. See 10.5. | Decided; implemented in stage 0 (not native) |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
-| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words, replacing `notnull`). | Decided; implemented in stage 0, natively too |
+| R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0 (not native) |
 
 ---
@@ -164,22 +164,29 @@ meaning.
 
 ### 4.1 Name structure (R1, R3, R29, R44)
 
-A value name is `description_words_type__unit`:
-- Everything after the single `__` is the **unit**, e.g.
-  `metre_per_second`.
-- The word before `__` is the **type**, e.g. `airspeed` in
-  `indicated_airspeed__knots_q`, or `count` in `first__count_i`.
-- Earlier words are free **description** (`indicated`, `first`).
-- A choice or record value carries its type as the unit (`kind__gate`,
-  `front__wheel_state`), with no representation letter (R70).
+A value name is `description__unit`, plus endings:
+- Everything after the single `__` is the **unit**, in its plural form
+  (R74), e.g. `metres_per_second`.
+- A number's name ends with its representation letter (`_i`, `_q`, `_r`,
+  `_f`, R70), with `n` before it if the value is nullable (`_ni`); other
+  nullable values end in `_n` (R82). A collection's kind comes last
+  (`_queue`, `_set`, `_map`, R89, R95).
+- Words before `__` are free **description** (`indicated`, `first`).
+- Some units name the type as well: `count` in `first__count_i` is the
+  type and the unit (R44). A choice or record value carries its type as
+  the unit (`kind__gate`, `Front__Wheel_State`, R79, R80), with no
+  representation letter (R70).
 
 Shape rules (implemented, L0403): no leading or trailing `_`, no `___`,
-and at most one `__`. Function names carry no unit (L0405). Context names
-start with `context_`, and nothing else may (L0401, L0402).
+and at most one `__`. A function's name carries its result's unit (R66,
+L0405); a procedure's name has none. Context names start with
+`context_`, and nothing else may (L0401, L0402).
 
-**Open:** the exact grammar that identifies the type word. The review
-showed the rule is fragile, e.g. `line_length__count_i` (is the type
-`length` or `count`?). See Open questions.
+**Open:** the exact grammar that identifies the type word (R1). The
+sketch puts it just before `__` (`airspeed` in
+`indicated_airspeed__knots_q`), but the review showed the rule is
+fragile, e.g. `line_length__count_i` (is the type `length` or `count`?).
+See Open questions.
 
 ### 4.2 Case and spelling (R28, R30, R31)
 
@@ -192,7 +199,9 @@ showed the rule is fragile, e.g. `line_length__count_i` (is the type
 - Constants are UPPER_SNAKE_CASE and everything else lower snake_case.
   Case carries no meaning, so the `constant` keyword is still required.
 - Canadian spelling: `metre`, `litre`, `colour`; US where Canada doesn't
-  specify. Singular vs. plural unit names is open.
+  specify.
+- Unit names are plural, with one spelling per unit declared in the
+  recipe (R74): `altitude__feet_q`, `frequency__hertz_q`.
 
 ### 4.3 Recipe files: the type and unit registry
 
@@ -218,19 +227,22 @@ Sketch (keywords provisional):
 dimension length;
 dimension time;
 
-unit metre measures length {
+unit metres measures length {
     render "\mathrm{m}";
 }
-unit foot measures length {
-    equals 381/1250 metre;
+unit seconds measures time {
+    render "\mathrm{s}";
+}
+unit feet measures length {
+    equals 381/1250 metres;
     render "\mathrm{ft}";
 }
-unit metre_per_second measures length per time {
-    equals metre per second;
+unit metres_per_second measures length per time {
+    equals metres per seconds;
     render "\frac{\mathrm{m}}{\mathrm{s}}";
 }
-unit knot measures length per time {
-    equals 1852/3600 metre_per_second;
+unit knots measures length per time {
+    equals 1852/3600 metres_per_second;
     render "\mathrm{kt}";
 }
 
@@ -239,9 +251,9 @@ quantity duration measures time;
 quantity speed measures length per time;
 
 type airspeed is speed {
-    range 0 to 400 knot;
-    resolution 1/10 knot;
-    accuracy 1/2 knot;
+    range 0 to 400 knots;
+    resolution 1/10 knots;
+    accuracy 1/2 knots;
 }
 
 operation distance / duration gives speed;
@@ -266,10 +278,10 @@ letter, or a collection kind (L0819). Only text types can be named so
 far; ranged numeric types come with units.
 
 Ranges live in recipe types; the owner leans away from per-variable
-ranges (reopened by the review, see Open questions). A variable stores
+ranges, which the review recommends (see Open questions). A variable stores
 values in the unit its name gives. The type's range, resolution, and
 accuracy convert exactly, so the same `airspeed` type can be held in
-`knot` or `metre_per_second`.
+`knots` or `metres_per_second`.
 
 ### 4.4 Declared operations and quantity kinds (R4)
 
@@ -310,7 +322,7 @@ otherwise, and defining what happens where there is no destination
 
 Source stays plain ASCII, so diffs, reviews, and qualification work
 normally. The editor (LSP) and Cookbook render unit suffixes using each
-unit's declared LaTeX, e.g. `metre_per_second` as a stacked m/s
+unit's declared LaTeX, e.g. `metres_per_second` as a stacked m/s
 fraction. A VS Code extension can hide the raw suffix and draw an inline
 SVG, showing the raw text on the cursor's line; plain Unicode
 (`m·s⁻¹`) is the fallback. Rendering must be lossless and one-to-one.
@@ -320,7 +332,7 @@ SVG, showing the raw text on the cursor's line; plain Unicode
 ```
 constant VNE_AIRSPEED__KNOTS_Q := 250;
 variable indicated_airspeed__knots_q := 0;
-variable main_engine_state := stopped;
+variable main__engine_state := STOPPED__ENGINE_STATE;
 ```
 - `constant` or `variable`, then the name, then `:=` and a mandatory
   starting value.
@@ -333,18 +345,22 @@ variable main_engine_state := stopped;
 
 ### 5.1 Representations
 
-1. **Integers**, ranged.
-2. **Fixed-point:** value = stored integer × a compile-time scale (+ an
-   optional offset). A scale of 2^-n gives binary fixed point; 10^-n
-   gives decimal (exactly 0.01). The offset form matches CAN/DBC
+Every number's name ends with a letter that says which one it uses
+(R70).
+1. **Integers** (`_i`), ranged.
+2. **Fixed-point** (`_q`): value = stored integer × a compile-time scale
+   (+ an optional offset). A scale of 2^-n gives binary fixed point;
+   10^-n gives decimal (exactly 0.01). The offset form matches CAN/DBC
    encoding.
-3. **No floating point** (current decision). The owner is exploring
-   allowing it under strict, visible rules (see Open questions).
-4. **Exact rationals at compile time only**, for constants and
-   conversion factors (e.g. ft → m = 381/1250), rounded once into the
-   target type.
+3. **Bounded fractions** (`_r`): a fraction whose denominator has a
+   declared maximum. The exact design is open (see Open questions).
+4. **Floating point** (`_f`), allowed but discouraged (R59): a lint
+   warns wherever fixed point or fractions would meet the declared range
+   and accuracy. Its exact rules are open (see Open questions).
+5. **Exact rationals at compile time**, for constants and conversion
+   factors (e.g. ft → m = 381/1250), rounded once into the target type.
 
-Why runtime fractions with varying denominators aren't used:
+Why runtime fractions with unbounded denominators aren't used:
 denominators grow with every operation, reducing them costs a GCD whose
 time depends on the data, and irrational results need rounding anyway.
 A fraction with a fixed denominator is fixed point.
@@ -453,11 +469,13 @@ approximations, as in every finite number system.
 
 ### 5.7 Angles (R18)
 
-Angles are stored in turns (binary angular measurement): wraparound at a
-full circle is free, and angle arithmetic needs no π. Radians are
-available with a declared conversion error. **Open (review):** radians
-for kinematics, turns only for wrapped headings; turns need modular
-arithmetic; 1/360 of a turn is not exact with 2^n counts.
+Angles have two units, `turns` and `radians`. The standard math library
+is written in turns: wraparound at a full circle is free, and angle
+arithmetic needs no π. Common fractions of a turn are exact, especially
+as `_r` fractions, where 1/360 turn is exact (with 2^n binary fixed
+point it isn't). Radians come from a declared conversion whose 2π factor
+carries a declared error, so kinematics written in radians still works.
+**Open:** modular (wrapping) arithmetic for turns (see Open questions).
 
 ### 5.8 Bit patterns and wrapping arithmetic (R61, R63)
 
@@ -540,37 +558,37 @@ start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
   then the named action contexts, like Simulink's If/Switch Case Action
   Subsystems). The owner doesn't want two ways to do the same thing.
 
-### 6.1a Counted and for-each loops (proposed)
+### 6.1a For-each and counted loops (R76, R77, R78)
 
-Off-by-one errors come from writing bounds by hand. Proposal: two loop
-forms of a context, where restart means "next" and leave means "stop
-early":
+Off-by-one errors come from writing bounds by hand. A for-each context
+visits each element, and every context counts its restarts, so neither
+needs a hand-written bound:
 ```
 start context_each for symbol__character in line__text {
     ...
     restart context_each;
 } end context_each
 
-start context_count for row__count_i from 0 below 10 {
+start context_count if context_count.restarts() < 10 {
     ...
     restart context_count;
 } end context_count
 ```
-- `for x in array` visits each element (a read-only copy). No index is
-  needed, so there's no off-by-one.
-- Counted ranges use words, not symbols: `from 0 below 10` (stops
-  before 10) or `from 0 through 9` (includes 9), so which bound is
-  included is never ambiguous.
-- `for i in array.indices` (or similar) yields exactly the valid indices,
-  so the prover knows `i < length` and indexing needs no proof effort.
-- The bound is the loop's termination proof and WCET bound for free.
+- `for x in array` visits each element (a read-only copy). `restart`
+  moves to the next element and `leave` stops early. No index is needed,
+  so there's no off-by-one.
+- `context_x.restarts()` is how many times the context has restarted,
+  starting at 0: the index in a for-each, the pass number in any loop.
+  `if context_x.restarts() < 10` runs exactly 10 passes. `<=` gets a
+  warning, since it runs one extra pass (L0905).
+- A for-each's bound is the array's length, which gives its termination
+  proof and WCET bound for free.
 
 **Lambdas** (anonymous functions passed as values, as in
-`list.filter(x => x > 3)`) aren't proposed. They need functions as
-values, and capturing variables needs hidden storage, which is hard to
-analyse statically. Alternative later: built-in collection operations
-with an inline condition, e.g. `count of x in values__count_i where x > 3`
-or `sum of ...`, compiled to plain loops.
+`list.filter(x => x > 3)`) are out, and so are built-in aggregate forms
+such as `count of x in values where x > 3` (R69). Lambdas need functions
+as values, and capturing variables needs hidden storage, which is hard to
+analyse statically. Users write ordinary functions.
 
 ### 6.1b Problems that are usually recursive (no recursion, R5)
 
@@ -594,7 +612,10 @@ or `sum of ...`, compiled to plain loops.
 - `x++;` and `x--;` are statements on their own line, never inside
   expressions, and with no prefix form, so a line never both changes
   and uses a variable.
-- Compound assignment (`+=`) is currently an error (L0110); reopened.
+- `x += term;` and `x -= term;` follow the same rule: statements on
+  their own, never inside expressions. The right side is a single term
+  or parenthesized (`x -= (a - b);`, L0114). There is no `*=` or `/=`
+  (L0110).
 - One statement per line. Statements end with `;`. Lines ending in `{`
   or `}` don't.
 
@@ -619,16 +640,17 @@ procedure report(void) {
 ```
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
-  `speed__knots_q := ground_speed__knots_q(...)`. The old two-name form gets a
-  targeted error (L0407). It returns exactly one value, writes nothing
+  `speed__knots_q := ground_speed__knots_q(...)`. A separate result name
+  (`function result__knots_q name(...)`) gets a targeted error (L0407). It returns exactly one value, writes nothing
   outside itself, and can't call procedures (L0614, L0622). A function
   whose name carries a nullable
   unit (`find__position_ni`) may return `null`.
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
-  constant holding a function's result can't simply reuse the function's
-  name (`constant STEP_X__COUNT_I := step_x__count_i(...)` collides). Open:
-  accept it (choose a different variable name) or adopt a naming
-  convention, e.g. verb-first function names (`compute_step_x__count_i`).
+  constant holding a function's result can't reuse the function's name
+  (`constant STEP_X__COUNT_I := step_x__count_i(...)` collides; R73,
+  L0410). The value is named after what it holds. Open: whether to adopt
+  a naming convention as well, e.g. verb-first function names
+  (`compute_step_x__count_i`).
 - A **procedure** returns nothing (`function void` is rejected in favour
   of `procedure`, L0208) and exists for effects.
 - **Parameters** are by-value, read-only copies (L0606, L0624). An empty
@@ -663,7 +685,7 @@ dedicated mechanism:
 Stage 0 still accepts module-level variables. The `day03` solution uses
 one, which records and array results now make unnecessary.
 
-### 7.4 Errors and absence (R38)
+### 7.4 Errors and absence (R38, R82)
 
 - No exceptions and no NaN. Absence is explicit: only a nullable value
   (R82) can be null, and the checker accepts its use only where it is
@@ -712,12 +734,13 @@ One family, each a generalization of the last:
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
 3. **Outcome:** a choice whose values may carry data. Size is the tag
-   plus the largest payload, so it is static.
+   plus the largest payload, so it is static. Names follow choices
+   (R79, R80); the syntax is open (R38).
    ```
-   outcome airspeed_reading {
-       valid gives airspeed__knots_q,
-       stale gives age__milliseconds_q,
-       failed,
+   outcome Airspeed_Reading {
+       VALID__AIRSPEED_READING gives airspeed__knots_q,
+       STALE__AIRSPEED_READING gives age__milliseconds_q,
+       FAILED__AIRSPEED_READING,
    }
    ```
 4. **Nullable** (R82, R91, R94, implemented): a two-valued outcome
@@ -806,13 +829,15 @@ Front_Left__Wheel_State.braked__wheel_state(2000);
   trailing comma (L0806, L0602, L0603). There are no constructors and no
   defaults: setup logic lives in ordinary functions that return a record.
 - Access is `record.field` (L0807); fields are assignable, including
-  `++` and `+=`, and through arrays (`wheels__wheel_state[1].speed__count_i`
-  and `cities.names__character[3][0]`).
+  `++` and `+=`, and through arrays
+  (`Wheels__Wheel_State[1].speed__metres_per_second_q` and
+  `Trip__Route.names__character[3][0]`).
 - Records are passed, returned (several results from one function),
   stored in arrays, and compared with `==` and `!=` field by field. A
   record or choice goes only where the same type is expected (L0818).
-- A value holding a record may be written in capitalized words
-  (`Front__Wheel_State`, R79); the casing warning L0902 accepts both.
+- A value holding a record is written in capitalized words
+  (`Front__Wheel_State`, R79); the casing warning L0902 also accepts
+  lower case.
 - Private fields are those omitted from the module's `.liner`.
 
 **Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
@@ -865,8 +890,10 @@ variable history__volts_q[64] := { all 0 };
   per line, with a trailing comma (L0602, L0603).
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
-- `samples__volts_q.length` is a compile-time property, written without
-  parentheses (R58). A row has one too: `grid[0].length`.
+- `samples__volts_q.length` is the array's fixed capacity, written
+  without parentheses (R58). A row has one too: `grid[0].length`. It is
+  known at compile time for a declared array, and travels with the array
+  into a `name[]` parameter, which takes any length (R75).
 - **Proposed (R56):** named dimensions, so rows and columns can't be
   confused: `variable grid__flag[x: 140, y: 140] := { all false };`,
   indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`.
@@ -880,8 +907,8 @@ variable history__volts_q[64] := { all 0 };
     can pin it (`layout [y, x]`); interface types keep their declared
     layout. Matters most on cached processors (several times faster or
     slower); little on cacheless microcontrollers.
-- Whole arrays can be assigned and passed. Array results from functions
-  are planned (7.2).
+- Whole arrays can be assigned, passed, and returned from functions
+  (7.2).
 - **Open:** array initializers from function calls, and re-filling an
   array in one statement.
 
@@ -1106,14 +1133,14 @@ finish before the other half fills.
 ### 11.4 Time (proposed)
 
 Built from recipes:
-- second, millisecond, ..., hertz;
+- seconds, milliseconds, ..., hertz;
 - instant vs. duration (affine);
 - distinct time scales (monotonic, UTC, TAI, GPS) with declared
   conversions, including leap seconds;
 - wrapping hardware counters as `bits` types.
 
 Only reading the clock is built in. Timing budgets
-(`within 200 microsecond`) use the same units.
+(`within 200 microseconds`) use the same units.
 
 ---
 
@@ -1132,8 +1159,7 @@ Only reading the clock is built in. Timing budgets
   possibly through Why3). Functional proof is opt-in per module, like
   SPARK's levels.
 - **Stage 0** checks `requires`/`ensures` while running (L1013, L1014).
-  It also checks bounds, division, overflow, and (until R55 is
-  implemented) overlapping arms (L1004).
+  It also checks bounds, division, and overflow.
 - **Open (review):** code generation must not depend on proof results;
   justified assumptions for cases the solver can't prove; a checked
   narrowing outcome; per-variable subranges; `global`/`depends` effect
@@ -1247,7 +1273,8 @@ use local flight.control.pid { update };
   prints the explanation.
 - Implemented:
   - targeted errors for keywords from other languages (L0212);
-  - errors for compound assignment (L0110) and misused `++` (L0111);
+  - errors for `*=` and `/=` (L0110), a `+=` with more than one term
+    (L0114), and misused `++` (L0111);
   - a missing `;` reported at the right line (L0213);
   - follow-on errors suppressed after a syntax error.
 - Planned:
@@ -1328,10 +1355,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   nested arrays, records, choice members, collections, and `null`.
 - **Not yet:** units and domain types in recipes, fixed point, outcomes,
   `compare`, imports, and the prover.
-- **Speed:** a release build is about 5× faster than debug. Next:
-  variables resolved to numbered slots instead of name lookups.
-
----
+- **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
 
@@ -1363,6 +1387,39 @@ Zephyr-in-VS-Code configuration. Proposed principles:
   directly over common debug probes later.
 - **Errors explain target problems**, e.g. "this program reads a file,
   but the Pico has no file system".
+
+### 13.8a Documentation rules for code (decided, R68)
+
+Comments must not repeat what the code states (sizes, values, names),
+because they drift. Tooling: a lint that flags numbers in comments that
+match nearby literals or constants, and doc comments that reference
+names (`@{LINE_CAPACITY__COUNT_I}`), which Cookbook validates and renders
+with the current value.
+
+### 13.8b Standard library (direction)
+
+The usual non-recursive algorithm forms ship with the language:
+fixed-capacity queue, set, and map (R92, in stage 0; a queue is also the
+stack, and a set the priority queue); breadth-first and depth-first
+search with explicit stacks; iterative sorting (merge, heap);
+next-permutation; bottom-up dynamic-programming helpers; and line, word,
+and number parsing (the AoC findings; `find`, `starts_with`, and
+`parse_integer` are in stage 0). With no user generics (R16),
+these are language-provided. No lambdas (R69): users write ordinary
+functions, and there are no built-in one-off forms such as
+`count of … where …`.
+
+### 13.9 Debugging (owner: "a huge value add")
+
+- Debug information for every target (DWARF; PDB/CodeView on Windows),
+  so standard debuggers step through Lane source.
+- Values shown with units and rendered names (Icing), and fixed-point
+  values shown as their real values, not raw integers.
+- **Deterministic record and replay (idea):** static memory, no heap,
+  and deterministic execution make snapshots small and replays exact,
+  so stepping *backwards* through a run is realistic.
+
+---
 
 ## 14. Project and governance
 
@@ -1397,37 +1454,6 @@ Zephyr-in-VS-Code configuration. Proposed principles:
 
 ---
 
-### 13.8a Documentation rules for code (decided, R68)
-
-Comments must not repeat what the code states (sizes, values, names),
-because they drift. Tooling: a lint that flags numbers in comments that
-match nearby literals or constants, and doc comments that reference
-names (`@{LINE_CAPACITY__COUNT_I}`), which Cookbook validates and renders
-with the current value.
-
-### 13.8b Standard library (direction)
-
-The usual non-recursive algorithm forms ship with the language:
-fixed-capacity queue, set, and map (R92, in stage 0; a queue is also the
-stack, and a set the priority queue); breadth-first and depth-first
-search with explicit stacks; iterative sorting (merge, heap);
-next-permutation; bottom-up dynamic-programming helpers; and line, word,
-and number parsing (the AoC findings; `find`, `starts_with`, and
-`parse_integer` are in stage 0). With no user generics (R16),
-these are language-provided. No lambdas (R69): users write ordinary
-functions, and there are no built-in one-off forms such as
-`count of … where …`.
-
-### 13.9 Debugging (owner: "a huge value add")
-
-- Debug information for every target (DWARF; PDB/CodeView on Windows),
-  so standard debuggers step through Lane source.
-- Values shown with units and rendered names (Icing), and fixed-point
-  values shown as their real values, not raw integers.
-- **Deterministic record and replay (idea):** static memory, no heap,
-  and deterministic execution make snapshots small and replays exact,
-  so stepping *backwards* through a run is realistic.
-
 ## 15. Open questions
 
 **From the AoC 2015 samples** (full list with code examples:
@@ -1436,22 +1462,17 @@ design", to be addressed together):
 - copying of large arrays, records, and collections through calls (the
   stage 0 VM copies each argument);
 - shared parsing helpers (imports / standard library);
-- counted and for-each loops (proposal in 6.1);
 - case-insensitive collisions (better error);
 - `return … if`;
-- `read_file` treated as pure;
-- a result name equal to a parameter name (resolved by R66).
+- `read_file` treated as pure.
 
-**Data types (from the 2026-11-18 sessions; proposals awaiting owner choice)**
-- **Containers:** decided and in stage 0 (R92, section 10.5): `queue`,
-  `set`, and `map`, with membership through a nullable `index_of`. Still
-  open: `remove(key)` for sets and maps, collections as record fields
-  and array elements, a map literal for pre-filling, and the native
-  layout. Linked lists: not planned (a pointer structure; index-based
-  lists in a fixed pool could come later if a real need appears).
-- **Constructors (open, leaning no):** records are built with a literal
-  naming every field; "constructors" are ordinary functions that return
-  a record (`function new_wheel__wheel_state(...)`), with no hidden calls.
+**Data types**
+- **Containers:** `queue`, `set`, and `map` are decided and in stage 0
+  (R92, section 10.5). Still open: `remove(key)` for sets and maps,
+  collections as record fields and array elements, a map literal for
+  pre-filling, and the native layout. Linked lists: not planned (a
+  pointer structure; index-based lists in a fixed pool could come later
+  if a real need appears).
 
 **Syntax and naming**
 
@@ -1466,15 +1487,6 @@ design", to be addressed together):
     `requires`/`ensures`). The prover must show each recursive call
     makes progress (a decreasing measure), and stack use is depth ×
     frame size. Mutually recursive functions all declare it.
-0b. **Representation in names: decided as R70.** Candidate letters, after the unit:
-    `_i` whole number, `_q` fixed point (the Q-format notation embedded
-    and DSP engineers already use, e.g. CMSIS-DSP `q15_t`/`q31_t`), `_r`
-    rational / bounded fraction, `_f` float (R59). Example:
-    `altitude__feet_q`, `gear__ratio_r`, `steps__count_i`. Caveats: `_q`
-    reads as "rational" (ℚ) to mathematicians, and Fortran's `REAL` means
-    float, so `_r` is a mild false friend. Unit words are spelled out,
-    so a final single letter can't be mistaken for a unit. Bit patterns,
-    flags, characters, and text need no marker.
 0c. **Qualified names:** imported names are always qualified
     (`num.mean__metres_q(...)`), so they can't collide with local names,
     which are unqualified. A `here.` prefix for local calls would add
@@ -1483,18 +1495,14 @@ design", to be addressed together):
     namespace.
 0d. **Bounded recursion:** part of the formal-methods contracts. Its
     syntax is to be settled together with `requires`/`ensures`.
-1. **Fractions vs. fixed resolution.** The owner confirms bounded fractions are
-   the intent, and thinks fixed point also has a place; still deciding. The owner wants a value with
-   "resolution 1/10" to still be able to hold 1/3 exactly. Fixed point
-   (fixed denominator) can't. Candidate: a **bounded fraction**
-   representation (numerator and denominator stored, denominator ≤ a
-   declared maximum, results rounded to the nearest such fraction by
-   continued fractions, worst-case error ≤ 1/(2 × max denominator)),
-   alongside integer (denominator 1) and fixed point (one denominator).
-   Trade-off: exact simple ratios vs. speed and uneven spacing.
-2. **Representation in names:** only floats are marked (`_f`, R59).
-   Integers and fixed point are exact fractions, distinguished by their
-   resolution, so they need no marker.
+1. **Bounded fractions (`_r`, R70).** Fixed point and bounded fractions
+   both exist (R70). The owner wants a value with "resolution 1/10" to
+   still be able to hold 1/3 exactly, which fixed point (one fixed
+   denominator) can't. Candidate design: numerator and denominator
+   stored, denominator ≤ a declared maximum, results rounded to the
+   nearest such fraction by continued fractions, worst-case error ≤
+   1/(2 × max denominator). Trade-off: exact simple ratios vs. speed and
+   uneven spacing.
 3. **Exact name grammar / unit-first naming.** The owner proposes that
    each variable names only its unit, with the unit belonging to a
    quantity kind (`foot` → length) that supplies operations, like
@@ -1512,13 +1520,8 @@ design", to be addressed together):
    Open: distinct unit spellings vs. an optional type word, and whether
    ranges then move to individual declarations (which the reviewers also
    recommend).
-4. **Plural unit names (owner leaning yes):** proposal: plural is the one
-   canonical spelling (`altitude__feet_q`, `__metres_per_second`,
-   `__newton_metres`), declared in the recipe, including irregular
-   plurals (foot → feet) and invariant ones (hertz). Singular is never
-   accepted, so there is still one way to write each unit. Also open:
-   whether prefixed units need explicit
-   renderings.
+4. **Prefixed units:** whether units with SI prefixes need explicit
+   renderings (unit names themselves are plural, R74).
 6. Syntax for outcomes, `compare` labels, array operations, variants,
    and test doubles.
 7. The **dispatch-header** alternative to arms on the start line.
@@ -1526,20 +1529,19 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-
 9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
 10. **Error tracking redesign** for feedback loops (5.4).
 11. **Implicit conversion only when exact** (4.5).
 12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind).
 13. Units of intermediate results in expressions.
-13a. **Array sizes on parameters and results** (needed for native code):
-    explicit in the signature (`has_gap_repeat(line__text[32], ...)`;
-    rigid, one size per function, no hidden generics) or inferred from
-    call sites (one source function, the compiler specializes per size,
-    which is effectively generics). Owner deciding.
+13a. **Array sizes on results:** parameters take any length (R75), but a
+    function's array result has no size in its signature. Native code
+    needs the size when compiling (L0701). Open: how the result size is
+    stated or found.
 13b. **Types and representation in `.recipe` files** (syntax not yet
-    confirmed): ranges, whole/fixed/fraction/float representation, bits
-    width, records, choices.
+    confirmed): ranges, whole/fixed/fraction/float representation, and
+    bits width. Records, choices, and named text types are in stage 0
+    (section 4.3).
 14. **Wide integers on small processors:** a 64-bit (or 128-bit) value on
     an 8- or 16-bit microcontroller is compiled into multi-word
     arithmetic (add-with-carry chains, multiplication and division
