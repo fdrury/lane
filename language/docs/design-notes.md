@@ -143,6 +143,11 @@ meaning.
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; not yet implemented |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; not yet implemented |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; not yet implemented |
+| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `notnull { … }` branches; inside `notnull` the value is known to be present. | Decided; not yet implemented |
+| R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays. | Decided; not yet implemented |
+| R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). | Decided; not yet implemented |
+| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; not yet implemented |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 
 ---
 
@@ -1202,10 +1207,6 @@ design", to be addressed together):
 - a result name equal to a parameter name (resolved by R66).
 
 **Data types (from the 2026-11-18 sessions; proposals awaiting owner choice)**
-- **Nullable:** an `n` before the representation letter (`best__position_ni`,
-  `reading__knots_nq`, `found__flag_n`), handled with `on` (R81) using
-  `null { … }` and `notnull { … }` branches. In the `notnull` branch the
-  value is known to be present.
 - **Containers:** three structures: a ring buffer (`fifo`, `lifo`), a
   heap (priority queue), and a map (a set is a map without values).
   Declared with the kind as the declaration word:
@@ -1213,17 +1214,12 @@ design", to be addressed together):
   (candidates `{}`, or no initializer because containers always start
   empty), take-in-one-or-two-lines, and bounded worst-case lookup time
   for maps (hash probing vs. sorted).
-- **Views (decided in principle):** read-only windows into an array,
-  passed where `name[]` is accepted and existing only for the duration of
-  a call, so they are safe (internally pointer + length). Slice syntax
-  open: `line__text[6 for 7]` (SQL's `FROM … FOR …`), `[from 6]`, …
-- **Methods without OOP (proposal):** `x.f(args)` means `f(x, args)`
-  (uniform call syntax, as in D and Nim). As a statement, `x.f(args);`
-  means `x := f(x, args);`, so the receiver is the one variable the line
-  changes. No inheritance, no dynamic dispatch, no hidden `this`.
-- **Default whole-number width:** follows from declared ranges once they
-  exist. Until then, 64-bit (host and AoC needs). 32-bit is the native
-  size on most safety microcontrollers.
+- **Inline null handling (open):** a "value or default" expression, e.g.
+  `gas__litres_nq otherwise 0`, or the symbol `??` (C#, JavaScript,
+  Swift). Kotlin's `?:` differs.
+- **Constructors (open, leaning no):** records are built with a literal
+  naming every field; "constructors" are ordinary functions that return
+  a record (`function new_wheel__wheel_state(...)`), with no hidden calls.
 
 **Syntax and naming**
 
