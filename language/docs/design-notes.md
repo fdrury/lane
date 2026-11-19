@@ -140,6 +140,9 @@ meaning.
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
+| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; not yet implemented |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; not yet implemented |
+| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; not yet implemented |
 
 ---
 
@@ -1197,6 +1200,30 @@ design", to be addressed together):
 - `return … if`;
 - `read_file` treated as pure;
 - a result name equal to a parameter name (resolved by R66).
+
+**Data types (from the 2026-11-18 sessions; proposals awaiting owner choice)**
+- **Nullable:** an `n` before the representation letter (`best__position_ni`,
+  `reading__knots_nq`, `found__flag_n`), handled with `on` (R81) using
+  `null { … }` and `notnull { … }` branches. In the `notnull` branch the
+  value is known to be present.
+- **Containers:** three structures: a ring buffer (`fifo`, `lifo`), a
+  heap (priority queue), and a map (a set is a map without values).
+  Declared with the kind as the declaration word:
+  `fifo todo__point[256] := …;`. Open: map syntax, the empty initializer
+  (candidates `{}`, or no initializer because containers always start
+  empty), take-in-one-or-two-lines, and bounded worst-case lookup time
+  for maps (hash probing vs. sorted).
+- **Views (decided in principle):** read-only windows into an array,
+  passed where `name[]` is accepted and existing only for the duration of
+  a call, so they are safe (internally pointer + length). Slice syntax
+  open: `line__text[6 for 7]` (SQL's `FROM … FOR …`), `[from 6]`, …
+- **Methods without OOP (proposal):** `x.f(args)` means `f(x, args)`
+  (uniform call syntax, as in D and Nim). As a statement, `x.f(args);`
+  means `x := f(x, args);`, so the receiver is the one variable the line
+  changes. No inheritance, no dynamic dispatch, no hidden `this`.
+- **Default whole-number width:** follows from declared ranges once they
+  exist. Until then, 64-bit (host and AoC needs). 32-bit is the native
+  size on most safety microcontrollers.
 
 **Syntax and naming**
 
