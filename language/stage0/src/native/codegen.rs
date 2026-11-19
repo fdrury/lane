@@ -2219,12 +2219,14 @@ impl<'p> Cg<'p> {
 
     // ----- declarations and assignment --------------------------------------
 
+    /// The value of constant arithmetic, folded as the checker folds it.
+    fn fold(&self, e: &Expr) -> Option<i128> {
+        let value_of = |norm: &str| self.lookup(norm).and_then(|v| v.konst);
+        crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
+    }
+
     fn const_dim(&self, e: &Expr) -> CR<u64> {
-        let v = match &e.kind {
-            ExprKind::Int(s) => s.parse::<i128>().ok(),
-            ExprKind::Name(n) => self.lookup(&n.norm).and_then(|v| v.konst),
-            _ => None,
-        };
+        let v = self.fold(e);
         match v {
             Some(v) if v > 0 && (v as u64) <= MAX_OBJECT => Ok(v as u64),
             _ => Err(unsupported(
@@ -2261,13 +2263,7 @@ impl<'p> Cg<'p> {
 
     fn decl(&mut self, d: &'p Decl) -> CR<()> {
         let konst = match (&d.init, d.is_const) {
-            (
-                Init::Expr(Expr {
-                    kind: ExprKind::Int(s),
-                    ..
-                }),
-                true,
-            ) => s.parse::<i128>().ok(),
+            (Init::Expr(e), true) => self.fold(e),
             _ => None,
         };
         let global = self.f.is_init;

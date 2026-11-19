@@ -1496,22 +1496,37 @@ impl<'a> Interp<'a> {
                 start,
                 length,
             } => {
-                // A plain array name is read in place, not copied first.
-                let owned = match &base.kind {
-                    ExprKind::Name(_) => None,
-                    _ => Some(self.arg_value(base)?),
+                // An array read through a variable (`line__text`, a row
+                // `grid[1]`, a field) is read in place, not copied first,
+                // so a view costs only its window (R84). Indices are
+                // evaluated first, then the start and length, and the path
+                // is followed last. Anything else is evaluated as a value.
+                let in_place = match &base.kind {
+                    ExprKind::Index { base: b, .. } => {
+                        !matches!(self.get(&b.norm), Some(Value::Collection(_)))
+                    }
+                    ExprKind::Name(_) | ExprKind::Field { .. } | ExprKind::Element { .. } => true,
+                    _ => false,
+                };
+                let mut steps = Vec::new();
+                let root = if in_place {
+                    self.path(base, &mut steps)?
+                } else {
+                    Base::Value(self.arg_value(base)?)
                 };
                 let start = self.int(start)?;
                 let length = match length {
                     Some(l) => Some(self.int(l)?),
                     None => None,
                 };
-                let array = match (&owned, &base.kind) {
-                    (Some(v), _) => v,
-                    (None, ExprKind::Name(n)) => self.get(&n.norm).ok_or_else(|| {
-                        rt("L0605", n.span, format!("`{}` is not declared", n.text))
-                    })?,
-                    (None, _) => unreachable!("only names are read in place"),
+                let array = match &root {
+                    Base::Value(v) => navigate(v, &steps, base.span)?,
+                    Base::Var(name, span) => {
+                        let v = self.get(name).ok_or_else(|| {
+                            rt("L0605", *span, format!("`{name}` is not declared"))
+                        })?;
+                        navigate(v, &steps, base.span)?
+                    }
                 };
                 collections::view(array, start, length, e.span)
             }

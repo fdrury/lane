@@ -178,6 +178,12 @@ enum Op {
     ViewAt(Slot, bool),
     /// Pop the length (if `true`), the start, and an array; push a view.
     ViewTop(bool),
+    /// Pop the length (if `true`), the start, and the indices of view
+    /// `views[id]`'s path; push a view of the array at the path from the
+    /// slot, read in place.
+    ViewPath(Slot, u32, bool),
+    /// Like `ViewPath`, from a value popped after the path's indices.
+    ViewPathTop(u32, bool),
     /// Pop an array or collection; push the items a for-each visits.
     Items,
 }
@@ -210,6 +216,9 @@ pub struct Ir {
     /// For each record literal: the field index of each listed field.
     layouts: Vec<Vec<usize>>,
     paths: Vec<Vec<PStep>>,
+    /// For each view read in place through a path: the path, and the span
+    /// of the array expression (for errors while following the path).
+    views: Vec<(u32, Span)>,
     /// The labels of each `on` branch.
     label_sets: Vec<Vec<OnLabel>>,
     /// The kind of each collection made by `MakeCollection`.
@@ -270,6 +279,7 @@ pub fn compile(program: &Program) -> Ir {
             records: Vec::new(),
             layouts: Vec::new(),
             paths: Vec::new(),
+            views: Vec::new(),
             label_sets: Vec::new(),
             specs: Vec::new(),
             globals: 0,
@@ -1005,24 +1015,37 @@ impl Compiler {
                 start,
                 length,
             } => {
-                // A plain array name is read in place, not copied first.
-                let at = match &base.kind {
+                // An array read through a variable (`line__text`, a row
+                // `grid[1]`, a field) is read in place, not copied first,
+                // so a view costs only its window (R84). Indices are
+                // evaluated first, then the start and length, and the path
+                // is followed last, as in the tree-walker.
+                let op = match &base.kind {
                     ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
-                        Some(self.resolve(&n.norm))
+                        Some(Op::ViewAt(self.resolve(&n.norm), length.is_some()))
                     }
-                    _ => {
-                        self.expr(base);
-                        None
+                    ExprKind::Index { base: b, .. } if self.is_collection(&b.norm) => None,
+                    ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::Element { .. } => {
+                        let mut steps = Vec::new();
+                        let root = self.path_parts(base, &mut steps);
+                        let path = self.add_path(steps);
+                        self.ir.views.push((path, base.span));
+                        let id = (self.ir.views.len() - 1) as u32;
+                        Some(match root {
+                            Some(slot) => Op::ViewPath(slot, id, length.is_some()),
+                            None => Op::ViewPathTop(id, length.is_some()),
+                        })
                     }
+                    _ => None,
                 };
+                if op.is_none() {
+                    self.expr(base);
+                }
                 self.expr(start);
                 if let Some(l) = length {
                     self.expr(l);
                 }
-                let op = match at {
-                    Some(slot) => Op::ViewAt(slot, length.is_some()),
-                    None => Op::ViewTop(length.is_some()),
-                };
+                let op = op.unwrap_or(Op::ViewTop(length.is_some()));
                 self.emit(op, e.span);
             }
             ExprKind::RecordLit { ty, fields, .. } => {
@@ -1623,6 +1646,25 @@ impl<'a> Vm<'a> {
                     let (start, length) = self.view_bounds(*has_length, span)?;
                     let base = self.pop();
                     let v = collections::view(&base, start, length, span)?;
+                    self.stack.push(v);
+                }
+                Op::ViewPath(slot, id, has_length) => {
+                    let (start, length) = self.view_bounds(*has_length, span)?;
+                    let (path, base_span) = self.ir.views[*id as usize];
+                    let steps = &self.ir.paths[path as usize];
+                    let idx = self.pop_path_indices(steps, base_span)?;
+                    let array = walk(self.slot_ref(*slot), steps, &idx, base_span)?;
+                    let v = collections::view(array, start, length, span)?;
+                    self.stack.push(v);
+                }
+                Op::ViewPathTop(id, has_length) => {
+                    let (start, length) = self.view_bounds(*has_length, span)?;
+                    let (path, base_span) = self.ir.views[*id as usize];
+                    let steps = &self.ir.paths[path as usize];
+                    let idx = self.pop_path_indices(steps, base_span)?;
+                    let base = self.pop();
+                    let array = walk(&base, steps, &idx, base_span)?;
+                    let v = collections::view(array, start, length, span)?;
                     self.stack.push(v);
                 }
                 Op::Items => {

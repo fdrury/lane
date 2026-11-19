@@ -762,11 +762,21 @@ One family, each a generalization of the last:
    - on the right of `x is not null and ...` or `x is null or ...`.
    A proof covers a variable, parameter, or field path
    (`route.best__cost_ni`), never an array element or a call (copy those
-   into a constant first). It does not hold anywhere in a branch that
-   assigns to that variable, or, for a module-level variable, that calls
-   a procedure. `leave context_x if x is null;` proves nothing for the
-   lines after it. When unsure, the checker rejects the use and says
-   how to check the value.
+   into a constant first). It holds in statement order until the first
+   statement of the branch that may assign to that variable: an
+   assignment, a method statement `x.f();`, or a nested context with an
+   assignment anywhere inside it (for a module-level variable, also a
+   call to one of the program's procedures; built-ins such as `print`
+   write no variables). The proof ends before that statement and stays ended
+   to the end of the branch, so none of that statement's reads are
+   covered (a nested context may run again after its assignment), except
+   the right side of `x := f(x);` and the receiver and arguments of
+   `x.f();`, which are evaluated before the store. So a walk is fine:
+   `start context_walk if x is not null { total += x; x := next(x);
+   restart context_walk; }`, since `restart` checks the condition again.
+   `leave context_x if x is null;` proves nothing for the lines after it.
+   When unsure, the checker rejects the use and says how to check the
+   value.
 
 **Acting on a value (`on`, R81, implemented):**
 ```
@@ -886,7 +896,12 @@ variable samples__volts_q[3] := {
 variable history__volts_q[64] := { all 0 };
 ```
 - Explicit size, plus a complete initializer or the fill form `{ all v }`
-  with any value. The item count must match the size (L0601). One item
+  with any value. A size (or a collection's capacity) is constant
+  arithmetic, folded when checking (L0615): integer literals, constants
+  whose value is constant arithmetic, `+ - *`, `/` (truncating), `rem`,
+  `mod`, negation, and parentheses, e.g. `ways__count_i[CAPACITY__LITRES_I + 1]`
+  or `constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;`. A step that
+  divides by zero or leaves the 64-bit range is a compile error (L0625). The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
@@ -960,8 +975,10 @@ multi-dimensional array can be viewed too: `grid__count_i[1][0 for 3]`.
   `start + length <= array.length`, otherwise L1001 (the prover will
   rule this out).
 - Stage 0 copies the window; since views are only ever read, the copy
-  behaves exactly like a pointer and a length. A plain array name is
-  read in place, so only the window is copied.
+  behaves exactly like a pointer and a length. An array reached through
+  a variable (a name, a row `grid[1]`, a field, or an element of an
+  array field) is read in place, so a view costs only its window in both
+  engines; a view of a call's result copies that result first.
 
 ### 10.5 Collections (R83, R88, R89, R92, R95, implemented in stage 0, not native)
 

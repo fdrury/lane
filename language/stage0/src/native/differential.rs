@@ -211,6 +211,13 @@ fn stage0_test_programs_match_the_vm() {
     assert_eq!(o.stdout, "-1\ntrue\n4\n");
     assert!(o.stderr.contains("called from line 32"), "{}", o.stderr);
     ok("increments", shared::INCREMENTS, "main", &[], "2\n");
+    ok(
+        "constant_sizes",
+        shared::CONSTANT_SIZES,
+        "main",
+        &[],
+        "26\n26\n5\n50\n5\n3\n",
+    );
     ok("compound", shared::COMPOUND_ASSIGNMENT, "main", &[], "12\n");
     ok(
         "length",
@@ -408,7 +415,8 @@ procedure main(void) {
     fails("char_plus", char_plus, &[], "L1010", 3);
     let condition = "procedure main(void) {\n    start context_x if 5 {\n        leave context_x;\n    } end context_x\n    return;\n}\n";
     fails("condition", condition, &[], "L1010", 2);
-    let init = "constant ZERO__COUNT_I := 0;\nconstant BAD__COUNT_I := 1 / ZERO__COUNT_I;\nprocedure main(void) {\n    print(BAD__COUNT_I);\n    return;\n}\n";
+    // A variable, so the checker doesn't fold `1 / 0` (L0625).
+    let init = "variable zero__count_i := 0;\nconstant BAD__COUNT_I := 1 / zero__count_i;\nprocedure main(void) {\n    print(BAD__COUNT_I);\n    return;\n}\n";
     fails("init", init, &[], "L1002", 2);
 }
 

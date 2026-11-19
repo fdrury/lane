@@ -14,9 +14,14 @@
 //! `x is not null` (through `and`, or through earlier arms that tested
 //! `x is null`), and on the right of `x is not null and ...`. A proof covers
 //! a variable or a field path (`route.best__cost_ni`), never an array
-//! element or a call, and it does not hold in a branch that assigns to that
-//! variable anywhere (or that calls a procedure, for a module-level
-//! variable). Everything else is rejected.
+//! element or a call. It holds, statement by statement, until the first
+//! statement of the branch that may assign to that variable (anywhere
+//! inside it, including a nested context or `x.f();`), or, for a
+//! module-level variable, that may call one of the program's procedures
+//! (built-ins such as `print` write no variables); it ends before that
+//! statement, so none of its reads are covered, except the right side of a
+//! plain assignment to the variable (`x := f(x);`, `x.f();`), which is
+//! evaluated before the store. Everything else is rejected.
 
 use std::collections::{HashMap, HashSet};
 
@@ -173,13 +178,19 @@ pub struct Checker {
     choices: HashMap<String, ChoiceTy>,
     /// Nullable paths known to be present here (`x`, `route.best__cost_ni`).
     proven: Vec<String>,
-    /// Paths that would be proven, but are assigned in the branch.
+    /// Paths whose proof ended at an assignment earlier in the branch
+    /// (for the help of L0815). An ended proof leaves an empty entry in
+    /// `proven`, so the marks of enclosing regions stay valid.
     killed: Vec<String>,
     /// Named text types (R95) and their sizes.
     texts: HashMap<String, usize>,
     /// The expression being checked is the whole right side of `:=`, where
     /// a `take_first()` / `take_last()` may change its collection (R92).
     take_ok: bool,
+    /// Value names reported as clashing with a function (L0410). They are
+    /// not declared, so their uses find the function; the follow-on errors
+    /// that only come from that (L0608, L0614) are not reported.
+    clashed: HashSet<String>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -204,6 +215,7 @@ impl Checker {
             killed: Vec::new(),
             texts: HashMap::new(),
             take_ok: false,
+            clashed: HashSet::new(),
             diags: Vec::new(),
         }
     }
@@ -537,9 +549,8 @@ impl Checker {
     // ----- names --------------------------------------------------------------
 
     fn check_value_name(&mut self, name: &Name, is_constant: bool) {
-        if names::check_shape(&name.text, name.span, &mut self.diags)
-            && name.norm.starts_with(names::CONTEXT_PREFIX)
-        {
+        let shaped = names::check_shape(&name.text, name.span, &mut self.diags);
+        if shaped && name.norm.starts_with(names::CONTEXT_PREFIX) {
             self.err(
                 "L0402",
                 name.span,
@@ -551,7 +562,11 @@ impl Checker {
         }
         let record = matches!(self.name_ty(&name.norm).0, Kind::Record(_));
         names::check_case(&name.text, is_constant, record, name.span, &mut self.diags);
-        self.check_representation(name);
+        // A malformed name (L0403) has no unit to read a representation
+        // letter from, so L0409 would only guess (`__lights__flag_i`).
+        if shaped {
+            self.check_representation(name);
+        }
     }
 
     /// R70: numeric names carry a representation letter. A collection's
@@ -665,6 +680,7 @@ impl Checker {
             .get(&name.norm)
             .is_some_and(|s| s.kind == SymKind::Function);
         if is_function {
+            self.clashed.insert(name.norm.clone());
             self.diags.push(
                 Diagnostic::error(
                     "L0410",
@@ -715,17 +731,48 @@ impl Checker {
             .insert(name.norm.clone(), sym);
     }
 
-    fn const_int(init: &Init, is_const: bool) -> Option<i128> {
+    /// The value of a constant whose initializer is constant arithmetic
+    /// (`CAPACITY__LITRES_I + 1`), folded now; L0625 if it fails.
+    fn const_int(&mut self, init: &Init, is_const: bool) -> Option<i128> {
         match (init, is_const) {
-            (
-                Init::Expr(Expr {
-                    kind: ExprKind::Int(s),
-                    ..
-                }),
-                true,
-            ) => s.parse().ok(),
+            (Init::Expr(e), true) => self.fold(e),
             _ => None,
         }
+    }
+
+    /// Fold a constant expression (`fold_constant`), reporting overflow
+    /// and division by zero (L0625). `None` if it is not constant or fails.
+    fn fold(&mut self, e: &Expr) -> Option<i128> {
+        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        match fold_constant(e, &value_of)? {
+            Ok(v) => Some(v),
+            Err((span, msg)) => {
+                self.err_help(
+                    "L0625",
+                    span,
+                    msg,
+                    "whole numbers are 64-bit: keep constants within -9223372036854775808..9223372036854775807, and divide only by a constant that isn't zero",
+                );
+                None
+            }
+        }
+    }
+
+    /// A positive constant size or capacity (R5), folded now. Reports
+    /// L0615 (`what` says what must be constant) or L0625.
+    fn const_size(&mut self, dim: &Expr, what: &str) -> Option<usize> {
+        let before = self.diags.len();
+        match self.fold(dim) {
+            Some(v) if v > 0 => return Some(v as usize),
+            _ if self.diags.len() > before => {}
+            _ => self.err_help(
+                "L0615",
+                dim.span,
+                format!("{what} must be a positive constant"),
+                "write a whole number, a constant, or arithmetic on them: `CAPACITY__LITRES_I + 1`",
+            ),
+        }
+        None
     }
 
     // ----- recipes: records and choices --------------------------------------
@@ -1085,6 +1132,7 @@ impl Checker {
             match item {
                 Item::Decl(d) => {
                     self.check_value_name(&d.name, d.is_const);
+                    let const_value = self.const_int(&d.init, d.is_const);
                     let kind = if d.is_const {
                         SymKind::Constant
                     } else {
@@ -1094,18 +1142,18 @@ impl Checker {
                         kind,
                         self.value_dims(&d.name.norm, d.dims.len()),
                         true,
-                        Self::const_int(&d.init, d.is_const),
+                        const_value,
                     )
                     .typed(self.name_ty(&d.name.norm));
                     self.declare_global(&d.name, sym);
                 }
                 Item::Function(f) => {
-                    names::check_shape(&f.name.text, f.name.span, &mut self.diags);
+                    let shaped = names::check_shape(&f.name.text, f.name.span, &mut self.diags);
                     names::check_case(&f.name.text, false, false, f.name.span, &mut self.diags);
                     // R66: functions carry their result's unit; procedures
                     // return nothing, so they carry none.
                     let has_unit = f.name.norm.contains("__");
-                    if has_unit && f.result.is_some() {
+                    if shaped && has_unit && f.result.is_some() {
                         self.check_representation(&f.name);
                     }
                     if f.result.is_some() && !has_unit {
@@ -1228,17 +1276,9 @@ impl Checker {
         let mut sizes = Vec::new();
         for dim in &d.dims {
             self.expr(dim);
-            let size = match &dim.kind {
-                ExprKind::Int(s) => s.parse::<i128>().ok(),
-                ExprKind::Name(n) => self.lookup(&n.norm).and_then(|s| s.int_value),
-                _ => None,
-            };
-            match size {
-                Some(v) if v > 0 => sizes.push(v as usize),
-                _ => {
-                    self.err("L0615", dim.span, "array size must be a positive constant");
-                    return;
-                }
+            match self.const_size(dim, "an array size") {
+                Some(n) => sizes.push(n),
+                None => return,
             }
         }
         // A named text type is an array of its characters (R95).
@@ -1253,19 +1293,6 @@ impl Checker {
         self.take_ok = false;
     }
 
-    /// A positive constant size or capacity.
-    fn const_size(&mut self, dim: &Expr) -> Option<usize> {
-        let size = match &dim.kind {
-            ExprKind::Int(s) => s.parse::<i128>().ok(),
-            ExprKind::Name(n) => self.lookup(&n.norm).and_then(|s| s.int_value),
-            _ => None,
-        };
-        match size {
-            Some(v) if v > 0 => Some(v as usize),
-            _ => None,
-        }
-    }
-
     /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
     /// and an empty list, the starting items one per line, or another
     /// collection of the same kind.
@@ -1275,17 +1302,7 @@ impl Checker {
             self.expr(dim);
         }
         let capacity = match d.dims.as_slice() {
-            [dim] => {
-                let c = self.const_size(dim);
-                if c.is_none() {
-                    self.err(
-                        "L0615",
-                        dim.span,
-                        "a collection's capacity must be a positive constant",
-                    );
-                }
-                c
-            }
+            [dim] => self.const_size(dim, "a collection's capacity"),
             _ => {
                 self.err_help(
                     "L0820",
@@ -1521,8 +1538,9 @@ impl Checker {
     fn nullable_help(&self, e: &Expr) -> String {
         if path_of(e).is_some_and(|p| self.killed.contains(&p)) {
             return format!(
-                "{} is assigned inside this branch, so the check before it no longer holds; copy it into a constant and check that",
-                self.show(e)
+                "{0} may be assigned before this point in the branch (by this statement or an earlier one, including a context that may run again), so the check no longer holds here; use it before that assignment, or check it again after it: `on {1} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {1} is not null`, or a default: `{1} otherwise 0`",
+                self.show(e),
+                expr_text(e)
             );
         }
         match path_of(e) {
@@ -1666,7 +1684,11 @@ impl Checker {
                 );
                 terminated = false; // report once per run of dead code
             }
+            let after = self.end_proofs(s);
             self.stmt(s);
+            for i in after {
+                self.end_proof(i);
+            }
             if is_terminator(s) {
                 terminated = true;
             }
@@ -1740,20 +1762,50 @@ impl Checker {
         }
     }
 
-    /// Enter a region where `paths` are known present, except paths whose
-    /// variable `body` assigns. Returns the marks for `leave_region`.
-    fn enter_region(&mut self, paths: &[String], body: Option<&Block>) -> (usize, usize) {
+    /// Enter a region where `paths` are known present. Returns the marks
+    /// for `leave_region`.
+    fn enter_region(&mut self, paths: &[String]) -> (usize, usize) {
         let marks = (self.proven.len(), self.killed.len());
-        for p in paths {
-            let root = p.split('.').next().unwrap_or(p);
-            let global = self.lookup(root).is_some_and(|s| s.is_global);
-            if body.is_some_and(|b| assigns_root(b, root, global)) {
-                self.killed.push(p.clone());
+        self.proven.extend(paths.iter().cloned());
+        marks
+    }
+
+    /// End, before statement `s`, every proof whose variable `s` may
+    /// assign (R82, L0815). Returns the proofs to end after `s` instead:
+    /// those of the variable that `s` itself stores to (`x := f(x);`,
+    /// `x.f();`), whose right side is evaluated before the store.
+    fn end_proofs(&mut self, s: &Stmt) -> Vec<usize> {
+        let mut after = Vec::new();
+        for i in 0..self.proven.len() {
+            if self.proven[i].is_empty() {
+                continue;
+            }
+            let root = self.proven[i].split('.').next().unwrap_or("").to_string();
+            let global = self.lookup(&root).is_some_and(|s| s.is_global);
+            if !stmt_assigns_root(s, &root, global) {
+                continue;
+            }
+            let stores = match &s.kind {
+                StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
+                    root_name(target).is_some_and(|n| n.norm == root)
+                }
+                _ => false,
+            };
+            if stores {
+                after.push(i);
             } else {
-                self.proven.push(p.clone());
+                self.end_proof(i);
             }
         }
-        marks
+        after
+    }
+
+    /// End proof `i` for the rest of its branch.
+    fn end_proof(&mut self, i: usize) {
+        let p = std::mem::take(&mut self.proven[i]);
+        if !p.is_empty() && !self.killed.contains(&p) {
+            self.killed.push(p);
+        }
     }
 
     fn leave_region(&mut self, (p, k): (usize, usize)) {
@@ -1766,6 +1818,7 @@ impl Checker {
             StmtKind::Decl(d) => {
                 self.check_value_name(&d.name, d.is_const);
                 self.check_decl_body(d);
+                let const_value = self.const_int(&d.init, d.is_const);
                 let kind = if d.is_const {
                     SymKind::Constant
                 } else {
@@ -1775,7 +1828,7 @@ impl Checker {
                     kind,
                     self.value_dims(&d.name.norm, d.dims.len()),
                     false,
-                    Self::const_int(&d.init, d.is_const),
+                    const_value,
                 )
                 .typed(self.name_ty(&d.name.norm));
                 self.declare_local(&d.name, sym);
@@ -2060,18 +2113,18 @@ impl Checker {
                 // so `if x is null { ... } else { x is present here }`.
                 let mut before: Vec<String> = Vec::new();
                 for arm in arms {
-                    let marks = self.enter_region(&before, None);
+                    let marks = self.enter_region(&before);
                     self.value(&arm.cond);
                     self.leave_region(marks);
                     let mut known = before.clone();
                     known.extend(not_null_when(&arm.cond, true));
-                    let marks = self.enter_region(&known, Some(&arm.body));
+                    let marks = self.enter_region(&known);
                     self.check_arm_body(name, &arm.body);
                     self.leave_region(marks);
                     before.extend(not_null_when(&arm.cond, false));
                 }
                 if let Some(d) = default {
-                    let marks = self.enter_region(&before, Some(d));
+                    let marks = self.enter_region(&before);
                     self.check_arm_body(name, d);
                     self.leave_region(marks);
                 }
@@ -2097,7 +2150,7 @@ impl Checker {
                         (Some(p), true) => vec![p.clone()],
                         _ => Vec::new(),
                     };
-                    let marks = self.enter_region(&known, Some(&b.body));
+                    let marks = self.enter_region(&known);
                     self.check_arm_body(name, &b.body);
                     self.leave_region(marks);
                 }
@@ -2409,6 +2462,10 @@ impl Checker {
         let Some(sym) = self.lookup(&name.norm).cloned() else {
             return;
         };
+        // A value named like a function was already reported (L0410).
+        if sym.kind == SymKind::Function && self.clashed.contains(&name.norm) {
+            return;
+        }
         match sym.kind {
             SymKind::Constant | SymKind::Param => {
                 self.diags.push(
@@ -2971,6 +3028,8 @@ impl Checker {
             | ExprKind::Null => {}
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                 None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                // A value named like a function was already reported (L0410).
+                Some(sym) if sym.kind == SymKind::Function && self.clashed.contains(&n.norm) => {}
                 Some(sym) if sym.kind == SymKind::Function => self.err(
                     "L0608",
                     n.span,
@@ -3247,7 +3306,7 @@ impl Checker {
                     BinOp::Or => not_null_when(lhs, false),
                     _ => Vec::new(),
                 };
-                let marks = self.enter_region(&known, None);
+                let marks = self.enter_region(&known);
                 operand(self, rhs);
                 self.leave_region(marks);
                 let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
@@ -3419,6 +3478,92 @@ impl Checker {
     }
 }
 
+/// The value of a constant whole-number expression, folded when checking
+/// (array sizes, capacities, and constant initializers; L0615, L0625): made
+/// only of integer literals, integer constants (`value_of` gives their
+/// values), `+`, `-`, `*`, `/` (truncating toward zero), `rem`, `mod`,
+/// negation, and parentheses. `None` if it is not one. `Some(Err(...))` if
+/// a step divides by zero or an operand or result leaves the 64-bit range.
+/// The engines evaluate the same expression with the same arithmetic.
+pub(crate) fn fold_constant(
+    e: &Expr,
+    value_of: &dyn Fn(&str) -> Option<i128>,
+) -> Option<Result<i128, (Span, String)>> {
+    let fits = |v: i128| i64::try_from(v).is_ok();
+    let out_of_range = |v: i128| {
+        Err((
+            e.span,
+            format!("constant arithmetic leaves the 64-bit range: {v}"),
+        ))
+    };
+    match &e.kind {
+        ExprKind::Int(s) => s.parse::<i128>().ok().map(Ok),
+        ExprKind::Name(n) => value_of(&n.norm).map(Ok),
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => Some(fold_constant(operand, value_of)?.and_then(|v| {
+            // `-9223372036854775808` is in range, though its digits aren't.
+            if fits(-v) {
+                Ok(-v)
+            } else {
+                out_of_range(-v)
+            }
+        })),
+        ExprKind::Binary { op, lhs, rhs } => {
+            use BinOp::*;
+            if !matches!(op, Add | Sub | Mul | Div | Rem | Mod) {
+                return None;
+            }
+            let (l, r) = (fold_constant(lhs, value_of)?, fold_constant(rhs, value_of)?);
+            let (l, r) = match (l, r) {
+                (Err(x), _) | (_, Err(x)) => return Some(Err(x)),
+                (Ok(l), Ok(r)) => (l, r),
+            };
+            if let Some(v) = [l, r].into_iter().find(|&v| !fits(v)) {
+                return Some(out_of_range(v));
+            }
+            if matches!(op, Div | Rem | Mod) && r == 0 {
+                return Some(Err((
+                    e.span,
+                    format!(
+                        "constant arithmetic divides by zero: `{l} {} 0`",
+                        op.symbol()
+                    ),
+                )));
+            }
+            // Both sides fit 64 bits, so no step can overflow 128 bits.
+            let v = match op {
+                Add => l + r,
+                Sub => l - r,
+                Mul => l * r,
+                Div => l / r,
+                Rem => l % r,
+                _ => {
+                    let m = l % r;
+                    if m != 0 && ((m < 0) != (r < 0)) {
+                        m + r
+                    } else {
+                        m
+                    }
+                }
+            };
+            Some(if fits(v) {
+                Ok(v)
+            } else {
+                Err((
+                    e.span,
+                    format!(
+                        "constant arithmetic leaves the 64-bit range: `{l} {} {r}` is {v}",
+                        op.symbol()
+                    ),
+                ))
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The variable or field path an expression names, if it is one:
 /// `x`, `route.best__cost_ni`. Array elements and calls are not paths.
 fn path_of(e: &Expr) -> Option<String> {
@@ -3492,25 +3637,26 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
     }
 }
 
-/// Does the block assign to the variable `root` (or, for a module-level
-/// variable, call a procedure that might)?
-fn assigns_root(b: &Block, root: &str, global: bool) -> bool {
-    b.stmts.iter().any(|s| match &s.kind {
+/// May the statement assign to the variable `root` anywhere inside it (or,
+/// for a module-level variable, call a procedure that might)? Built-in
+/// procedures (`print`) write no variables.
+fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
+    let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_assigns_root(s, root, global));
+    match &s.kind {
         StmtKind::Assign { target, .. } | StmtKind::Update { target, .. } => {
             root_name(target).is_some_and(|n| n.norm == root)
         }
-        StmtKind::Call(_) => global,
-        StmtKind::Context { arms, default, .. } => {
-            arms.iter().any(|a| assigns_root(&a.body, root, global))
-                || default
-                    .as_ref()
-                    .is_some_and(|d| assigns_root(d, root, global))
+        StmtKind::Call(e) => {
+            global
+                && !matches!(&e.kind, ExprKind::Call { callee, .. }
+                    if builtins::find(&callee.norm).is_some())
         }
-        StmtKind::On { branches, .. } => branches
-            .iter()
-            .any(|br| assigns_root(&br.body, root, global)),
+        StmtKind::Context { arms, default, .. } => {
+            arms.iter().any(|a| in_block(&a.body)) || default.as_ref().is_some_and(in_block)
+        }
+        StmtKind::On { branches, .. } => branches.iter().any(|br| in_block(&br.body)),
         _ => false,
-    })
+    }
 }
 
 pub fn is_terminator(s: &Stmt) -> bool {

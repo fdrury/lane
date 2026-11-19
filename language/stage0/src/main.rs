@@ -964,7 +964,102 @@ procedure main(void) {
     return;
 }
 ";
-        assert!(codes(src).contains(&"L0410"));
+        assert_eq!(codes(src), vec!["L0410"]);
+        // The clash is the only error: uses of the value, which find the
+        // function, are not reported again (no L0608, L0614).
+        let uses = "function total__count_i(a__count_i) {
+    return a__count_i + 1;
+}
+variable count__count_i := 0;
+function sum__count_i(a__count_i) {
+    variable total__count_i := 0;
+    total__count_i += a__count_i;
+    total__count_i := total__count_i + total__count_i(1);
+    return total__count_i;
+}
+variable sum__count_i := 0;
+procedure main(void) {
+    sum__count_i := 1;
+    print(sum__count_i + 1);
+    count__count_i := sum__count_i(2);
+    return;
+}
+";
+        let d = check_source(uses);
+        assert_eq!(
+            d.iter().map(|d| (d.code, d.span.line)).collect::<Vec<_>>(),
+            vec![("L0410", 6), ("L0410", 11)],
+            "{d:#?}"
+        );
+    }
+
+    #[test]
+    fn malformed_names_get_no_representation_hint() {
+        // L0403 already says what is wrong; L0409 would guess from a unit
+        // that isn't there (`__lights__flag_i`).
+        let src = "procedure main(void) {
+    variable start__lights__flag := true;
+    print(start__lights__flag);
+    return;
+}
+function on__lights__count_i(a__count_i) {
+    return a__count_i;
+}
+";
+        assert_eq!(codes(src), vec!["L0403", "L0403"]);
+    }
+
+    /// Array sizes and constants made of constant arithmetic (L0615),
+    /// folded when checking; both engines and native code agree.
+    pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__LITRES_I := 25;
+constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;
+constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2) - (7 / 2)) + ((-7 rem 3) + (-7 mod 3));
+variable table__count_i[SIZE__COUNT_I][CAPACITY__LITRES_I - 20] := { all 0 };
+procedure main(void) {
+    constant ROWS__COUNT_I := MIXED__COUNT_I / 10;
+    variable ways__count_i[CAPACITY__LITRES_I + 1] := { all 0 };
+    variable grid__count_i[ROWS__COUNT_I][(ROWS__COUNT_I * 3) mod 4] := { all 1 };
+    print(ways__count_i.length);
+    print(table__count_i.length);
+    print(table__count_i[0].length);
+    print(MIXED__COUNT_I);
+    print(grid__count_i.length);
+    print(grid__count_i[0].length);
+    return;
+}
+";
+
+    #[test]
+    fn sizes_are_constant_arithmetic() {
+        assert_eq!(run(CONSTANT_SIZES).unwrap(), "26\n26\n5\n50\n5\n3\n");
+        let check = |decls: &str| codes(&format!("{decls}{}", main_with("    print(1);\n")));
+        // Not constant: a variable, a call, `.length`.
+        assert_eq!(
+            check("variable n__count_i := 3;\nvariable a__count_i[n__count_i + 1] := { all 0 };\n"),
+            vec!["L0615"]
+        );
+        assert_eq!(
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[N__COUNT_I * 5] := { all 0 };\n"),
+            vec!["L0615"]
+        );
+        // Division by zero and leaving the 64-bit range fail when checking.
+        assert_eq!(
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[4 / N__COUNT_I] := { all 0 };\n"),
+            vec!["L0625"]
+        );
+        assert_eq!(
+            check("constant N__COUNT_I := 5 mod (2 - 2);\n"),
+            vec!["L0625"]
+        );
+        assert_eq!(
+            check("constant BIG__COUNT_I := 9223372036854775807;\nconstant BIGGER__COUNT_I := BIG__COUNT_I + 1;\n"),
+            vec!["L0625"]
+        );
+        assert_eq!(
+            check("constant LOW__COUNT_I := -9223372036854775808;\nconstant LOWER__COUNT_I := LOW__COUNT_I / -1;\n"),
+            vec!["L0625"]
+        );
+        assert!(check("constant LOW__COUNT_I := -9223372036854775808;\n").is_empty());
     }
 
     #[test]
@@ -1643,11 +1738,13 @@ function plus_one__count_i(value__count_i) {
             &types(),
         )
         .1;
-        assert!(d[0]
-            .help
-            .as_deref()
-            .unwrap()
-            .contains("assigned inside this branch"));
+        let help = d[0].help.as_deref().unwrap();
+        assert!(
+            help.contains("may be assigned before this point")
+                && help.contains("check it again after it")
+                && !help.contains("constant"),
+            "{help}"
+        );
         // `is null` and `otherwise` need a nullable value.
         assert_eq!(
             check("    variable n__count_i := 1;\n    print(n__count_i is null);\n    print(n__count_i otherwise 0);\n"),
@@ -1689,6 +1786,141 @@ function plus_one__count_i(value__count_i) {
             check("    variable a__count_n := null;\n    variable b__flag_ni := null;\n"),
             vec!["L0409", "L0409"]
         );
+    }
+
+    /// A walk over nullable values (R82, L0815): the proof from the
+    /// context's condition covers the reads before the assignment, and the
+    /// right side of the assignment itself.
+    const NULL_WALK: &str = "function next__count_ni(x__count_i) {
+    start context_end if x__count_i >= 5 {
+        return null;
+    } end context_end
+    return x__count_i + 1;
+}
+procedure main(void) {
+    variable x__count_ni := 1;
+    variable total__count_i := 0;
+    start context_walk if x__count_ni is not null {
+        total__count_i += x__count_ni;
+        x__count_ni := next__count_ni(x__count_ni);
+        restart context_walk;
+    } end context_walk
+    print(total__count_i);
+    x__count_ni := 2;
+    start context_on on x__count_ni {
+        null {
+            leave context_on;
+        }
+        not null {
+            print(x__count_ni * 10);
+            x__count_ni := x__count_ni + 1;
+            print(x__count_ni otherwise 0);
+            leave context_on;
+        }
+    } end context_on
+    return;
+}
+";
+
+    #[test]
+    fn null_proofs_last_until_the_first_assignment() {
+        assert_eq!(run(NULL_WALK).unwrap(), "15\n20\n3\n");
+        let header = "function next__count_ni(x__count_i) {
+    return null;
+}
+variable shared__count_ni := 1;
+procedure touch(void) {
+    shared__count_ni := null;
+    return;
+}
+";
+        let check = |body: &str| codes(&format!("{header}{}", main_with(body)));
+        // Reads after the assignment are not covered, to the end of the
+        // branch, even inside a later context.
+        let after = check(
+            "    variable x__count_ni := 1;
+    start context_a if x__count_ni is not null {
+        print(x__count_ni + 1);
+        x__count_ni := next__count_ni(x__count_ni);
+        print(x__count_ni + 1);
+        start context_b if true {
+            print(x__count_ni + 1);
+            leave context_b;
+        } end context_b
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(after, vec!["L0815", "L0815"], "{after:?}");
+        // A nested context that assigns anywhere inside it ends the proof
+        // before it: its reads come before the assignment only on the
+        // first run.
+        let nested = check(
+            "    variable x__count_ni := 1;
+    start context_a if x__count_ni is not null {
+        start context_loop if context_loop.restarts() < 3 {
+            print(x__count_ni + 1);
+            x__count_ni := null;
+            restart context_loop;
+        } end context_loop
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(nested, vec!["L0815"], "{nested:?}");
+        // A method statement `x.f();` stores to `x`: its receiver is still
+        // covered, the reads after it are not.
+        let method = check(
+            "    variable x__count_ni := 1;
+    start context_a if x__count_ni is not null {
+        x__count_ni.next__count_ni();
+        print(x__count_ni + 1);
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(method, vec!["L0815"], "{method:?}");
+        // Reads in a statement that assigns, other than the right side of
+        // the assignment itself, are not covered: here a condition.
+        let condition = check(
+            "    variable x__count_ni := 1;
+    variable a__count_ni[3] := { all null };
+    start context_a if x__count_ni is not null {
+        a__count_ni[x__count_ni] := x__count_ni;
+        start context_b if x__count_ni > 0 {
+            x__count_ni := null;
+            leave context_b;
+        } end context_b
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(condition, vec!["L0815"], "{condition:?}");
+        // A module-level variable's proof ends at a procedure call.
+        let global = check(
+            "    start context_a if shared__count_ni is not null {
+        print(shared__count_ni + 1);
+        touch();
+        print(shared__count_ni + 1);
+        leave context_a;
+    } end context_a
+",
+        );
+        assert_eq!(global, vec!["L0815"], "{global:?}");
+        // A new check after the assignment proves it again.
+        let again = check(
+            "    variable x__count_ni := 1;
+    start context_a if x__count_ni is not null {
+        x__count_ni := next__count_ni(x__count_ni);
+        start context_b if x__count_ni is not null {
+            print(x__count_ni + 1);
+            leave context_b;
+        } end context_b
+        leave context_a;
+    } end context_a
+",
+        );
+        assert!(again.is_empty(), "{again:?}");
     }
 
     #[test]
@@ -2351,6 +2583,84 @@ function f__count_i(a__count_i) {
             more_codes("function f__text(t__text[]) {\n    return t__text[0 for 2];\n}\n"),
             vec!["L0823"]
         );
+    }
+
+    /// Run on both engines and return the errors with their messages and
+    /// places, which must match too.
+    fn run_errors(recipes: &[super::Recipe], src: &str) -> Vec<(&'static str, String, u32, u32)> {
+        let go = |engine| {
+            let mut out = Vec::new();
+            let r = super::run_program(engine, src, recipes, "main", ".".into(), &mut out);
+            let errors = r.err().unwrap_or_default();
+            errors
+                .iter()
+                .map(|d| (d.code, d.message.clone(), d.span.line, d.span.col))
+                .collect::<Vec<_>>()
+        };
+        let vm = go(super::Engine::Vm);
+        assert_eq!(vm, go(super::Engine::Tree), "VM and tree-walker disagree");
+        vm
+    }
+
+    #[test]
+    fn row_and_field_views_are_read_in_place() {
+        // A view of a row, of a row of a row, and of an array field reads
+        // the array in place (R84, 10.4): only the window is copied.
+        let src = main_with(
+            "    variable grid__count_i[3][5] := { all 0 };
+    grid__count_i[1][2] := 7;
+    grid__count_i[1][3] := 8;
+    print(grid__count_i[1][2 for 2]);
+    print(grid__count_i[1][3 for all]);
+    print(grid__count_i[2][0 for 0].length);
+    variable cube__count_i[2][2][3] := { all 4 };
+    cube__count_i[1][0][2] := 5;
+    print(cube__count_i[1][0][1 for 2]);
+    variable my__car := Car {
+        front__wheel_state := Wheel_State {
+            speed__count_i := 1,
+            slip__count_i := 0,
+            brake__flag := false,
+        },
+        history__count_i := {
+            3,
+            6,
+            9,
+        },
+        name__text := \"lane car\",
+        best__count_ni := null,
+    };
+    print(my__car.history__count_i[1 for 2]);
+    print(my__car.name__text[5 for 3] == \"car\");
+    start context_each for item__count_i in grid__count_i[1][1 for 3] {
+        print(item__count_i);
+        restart context_each;
+    } end context_each
+",
+        );
+        assert_eq!(
+            typed(&src).unwrap(),
+            "{7, 8}\n{8, 0}\n0\n{4, 5}\n{6, 9}\ntrue\n0\n7\n8\n"
+        );
+        // A row index out of range is reported at the row, the window at
+        // the view, identically on both engines.
+        for (view, message) in [
+            ("[3][0 for 2]", "index 3 is outside 0..2"),
+            (
+                "[1][4 for 2]",
+                "the view [4 for 2] goes past the end of an array of 5",
+            ),
+        ] {
+            let src = main_with(&format!(
+                "    variable grid__count_i[3][5] := {{ all 0 }};\n    print(grid__count_i{view});\n"
+            ));
+            let errors = run_errors(&types(), &src);
+            assert_eq!(
+                errors,
+                vec![("L1001", message.to_string(), 3, 11)],
+                "{view}"
+            );
+        }
     }
 
     #[test]

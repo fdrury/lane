@@ -282,7 +282,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A variable, constant, or parameter may not have the same name as a function, even \
       though the `( )` of a call would tell them apart (R73). Names ignore case, so \
       `STEP_X__COUNT_I` and `step_x__count_i` are the same name. Name the value after what \
-      it holds.",
+      it holds. Until it is renamed, the value is not declared, and its uses (which would \
+      find the function) are not reported again.",
     ),
     (
         "L0411",
@@ -375,7 +376,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Malformed name",
         "Names are snake_case words separated by single underscores, with at most one \
       double underscore `__` separating the unit: `left_wheel_speed__metres_per_second_i`. \
-      Names may not start or end with `_` or contain `___`.",
+      Names may not start or end with `_` or contain `___`. Checks that read the unit, \
+      such as the representation letter (L0409), wait until the name's shape is fixed.",
     ),
     (
         "L0404",
@@ -499,8 +501,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0615",
         "Array size must be constant",
-        "Array sizes are compile-time constants (R5): an integer literal or a constant whose \
-      value is an integer literal.",
+        "Array sizes and collection capacities are compile-time constants (R5), and must be \
+      positive. A size is constant arithmetic, worked out when checking: integer literals, \
+      constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` (truncating \
+      toward zero), `rem`, `mod`, negation, and parentheses, e.g. \
+      `ways__count_i[CAPACITY__LITRES_I + 1]` or `constant SIZE__COUNT_I := \
+      CAPACITY__LITRES_I + 1;`. Variables, calls, and `.length` are not constant. A \
+      constant declared later in the file can't be used yet.",
     ),
     (
         "L0616",
@@ -564,6 +571,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Every parameter is a read-only copy (R37). A function returns one value (which may be \
       a record); a call never changes its arguments, so every change to a variable is \
       visible as an assignment: `grid := step(grid);`.",
+    ),
+    (
+        "L0625",
+        "Constant arithmetic fails",
+        "Constant arithmetic (an array size, a capacity, or a constant's initializer made of \
+      literals and constants, L0615) is worked out when checking, so its failures are \
+      reported then, not when the program runs: a step that divides by zero (`/`, `rem`, \
+      `mod`), or a value outside the 64-bit range of whole numbers \
+      (-9223372036854775808 to 9223372036854775807).",
     ),
     (
         "L1001",
@@ -761,10 +777,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (also through `and`, and in later arms after `if x is null { ... }`);\n\
       - a default: `x otherwise 0`, which is never null.\n\
       The check is simple and deliberately conservative: a proof covers a variable or \
-      field path, not an array element or a call, and it does not hold in a branch that \
-      assigns to the variable (or, for a module-level variable, that calls a procedure). \
-      `leave ... if x is null;` does not prove anything for the lines after it. Copy the \
-      value into a constant to test an element or a call result once.",
+      field path, not an array element or a call. It holds, in statement order, until \
+      the first statement of the branch that may assign to the variable: an assignment, \
+      `x.f();`, or a nested context with an assignment anywhere inside it (or, for a \
+      module-level variable, a call to one of the program's procedures; `print` and the \
+      other built-ins write no variables). It ends before that statement, so none \
+      of that statement's reads are covered, except the right side of `x := f(x);` (and \
+      the receiver and arguments of `x.f();`), which is evaluated before the store. A \
+      walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
+      fine, since `restart` checks the condition again. After the assignment, check the \
+      value again or give a default. `leave ... if x is null;` does not prove anything \
+      for the lines after it. Copy an element or a call result into a constant to test \
+      it once.",
     ),
     (
         "L0816",
