@@ -127,10 +127,11 @@ register:
   bounds are checked when the view is made, with the VM's messages
   (L1001). A view declared into a text array is padded; longer stops
   with L0620, as in the VM.
-- **Text helpers:** `starts_with`, `find`, and `parse_integer` are
-  runtime routines on a pointer and a length; trailing spaces are padding
-  and are dropped first (a single character is itself). `find` and
-  `parse_integer` give a nullable whole number; `parse_integer` stops
+- **Text helpers:** `starts_with`, `find`, `find_last`, and
+  `parse_integer` are runtime routines on a pointer and a length;
+  trailing spaces are padding and are dropped first (a single character
+  is itself). `find_last` tries each position from the last one back.
+  `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` stops
   with L1009 beyond 64 bits. `character_from_code` checks 0..127 (L1019).
 - **Collection layout:** one block, `[count][head][capacity]` (8 bytes
   each), then `capacity` item slots, then (a map) `capacity` value slots

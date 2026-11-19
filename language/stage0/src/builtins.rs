@@ -113,10 +113,14 @@ pub enum Method {
     PeekLast,
     /// `s.index_of(item)`: the position in sorted order, or null.
     IndexOf,
+    /// `s.contains(item)` on a set, `m.contains(key)` on a map: a flag.
+    Contains,
     /// `t.starts_with(other)`: a flag.
     StartsWith,
     /// `t.find(other)`: the first position of `other` in `t`, or null.
     Find,
+    /// `t.find_last(other)`: the last position of `other` in `t`, or null.
+    FindLast,
     /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
     /// start.
     ParseInteger,
@@ -129,8 +133,10 @@ pub const METHODS: &[(&str, Method, usize)] = &[
     ("peek_first", Method::PeekFirst, 0),
     ("peek_last", Method::PeekLast, 0),
     ("index_of", Method::IndexOf, 1),
+    ("contains", Method::Contains, 1),
     ("starts_with", Method::StartsWith, 1),
     ("find", Method::Find, 1),
+    ("find_last", Method::FindLast, 1),
     ("parse_integer", Method::ParseInteger, 0),
 ];
 
@@ -160,7 +166,7 @@ impl Method {
     pub fn is_text(self) -> bool {
         matches!(
             self,
-            Method::StartsWith | Method::Find | Method::ParseInteger
+            Method::StartsWith | Method::Find | Method::FindLast | Method::ParseInteger
         )
     }
 }

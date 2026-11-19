@@ -315,14 +315,18 @@ impl Checker {
         }
     }
 
-    /// Text: a character array, a named text type, or a view of one.
+    /// Text: a character array, a named text type, or a view of one. A
+    /// call's result has no static shape here, so its unit decides: a
+    /// function named `__text`, `__character`, or with a named text type
+    /// gives text (or a single character, which is a text of one).
     fn is_text(&self, ty: &Ty) -> bool {
-        ty.dims == Some(1)
-            && matches!(ty.kind, Kind::Plain | Kind::Unknown)
-            && ty
-                .unit
-                .as_deref()
-                .is_none_or(|u| u == "text" || u == "character" || self.texts.contains_key(u))
+        let texty = |u: &str| u == "text" || u == "character" || self.texts.contains_key(u);
+        matches!(ty.kind, Kind::Plain | Kind::Unknown)
+            && match ty.dims {
+                Some(1) => ty.unit.as_deref().is_none_or(texty),
+                None => ty.unit.as_deref().is_some_and(texty),
+                _ => false,
+            }
     }
 
     /// The type a name gives its value: (kind, nullable, unit).
@@ -494,6 +498,9 @@ impl Checker {
                             unit: sym.unit.clone(),
                         }
                     }
+                    // An undeclared function was already reported (L0605),
+                    // so its result is unknown: no follow-on errors.
+                    None => Ty::unknown(),
                     _ => Ty {
                         kind: Kind::Plain,
                         ..Ty::unknown()
@@ -545,8 +552,8 @@ impl Checker {
                     None => Ty::unknown(),
                 }
             }
-            Method::IndexOf | Method::Find => plain(Some("count_i"), true),
-            Method::StartsWith => plain(Some("flag"), false),
+            Method::IndexOf | Method::Find | Method::FindLast => plain(Some("count_i"), true),
+            Method::StartsWith | Method::Contains => plain(Some("flag"), false),
             Method::ParseInteger => plain(None, true),
         }
     }
@@ -2547,8 +2554,10 @@ impl Checker {
             return;
         };
         self.writable(name);
-        // Assigning a whole array (`grid := step(grid);`) is allowed.
-        if !indices.is_empty() {
+        // Assigning a whole array (`grid := step(grid);`) or a whole row
+        // (`grid[1] := row;`) is allowed; the lengths must match, and text
+        // is padded (checked when it runs).
+        if !indices.is_empty() && !self.is_row(target) {
             self.check_index_count(name, &sym, indices.len());
         }
     }
@@ -2727,8 +2736,8 @@ impl Checker {
     }
 
     /// A language-provided method (R85 call style): a collection's `add`,
-    /// takes, peeks, and `index_of` (R92), or a text helper. `statement`:
-    /// written `x.f(args);`.
+    /// takes, peeks, `index_of`, and `contains` (R92), or a text helper.
+    /// `statement`: written `x.f(args);`.
     fn lang_method(
         &mut self,
         receiver: &Expr,
@@ -2793,6 +2802,10 @@ impl Checker {
                             format!("`index_of` is for sets, and `{shown}` is a {}", kind.word()),
                             "a set is sorted, so an item's position means something",
                         )),
+                        (Method::Contains, CollKind::Queue) => Some((
+                            format!("`contains` is for sets and maps, and `{shown}` is a queue"),
+                            "a queue is searched by visiting its items with `for`",
+                        )),
                         _ => None,
                     };
                     if let Some((msg, help)) = problem {
@@ -2837,12 +2850,18 @@ impl Checker {
         }
         if let (true, Some(a)) = (ok, args.first()) {
             match (m, &coll) {
-                (Method::Add | Method::IndexOf, Some((_, item, _))) => {
-                    let what = format!("an item of `{shown}`");
+                (Method::Add | Method::IndexOf | Method::Contains, Some((kind, item, _))) => {
+                    let what = if *kind == CollKind::Map {
+                        format!("a key of `{shown}`")
+                    } else {
+                        format!("an item of `{shown}`")
+                    };
                     let item = item.clone();
                     self.check_store(&item, a, &what, true);
                 }
-                (Method::StartsWith | Method::Find, _) if !self.is_text_or_character(a) => {
+                (Method::StartsWith | Method::Find | Method::FindLast, _)
+                    if !self.is_text_or_character(a) =>
+                {
                     let desc = self.describe(&self.ty_of(a, true));
                     self.err_help(
                         "L0824",
@@ -3107,7 +3126,8 @@ impl Checker {
         }
     }
 
-    /// A by-value argument: any expression, or a whole array by name.
+    /// A by-value argument: any expression, a whole array by name, or a
+    /// whole row of one (`grid__character[1]`).
     fn arg(&mut self, a: &Expr) {
         if let ExprKind::Name(n) = &a.kind {
             if let Some(sym) = self.lookup(&n.norm) {
@@ -3116,7 +3136,33 @@ impl Checker {
                 }
             }
         }
+        if self.is_row(a) {
+            if let ExprKind::Index { indices, .. } = &a.kind {
+                for i in indices {
+                    self.index(i);
+                }
+            }
+            return;
+        }
         self.expr(a);
+    }
+
+    /// A row of a multi-dimensional array: fewer indices than dimensions
+    /// (`grid__character[1]` of a `[3][4]` grid). An element of an array
+    /// of a named text type is a single text, not a row.
+    fn is_row(&self, e: &Expr) -> bool {
+        let ExprKind::Index { base, indices } = &e.kind else {
+            return false;
+        };
+        let Some(sym) = self.lookup(&base.norm) else {
+            return false;
+        };
+        let text = usize::from(self.text_size(&base.norm).is_some());
+        sym.kind != SymKind::Function
+            && !matches!(sym.ty, Kind::Collection(_))
+            && sym.dims != usize::MAX
+            && !indices.is_empty()
+            && indices.len() + text < sym.dims
     }
 
     fn expr(&mut self, e: &Expr) {

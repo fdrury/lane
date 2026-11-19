@@ -2454,6 +2454,44 @@ impl<'p> Cg<'p> {
                 *index += 1;
                 Ok(())
             }
+            Init::Expr(e) if dims.len() == 1 && !elem.is_agg() => {
+                // A whole row, fitted as the VM fits it: a text literal is
+                // padded with spaces (longer stops with L0620); any other
+                // array must have the row's length (L1011).
+                let offset = (*index * elem.size() as u64) as u32;
+                let row = ArrRef {
+                    base: self.offset_base(base, offset),
+                    elem,
+                    dims: vec![DimV::K(dims[0])],
+                };
+                match &e.kind {
+                    ExprKind::Str(s) if elem == Sc::Char => {
+                        if s.len() as u64 > dims[0] {
+                            return Err(trap("L0620", e.span, "text is longer than the array"));
+                        }
+                        let src = self.string(s.as_bytes());
+                        self.addr_of(Rdi, row.base);
+                        self.a.lea(Rsi, Mem::Symbol(src, 0));
+                        self.imm(Rcx, s.len() as i64);
+                        self.a.rep_movsb();
+                        self.imm(Rcx, (dims[0] - s.len() as u64) as i64);
+                        self.a.mov_ri(W32, Rax, b' ' as i32);
+                        self.a.rep_stos(1);
+                    }
+                    _ if self.is_array(e)? => {
+                        let src = self.arr(e)?;
+                        self.copy_array(&src, &row, e.span, StoreMode::Declare)?;
+                    }
+                    _ => {
+                        return Err(unsupported(
+                            e.span,
+                            "the initializer does not match the array's shape",
+                        ))
+                    }
+                }
+                *index += dims[0];
+                Ok(())
+            }
             other => Err(unsupported(
                 other.span(),
                 "the initializer does not match the array's shape",

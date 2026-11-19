@@ -1324,6 +1324,22 @@ fn aoc_days_19_to_25_fixes_match_the_vm() {
     assert!(o.stdout.starts_with("3\n{1, 5, 9}\n"), "{}", o.stdout);
 }
 
+/// Fixes found while writing AoC 2016 days 1-5: `contains`, `find_last`,
+/// whole rows read and assigned (with their run-time checks), a 2-D
+/// character array listed as texts, and text methods on a call's result.
+#[test]
+fn aoc_2016_fixes_match_the_vm() {
+    recipes_ok(
+        "aoc_2016_fixes",
+        shared::AOC_2016_FIXES,
+        &shared::more(),
+        shared::AOC_2016_FIXES_OUT,
+    );
+    for (k, (src, code, line)) in shared::row_errors().into_iter().enumerate() {
+        fails(&format!("row_error{k}"), &src, &[], code, line);
+    }
+}
+
 #[test]
 fn builds_are_deterministic() {
     let a = build(KITCHEN_SINK, "main").unwrap();

@@ -153,7 +153,7 @@ meaning.
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
-| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue; a map stores with `m[key] := value;`); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value); `peek_first()` / `peek_last()` look without removing. A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. See 10.5. | Decided; implemented in stage 0, natively too |
+| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue; a map stores with `m[key] := value;`); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value); `peek_first()` / `peek_last()` look without removing; `contains(x)` gives a flag on a set (an item) or a map (a key). A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. See 10.5. | Decided; implemented in stage 0, natively too |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
@@ -308,7 +308,7 @@ which recipes apply.
   say) gets a unit by multiplying it by one of that unit:
   `number__count_i * ONE__FEET_I`.
 - **Built-ins:** `character_code`, `file_length`, `.length`, `.size()`,
-  `restarts()`, `find`, and `index_of` give `count`;
+  `restarts()`, `find`, `find_last`, and `index_of` give `count`;
   `character_from_code` and `to_bits8`-`to_bits64` take `count`.
   `to_count(x)` deliberately strips a unit (it also turns a bit pattern
   into a number); it is the only escape, folds in constant arithmetic
@@ -990,7 +990,11 @@ variable history__volts_q[64] := { all 0 };
     layout. Matters most on cached processors (several times faster or
     slower); little on cacheless microcontrollers.
 - Whole arrays can be assigned, passed, and returned from functions
-  (7.2).
+  (7.2). So can whole rows of a multi-dimensional array: `grid[i] := row;`
+  needs the row's length (text is padded, R21; longer stops with L1011),
+  and `grid[i]` is read where an array is read (a `name[]` parameter,
+  `print`, a for-each, the right of `:=`, `==`, a text method, or a
+  view's base). The index is checked as any index is (L1001).
 - **Open:** array initializers from function calls, and re-filling an
   array in one statement.
 
@@ -1085,6 +1089,8 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   the largest. **On a map, takes and peeks give the value** (the key of
   the smallest or largest entry is found by iterating). `index_of(x)` on
   a set gives the position in sorted order (`_ni`), or null.
+  `contains(x)` gives a flag: whether a set holds the item, or a map the
+  key (fitted to its type as `index_of` fits an item; a queue has none).
   `.size()` is the item count and `.length` the capacity (R58).
 - **Maps index like arrays:** `m["ab"] := 5;` inserts or updates, and
   `v__count_ni := m["ab"];` gives a nullable value, null if the key is
@@ -1117,10 +1123,15 @@ variable signals__wire_name_to_count_i_map[1024] := {};
 
 ### 10.6 Text helpers (R85 call style, implemented in stage 0 and natively)
 
-Language-provided methods on text, a named text type, or a view of one:
+Language-provided methods on text, a named text type, a view of one, or
+a function's result whose name says it is text (`__text`,
+`__character`, or a named text type, as in
+`decrypted__room_name(R).starts_with("north")`):
 - `t.starts_with(other)` gives a flag;
 - `t.find(other)` gives the first position of `other` in `t` (`_ni`), or
   null;
+- `t.find_last(other)` gives the last position of `other` in `t`
+  (`_ni`), or null: `line__text[0 for BRACKET__COUNT_I].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
   whole number (null if there are no digits). Combined with views it
@@ -1367,7 +1378,8 @@ use local flight.control.pid { update };
   - errors for `*=` and `/=` (L0110), a `+=` with more than one term
     (L0114), and misused `++` (L0111);
   - a missing `;` reported at the right line (L0213);
-  - follow-on errors suppressed after a syntax error.
+  - follow-on errors suppressed after a syntax error, and after a call
+    of an undeclared function (no field or type errors on its result).
 - Planned:
   - each code links to a Cookbook page (via LSP `codeDescription.href`);
   - quick fixes;
@@ -1432,7 +1444,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
   `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
   in any unit, deliberately stripping its unit); the text helpers
-  `starts_with`, `find`, and `parse_integer` (10.6).
+  `starts_with`, `find`, `find_last`, and `parse_integer` (10.6).
 - **Units** (R96, section 4.3): declared in recipes (`unit metres;`,
   `unit metres_per_second is metres / seconds;`) and checked as
   dimensions when compiling (L0710-L0714); `lane units <file>` lists the

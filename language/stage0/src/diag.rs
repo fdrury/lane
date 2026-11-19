@@ -480,7 +480,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0609",
         "Wrong number of indices",
-        "Index an array with one index per dimension, e.g. `grid__each_i[2][3]`.",
+        "Index an array with one index per dimension, e.g. `grid__each_i[2][3]`. A row \
+      (fewer indices, `grid__each_i[2]`) is a whole array: it can be assigned \
+      (`grid__each_i[2] := row__each_i;`, same length; text is padded) and read where an \
+      array is read (a `name[]` parameter, `print`, `for`, the right of `:=`, `==`, a \
+      text method, a view).",
     ),
     (
         "L0611",
@@ -921,7 +925,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       queue or in its place in a set (a map stores with `m[key] := value;`); \
       `take_first()` / `take_last()` remove and give the first or last item, or null; \
       `peek_first()` / `peek_last()` look without removing; `index_of(x)` gives an item's \
-      position in a set, or null. First means oldest in a queue and smallest in a set or \
+      position in a set, or null; `contains(x)` gives a flag: whether a set holds the \
+      item or a map the key. First means oldest in a queue and smallest in a set or \
       map; on a map the takes and peeks give the value. `size()` is the item count and \
       `.length` the capacity (R58). `add` is a statement (`q.add(x);`). A take changes its \
       collection and gives the item in one step, a documented exception, so it stands \
@@ -942,9 +947,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0824",
         "Text method",
-        "The text helpers work on text, a named text type, or a view of one (R85 call \
-      style): `t.starts_with(other)` gives a flag, `t.find(other)` the first position \
-      (`_ni`, or null), and `t.parse_integer()` reads an optional sign (`-` or `+`) and digits from the \
+        "The text helpers work on text, a named text type, a view of one, or the result \
+      of a function named as text (`__text`, `__character`, or a named text type) (R85 \
+      call style): `t.starts_with(other)` gives a flag, `t.find(other)` the first \
+      position and `t.find_last(other)` the last (`_ni`, or null), and `t.parse_integer()` reads an optional sign (`-` or `+`) and digits from the \
       start (null if there are none). `other` is text or a single character. Trailing \
       spaces are padding, so they never match: `\"ab  \".find(\" \")` is null, and a text \
       pattern's own trailing spaces are dropped. A character such as `\" \"` matches \

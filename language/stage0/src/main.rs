@@ -3141,6 +3141,233 @@ procedure main(void) {
 }
 "#;
 
+    /// Fixes found while writing AoC 2016 days 1-5 (with `more()`):
+    /// `contains` on sets and maps, `find_last`, whole rows read and
+    /// assigned, a 2-D character array listed as texts, and text methods
+    /// on a function's text result (natively too).
+    pub(crate) const AOC_2016_FIXES: &str = r#"constant KEYPAD__TEXT[3][4] := {
+    "ab",
+    " cd",
+    "e",
+};
+
+function labelled__wire_name(n__count_i) {
+    variable name__wire_name := "x";
+    name__wire_name[1] := character_from_code(character_code("0") + n__count_i);
+    return name__wire_name;
+}
+
+function banner__text(n__count_i) {
+    variable line__text[6] := "a-b-c";
+    line__text[5] := character_from_code(character_code("0") + n__count_i);
+    return line__text;
+}
+
+function initial__character(n__count_i) {
+    return character_from_code(character_code("a") + n__count_i);
+}
+
+function row_of__count_i(first__count_i) {
+    variable row__count_i[3] := {
+        first__count_i,
+        first__count_i + 1,
+        first__count_i + 2,
+    };
+    return row__count_i;
+}
+
+function total__count_i(values__count_i[]) {
+    variable sum__count_i := 0;
+    start context_add for value__count_i in values__count_i {
+        sum__count_i += value__count_i;
+        restart context_add;
+    } end context_add
+    return sum__count_i;
+}
+
+procedure main(void) {
+    variable seen__count_i_set[4] := {};
+    seen__count_i_set.add(3);
+    seen__count_i_set.add(7);
+    print(seen__count_i_set.contains(7));
+    print(seen__count_i_set.contains(4));
+    variable points__point_set[4] := {};
+    points__point_set.add(Point {
+        x__count_i := 1,
+        y__count_i := 2,
+    });
+    print(points__point_set.contains(Point {
+        x__count_i := 1,
+        y__count_i := 2,
+    }));
+    print(points__point_set.contains(Point {
+        x__count_i := 2,
+        y__count_i := 1,
+    }));
+    variable names__wire_name_set[4] := {};
+    names__wire_name_set.add("a");
+    print(names__wire_name_set.contains("a "));
+    print(names__wire_name_set.contains("b"));
+    variable signals__wire_name_to_count_i_map[4] := {};
+    signals__wire_name_to_count_i_map["ab"] := 5;
+    print(signals__wire_name_to_count_i_map.contains("ab"));
+    print(signals__wire_name_to_count_i_map.contains("b"));
+    start context_found if seen__count_i_set.contains(3) and not seen__count_i_set.contains(5) {
+        print("found");
+        leave context_found;
+    } end context_found
+
+    variable line__text[16] := "ab-cd-ef[xy]";
+    print(line__text.find_last("-") otherwise -1);
+    print(line__text[0 for 5].find_last("-") otherwise -1);
+    print(line__text.find_last("cd-") otherwise -1);
+    print(line__text.find_last(" ") is null);
+    print(line__text.find_last("ab  ") otherwise -1);
+    print(line__text.find_last("zz") is null);
+    print("aaa".find_last("aa") otherwise -1);
+    print("ab".find_last("abc") is null);
+    print(labelled__wire_name(4).find_last("4") otherwise -1);
+
+    print(labelled__wire_name(3));
+    print(labelled__wire_name(3).starts_with("x3"));
+    print(labelled__wire_name(3).find("3") otherwise -1);
+    print(banner__text(7).find_last("-") otherwise -1);
+    print(banner__text(7)[5 for 1].parse_integer() otherwise -1);
+    print(initial__character(2).starts_with("c"));
+
+    print(KEYPAD__TEXT[1]);
+    print(KEYPAD__TEXT[1][2]);
+    print(KEYPAD__TEXT[2][3] == " ");
+    print(KEYPAD__TEXT[1].find("d") otherwise -1);
+    print(KEYPAD__TEXT[1][1 for 2] == "cd");
+
+    variable sides__count_i[2][3] := { all 0 };
+    sides__count_i[1] := row_of__count_i(4);
+    print(sides__count_i[1]);
+    print(total__count_i(sides__count_i[1]));
+    sides__count_i[0] := sides__count_i[1];
+    print(sides__count_i[0] == sides__count_i[1]);
+    print(sides__count_i);
+    variable rows__text[2][5] := { all "." };
+    rows__text[0] := "ab";
+    rows__text[1] := "c";
+    print(rows__text);
+    print(rows__text[0].size());
+    start context_each for item__character in rows__text[1] {
+        print(item__character);
+        leave context_each if context_each.restarts() > 0;
+        restart context_each;
+    } end context_each
+    variable words__wire_name[2][2] := { all "zz" };
+    words__wire_name[1][0] := "a";
+    words__wire_name[0] := words__wire_name[1];
+    print(words__wire_name);
+    return;
+}
+"#;
+
+    #[test]
+    fn aoc_2016_fixes_run_on_both_engines() {
+        assert_eq!(more_run(AOC_2016_FIXES).unwrap(), AOC_2016_FIXES_OUT);
+    }
+
+    pub(crate) const AOC_2016_FIXES_OUT: &str = "true
+false
+true
+false
+true
+false
+true
+false
+found
+5
+2
+3
+true
+0
+true
+1
+true
+1
+x3
+true
+1
+3
+7
+true
+ cd
+d
+true
+2
+true
+{4, 5, 6}
+15
+true
+{{4, 5, 6}, {4, 5, 6}}
+{ab, c}
+2
+c
+ 
+{{a, zz}, {a, zz}}
+";
+
+    /// Run-time errors of whole rows, with the line they stop at: the
+    /// index is checked (L1001), and a row must have the array's row
+    /// length (L1011), also as a list item; text longer than its row is
+    /// never truncated.
+    pub(crate) fn row_errors() -> Vec<(String, &'static str, u32)> {
+        let row_of = "function row_of__count_i(first__count_i) {\n    variable row__count_i[2] := { all first__count_i };\n    return row__count_i;\n}\n";
+        [
+            ("    variable g__count_i[2][3] := { all 1 };\n    variable at__count_i := 2;\n    g__count_i[at__count_i] := g__count_i[0];\n", "L1001", 8),
+            ("    variable g__count_i[2][3] := { all 1 };\n    variable at__count_i := 2;\n    print(g__count_i[at__count_i]);\n", "L1001", 8),
+            ("    variable g__count_i[2][3] := { all 1 };\n    g__count_i[0] := row_of__count_i(5);\n", "L1011", 7),
+            ("    variable g__text[2][3] := { all \" \" };\n    g__text[1] := \"abcd\";\n", "L1011", 7),
+            ("    variable g__count_i[2][3] := {\n        row_of__count_i(1),\n        row_of__count_i(2),\n    };\n    print(g__count_i);\n", "L1011", 7),
+        ]
+        .into_iter()
+        .map(|(body, code, line)| (format!("{row_of}{}", main_with(body)), code, line))
+        .collect()
+    }
+
+    #[test]
+    fn rows_keep_their_bounds_and_lengths() {
+        for (src, code, _) in row_errors() {
+            assert_eq!(run(&src).unwrap_err(), vec![code], "{src}");
+        }
+        // Too few or too many indices elsewhere are still L0609.
+        let src = main_with("    variable g__count_i[2][3] := { all 1 };\n    print(g__count_i[1] + 1);\n    print(g__count_i[1][2][0]);\n");
+        assert_eq!(codes(&src), vec!["L0609", "L0609"]);
+    }
+
+    #[test]
+    fn contains_find_last_and_call_results_are_checked() {
+        for (body, code) in [
+            // `contains` is for sets and maps, with an item or key of their type.
+            ("    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue.contains(1));\n", "L0822"),
+            ("    variable s__point_set[2] := {};\n    print(s__point_set.contains(1));\n", "L0818"),
+            ("    variable n__count_i := 1;\n    print(n__count_i.contains(1));\n", "L0822"),
+            ("    variable s__count_i_set[2] := {};\n    s__count_i_set.contains(1);\n", "L0612"),
+            // `find_last` works on text and looks for text or a character.
+            ("    variable n__count_i := 1;\n    print(n__count_i.find_last(\"a\") otherwise 0);\n", "L0824"),
+            ("    print(\"ab\".find_last(1) otherwise 0);\n", "L0824"),
+            ("    variable n__count_i := \"ab\".find_last(\"a\");\n", "L0815"),
+        ] {
+            assert_eq!(more_codes(&main_with(body)), vec![code], "{body}");
+        }
+        // A text method on a call works when the function's name says it
+        // gives text; a number is still refused.
+        let f = "function twice__count_i(n__count_i) {\n    return n__count_i * 2;\n}\n";
+        let src = format!(
+            "{f}{}",
+            main_with("    print(twice__count_i(1).starts_with(\"a\"));\n")
+        );
+        assert_eq!(more_codes(&src), vec!["L0824"]);
+        // An undeclared function is reported once, with no follow-on errors
+        // about its result.
+        let src = main_with("    print(missing__point(1).x__count_i);\n    print(missing__point(2).find(\"a\") otherwise 0);\n    variable p__point := missing__point(3);\n");
+        assert_eq!(more_codes(&src), vec!["L0605", "L0605", "L0605"]);
+    }
+
     #[test]
     fn sets_and_maps_take_from_the_front() {
         assert_eq!(

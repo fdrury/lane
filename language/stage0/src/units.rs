@@ -1137,17 +1137,16 @@ impl UnitChecker {
         self.expr(receiver);
         let coll = self.collection_of(receiver);
         match m {
-            Method::Add | Method::IndexOf => {
+            Method::Add | Method::IndexOf | Method::Contains => {
                 for a in args {
                     let got = self.expr(a);
-                    if let Some((_, item, _)) = &coll {
-                        self.store(
-                            item,
-                            &got,
-                            a,
-                            &format!("an item of `{}`", show(receiver)),
-                            None,
-                        );
+                    if let Some((kind, item, _)) = &coll {
+                        let what = if *kind == CollKind::Map {
+                            format!("a key of `{}`", show(receiver))
+                        } else {
+                            format!("an item of `{}`", show(receiver))
+                        };
+                        self.store(item, &got, a, &what, None);
                     }
                 }
                 if m == Method::IndexOf {
@@ -1163,7 +1162,7 @@ impl UnitChecker {
                     None => U::Skip,
                 }
             }
-            Method::Find => {
+            Method::Find | Method::FindLast => {
                 args.iter().for_each(|a| {
                     self.expr(a);
                 });

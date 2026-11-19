@@ -436,8 +436,8 @@ impl<'p> Cg<'p> {
     /// What a language method gives: a flag, or a nullable value.
     pub(super) fn lang_shape(&mut self, m: Method, receiver: &Expr) -> CR<Shape> {
         Ok(match m {
-            Method::StartsWith | Method::Add => Shape::Scalar,
-            Method::Find | Method::ParseInteger | Method::IndexOf => {
+            Method::StartsWith | Method::Contains | Method::Add => Shape::Scalar,
+            Method::Find | Method::FindLast | Method::ParseInteger | Method::IndexOf => {
                 Shape::Obj(self.nullable(Sc::Int))
             }
             Method::PeekFirst | Method::PeekLast | Method::TakeFirst | Method::TakeLast => {
@@ -512,7 +512,7 @@ impl<'p> Cg<'p> {
             None => ABase::At(self.temp_obj(want, e.span)?),
         };
         match m {
-            Method::Find | Method::ParseInteger => {
+            Method::Find | Method::FindLast | Method::ParseInteger => {
                 self.text_method(m, receiver, args, dest, e.span)?
             }
             Method::IndexOf => {
@@ -527,7 +527,9 @@ impl<'p> Cg<'p> {
                 let c = self.changeable_coll(receiver)?;
                 self.coll_end(&c, m == Method::TakeLast, true, dest);
             }
-            Method::StartsWith | Method::Add => unreachable!("no nullable value"),
+            Method::StartsWith | Method::Contains | Method::Add => {
+                unreachable!("no nullable value")
+            }
         }
         Ok(ObjRef {
             base: dest,
@@ -550,6 +552,11 @@ impl<'p> Cg<'p> {
                 self.a.call(self.rt.text_starts);
                 Ok(Val::of(Sc::Bool))
             }
+            Method::Contains => {
+                let c = self.coll(receiver)?;
+                self.contains(&c, &args[0], e.span)?;
+                Ok(Val::of(Sc::Bool))
+            }
             Method::Add => Err(unsupported(e.span, "`add` gives no value")),
             _ => {
                 let o = self.lang_obj(e, None)?;
@@ -559,7 +566,8 @@ impl<'p> Cg<'p> {
         }
     }
 
-    /// `t.find(other)` and `t.parse_integer()` into the nullable whole
+    /// `t.find(other)`, `t.find_last(other)`, and `t.parse_integer()`
+    /// into the nullable whole
     /// number at `dest`.
     fn text_method(
         &mut self,
@@ -571,13 +579,18 @@ impl<'p> Cg<'p> {
     ) -> CR<()> {
         let (tp, tn) = self.text_arg(receiver)?;
         let (value, status) = (self.temp(), self.temp());
-        if m == Method::Find {
+        if m != Method::ParseInteger {
             let (pp, pn) = self.text_arg(&args[0])?;
             self.a.load(W64, Rcx, tp.mem(0));
             self.a.load(W64, Rdx, tn.mem(0));
             self.a.load(W64, R8, pp.mem(0));
             self.a.load(W64, R9, pn.mem(0));
-            self.a.call(self.rt.text_find);
+            let routine = if m == Method::FindLast {
+                self.rt.text_find_last
+            } else {
+                self.rt.text_find
+            };
+            self.a.call(routine);
             // -1: not found.
             self.a.store(W64, value.mem(0), Rax);
             self.a.alu_ri(Alu::Add, W64, Rax, 1);
@@ -1253,6 +1266,16 @@ impl<'p> Cg<'p> {
         self.a.store(W64, value.mem(0), Rax);
         self.a.store(W64, found.mem(0), Rdx);
         self.present_int(dest, value, found);
+        Ok(())
+    }
+
+    /// `s.contains(item)` or `m.contains(key)`: rax = 1 if it is there.
+    fn contains(&mut self, c: &CollRef, e: &'p Expr, span: Span) -> CR<()> {
+        let t = ABase::At(self.temp_obj(c.ty.item, span)?);
+        self.store_value(t, c.ty.item, e, true, span)?;
+        let p = self.coll_slot(c);
+        self.coll_search(&c.ty, p, t);
+        self.a.mov_rr(W64, Rax, Rdx);
         Ok(())
     }
 

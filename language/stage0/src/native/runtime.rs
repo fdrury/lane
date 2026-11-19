@@ -100,6 +100,9 @@ pub struct Runtime {
     /// `text_find(rcx = text, rdx = length, r8 = pattern, r9 = length)
     /// -> rax = the first position of the pattern, or -1`.
     pub text_find: Label,
+    /// `text_find_last(rcx = text, rdx = length, r8 = pattern, r9 =
+    /// length) -> rax = the last position of the pattern, or -1`.
+    pub text_find_last: Label,
     /// `parse_integer(rcx = text, rdx = length) -> rax = value, rdx =
     /// 1 (a number), 0 (no digits), or 2 (too large for 64 bits)`: an
     /// optional sign (`-` or `+`) and the digits that follow it.
@@ -151,6 +154,7 @@ impl Runtime {
             read_file: a.new_label(),
             text_starts: a.new_label(),
             text_find: a.new_label(),
+            text_find_last: a.new_label(),
             parse_integer: a.new_label(),
             flush: a.new_label(),
             write: a.new_label(),
@@ -664,6 +668,34 @@ impl Runtime {
         a.repe_cmpsb();
         a.jcc(Cond::E, found);
         a.alu_ri(Alu::Add, W64, R11, 1);
+        a.jmp(top);
+        a.bind(found);
+        a.mov_rr(W64, Rax, R11);
+        a.ret();
+        a.bind(not_found);
+        a.mov_ri(W64, Rax, -1);
+        a.ret();
+
+        // text_find_last(rcx = text, rdx = length, r8 = pattern, r9 =
+        // length): try each position in turn, from the last one back.
+        let (top, found, not_found) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(rt.text_find_last);
+        a.mov_rr(W64, R11, Rdx);
+        a.alu_rr(Alu::Sub, W64, R11, R9); // the last position to try
+        a.jcc(Cond::B, not_found);
+        a.bind(top);
+        a.mov_rr(W64, Rsi, Rcx);
+        a.alu_rr(Alu::Add, W64, Rsi, R11);
+        a.mov_rr(W64, Rdi, R8);
+        a.mov_rr(W64, R10, Rcx);
+        a.mov_rr(W64, Rcx, R9);
+        a.cmp_rr(W32, Rax, Rax);
+        a.repe_cmpsb();
+        a.mov_rr(W64, Rcx, R10);
+        a.jcc(Cond::E, found);
+        a.test_rr(W64, R11, R11);
+        a.jcc(Cond::E, not_found);
+        a.alu_ri(Alu::Sub, W64, R11, 1);
         a.jmp(top);
         a.bind(found);
         a.mov_rr(W64, Rax, R11);

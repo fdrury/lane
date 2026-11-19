@@ -283,6 +283,12 @@ fn stores_need_the_destination_unit() {
         "    variable ts__seconds_i[2] := { all 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
         "    variable q__metres_i_queue[2] := {};\n    q__metres_i_queue.add(t__seconds_i);\n",
         "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.index_of(t__seconds_i) otherwise 0);\n",
+        "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.contains(t__seconds_i));\n",
+        "    variable m__metres_i_to_count_i_map[2] := {};\n    print(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
+        // A whole row takes the array's unit.
+        "    variable ts__seconds_i[2] := { all 0 };\n    variable g__metres_i[2][2] := { all 0 };\n    g__metres_i[1] := ts__seconds_i;\n",
+        // `find_last` gives a count, as `find` does.
+        "    t__seconds_i := \"a-b\".find_last(\"-\") otherwise 0;\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
         "    variable m__count_i_to_metres_i_map[2] := {};\n    m__count_i_to_metres_i_map[1] := t__seconds_i;\n",
         "    variable m__count_i_to_metres_i_map[2] := {};\n    t__seconds_i := m__count_i_to_metres_i_map.peek_first() otherwise 0;\n",

@@ -355,6 +355,12 @@ impl Collection {
         })
     }
 
+    /// `s.contains(item)`, or `m.contains(key)`: whether it is there.
+    pub fn contains(&self, item: Value, span: Span) -> R<Value> {
+        let item = fit(self.spec.item, item, span)?;
+        Ok(Value::Bool(self.search(&item, span)?.is_ok()))
+    }
+
     /// `m[key]`: the value, or null if the key is missing.
     pub fn get(&self, key: Value, span: Span) -> R<Value> {
         let key = fit(self.spec.item, key, span)?;
@@ -534,6 +540,17 @@ pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
     Ok((0..=t.len() - p.len()).find(|&i| t[i..i + p.len()] == p[..]))
 }
 
+/// `t.find_last(other)`: the last position of `other` in `t`.
+pub fn find_last(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
+    let (t, p) = (text_bytes(t, span)?, text_bytes(other, span)?);
+    if p.len() > t.len() {
+        return Ok(None);
+    }
+    Ok((0..=t.len() - p.len())
+        .rev()
+        .find(|&i| t[i..i + p.len()] == p[..]))
+}
+
 /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
 /// start of `t`, stopping at the first character that isn't a digit.
 /// `None` if there are no digits.
@@ -592,11 +609,16 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
             Ok(collection(receiver, m, span)?.peek(m == Method::PeekLast))
         }
         Method::IndexOf => collection(receiver, m, span)?.index_of(arg(0), span),
+        Method::Contains => collection(receiver, m, span)?.contains(arg(0), span),
         Method::StartsWith => {
             let (t, p) = (text_bytes(receiver, span)?, text_bytes(&arg(0), span)?);
             Ok(Value::Bool(t.starts_with(&p)))
         }
         Method::Find => Ok(match find(receiver, &arg(0), span)? {
+            Some(at) => Value::Int(at as i128),
+            None => Value::Null,
+        }),
+        Method::FindLast => Ok(match find_last(receiver, &arg(0), span)? {
             Some(at) => Value::Int(at as i128),
             None => Value::Null,
         }),
@@ -655,6 +677,16 @@ mod tests {
         assert_eq!(find(&t, &text("cd"), s).unwrap(), Some(3));
         assert_eq!(find(&t, &Value::Char(b' '), s).unwrap(), Some(2));
         assert_eq!(find(&text("ab  "), &Value::Char(b' '), s).unwrap(), None);
+        assert_eq!(
+            find_last(&text("a-b-c  "), &Value::Char(b'-'), s).unwrap(),
+            Some(3)
+        );
+        assert_eq!(find_last(&text("abab"), &text("ab  "), s).unwrap(), Some(2));
+        assert_eq!(
+            find_last(&text("ab  "), &Value::Char(b' '), s).unwrap(),
+            None
+        );
+        assert_eq!(find_last(&text("a"), &text("ab"), s).unwrap(), None);
         assert_eq!(parse_integer(&text("-42,7"), s).unwrap(), Some(-42));
         assert_eq!(parse_integer(&text("x1"), s).unwrap(), None);
         assert_eq!(parse_integer(&text("-"), s).unwrap(), None);
