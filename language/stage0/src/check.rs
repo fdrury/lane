@@ -1,6 +1,6 @@
 //! Semantic checks for stage 0: names, scopes, control flow, arrays, calls,
-//! records, choices, and nullable values. Units and proofs need recipe
-//! units and are not checked yet.
+//! records, choices, and nullable values. Units are checked in `units.rs`;
+//! proofs are not checked yet.
 //!
 //! Types come from names (R1, R3): a value whose unit (after `__`) is a
 //! record or choice from a recipe holds that record or choice, and a unit
@@ -1222,7 +1222,7 @@ impl Checker {
                     }
                     self.declare_global(&f.name, sym);
                 }
-                Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
+                Item::Record(_) | Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
             }
         }
         // Pass 2: check bodies and initializers.
@@ -1235,7 +1235,7 @@ impl Checker {
                     self.check_decl_body(d);
                 }
                 Item::Function(f) => self.check_function(f),
-                Item::Record(_) | Item::Choice(_) | Item::TextType(_) => {}
+                Item::Record(_) | Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
             }
         }
         self.check_recursion(program);
@@ -3583,8 +3583,9 @@ impl Checker {
 /// (array sizes, capacities, and constant initializers; L0615, L0625): made
 /// only of integer literals, integer constants (`value_of` gives their
 /// values), `+`, `-`, `*`, `/` (truncating toward zero), `rem`, `mod`,
-/// negation, and parentheses. `None` if it is not one. `Some(Err(...))` if
-/// a step divides by zero or an operand or result leaves the 64-bit range.
+/// negation, `to_count` (R96), and parentheses. `None` if it is not one.
+/// `Some(Err(...))` if a step divides by zero or an operand or result
+/// leaves the 64-bit range.
 /// The engines evaluate the same expression with the same arithmetic.
 pub(crate) fn fold_constant(
     e: &Expr,
@@ -3600,6 +3601,10 @@ pub(crate) fn fold_constant(
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok().map(Ok),
         ExprKind::Name(n) => value_of(&n.norm).map(Ok),
+        // `to_count(EGGNOG__LITRES_I) + 1`: stripping a unit keeps the value.
+        ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
+            fold_constant(&args[0], value_of)
+        }
         ExprKind::Unary {
             op: UnOp::Neg,
             operand,

@@ -128,6 +128,17 @@ pub fn unit(norm: &str) -> Option<&str> {
     norm.split_once("__").map(|(_, u)| u)
 }
 
+/// The measurement unit of a number's unit (R3, R96): `metres` in
+/// `metres_i`, `metres_q`, or nullable `metres_ni`. `None` for a unit that
+/// isn't a number's (flags, text, bit patterns, records, collections).
+pub fn number_unit(unit: &str) -> Option<&str> {
+    let (base, letter) = unit.rsplit_once('_')?;
+    if base.is_empty() || NON_NUMERIC_UNITS.contains(&base) {
+        return None;
+    }
+    matches!(letter, "i" | "q" | "r" | "f" | "ni" | "nq" | "nr" | "nf").then_some(base)
+}
+
 /// The three kinds of collection (R92).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollKind {

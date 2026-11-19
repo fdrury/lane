@@ -4,10 +4,11 @@
 //!
 //! ```text
 //! program   := item*
-//! recipe    := (record | choice | texttype)*       -- `.recipe` files
+//! recipe    := (record | choice | texttype | unit)*  -- `.recipe` files
 //! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
+//! unit      := "unit" NAME ("is" expr)? ";"        -- expr: units, `*`, `/` (R96)
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
@@ -273,6 +274,7 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Record)
                 | Tok::Keyword(Kw::Choice)
                 | Tok::Keyword(Kw::Type)
+                | Tok::Keyword(Kw::Unit)
                     if self.span().col == 1 =>
                 {
                     return
@@ -304,14 +306,17 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
                     self.function().map(Item::Function)
                 }
-                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) | Tok::Keyword(Kw::Type) => {
+                Tok::Keyword(Kw::Record)
+                | Tok::Keyword(Kw::Choice)
+                | Tok::Keyword(Kw::Type)
+                | Tok::Keyword(Kw::Unit) => {
                     // Parsed anyway, so uses of the type don't cascade.
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0802",
                             span,
-                            "records, choices, and named text types are declared in a `.recipe` file",
+                            "records, choices, named text types, and units are declared in a `.recipe` file",
                         )
                         .with_help(
                             "move this declaration to a `.recipe` file in the program's folder",
@@ -319,6 +324,8 @@ impl<'a> Parser<'a> {
                     );
                     if self.at_kw(Kw::Type) {
                         self.text_type_decl()
+                    } else if self.at_kw(Kw::Unit) {
+                        self.unit_decl()
                     } else {
                         self.type_decl()
                     }
@@ -354,21 +361,22 @@ impl<'a> Parser<'a> {
         program
     }
 
-    /// A `.recipe` file: `record`, `choice`, and `type` declarations only
-    /// (for now).
+    /// A `.recipe` file: `record`, `choice`, `type`, and `unit`
+    /// declarations only (for now).
     pub fn parse_recipe(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         while *self.peek() != Tok::Eof {
             let item = match self.peek() {
                 Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
+                Tok::Keyword(Kw::Unit) => self.unit_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0801",
                             span,
-                            "a recipe holds only `record`, `choice`, and `type` declarations",
+                            "a recipe holds only `record`, `choice`, `type`, and `unit` declarations",
                         )
                         .with_help("constants, variables, and functions go in `.lane` files"),
                     );
@@ -384,6 +392,29 @@ impl<'a> Parser<'a> {
             }
         }
         items
+    }
+
+    /// `unit metres;` or `unit metres_per_second is metres / seconds;`
+    /// (R96). The definition is an ordinary expression, so `*`, `/`, and
+    /// parentheses follow R14; the checker allows only units in it.
+    fn unit_decl(&mut self) -> PResult<Item> {
+        let start = self.bump().span; // `unit`
+        let name = self.name("a unit name, such as `metres`")?;
+        let definition = if self.eat_kw(Kw::Is) {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        let end = self.expect(
+            Tok::Semi,
+            "`;` (a unit is `unit metres;`, or `unit metres_per_second is metres / seconds;`)",
+        )?;
+        Ok(Item::Unit(UnitDecl {
+            name,
+            definition,
+            file: None,
+            span: start.to(end),
+        }))
     }
 
     /// `type wire_name is text[2];` (R95).

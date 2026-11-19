@@ -379,6 +379,18 @@ pub struct TextTypeDecl {
     pub span: Span,
 }
 
+/// `unit metres;` (a base unit, its own dimension) or
+/// `unit metres_per_second is metres / seconds;` (a compound unit), declared
+/// in a recipe (R96).
+#[derive(Debug, Clone)]
+pub struct UnitDecl {
+    pub name: Name,
+    /// For a compound unit: declared units joined by `*` and `/`.
+    pub definition: Option<Expr>,
+    pub file: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub enum Item {
     Decl(Decl),
@@ -386,6 +398,7 @@ pub enum Item {
     Record(RecordDecl),
     Choice(ChoiceDecl),
     TextType(TextTypeDecl),
+    Unit(UnitDecl),
 }
 
 #[derive(Debug, Clone, Default)]

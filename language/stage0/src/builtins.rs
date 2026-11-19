@@ -84,7 +84,7 @@ pub const ALL: &[Builtin] = &[
         name: "to_count",
         is_procedure: false,
         arity: 1,
-        summary: "to_count(bits): the number a bit pattern represents",
+        summary: "to_count(x): the number a bit pattern represents, or a whole number                   with its unit deliberately stripped (listed by `lane units`)",
     },
     Builtin {
         name: "absolute_value",

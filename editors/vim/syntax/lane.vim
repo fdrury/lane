@@ -18,7 +18,7 @@ set cpo&vim
 syn case match
 
 " --- Keywords --------------------------------------------------------------
-syn keyword laneDeclaration constant variable function procedure void record choice type
+syn keyword laneDeclaration constant variable function procedure void record choice type unit
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is otherwise
 syn keyword laneContract    requires ensures

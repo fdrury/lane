@@ -46,9 +46,16 @@ COMMANDS
       numbers are 64-bit in a native program (the VM uses 128 bits).
 
   RECIPES: check, run, and build first read every `.recipe` file in the
-      program's folder. A recipe declares the records (grouped values)
-      and choices (named alternatives) that the programs in its folder
-      share.
+      program's folder. A recipe declares the records (grouped values),
+      choices (named alternatives), and units that the programs in its
+      folder share. Lane ships no units: `unit metres;` declares one, and
+      `unit metres_per_second is metres / seconds;` one made of others.
+      A value's unit is in its name (`speed__metres_per_second_i`), and
+      the checker makes sure the arithmetic agrees with it.
+
+  units <file.lane>
+      Lists the units the program's recipes declare, and every place the
+      program deliberately strips a unit with `to_count(...)`.
 
   explain <CODE>
       Full explanation of an error code, with how to fix it.

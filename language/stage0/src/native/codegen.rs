@@ -4830,7 +4830,13 @@ impl<'p> Cg<'p> {
                     }
                     Ok(Val::of(Sc::Int))
                 }
-                a => Err(expected("a bit pattern", a)),
+                // A whole number in any unit: the same number, as a count.
+                Arg::S(v, t) if v.sc == Sc::Int => {
+                    let t = *t;
+                    self.a.load(W64, Rax, t.mem(0));
+                    Ok(Val::of(Sc::Int))
+                }
+                a => Err(expected("a bit pattern or a whole number", a)),
             },
             "absolute_value" => match &vals[0] {
                 Arg::S(v, t) if v.sc == Sc::Int => {

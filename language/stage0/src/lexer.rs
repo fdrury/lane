@@ -42,6 +42,8 @@ pub enum Kw {
     Choice,
     // Named text types and collections (R88, R92, R95).
     Type,
+    // Units in recipes (R96).
+    Unit,
     Queue,
     Set,
     Map,
@@ -162,6 +164,9 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // (`todo__point_queue`), so the kinds never stand alone in code; they
     // are reserved so they keep that one meaning.
     current("type", KeywordKind::Declaration, Kw::Type),
+    // Units, declared in recipes (R96): `unit metres;` or
+    // `unit metres_per_second is metres / seconds;`.
+    current("unit", KeywordKind::Declaration, Kw::Unit),
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
@@ -745,7 +750,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 38] = [
+    const ALL_KW: [Kw; 39] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -779,6 +784,7 @@ mod tests {
         Kw::Record,
         Kw::Choice,
         Kw::Type,
+        Kw::Unit,
         Kw::Queue,
         Kw::Set,
         Kw::Map,
@@ -821,11 +827,12 @@ mod tests {
             Kw::Record => 30,
             Kw::Choice => 31,
             Kw::Type => 32,
-            Kw::Queue => 33,
-            Kw::Set => 34,
-            Kw::Map => 35,
-            Kw::Compare => 36,
-            Kw::Use => 37,
+            Kw::Unit => 33,
+            Kw::Queue => 34,
+            Kw::Set => 35,
+            Kw::Map => 36,
+            Kw::Compare => 37,
+            Kw::Use => 38,
         }
     }
 

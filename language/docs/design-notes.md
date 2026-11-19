@@ -64,8 +64,8 @@ meaning.
 |---|------|--------|
 | R1 | A value's type is encoded in its name (see 4.1). | Decided; exact name grammar open |
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
-| R3 | A value's unit is encoded in its name, after `__` (R29). | Decided |
-| R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided |
+| R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
+| R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet |
 | R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
@@ -105,7 +105,7 @@ meaning.
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
 | R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided |
-| R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided |
+| R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`/`restart` accept a trailing `if cond`. | Decided; implemented. The dispatch-header alternative is open |
@@ -157,7 +157,7 @@ meaning.
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
-| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; unit checking being built |
+| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic: a block declares its constants and variables first, then its statements. | Decided; whether "block" means each block or only the function body is open |
 
 ---
@@ -218,35 +218,29 @@ are built in: `count` (a plain number of things), `flag`, `character`,
 published as examples to copy, outside the language.
 
 A recipe declares:
-- **Dimensions:** length, time, mass, angle, and so on.
-- **Units**, with exact rational conversion factors and a complete LaTeX
-  rendering for display. Nothing is generated from unit structure.
+- **Units:** a base unit is its own dimension (`unit metres;`), and a
+  compound unit is a product and quotient of declared units
+  (`unit metres_per_second is metres / seconds;`). Later: exact rational
+  conversion factors (R25) and a complete LaTeX rendering for display.
+  Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
 - **Domain types:** a quantity kind plus range, resolution, and accuracy.
 - **Declared operations** (R4).
 - **Records and choices** (section 8).
 
-Sketch (keywords provisional):
+Sketch (the `unit ...;` and `unit ... is ...;` lines are implemented;
+the blocks with conversions and renderings are provisional):
 ```
-dimension length;
-dimension time;
+unit metres;
+unit seconds;
+unit metres_per_second is metres / seconds;
 
-unit metres measures length {
-    render "\mathrm{m}";
-}
-unit seconds measures time {
-    render "\mathrm{s}";
-}
-unit feet measures length {
+unit feet {
     equals 381/1250 metres;
     render "\mathrm{ft}";
 }
-unit metres_per_second measures length per time {
-    equals metres / seconds;
-    render "\frac{\mathrm{m}}{\mathrm{s}}";
-}
-unit knots measures length per time {
+unit knots {
     equals 1852/3600 metres_per_second;
     render "\mathrm{kt}";
 }
@@ -267,10 +261,65 @@ operation distance / duration gives speed;
 **Stage 0** implements a first slice. Before checking a program it reads
 every `*.recipe` file in the program's own folder (not parent folders
 yet), in file-name order, and those recipes hold only `record`,
-`choice`, and named text type declarations (anything else is L0801; one
-of these in a `.lane` file is L0802). Problems in a recipe are reported
-with the recipe's file name. The bakery will later say which recipes
-apply.
+`choice`, named text type, and `unit` declarations (anything else is
+L0801; one of these in a `.lane` file is L0802). Problems in a recipe
+are reported with the recipe's file name. The bakery will later say
+which recipes apply.
+
+**Units (R96, implemented in stage 0, compile time only):**
+- **Declarations.** `unit metres;` declares a base unit, its own
+  dimension. `unit metres_per_second is metres / seconds;` declares a
+  compound unit from declared units and `count`, with `*`, `/`, and
+  parentheses under R14 (no precedence: `metres / (seconds * seconds)`;
+  `a * b / c` is L0301 and `a / b / c` L0302). Every recipe in the folder
+  shares the units, and order doesn't matter. L0711 rejects a unit
+  declared twice (names ignore case), a component that isn't a declared
+  unit, a unit defined as one other unit (a second spelling, R74), a
+  dimensionless one (that is `count`), a cycle, and a name that is
+  built in, is a record, choice, or named text type, or ends like a
+  representation letter or collection kind.
+- **A value's unit comes from its name**: the part between `__` and the
+  representation letter (`kilometres_per_second` in
+  `speed__kilometres_per_second_i`). `count` is dimensionless. Flags,
+  characters, text, bit patterns, records, choices, and named text types
+  are not measurements and are not checked; a collection gives its
+  item's unit (a map: its key's and its value's) to what is read from it.
+  A name whose unit no recipe declares is L0710, reported once per unit
+  with the line to add (`unit teaspoons;`, or a likely compound
+  definition for `x_per_y`, `square_x`, `cubic_x`).
+- **Units are compared as dimensions** (each base unit's power) after
+  expanding compound units, so `metres / seconds` is `metres_per_second`.
+  There are no conversion factors yet (R25, 4.5): `feet` and `metres` are
+  simply different units.
+- **Rules.** `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`,
+  `maximum`, `otherwise`, `+=`, and `-=` need the same unit on both sides
+  (L0712). `*` and `/` multiply and divide dimensions; `count` only
+  scales, so `count_i * metres_i` is metres and `count_i + metres_i` is an
+  error. `rem` and `mod` keep the left side's unit, and the right side
+  has it or is `count` (L0712). Negation, `absolute_value`, and `x++` keep
+  the unit. Assignments, initializers, arguments, results (a function's
+  name carries its unit, R66), record fields, for-each items, collection
+  items, and map keys take the destination's unit (L0713). Array indices,
+  sizes, capacities, and a view's start and length are `count` (L0714).
+- **Literals are unit-flexible:** `3` takes the unit its context needs
+  (`distance__metres_i + 5`); in `*` and `/` it scales (`5 * distance`
+  is metres). So is a number parsed from text (`parse_integer()`), whose
+  unit is where it goes. A number that is a `count` (a hand-parsed one,
+  say) gets a unit by multiplying it by one of that unit:
+  `number__count_i * ONE__FEET_I`.
+- **Built-ins:** `character_code`, `file_length`, `.length`, `.size()`,
+  `restarts()`, `find`, and `index_of` give `count`;
+  `character_from_code` and `to_bits8`-`to_bits64` take `count`.
+  `to_count(x)` deliberately strips a unit (it also turns a bit pattern
+  into a number); it is the only escape, folds in constant arithmetic
+  (`to_count(EGGNOG__LITRES_I) + 1` as an array size), and
+  `lane units <file>` lists every use, beside the declared units.
+- **Messages** say both units in plain words and how each arose:
+  "`speed__kilometres_per_second_i * flown__seconds_i` is kilometres
+  (kilometres_per_second × seconds), but `distance__metres_i` is metres",
+  with help to rename, declare a compound unit, or convert explicitly.
+- Units cost nothing at run time: the engines and native code ignore
+  `unit` lines.
 
 **Named text types (R95, implemented in stage 0, not native):**
 `type wire_name is text[2];` names a text of a fixed length. A value
@@ -299,9 +348,9 @@ accuracy convert exactly, so the same `airspeed` type can be held in
   an error.
 - **Reference frames** (body, NED, ECEF) are part of vector and rotation
   types (section 10.2).
-- **Counts (proposed):** the standard recipe declares once that a count
-  scales any quantity (`count * length gives length`, for every kind),
-  while `count + length` stays an error.
+- **Counts (implemented):** `count` is dimensionless, so it scales any
+  unit (`count * metres` is metres) while `count + metres` is an error.
+  There is no standard recipe (R96).
 
 ### 4.5 Unit conversion (R25)
 
@@ -317,6 +366,9 @@ Conversions declared in recipes apply implicitly, under these rules:
   differences convert by scale only.
 - **Every implicit conversion appears in the compiler report**, and the
   editor can highlight it.
+
+Not implemented yet: stage 0 has no conversion factors, so units with
+different names are different (4.3).
 
 **Open:** the review proposed allowing implicit conversion only when it
 is exact, requiring an explicit `as unit` with a stated rounding
@@ -1378,8 +1430,13 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
-  `to_bits8/16/32/64`, `to_count`; the text helpers `starts_with`,
-  `find`, and `parse_integer` (10.6).
+  `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
+  in any unit, deliberately stripping its unit); the text helpers
+  `starts_with`, `find`, and `parse_integer` (10.6).
+- **Units** (R96, section 4.3): declared in recipes (`unit metres;`,
+  `unit metres_per_second is metres / seconds;`) and checked as
+  dimensions when compiling (L0710-L0714); `lane units <file>` lists the
+  units and every `to_count`. Nothing at run time.
 - **Records, choices, nullable values, `on`, and methods** (R79-R85,
   R91, R94; section 8): in the checker, the tree-walker, and the VM, with
   the program folder's `.recipe` files read first (section 4.3), and in
@@ -1392,8 +1449,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   native back end (`native/README.md`).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
-- **Not yet:** units and domain types in recipes, fixed point, outcomes,
-  `compare`, imports, and the prover.
+- **Not yet:** unit conversions, quantity kinds, and domain types in
+  recipes, fixed point, outcomes, `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)

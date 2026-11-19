@@ -1195,10 +1195,12 @@ impl<'a> Interp<'a> {
             }
             "to_count" => match self.eval(&args[0])? {
                 Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),
+                // A whole number in any unit: the same number, as a count.
+                Value::Int(n) => Ok(Some(Value::Int(n))),
                 v => Err(rt(
                     "L1010",
                     args[0].span,
-                    format!("expected a bit pattern, found a {}", v.kind()),
+                    format!("expected a bit pattern or a number, found a {}", v.kind()),
                 )),
             },
             "absolute_value" => {

@@ -98,3 +98,37 @@ fn each_diagnostic_is_reported_once() {
         }
     }
 }
+
+/// `lane units` lists the recipes' units and every deliberate conversion
+/// (`to_count`), and `lane check` reports a unit error once (R96).
+#[test]
+fn units_are_listed_and_checked() {
+    let p = Program::new(
+        "units",
+        "procedure main(void) {\n    variable d__metres_i := 7;\n    print(to_count(d__metres_i));\n    variable far__metres_i := d__metres_i * d__metres_i;\n    return;\n}\n",
+    );
+    std::fs::write(
+        p.0.join("units.recipe"),
+        "unit metres;\nunit square_metres is metres * metres;\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["units", &p.file()])
+        .output()
+        .expect("run lane");
+    let listing = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        listing.contains("square_metres  metres * metres"),
+        "{listing}"
+    );
+    assert!(
+        listing.contains(":3:11  to_count(d__metres_i)  strips metres (to count)"),
+        "{listing}"
+    );
+    let check = stderr_of(&["check", &p.file()]);
+    assert_eq!(count(&check, "L0713"), 1, "{check}");
+    assert!(
+        check.contains("is square_metres (metres × metres), but `far__metres_i` is metres"),
+        "{check}"
+    );
+}

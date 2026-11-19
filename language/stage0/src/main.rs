@@ -4,6 +4,7 @@
 //!   lane check <file.lane>... [--format human|json]
 //!   lane run <file.lane> --start <procedure> [--engine vm|tree]
 //!   lane build <file.lane> --start <procedure> [-o out.exe]
+//!   lane units <file.lane>
 //!   lane explain <CODE>
 //!   lane preheat
 //!   lane help
@@ -20,6 +21,7 @@ mod names;
 mod native;
 mod parser;
 mod span;
+mod units;
 mod vm;
 
 use std::process::ExitCode;
@@ -98,6 +100,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
                 ast::Item::Record(d) => d.file = Some(r.file.clone()),
                 ast::Item::Choice(d) => d.file = Some(r.file.clone()),
                 ast::Item::TextType(d) => d.file = Some(r.file.clone()),
+                ast::Item::Unit(d) => d.file = Some(r.file.clone()),
                 _ => {}
             }
             items.push(item);
@@ -117,6 +120,8 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
     program.items = items;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
+    // Units (R96) are checked at compile time only.
+    c.diags.extend(units::check(&program).0);
     // Avoid cascades: inside a function that already has a syntax error,
     // drop follow-on errors that the syntax error usually causes.
     let syntax_lines: Vec<u32> = diags
@@ -366,6 +371,41 @@ fn main() -> ExitCode {
         "build" => native::build_command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
         "keywords" => lexer::keywords_command(&args[1..]),
+        "units" => {
+            // The units the recipes declare, and every deliberate conversion
+            // (`to_count`) in the program.
+            let [_, file] = args.as_slice() else {
+                return usage();
+            };
+            let source = match std::fs::read_to_string(file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("cannot read `{file}`: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let recipes = match load_recipes(std::path::Path::new(file)) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let (program, diags) = front_end_with(&source, &recipes);
+            print!("{}", units::listing(&program, file));
+            let errors: Vec<&Diagnostic> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            for d in &errors {
+                eprint!("{}", render(d, file, &source, &recipes));
+            }
+            if errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
         _ => usage(),
     }
 }
@@ -622,15 +662,27 @@ procedure main(void) {
 }
 "#;
 
+    /// The units the small test programs use (Lane ships none, R96).
+    pub(crate) fn test_units() -> Vec<super::Recipe> {
+        vec![super::Recipe {
+            file: "units.recipe".into(),
+            source: "unit knots;\nunit volts;\nunit seconds;\nunit hit_points;\n".into(),
+        }]
+    }
+
     fn codes(src: &str) -> Vec<&'static str> {
-        check_source(src).iter().map(|d| d.code).collect()
+        super::front_end_with(src, &test_units())
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
     }
 
     const GOOD: &str = r#"
 // A valid stage 0 program.
 constant VNE_AIRSPEED__KNOTS_I := 250;
-constant SAMPLE_COUNT__EACH_I := 3;
-variable samples__volts_i[SAMPLE_COUNT__EACH_I] := {
+constant SAMPLE_COUNT__COUNT_I := 3;
+variable samples__volts_i[SAMPLE_COUNT__COUNT_I] := {
     1,
     2,
     3,
@@ -645,12 +697,12 @@ function add_wind__knots_i(
 }
 
 procedure scan(void) {
-    variable index__each_i := 0;
-    start context_scan if index__each_i >= SAMPLE_COUNT__EACH_I {
+    variable index__count_i := 0;
+    start context_scan if index__count_i >= SAMPLE_COUNT__COUNT_I {
         leave context_scan;
     } else {
-        samples__volts_i[index__each_i] := 0;
-        index__each_i := index__each_i + 1;
+        samples__volts_i[index__count_i] := 0;
+        index__count_i := index__count_i + 1;
         restart context_scan;
     } end context_scan
     return;
@@ -659,45 +711,45 @@ procedure scan(void) {
 
     #[test]
     fn good_program_has_no_diagnostics() {
-        let d = check_source(GOOD);
+        let d = super::front_end_with(GOOD, &test_units()).1;
         assert!(d.is_empty(), "unexpected diagnostics: {d:#?}");
     }
 
     #[test]
     fn lone_equals_is_rejected() {
         assert!(codes(
-            "variable x__each_i := 0;\nprocedure f(void) {\n    x__each_i = 1;\n    return;\n}\n"
+            "variable x__count_i := 0;\nprocedure f(void) {\n    x__count_i = 1;\n    return;\n}\n"
         )
         .contains(&"L0104"));
     }
 
     #[test]
     fn mixed_operators_need_parentheses() {
-        let src = "constant A__EACH_I := 1;\nconstant B__EACH_I := 2;\nconstant C__EACH_I := A__EACH_I * B__EACH_I / 2;\n";
+        let src = "constant A__COUNT_I := 1;\nconstant B__COUNT_I := 2;\nconstant C__COUNT_I := A__COUNT_I * B__COUNT_I / 2;\n";
         assert!(codes(src).contains(&"L0301"));
-        let ok = "constant A__EACH_I := 1;\nconstant B__EACH_I := 2;\nconstant C__EACH_I := (A__EACH_I * B__EACH_I) / 2;\n";
+        let ok = "constant A__COUNT_I := 1;\nconstant B__COUNT_I := 2;\nconstant C__COUNT_I := (A__COUNT_I * B__COUNT_I) / 2;\n";
         assert!(!codes(ok).contains(&"L0301"));
     }
 
     #[test]
     fn subtraction_cannot_chain() {
-        assert!(codes("constant A__EACH_I := 5 - 2 - 1;\n").contains(&"L0302"));
+        assert!(codes("constant A__COUNT_I := 5 - 2 - 1;\n").contains(&"L0302"));
     }
 
     #[test]
     fn same_associative_operator_may_chain() {
-        assert!(codes("constant A__EACH_I := 1 + 2 + 3;\n").is_empty());
+        assert!(codes("constant A__COUNT_I := 1 + 2 + 3;\n").is_empty());
     }
 
     #[test]
     fn context_must_terminate() {
-        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__each_i := 0;\n    start context_b {\n        x__each_i := 1;\n    } end context_b\n    return;\n}\n";
+        let src = "procedure f(void) {\n    start context_a {\n        return;\n    } end context_a\n}\nprocedure g(void) {\n    variable x__count_i := 0;\n    start context_b {\n        x__count_i := 1;\n    } end context_b\n    return;\n}\n";
         assert_eq!(codes(src), vec!["L0502"]);
     }
 
     #[test]
     fn context_prefix_rules() {
-        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__each_i := 0;\n";
+        let src = "procedure f(void) {\n    start scan {\n        leave scan;\n    } end scan\n    return;\n}\nvariable context_bad__count_i := 0;\n";
         let c = codes(src);
         assert!(c.contains(&"L0401"));
         assert!(c.contains(&"L0402"));
@@ -711,30 +763,30 @@ procedure scan(void) {
 
     #[test]
     fn array_rules() {
-        let size = "variable a__each_i[3] := {\n    1,\n    2,\n};\n";
+        let size = "variable a__count_i[3] := {\n    1,\n    2,\n};\n";
         assert!(codes(size).contains(&"L0601"));
-        let comma = "variable a__each_i[2] := {\n    1,\n    2\n};\n";
+        let comma = "variable a__count_i[2] := {\n    1,\n    2\n};\n";
         assert!(codes(comma).contains(&"L0602"));
-        let layout = "variable a__each_i[2] := {\n    1, 2,\n};\n";
+        let layout = "variable a__count_i[2] := {\n    1, 2,\n};\n";
         assert!(codes(layout).contains(&"L0603"));
     }
 
     #[test]
     fn conditions_belong_to_contexts() {
-        let src = "variable x__each_i := 0;\nprocedure f(void) {\n    if x__each_i > 0 {\n        return;\n    }\n    return;\n}\n";
+        let src = "variable x__count_i := 0;\nprocedure f(void) {\n    if x__count_i > 0 {\n        return;\n    }\n    return;\n}\n";
         assert!(codes(src).contains(&"L0209"));
     }
 
     #[test]
     fn unreachable_code_is_error() {
         let src =
-            "variable x__each_i := 0;\nprocedure f(void) {\n    return;\n    x__each_i := 1;\n}\n";
+            "variable x__count_i := 0;\nprocedure f(void) {\n    return;\n    x__count_i := 1;\n}\n";
         assert!(codes(src).contains(&"L0508"));
     }
 
     #[test]
     fn valued_functions_are_pure() {
-        let src = "variable g__each_i := 0;\nfunction f__count_i(a__each_i) {\n    g__each_i := a__each_i;\n    return a__each_i;\n}\nfunction h__each_i(out b__each_i) {\n    return 1;\n}\n";
+        let src = "variable g__count_i := 0;\nfunction f__count_i(a__count_i) {\n    g__count_i := a__count_i;\n    return a__count_i;\n}\nfunction h__count_i(out b__count_i) {\n    return 1;\n}\n";
         let c = codes(src);
         assert!(c.contains(&"L0614"));
         assert!(c.contains(&"L0624"));
@@ -748,7 +800,7 @@ procedure scan(void) {
 
     #[test]
     fn one_statement_per_line() {
-        let src = "variable a__each_i := 0;\nprocedure f(void) {\n    a__each_i := 1; a__each_i := 2;\n    return;\n}\n";
+        let src = "variable a__count_i := 0;\nprocedure f(void) {\n    a__count_i := 1; a__count_i := 2;\n    return;\n}\n";
         assert!(codes(src).contains(&"L0904"));
     }
 
@@ -764,7 +816,7 @@ procedure scan(void) {
 
     /// Run with these recipes, entry point, and folder on both engines;
     /// they must agree exactly.
-    fn run_in(
+    pub(crate) fn run_in(
         recipes: &[super::Recipe],
         src: &str,
         entry: &str,
@@ -1011,13 +1063,13 @@ function on__lights__count_i(a__count_i) {
 
     /// Array sizes and constants made of constant arithmetic (L0615),
     /// folded when checking; both engines and native code agree.
-    pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__LITRES_I := 25;
-constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;
+    pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__COUNT_I := 25;
+constant SIZE__COUNT_I := CAPACITY__COUNT_I + 1;
 constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2) - (7 / 2)) + ((-7 rem 3) + (-7 mod 3));
-variable table__count_i[SIZE__COUNT_I][CAPACITY__LITRES_I - 20] := { all 0 };
+variable table__count_i[SIZE__COUNT_I][CAPACITY__COUNT_I - 20] := { all 0 };
 procedure main(void) {
     constant ROWS__COUNT_I := MIXED__COUNT_I / 10;
-    variable ways__count_i[CAPACITY__LITRES_I + 1] := { all 0 };
+    variable ways__count_i[CAPACITY__COUNT_I + 1] := { all 0 };
     variable grid__count_i[ROWS__COUNT_I][(ROWS__COUNT_I * 3) mod 4] := { all 1 };
     print(ways__count_i.length);
     print(table__count_i.length);
@@ -1150,6 +1202,7 @@ procedure main(void) {
             include_str!("parser.rs"),
             include_str!("lexer.rs"),
             include_str!("names.rs"),
+            include_str!("units.rs"),
             include_str!("interp.rs"),
             include_str!("vm.rs"),
             include_str!("collections.rs"),
@@ -2125,6 +2178,7 @@ true
     // (R84, R85, R88, R92, R95)
 
     const MORE_TYPES: &str = "type wire_name is text[2];
+unit volts;
 
 record Point {
     x__count_i;

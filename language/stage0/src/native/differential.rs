@@ -483,7 +483,7 @@ fn whole_numbers_are_64_bit() {
 
 #[test]
 fn unsupported_programs_fail_to_build() {
-    let src = "procedure main(void) {\n    variable speed__knots_q := 3;\n    print(speed__knots_q);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable speed__count_q := 3;\n    print(speed__count_q);\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     let e = build("procedure main(void) {\n    return;\n}\n", "solve").unwrap_err();
@@ -788,6 +788,33 @@ fn recipes_fail(name: &str, src: &str, recipes: &[Recipe], code: &str, line: u32
         (code.to_string(), line),
         "{name}:\n{}",
         o.stderr
+    );
+}
+
+/// Units are checked when compiling only (R96): a recipe's `unit` lines
+/// change nothing natively, and `to_count` of a whole number is the same
+/// number.
+#[test]
+fn units_are_compile_time_only() {
+    let src = "procedure main(void) {
+    variable d__metres_i := 7;
+    variable t__seconds_i := 2;
+    variable v__metres_per_second_i := d__metres_i / t__seconds_i;
+    print(v__metres_per_second_i);
+    print(to_count(d__metres_i) + 1);
+    print(to_count(-d__metres_i));
+    print(to_count(0x10));
+    constant SIZE__METRES_I := 7;
+    variable a__count_i[to_count(SIZE__METRES_I)] := { all 1 };
+    print(a__count_i.length);
+    return;
+}
+";
+    recipes_ok(
+        "units",
+        src,
+        &crate::units::tests::units(),
+        "3\n8\n-7\n16\n7\n",
     );
 }
 
@@ -1329,7 +1356,7 @@ fn aoc(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
 #[test]
 fn aoc_days_1_to_5() {
     aoc("01", day!("01"), "solve", "[AoC example removed]", "2\n5\n");
-    aoc("02", day!("02"), "solve", "[AoC example removed]\n[AoC example removed]\n", "[AoC example removed]");
+    aoc_real("02", day!("02"), "solve", "[AoC example removed]\n[AoC example removed]\n", "[AoC example removed]");
     aoc("03", day!("03"), "solve", "[AoC example removed]", "[AoC example removed]");
     aoc("04", day!("04"), "check_md5", "", "[AoC example removed]\n");
     let strings = "[AoC example removed]\naaa\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\

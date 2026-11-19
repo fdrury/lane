@@ -568,6 +568,69 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       patterns, are not supported natively yet. `lane run` still runs the program. See language/stage0/src/native/README.md.",
     ),
     (
+        "L0710",
+        "Undeclared unit",
+        "Lane ships no units (R96): every unit a name uses (`teaspoons` in \
+      `amount__teaspoons_i`) is declared by the project in a recipe, so its spelling and \
+      its dimension are written down once. Only `count` (dimensionless), `flag`, \
+      `character`, `text`, and `bits8` to `bits64` are built in. Declare a base unit, \
+      which is its own dimension, with `unit teaspoons;`, or a compound unit from declared \
+      units with `unit kilometres_per_second is kilometres / seconds;`. Each undeclared \
+      unit is reported once, at its first name. If the value is really a number of \
+      things, name it `__count_i` instead (R44).",
+    ),
+    (
+        "L0711",
+        "Bad unit declaration",
+        "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit) \
+      or `unit metres_per_second is metres / seconds;` (a compound unit). A compound unit \
+      is a product and quotient of declared units (and `count`): `*` and `/`, with \
+      parentheses wherever operators mix, since Lane has no precedence (R14): \
+      `unit metres_per_second_squared is metres / (seconds * seconds);`. A unit can't be \
+      defined as one other unit (that would be a second spelling, R74), can't be \
+      dimensionless (that is `count`), and can't be defined in terms of itself. Its name \
+      is lower-case words, and can't be a built-in unit, a record, choice, or named text \
+      type, or end like a representation letter or collection kind (`_i`, `_ni`, `_n`, \
+      `_set`). There are no conversion factors yet (R25): `feet` and `metres` are \
+      different units.",
+    ),
+    (
+        "L0712",
+        "Units differ in an operation",
+        "Units come from names (R3), and are compared as dimensions after expanding compound \
+      units, so `metres / seconds` is the same as a declared `metres_per_second`. `+`, \
+      `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`, `maximum`, `otherwise`, `+=`, \
+      and `-=` need the same unit on both sides. `*` and `/` multiply and divide units. \
+      `rem` and `mod` keep the left side's unit, and the right side has that unit or is \
+      `count`. `count` is dimensionless: it only scales other units, so `count_i * \
+      metres_i` is metres, but `count_i + metres_i` is an error. A literal (`3`) or a \
+      number parsed from text (`parse_integer()`) takes whatever unit its context needs. \
+      Fix a name, fix the arithmetic, or strip a unit deliberately with `to_count(x)`, \
+      which `lane units` lists.",
+    ),
+    (
+        "L0713",
+        "Unit doesn't match the destination",
+        "A value stored somewhere must have the unit of the place it goes: an assignment's \
+      target, a declaration, a parameter, a function's result (its name's unit, R66), a \
+      record field, a for-each item, a collection's item, or a map's key. Units are \
+      compared as dimensions, so `speed__kilometres_per_second_i * flown__seconds_i` can \
+      go into `distance__kilometres_i` when the recipe declares \
+      `unit kilometres_per_second is kilometres / seconds;`. A number read from \
+      somewhere as a `count` gets a unit by multiplying it by one of that unit \
+      (`steps__count_i * ONE__FEET_I`); a unit is stripped deliberately with \
+      `to_count(x)`, which `lane units` lists. There are no conversion factors yet (R25).",
+    ),
+    (
+        "L0714",
+        "Index or size is not a count",
+        "Array indices, array sizes, collection capacities, and a view's start and length \
+      count positions, so they are `count` (or a literal). A measurement used as a \
+      position, such as a volume indexing a table of ways, is converted deliberately with \
+      `to_count(volume__litres_i)`, which `lane units` lists; a value that is really a \
+      number of things is named `__count_i` (R44).",
+    ),
+    (
         "L0624",
         "Parameters are passed by value",
         "Every parameter is a read-only copy (R37). A function returns one value (which may be \
@@ -675,19 +738,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0801",
-        "Only type declarations in a recipe",
+        "Only type and unit declarations in a recipe",
         "Before checking a program, stage 0 reads every `*.recipe` file in the program's \
       folder: a recipe applies to its folder. For now a recipe holds only `record`, \
-      `choice`, and named text type (`type wire_name is text[2];`) declarations; constants, \
-      variables, functions, and procedures go in `.lane` files. (Units and numeric types \
-      come later, and the build file, the bakery, will control which recipes apply.)",
+      `choice`, named text type (`type wire_name is text[2];`), and `unit` declarations; \
+      constants, variables, functions, and procedures go in `.lane` files. (Numeric types \
+      and conversions come later, and the build file, the bakery, will control which \
+      recipes apply.)",
     ),
     (
         "L0802",
-        "Types belong in a recipe",
-        "Types are declared in `.recipe` files (R79, R80, R95), so every program in a folder \
-      shares them. Move the `record`, `choice`, or `type` declaration to a file such as \
-      `types.recipe` in the program's folder.",
+        "Types and units belong in a recipe",
+        "Types and units are declared in `.recipe` files (R79, R80, R95, R96), so every \
+      program in a folder shares them. Move the `record`, `choice`, `type`, or `unit` \
+      declaration to a file such as `types.recipe` in the program's folder.",
     ),
     (
         "L0803",
