@@ -1808,4 +1808,25 @@ variable Count__Count_I := 0;
         assert_eq!(results.1.unwrap(), "0\n0\n");
         assert_eq!(results.2.unwrap(), "[AoC example removed]\n");
     }
+
+    #[test]
+    fn text_rows_in_a_list_are_padded_on_both_engines() {
+        let out = run("procedure main(void) {
+    variable r__text[2][4] := {
+        \"ab\",
+        \"c\",
+    };
+    print(r__text[1].length);
+    print(r__text[1][3] == \" \");
+    return;
+}
+")
+        .unwrap();
+        assert_eq!(
+            out,
+            "4
+true
+"
+        );
+    }
 }

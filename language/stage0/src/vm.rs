@@ -442,7 +442,7 @@ impl Compiler {
                 self.expr(value);
                 self.emit(Op::MakeFill(d.dims.len() as u8), *span);
             }
-            Init::List { .. } => self.init_list(&d.init),
+            Init::List { .. } => self.init_list(&d.init, &d.dims),
             Init::Expr(e) => {
                 if let Some(first) = d.dims.first() {
                     self.expr(first);
@@ -471,7 +471,7 @@ impl Compiler {
                 self.expr(value);
                 self.emit(Op::MakeFill(dims.len() as u8), *span);
             }
-            Init::List { .. } => self.init_list(init),
+            Init::List { .. } => self.init_list(init, dims),
             Init::Expr(e) => {
                 if let Some(first) = dims.first() {
                     self.expr(first);
@@ -522,15 +522,31 @@ impl Compiler {
         (self.ir.paths.len() - 1) as u32
     }
 
-    fn init_list(&mut self, init: &Init) {
+    /// Push the value of a list initializer for an array with sizes `dims`.
+    /// Each item is fitted to the sizes below its level, as the tree-walker
+    /// does: text rows are padded with spaces, other arrays must match.
+    fn init_list(&mut self, init: &Init, dims: &[Expr]) {
         match init {
             Init::List { items, open, .. } => {
+                let inner = dims.get(1..).unwrap_or(&[]);
                 for item in items {
-                    self.init_list(item);
+                    self.init_list(item, inner);
                 }
                 self.emit(Op::MakeList(items.len() as u32), *open);
             }
-            Init::Expr(e) => self.expr(e),
+            Init::Expr(e) => match dims.first() {
+                Some(size) => {
+                    self.expr(size);
+                    self.expr(e);
+                    let info = DeclInfo {
+                        sizes: 1,
+                        pad_text: matches!(e.kind, ExprKind::Str(_)),
+                        bits: None,
+                    };
+                    self.emit(Op::Fit(info), e.span);
+                }
+                None => self.expr(e),
+            },
             Init::Fill { value, span } => {
                 // Nested fill inside a list is not produced by the parser
                 // for well-formed programs; treat it as a single value.
