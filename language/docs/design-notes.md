@@ -26,6 +26,28 @@ Goals:
 3. **Stand-alone, self-hosted toolchain** (R15, R52). The compiler
    generates machine code itself and is eventually written in Lane.
 
+**Why Lane.** Today's systems languages carry decades of backward compatibility. C and
+C++ keep every old way of doing things beside the new ones, so
+safety-critical teams add coding standards (MISRA, AUTOSAR, CERT) whose
+main job is to forbid most of the language. Lane starts again from what
+those standards want, and builds it in:
+
+- **Fast and safe.** Lane compiles to native code with no heap and no
+  hidden run-time machinery. Mistakes such as overflow, out-of-range
+  indexing, and mixed-up units are caught before the program runs.
+- **One way to do each thing.** No legacy forms, no synonyms, and no
+  style left to taste: one loop construct, one way to change a value
+  (`name := ...`), one grammar for names. A reviewer never has to ask
+  which of several equivalent forms the author meant.
+- **Written fast by agents, read easily by people.** Lane is explicit,
+  even verbose: units and types in every name, no operator precedence,
+  every exit named. That costs little when an AI coding agent writes
+  much of the code, and it pays back every time a person reads, reviews,
+  or certifies it. Lane is designed for reading, not for typing.
+- **Built for collaboration.** Code reads the same whoever, or whatever,
+  wrote it, so teams, reviewers, and auditors share one style without a
+  separate style guide.
+
 The name nods to Drury Lane (the Muffin Man) and to lane-keeping, i.e.
 staying inside safe bounds. Tools follow a bakery theme (R48); the
 language and core libraries keep plain names.
@@ -146,19 +168,19 @@ meaning.
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). See 10.4. | Decided; implemented in stage 0, natively too |
-| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, and the statement `x.f(args);` means `x := f(x, args);`. No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented in stage 0, natively too |
+| R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; the statement shorthand is being removed |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
-| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Every collection uses the same methods: `add(x)` puts an item in (at the end of a queue; a map stores with `m[key] := value;`); `take_first()` / `take_last()` remove and return the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value); `peek_first()` / `peek_last()` look without removing; `contains(x)` gives a flag on a set (an item) or a map (a key). A queue used with `take_first()` is FIFO, with `take_last()` LIFO; a sorted set used with `take_first()` is a priority queue (records compare field by field, cost first). A `take` changes two things in one line, a deliberate documented exception; a peek followed by a removal gets a lint suggesting the take. A deliberately unused result is discarded with `null := q.take_first();`. See 10.5. | Decided; implemented in stage 0, natively too |
+| R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; replacing `take_*`/`peek_*` and the method statement |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
-| R97 | Declarations come before logic: a block declares its constants and variables first, then its statements. | Decided; whether "block" means each block or only the function body is open |
+| R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; being implemented |
 
 ---
 

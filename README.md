@@ -9,12 +9,37 @@ programs. The current design is in
 history holds earlier versions. The adversarial design review is in
 [language/docs/review-2026-11-18.md](language/docs/review-2026-11-18.md).
 
+## Why Lane
+
+Today's systems languages carry decades of backward compatibility. C and
+C++ keep every old way of doing things beside the new ones, so
+safety-critical teams add coding standards (MISRA, AUTOSAR, CERT) whose
+main job is to forbid most of the language. Lane starts again from what
+those standards want, and builds it in:
+
+- **Fast and safe.** Lane compiles to native code with no heap and no
+  hidden run-time machinery. Mistakes such as overflow, out-of-range
+  indexing, and mixed-up units are caught before the program runs.
+- **One way to do each thing.** No legacy forms, no synonyms, and no
+  style left to taste: one loop construct, one way to change a value
+  (`name := ...`), one grammar for names. A reviewer never has to ask
+  which of several equivalent forms the author meant.
+- **Written fast by agents, read easily by people.** Lane is explicit,
+  even verbose: units and types in every name, no operator precedence,
+  every exit named. That costs little when an AI coding agent writes
+  much of the code, and it pays back every time a person reads, reviews,
+  or certifies it. Lane is designed for reading, not for typing.
+- **Built for collaboration.** Code reads the same whoever, or whatever,
+  wrote it, so teams, reviewers, and auditors share one style without a
+  separate style guide.
+
 ## Principles
 
 - Units and types are part of every value. All arithmetic between
   quantities is explicitly declared and dimensionally checked.
 - Every number has a declared range and accuracy. Absence of runtime
-  errors is proven at compile time. No floating point (under review).
+  errors is proven at compile time. Floating point is allowed but
+  discouraged.
 - All memory is static: no heap, no recursion, no program-wide globals.
 - Nothing hidden: no operator precedence, no hidden optimizations, and
   no representation changes behind the programmer's back. Unit
