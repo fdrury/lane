@@ -823,6 +823,30 @@ Undoing steps reads
 
 ---
 
+#### LN-188: Magic numbers: may expressions contain number literals?
+- Status: decision needed
+- Source: owner question, 2026-11-20
+- Rules: R14, R98
+
+Should a number like `3` be allowed inside an expression, or only in
+constant declarations, ranges and sizes? JSF AV C++ bans most numeric
+literals in code; MISRA C does not. Proposal: literals only in constant
+declarations, ranges and sizes, plus `0` and `1` in expressions;
+character and text literals stay allowed.
+
+#### LN-189: Text as capacity plus stored length, instead of space padding
+- Status: decision needed
+- Source: owner question, 2026-11-20; related LN-113, LN-128
+- Rules: R21, R58
+
+Text is padded with spaces today, so `.size()` must scan, `find` drops a
+pattern's trailing spaces, and `"ab" == "ab "` is true. Compared: C ends
+text with a NUL byte (scanning, overrun bugs); Pascal stores the length
+in the first byte (max 255); Ada's `Bounded_String` keeps a fixed
+capacity and a stored length; Rust keeps a pointer and length. Proposal:
+like Ada, store the used length with the text and zero the rest, so
+`.size()` is instant and trailing spaces are real characters.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
