@@ -12,9 +12,13 @@
 pub mod codegen;
 #[cfg(all(test, windows))]
 mod differential;
+pub mod disasm;
 pub mod elf;
 pub mod io_runtime;
 pub mod linux;
+pub mod listing;
+#[cfg(test)]
+mod listing_tests;
 // Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]
 pub mod pe;
@@ -173,11 +177,12 @@ pub fn selftest_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]`.
+/// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+/// [--listing <file> [--listing-format text|json]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out]"
+            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]]"
         );
         ExitCode::from(2)
     };
@@ -187,11 +192,22 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut entry = None;
     let mut output = None;
     let mut target = target::Target::host();
+    let mut listing_path = None;
+    let mut listing_json = false;
     let mut k = 1;
     while k < args.len() {
         match (args[k].as_str(), args.get(k + 1)) {
             ("--start", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
+            ("--listing", Some(l)) => listing_path = Some(std::path::PathBuf::from(l)),
+            ("--listing-format", Some(f)) => match f.as_str() {
+                "text" => listing_json = false,
+                "json" => listing_json = true,
+                _ => {
+                    eprintln!("unknown listing format `{f}`: the formats are text and json");
+                    return ExitCode::from(2);
+                }
+            },
             ("--target", Some(t)) => match target::Target::parse(t) {
                 Some(t) => target = t,
                 None => {
@@ -254,6 +270,28 @@ pub fn build_command(args: &[String]) -> ExitCode {
     if let Err(e) = std::fs::write(&output, &built.exe) {
         eprintln!("error: cannot write {}: {e}", output.display());
         return ExitCode::from(1);
+    }
+    if let Some(path) = listing_path {
+        let name = output
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let text = match listing::render(
+            &built.listing,
+            &built.exe,
+            &name,
+            &loaded.program.ranges,
+            listing_json,
+        ) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("error: cannot write the listing: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if let Err(e) = std::fs::write(&path, text) {
+            eprintln!("error: cannot write {}: {e}", path.display());
+            return ExitCode::from(1);
+        }
     }
     eprintln!(
         "built {} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",

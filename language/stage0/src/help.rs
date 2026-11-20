@@ -50,6 +50,19 @@ COMMANDS
       --target windows-x86-64  a Windows .exe (the default on Windows)
       --target linux-x86-64    a Linux program for x86-64 PCs and
                                servers (and WSL), with no libc
+      --listing <file>         also write a listing: every machine
+                               instruction of the executable (address,
+                               bytes, instruction) under the source line
+                               it was compiled from, or named as code the
+                               compiler inserted (a prologue, a check, a
+                               conversion, a runtime routine), with a
+                               catalogue of that code and a summary of
+                               the checks kept and left out, and why. The
+                               executable is the same with or without it.
+      --listing-format json    the listing as JSON (default: text)
+      A native program contains no code that can never run (R100): no
+      check that can't fail (an index by a choice, `x[first]` on a
+      declared array), no stop after an `on` that covers every case.
 
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder and in each folder above it, up to the project

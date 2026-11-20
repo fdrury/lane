@@ -240,6 +240,18 @@ fn error_at(o: &Outcome) -> (String, u32) {
     (code, line)
 }
 
+/// A program with a type error certain from its text: the checker reports
+/// it (L0834), so neither engine runs it and no stop is compiled (R100).
+fn check_fails(src: &str, line: u32) {
+    let (_, diags) = crate::front_end_with(src, &[]);
+    let errors: Vec<(&str, u32)> = diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| (d.code, d.span.line))
+        .collect();
+    assert_eq!(errors, vec![("L0834", line)], "{src}");
+}
+
 fn fails(name: &str, src: &str, files: &[(&str, &[u8])], code: &str, line: u32) -> Outcome {
     let o = same(name, src, "main", files);
     assert_eq!(o.exit, 1, "{name}");
@@ -304,7 +316,7 @@ fn stage0_test_programs_match_the_vm() {
         &[],
         "0x00000000\n0x000000f0\n0xc0000003\n0xc0000003\n0x00ff00f0\n0xfffffff0\n31\n0x90\n2\n",
     );
-    fails("bits_plus", shared::BITS_PLUS, &[], "L1010", 3);
+    check_fails(shared::BITS_PLUS, 3);
     ok(
         "bits_shift",
         shared::BITS_SHIFT,
@@ -483,9 +495,9 @@ procedure main(void) {
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
         "procedure main(void) {\n    print(1);\n    print(\"a\" + 1);\n    return;\n}\n";
-    fails("char_plus", char_plus, &[], "L1010", 3);
+    check_fails(char_plus, 3);
     let condition = "procedure main(void) {\n    start context_x if 5 {\n        leave context_x;\n    } end context_x\n    return;\n}\n";
-    fails("condition", condition, &[], "L1010", 2);
+    check_fails(condition, 2);
     // A variable, so the checker doesn't fold `1 / 0` (L0625).
     let init = "variable zero__count_i range -1000000000 to 1000000000 := 0;\nconstant BAD__COUNT_I := 1 / zero__count_i;\nprocedure main(void) {\n    print(BAD__COUNT_I);\n    return;\n}\n";
     fails("init", init, &[], "L1002", 2);

@@ -174,6 +174,25 @@ pub struct Assembled {
     pub code: Vec<u8>,
     pub relocs: Vec<Reloc>,
     label_offsets: Vec<usize>,
+    /// Where each instruction starts, in order, with the attribution tag
+    /// that was current when it was emitted (see [`Asm::set_tag`]).
+    pub marks: Vec<Mark>,
+    /// Labels given a name with [`Asm::name_label`], by offset, in the
+    /// order they were named.
+    pub names: Vec<(usize, String)>,
+}
+
+/// The start of one instruction (or of raw bytes written with
+/// [`Asm::bytes`]) and the tag that was current when it was emitted. The
+/// listing (`listing.rs`) uses these to cut the code into instructions and
+/// trace each one to its source; they don't change the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub at: usize,
+    pub tag: u32,
+    /// Raw bytes from [`Asm::bytes`]: an instruction the encoder has no
+    /// method for, or data placed in the code.
+    pub raw: bool,
 }
 
 impl Assembled {
@@ -208,6 +227,9 @@ pub struct Asm {
     /// any trailing immediate has been written (see `seal`).
     pending: Option<(usize, RipTarget)>,
     error: Option<AsmError>,
+    marks: Vec<Mark>,
+    tag: u32,
+    names: Vec<(Label, String)>,
 }
 
 fn fits_i8(v: i32) -> bool {
@@ -245,9 +267,48 @@ impl Asm {
         self.code[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    /// Append raw bytes (padding, data embedded in code).
+    /// Append raw bytes (an instruction with no method here, or data
+    /// embedded in code). The listing decodes them if it can.
     pub fn bytes(&mut self, b: &[u8]) {
-        self.code.extend_from_slice(b);
+        self.begin(true);
+        self.put(b);
+    }
+
+    /// The attribution tag of the instructions emitted from now on;
+    /// returns the previous one. Tags are numbers the caller gives
+    /// meaning to (`codegen.rs` numbers its table of source lines and
+    /// inserted code); they never change the code.
+    pub fn set_tag(&mut self, tag: u32) -> u32 {
+        std::mem::replace(&mut self.tag, tag)
+    }
+
+    /// The current attribution tag.
+    pub fn tag(&self) -> u32 {
+        self.tag
+    }
+
+    /// Give `label` a name for the listing (a routine's entry, a stub).
+    pub fn name_label(&mut self, label: Label, name: &str) {
+        self.names.push((label, name.to_string()));
+    }
+
+    /// Record that an instruction starts here. An instruction emitted by
+    /// one method through another (`cmp_rr` through `alu_rr`) starts
+    /// once: a second mark at the same offset replaces the first.
+    fn begin(&mut self, raw: bool) {
+        let mark = Mark {
+            at: self.code.len(),
+            tag: self.tag,
+            raw,
+        };
+        match self.marks.last_mut() {
+            Some(m) if m.at == mark.at => *m = mark,
+            _ => self.marks.push(mark),
+        }
+    }
+
+    fn start(&mut self) {
+        self.begin(false);
     }
 
     /// Resolve every label reference.
@@ -256,10 +317,15 @@ impl Asm {
             return Err(e);
         }
         let mut code = self.code;
-        let label_offsets = self
+        let label_offsets: Vec<usize> = self
             .labels
             .iter()
             .map(|l| l.unwrap_or(usize::MAX))
+            .collect();
+        let names = self
+            .names
+            .into_iter()
+            .map(|(l, n)| (label_offsets[l.0 as usize], n))
             .collect();
         for f in &self.fixups {
             let Some(target) = self.labels[f.label.0 as usize] else {
@@ -275,10 +341,16 @@ impl Asm {
             code,
             relocs: self.relocs,
             label_offsets,
+            marks: self.marks,
+            names,
         })
     }
 
     // ----- encoding helpers -----
+
+    fn put(&mut self, b: &[u8]) {
+        self.code.extend_from_slice(b);
+    }
 
     fn u8(&mut self, b: u8) {
         self.code.push(b);
@@ -305,7 +377,7 @@ impl Asm {
     /// `opcode` with a register-direct ModRM: `reg` field and `rm` register.
     fn op_rr(&mut self, w: bool, opcode: &[u8], reg: u8, rm: u8, force_rex: bool) {
         self.rex(w, reg, rm, force_rex);
-        self.bytes(opcode);
+        self.put(opcode);
         self.modrm(0b11, reg, rm);
     }
 
@@ -316,7 +388,7 @@ impl Asm {
         match mem {
             Mem::Base(base, disp) => {
                 self.rex(w, reg, base.num(), force_rex);
-                self.bytes(opcode);
+                self.put(opcode);
                 // rbp and r13 as base with mod 00 would mean RIP/disp32,
                 // so they always carry a displacement.
                 let md = if disp == 0 && base.low() != 5 {
@@ -339,7 +411,7 @@ impl Asm {
             }
             Mem::Label(_) | Mem::Symbol(..) => {
                 self.rex(w, reg, 0, force_rex);
-                self.bytes(opcode);
+                self.put(opcode);
                 self.modrm(0b00, reg, 0b101);
                 let target = match mem {
                     Mem::Label(l) => RipTarget::Label(l),
@@ -382,12 +454,14 @@ impl Asm {
 
     /// `mov dst, src`.
     pub fn mov_rr(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.start();
         self.op_rr(w.rex_w(), &[0x89], src.num(), dst.num(), false);
     }
 
     /// `mov dst, imm32`. With `W64` the immediate is sign-extended
     /// (`REX.W C7 /0`); with `W32` it is zero-extended (`B8+r`).
     pub fn mov_ri(&mut self, w: Width, dst: Reg, imm: i32) {
+        self.start();
         match w {
             Width::W32 => {
                 self.rex(false, 0, dst.num(), false);
@@ -403,25 +477,29 @@ impl Asm {
 
     /// `mov dst, imm64` (always the 10-byte `REX.W B8+r` form).
     pub fn mov_ri64(&mut self, dst: Reg, imm: i64) {
+        self.start();
         self.rex(true, 0, dst.num(), false);
         self.u8(0xB8 + dst.low());
-        self.bytes(&imm.to_le_bytes());
+        self.put(&imm.to_le_bytes());
     }
 
     /// `mov dst, [mem]`.
     pub fn load(&mut self, w: Width, dst: Reg, mem: Mem) {
+        self.start();
         self.op_rm(w.rex_w(), &[0x8B], dst.num(), mem, false);
         self.seal();
     }
 
     /// `mov [mem], src`.
     pub fn store(&mut self, w: Width, mem: Mem, src: Reg) {
+        self.start();
         self.op_rm(w.rex_w(), &[0x89], src.num(), mem, false);
         self.seal();
     }
 
     /// `mov [mem], imm32` (sign-extended to 64 bits with `W64`).
     pub fn store_imm(&mut self, w: Width, mem: Mem, imm: i32) {
+        self.start();
         self.op_rm(w.rex_w(), &[0xC7], 0, mem, false);
         self.i32(imm);
         self.seal();
@@ -429,12 +507,14 @@ impl Asm {
 
     /// `mov byte [mem], src8` (the low byte of `src`).
     pub fn store8(&mut self, mem: Mem, src: Reg) {
+        self.start();
         self.op_rm(false, &[0x88], src.num(), mem, src.byte_needs_rex());
         self.seal();
     }
 
     /// `mov word [mem], src16` (the low 16 bits of `src`).
     pub fn store16(&mut self, mem: Mem, src: Reg) {
+        self.start();
         self.u8(0x66);
         self.op_rm(false, &[0x89], src.num(), mem, false);
         self.seal();
@@ -442,57 +522,66 @@ impl Asm {
 
     /// `rep movsb`: copy `rcx` bytes from `[rsi]` to `[rdi]`, upwards.
     pub fn rep_movsb(&mut self) {
-        self.bytes(&[0xF3, 0xA4]);
+        self.start();
+        self.put(&[0xF3, 0xA4]);
     }
 
     /// `rep movsq`: copy `rcx` 8-byte words from `[rsi]` to `[rdi]`
     /// (downwards after [`Asm::std`]).
     pub fn rep_movsq(&mut self) {
-        self.bytes(&[0xF3, 0x48, 0xA5]);
+        self.start();
+        self.put(&[0xF3, 0x48, 0xA5]);
     }
 
     /// `rep stos`: store `rcx` copies of the low `bytes` (1, 2, 4, or 8)
     /// bytes of `rax` at `[rdi]`, upwards.
     pub fn rep_stos(&mut self, bytes: u32) {
+        self.start();
         match bytes {
-            1 => self.bytes(&[0xF3, 0xAA]),
-            2 => self.bytes(&[0x66, 0xF3, 0xAB]),
-            4 => self.bytes(&[0xF3, 0xAB]),
-            _ => self.bytes(&[0xF3, 0x48, 0xAB]),
+            1 => self.put(&[0xF3, 0xAA]),
+            2 => self.put(&[0x66, 0xF3, 0xAB]),
+            4 => self.put(&[0xF3, 0xAB]),
+            _ => self.put(&[0xF3, 0x48, 0xAB]),
         }
     }
 
     /// `std`: string instructions go downwards (for an overlapping copy
     /// to a higher address). Always undone with [`Asm::cld`] at once.
     pub fn std(&mut self) {
-        self.bytes(&[0xFD]);
+        self.start();
+        self.put(&[0xFD]);
     }
 
     /// `cld`: string instructions go upwards (the state Windows expects).
     pub fn cld(&mut self) {
-        self.bytes(&[0xFC]);
+        self.start();
+        self.put(&[0xFC]);
     }
 
     /// `repe cmpsb`: compare `[rsi]` with `[rdi]` byte by byte while equal,
     /// for at most `rcx` bytes. ZF is left unchanged when `rcx` is 0.
     pub fn repe_cmpsb(&mut self) {
-        self.bytes(&[0xF3, 0xA6]);
+        self.start();
+        self.put(&[0xF3, 0xA6]);
     }
 
     /// `movzx dst32, byte [mem]`; the upper 32 bits are zeroed too.
     pub fn load_u8(&mut self, dst: Reg, mem: Mem) {
+        self.start();
         self.op_rm(false, &[0x0F, 0xB6], dst.num(), mem, false);
         self.seal();
     }
 
     /// `movzx dst32, word [mem]`; the upper 32 bits are zeroed too.
     pub fn load_u16(&mut self, dst: Reg, mem: Mem) {
+        self.start();
         self.op_rm(false, &[0x0F, 0xB7], dst.num(), mem, false);
         self.seal();
     }
 
     /// `movzx dst, src8` (the low byte of `src`).
     pub fn movzx_r8(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.start();
         self.op_rr(
             w.rex_w(),
             &[0x0F, 0xB6],
@@ -504,16 +593,19 @@ impl Asm {
 
     /// `lea dst, [mem]`.
     pub fn lea(&mut self, dst: Reg, mem: Mem) {
+        self.start();
         self.op_rm(true, &[0x8D], dst.num(), mem, false);
         self.seal();
     }
 
     pub fn push(&mut self, r: Reg) {
+        self.start();
         self.rex(false, 0, r.num(), false);
         self.u8(0x50 + r.low());
     }
 
     pub fn pop(&mut self, r: Reg) {
+        self.start();
         self.rex(false, 0, r.num(), false);
         self.u8(0x58 + r.low());
     }
@@ -522,6 +614,7 @@ impl Asm {
 
     /// `op dst, src` for add, or, adc, and, sub, xor, cmp.
     pub fn alu_rr(&mut self, op: Alu, w: Width, dst: Reg, src: Reg) {
+        self.start();
         self.op_rr(
             w.rex_w(),
             &[(op as u8) << 3 | 1],
@@ -533,6 +626,7 @@ impl Asm {
 
     /// `op dst, imm` (imm8 form when it fits, else imm32; sign-extended).
     pub fn alu_ri(&mut self, op: Alu, w: Width, dst: Reg, imm: i32) {
+        self.start();
         if fits_i8(imm) {
             self.op_rr(w.rex_w(), &[0x83], op as u8, dst.num(), false);
             self.u8(imm as i8 as u8);
@@ -544,6 +638,7 @@ impl Asm {
 
     /// `op dst, [mem]`.
     pub fn alu_rm(&mut self, op: Alu, w: Width, dst: Reg, mem: Mem) {
+        self.start();
         self.op_rm(w.rex_w(), &[(op as u8) << 3 | 3], dst.num(), mem, false);
         self.seal();
     }
@@ -551,6 +646,7 @@ impl Asm {
     /// `sub rsp, imm32`, always in the 4-byte immediate form so a frame
     /// size can be patched later. Returns the offset of the immediate.
     pub fn sub_rsp_imm32(&mut self, imm: u32) -> usize {
+        self.start();
         self.op_rr(true, &[0x81], Alu::Sub as u8, Reg::Rsp.num(), false);
         let at = self.code.len();
         self.i32(imm as i32);
@@ -560,6 +656,7 @@ impl Asm {
     /// `add rsp, imm32` (4-byte immediate form). Returns the offset of the
     /// immediate.
     pub fn add_rsp_imm32(&mut self, imm: u32) -> usize {
+        self.start();
         self.op_rr(true, &[0x81], Alu::Add as u8, Reg::Rsp.num(), false);
         let at = self.code.len();
         self.i32(imm as i32);
@@ -568,11 +665,13 @@ impl Asm {
 
     /// `imul dst, src` (signed multiply, low half kept).
     pub fn imul_rr(&mut self, w: Width, dst: Reg, src: Reg) {
+        self.start();
         self.op_rr(w.rex_w(), &[0x0F, 0xAF], dst.num(), src.num(), false);
     }
 
     /// `imul dst, src, imm`.
     pub fn imul_rri(&mut self, w: Width, dst: Reg, src: Reg, imm: i32) {
+        self.start();
         if fits_i8(imm) {
             self.op_rr(w.rex_w(), &[0x6B], dst.num(), src.num(), false);
             self.u8(imm as i8 as u8);
@@ -583,6 +682,7 @@ impl Asm {
     }
 
     fn group3(&mut self, w: Width, digit: u8, r: Reg) {
+        self.start();
         self.op_rr(w.rex_w(), &[0xF7], digit, r.num(), false);
     }
 
@@ -614,48 +714,57 @@ impl Asm {
 
     /// `cqo`: sign-extend rax into rdx:rax (before a 64-bit `idiv`).
     pub fn cqo(&mut self) {
-        self.bytes(&[0x48, 0x99]);
+        self.start();
+        self.put(&[0x48, 0x99]);
     }
 
     /// `cdq`: sign-extend eax into edx:eax (before a 32-bit `idiv`).
     pub fn cdq(&mut self) {
+        self.start();
         self.u8(0x99);
     }
 
     /// Shift or rotate `r` by `cl`.
     pub fn shift_cl(&mut self, op: Shift, w: Width, r: Reg) {
+        self.start();
         self.op_rr(w.rex_w(), &[0xD3], op as u8, r.num(), false);
     }
 
     /// Shift or rotate `r` by an immediate count.
     pub fn shift_ri(&mut self, op: Shift, w: Width, r: Reg, count: u8) {
+        self.start();
         self.op_rr(w.rex_w(), &[0xC1], op as u8, r.num(), false);
         self.u8(count);
     }
 
     /// `cmp a, b`.
     pub fn cmp_rr(&mut self, w: Width, a: Reg, b: Reg) {
+        self.start();
         self.alu_rr(Alu::Cmp, w, a, b);
     }
 
     /// `cmp a, imm`.
     pub fn cmp_ri(&mut self, w: Width, a: Reg, imm: i32) {
+        self.start();
         self.alu_ri(Alu::Cmp, w, a, imm);
     }
 
     /// `test a, b`.
     pub fn test_rr(&mut self, w: Width, a: Reg, b: Reg) {
+        self.start();
         self.op_rr(w.rex_w(), &[0x85], b.num(), a.num(), false);
     }
 
     /// `test r, imm32`.
     pub fn test_ri(&mut self, w: Width, r: Reg, imm: i32) {
+        self.start();
         self.op_rr(w.rex_w(), &[0xF7], 0, r.num(), false);
         self.i32(imm);
     }
 
     /// `setcc r8`: the low byte of `r` becomes 1 or 0.
     pub fn setcc(&mut self, cond: Cond, r: Reg) {
+        self.start();
         self.op_rr(
             false,
             &[0x0F, 0x90 + cond as u8],
@@ -669,42 +778,50 @@ impl Asm {
 
     /// `jmp label` (rel32).
     pub fn jmp(&mut self, label: Label) {
+        self.start();
         self.u8(0xE9);
         self.rel32_to(label);
     }
 
     /// `jcc label` (rel32).
     pub fn jcc(&mut self, cond: Cond, label: Label) {
-        self.bytes(&[0x0F, 0x80 + cond as u8]);
+        self.start();
+        self.put(&[0x0F, 0x80 + cond as u8]);
         self.rel32_to(label);
     }
 
     /// `call label` (rel32).
     pub fn call(&mut self, label: Label) {
+        self.start();
         self.u8(0xE8);
         self.rel32_to(label);
     }
 
     /// `call [mem]`, for example `call [rip + import_slot]`.
     pub fn call_mem(&mut self, mem: Mem) {
+        self.start();
         self.op_rm(false, &[0xFF], 2, mem, false);
         self.seal();
     }
 
     /// `call r`.
     pub fn call_r(&mut self, r: Reg) {
+        self.start();
         self.op_rr(false, &[0xFF], 2, r.num(), false);
     }
 
     pub fn ret(&mut self) {
+        self.start();
         self.u8(0xC3);
     }
 
     pub fn int3(&mut self) {
+        self.start();
         self.u8(0xCC);
     }
 
     pub fn nop(&mut self) {
+        self.start();
         self.u8(0x90);
     }
 }

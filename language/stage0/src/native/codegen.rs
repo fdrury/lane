@@ -8,10 +8,14 @@
 //! the source line by line.
 //!
 //! Semantics follow the Lane VM (`vm.rs`). Where the VM would stop with a
-//! type error (L1010, L1017) that is decided by types alone, the native
-//! program stops at the same point with the same message: the message is
-//! computed here by asking the reference semantics (`Interp::binary` and
-//! friends) about sample values of the static types.
+//! type error (L1010, L1017) that is decided by types alone, nothing is
+//! compiled: the checker reports it (L0834), or the build stops with the
+//! VM's message, computed here by asking the reference semantics
+//! (`Interp::binary` and friends) about sample values of the static
+//! types. Code that can never run, such as a check that can't fail, isn't
+//! emitted (R100); every instruction is tagged with the source line or
+//! the inserted code it belongs to, for `lane build --listing`
+//! (`listing.rs`).
 //!
 //! Frame layout (rbp-based, rsp 16-byte aligned inside a function):
 //! `[rbp + 16 + 8k]` incoming argument words, `[rbp - n]` locals and
@@ -35,6 +39,7 @@ mod io;
 use coll::{Source, CAPACITY, COUNT};
 
 use super::io_runtime::IoRuntime;
+use super::listing::{self, Item as Ins, Omitted, Tracer, What};
 use super::pe::Image;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::target::Target;
@@ -409,8 +414,10 @@ struct VarInfo {
 enum CErr {
     /// The program can't be compiled by the native back end.
     Compile(Diagnostic),
-    /// The VM would stop here with this error whenever it gets here, so
-    /// the native program does too.
+    /// A length or size known when compiling doesn't fit (L1011, L0620,
+    /// L1009 for a literal): the VM stops here whenever it gets here, so
+    /// the native program does too, and nothing after it in the block is
+    /// compiled.
     Trap(Diagnostic),
 }
 
@@ -424,11 +431,27 @@ fn unsupported(span: Span, msg: impl Into<String>) -> CErr {
     )
 }
 
+/// An error decided when compiling: the VM would stop here with it every
+/// time it gets here.
 fn trap(code: &'static str, span: Span, msg: impl Into<String>) -> CErr {
-    CErr::Trap(Diagnostic::error(code, span, msg))
+    type_error(Diagnostic::error(code, span, msg))
 }
 
-/// Turn a trap into `Some(diagnostic)` for the caller to emit.
+/// A type error (L1010, L1017, L1012) is never compiled into a stop, code
+/// with no other path (R100): the checker reports the ones it can be sure
+/// of (L0834), and any other is a build error here. Any other error
+/// decided when compiling is a compiled stop (`CErr::Trap`).
+fn type_error(d: Diagnostic) -> CErr {
+    if !matches!(d.code, "L1010" | "L1017" | "L1012") {
+        return CErr::Trap(d);
+    }
+    CErr::Compile(d.with_help(
+        "`lane run` stops here with this error every time it gets here; the native back end \
+         doesn't compile a statement that can only stop (R100)",
+    ))
+}
+
+/// Turn a compiled stop into `Some(diagnostic)` for the caller to emit.
 fn trapped<T>(r: CR<T>) -> CR<Option<Diagnostic>> {
     match r {
         Ok(_) => Ok(None),
@@ -468,7 +491,8 @@ struct Ctx {
     name: String,
     restart: Label,
     end: Label,
-    counter: Loc,
+    /// `None` when nothing reads `.restarts()` (and it isn't a for-each).
+    counter: Option<Loc>,
 }
 
 /// A register move before calling a failure routine.
@@ -483,6 +507,9 @@ struct Stub {
     record: Symbol,
     routine: Label,
     pre: Vec<Pre>,
+    /// The check's diagnostic code and position, for the listing.
+    code: &'static str,
+    span: Span,
 }
 
 /// Per-function compilation state.
@@ -564,8 +591,6 @@ struct Cg<'p> {
     f: FnState<'p>,
     records: HashMap<Vec<u8>, Symbol>,
     strings: HashMap<Vec<u8>, Symbol>,
-    /// Module-level initialization always stops with an error.
-    init_traps: bool,
     /// Records and nullable types, laid out when first used.
     aggs: Vec<AggInfo>,
     record_decls: HashMap<String, &'p RecordDecl>,
@@ -588,6 +613,14 @@ struct Cg<'p> {
     pending_routines: Vec<(Label, bool, Sc, u16)>,
     /// The orders sets declare (R103), numbered from 1 by `CollTy::order`.
     orders: Vec<Rc<[SortKey]>>,
+    /// Module-level initialization always stops with an error.
+    init_traps: bool,
+    /// Tags tracing each instruction to its source, for the listing.
+    tracer: Tracer,
+    /// The listing section being compiled into.
+    section: u32,
+    /// Failure paths, by label: (label, code, position).
+    stub_labels: Vec<(Label, &'static str, Span)>,
 }
 
 /// A compiled program.
@@ -596,6 +629,9 @@ pub struct Output {
     pub stack_bytes: u64,
     pub code_bytes: usize,
     pub functions: usize,
+    /// What `lane build --listing` needs (always recorded; the code is the
+    /// same with or without a listing).
+    pub listing: listing::Input,
 }
 
 /// Compile `program` into a Windows x86-64 executable that starts at the
@@ -631,8 +667,17 @@ pub fn build_files_for(
 ) -> Result<Output, Diagnostic> {
     let mut a = Asm::new();
     let mut img = Image::new();
+    let mut tracer = Tracer::new();
+    let runtime = tracer.section("runtime routines".into());
+    a.set_tag(tracer.id(listing::Tag {
+        section: runtime,
+        what: What::Inserted(Ins::Runtime),
+        span: Span::default(),
+    }));
     let rt = Runtime::emit(&mut a, &mut img, target);
+    rt.name_labels(&mut a);
     let io = IoRuntime::new(&mut a);
+    let listed_files = files.clone();
     let mut cg = Cg {
         a,
         img,
@@ -646,7 +691,6 @@ pub fn build_files_for(
         f: FnState::default(),
         records: HashMap::new(),
         strings: HashMap::new(),
-        init_traps: false,
         aggs: Vec::new(),
         record_decls: HashMap::new(),
         record_types: HashMap::new(),
@@ -660,6 +704,10 @@ pub fn build_files_for(
         routines: HashMap::new(),
         pending_routines: Vec::new(),
         orders: Vec::new(),
+        init_traps: false,
+        tracer,
+        section: runtime,
+        stub_labels: Vec::new(),
     };
     for item in &program.items {
         match item {
@@ -724,9 +772,11 @@ pub fn build_files_for(
     let init_stack = cg.f.callee_stack;
     let entry_label = if cg.init_traps {
         // Initialization always stops with an error: the entry procedure
-        // is never reached.
+        // is never reached, so it isn't compiled (R100); its label marks
+        // an `int3` that the call to initialization never returns to.
         let l = cg.a.new_label();
         cg.a.bind(l);
+        cg.tag(What::Inserted(Ins::Entry), Span::default());
         cg.a.int3();
         l
     } else {
@@ -734,13 +784,37 @@ pub fn build_files_for(
         cg.funcs[entry_index].label
     };
     let entry_stack = cg.funcs[entry_index].stack;
+    cg.section = cg
+        .tracer
+        .section("generated routines (sets and maps)".into());
     cg.emit_routines();
+    if cg.io.used {
+        cg.section = cg
+            .tracer
+            .section("runtime routines (process built-ins)".into());
+        cg.tag(What::Inserted(Ins::IoRuntime), Span::default());
+        for (label, name) in [
+            (cg.io.arg_count, "arg_count"),
+            (cg.io.arg_copy, "arg_copy"),
+            (cg.io.stdin, "stdin"),
+            (cg.io.open, "open"),
+            (cg.io.read, "read"),
+            (cg.io.close, "close"),
+            (cg.io.err_out, "err_out"),
+            (cg.io.err_i64, "err_i64"),
+        ] {
+            cg.a.name_label(label, name);
+        }
+    }
     cg.io.emit(&mut cg.a, &mut cg.img, &cg.rt, target);
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
+    cg.section = cg.tracer.section("entry point".into());
+    cg.tag(What::Inserted(Ins::Entry), Span::default());
     let start = cg
         .rt
         .emit_start(&mut cg.a, &mut cg.img, init, entry_label, stack);
+    cg.a.name_label(start, "start");
     cg.img.set_stack(stack, stack);
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
     let code = cg.a.finish().map_err(|e| {
@@ -751,6 +825,13 @@ pub fn build_files_for(
         )
     })?;
     let entry_offset = code.label_offset(start);
+    let mut trace = std::mem::take(&mut cg.tracer.trace);
+    trace.stubs = cg
+        .stub_labels
+        .iter()
+        .map(|&(l, c, s)| (code.label_offset(l), c, s))
+        .collect();
+    let listing = listing::Input::new(trace, &code, listed_files, target);
     let exe = match target {
         Target::WindowsX64 => cg.img.write(&code, entry_offset),
         Target::LinuxX64 => super::elf::write(&cg.img, &code, entry_offset),
@@ -767,6 +848,7 @@ pub fn build_files_for(
         stack_bytes: stack,
         code_bytes: code.code.len(),
         functions,
+        listing,
     })
 }
 
@@ -1030,6 +1112,48 @@ impl<'p> Cg<'p> {
         }
     }
 
+    /// Stop here with an error decided when compiling (`CErr::Trap`).
+    fn emit_trap(&mut self, d: &Diagnostic) {
+        let old = self.tag(What::Inserted(Ins::Stop(d.code)), d.span);
+        let record = self.record(d);
+        self.a.lea(Rcx, Mem::Symbol(record, 0));
+        self.a.call(self.rt.fail);
+        self.a.int3();
+        self.untag(old);
+    }
+
+    // ----- tags for the listing ------------------------------------------
+
+    /// Attribute the instructions emitted from now on to `what` at `span`,
+    /// in the current section; returns the previous tag for `untag`.
+    fn tag(&mut self, what: What, span: Span) -> u32 {
+        let id = self.tracer.id(listing::Tag {
+            section: self.section,
+            what,
+            span,
+        });
+        self.a.set_tag(id)
+    }
+
+    /// Attribute what follows to inserted code `item`, at the current
+    /// position in the source.
+    fn tag_item(&mut self, item: Ins) -> u32 {
+        let span = self.tracer.trace.tags[self.a.tag() as usize].span;
+        self.tag(What::Inserted(item), span)
+    }
+
+    fn untag(&mut self, old: u32) {
+        self.a.set_tag(old);
+    }
+
+    /// Record a check left out because it can never fail (R100).
+    fn omit(&mut self, what: &'static str, span: Span, reason: String) {
+        self.tracer
+            .trace
+            .omitted
+            .push(Omitted { what, span, reason });
+    }
+
     // ----- small emitters ------------------------------------------------
 
     fn imm(&mut self, r: Reg, v: i64) {
@@ -1199,6 +1323,8 @@ impl<'p> Cg<'p> {
             record,
             routine,
             pre,
+            code: d.code,
+            span: d.span,
         });
         label
     }
@@ -1212,6 +1338,8 @@ impl<'p> Cg<'p> {
     fn emit_stubs(&mut self) {
         for s in std::mem::take(&mut self.f.stubs) {
             self.a.bind(s.label);
+            self.tag(What::Inserted(Ins::Check(s.code)), s.span);
+            self.stub_labels.push((s.label, s.code, s.span));
             for p in s.pre {
                 match p {
                     Pre::Load(r, loc) => self.a.load(W64, r, loc.mem(0)),
@@ -1222,14 +1350,6 @@ impl<'p> Cg<'p> {
             self.a.call(s.routine);
             self.a.int3();
         }
-    }
-
-    /// Stop here with a fixed error.
-    fn emit_trap(&mut self, d: &Diagnostic) {
-        let record = self.record(d);
-        self.a.lea(Rcx, Mem::Symbol(record, 0));
-        self.a.call(self.rt.fail);
-        self.a.int3();
     }
 
     fn lookup(&self, norm: &str) -> Option<&VarInfo> {
@@ -1279,10 +1399,15 @@ impl<'p> Cg<'p> {
             Status::Pending => {
                 let skip = self.a.new_label();
                 if nested {
+                    let old = self.tag_item(Ins::SkipNested);
                     self.a.jmp(skip);
+                    self.untag(old);
                 }
                 let saved = std::mem::take(&mut self.f);
+                let (section, tag) = (self.section, self.a.tag());
                 let r = self.compile_fn(idx);
+                self.section = section;
+                self.untag(tag);
                 self.f = saved;
                 self.a.bind(skip);
                 r
@@ -1291,15 +1416,20 @@ impl<'p> Cg<'p> {
     }
 
     fn prologue(&mut self) -> usize {
+        let old = self.tag_item(Ins::FrameEnter);
         self.a.push(Rbp);
         self.a.mov_rr(W64, Rbp, Rsp);
-        self.a.sub_rsp_imm32(0)
+        let patch = self.a.sub_rsp_imm32(0);
+        self.untag(old);
+        patch
     }
 
     fn epilogue(&mut self) {
+        let old = self.tag_item(Ins::FrameExit);
         self.a.mov_rr(W64, Rsp, Rbp);
         self.a.pop(Rbp);
         self.a.ret();
+        self.untag(old);
     }
 
     /// Patch the frame size; returns the stack this function needs.
@@ -1327,7 +1457,23 @@ impl<'p> Cg<'p> {
             result_agg,
             ..FnState::default()
         };
+        let (kind, file) = (
+            if f.result.is_some() {
+                "function"
+            } else {
+                "procedure"
+            },
+            self.files
+                .get(f.name.span.file as usize)
+                .map_or("", |(p, _)| p.as_str()),
+        );
+        self.section = self.tracer.section(format!(
+            "{kind} {} ({file}:{})",
+            f.name.text, f.name.span.line
+        ));
+        self.tag(What::Source, f.name.span);
         self.a.bind(self.funcs[idx].label);
+        self.a.name_label(self.funcs[idx].label, &f.name.text);
         let patch = self.prologue();
         let mut word = 0i32;
         for (p, ty) in f.params.iter().zip(&params) {
@@ -1386,8 +1532,10 @@ impl<'p> Cg<'p> {
         self.f.hidden = Some(Loc::Frame(16 + 8 * word));
         if self.funcs[idx].has_contracts {
             let slot = self.temp();
+            let old = self.tag_item(Ins::CallLineSave);
             self.a.load(W64, Rax, Mem::Symbol(self.rt.call_line, 0));
             self.a.store(W64, slot.mem(0), Rax);
+            self.untag(old);
             self.f.call_line = Some(slot);
         }
         let mut ended = false;
@@ -1402,13 +1550,24 @@ impl<'p> Cg<'p> {
         }
         if !ended {
             self.block(&f.body)?;
-            let d = Diagnostic::error(
-                "L0504",
-                f.body.close,
-                format!("`{}` ended without `return`", f.name.text),
-            );
-            self.emit_trap(&d);
         }
+        // Every path through the body ends in `return` (the checker, L0504),
+        // so nothing is compiled after it: no stop for "ended without
+        // `return`" (R100).
+        if !crate::check::terminates(&f.body) {
+            return Err(unsupported(
+                f.body.close,
+                format!(
+                    "`{}` can reach its end without `return` (L0504)",
+                    f.name.text
+                ),
+            ));
+        }
+        self.omit(
+            "L0504 end of function",
+            f.body.close,
+            "every path ends in `return` (checked, L0504): no stop after the body".into(),
+        );
         self.emit_stubs();
         let stack = self.finish_frame(patch);
         let e = &mut self.funcs[idx];
@@ -1434,18 +1593,22 @@ impl<'p> Cg<'p> {
             is_init: true,
             ..FnState::default()
         };
+        self.section = self
+            .tracer
+            .section("initialization of module-level values".into());
+        self.tag(What::Source, Span::default());
         self.a.bind(label);
+        self.a.name_label(label, "initialization");
         let patch = self.prologue();
         for item in &program.items {
             if let Item::Decl(d) = item {
-                match self.decl(d) {
-                    Ok(()) => {}
-                    Err(CErr::Trap(d)) => {
-                        self.emit_trap(&d);
-                        self.init_traps = true;
-                        break;
-                    }
-                    Err(e) => return Err(e),
+                self.tag(What::Source, d.span);
+                if let Some(d) = trapped(self.decl(d))? {
+                    // Initialization always stops here: nothing after it
+                    // runs, the entry procedure included.
+                    self.emit_trap(&d);
+                    self.init_traps = true;
+                    break;
                 }
             }
         }
@@ -1459,6 +1622,7 @@ impl<'p> Cg<'p> {
     /// A `requires` or `ensures` condition: on false, stop with `code`
     /// and "called from line N".
     fn contract(&mut self, c: &'p Expr, code: &'static str, msg: &str) -> CR<()> {
+        let old = self.tag(What::Source, c.span);
         self.cond(c, c.span)?;
         let d = Diagnostic::error(code, c.span, msg)
             .with_help(format!("called from line {}", ph('d', 0)));
@@ -1470,6 +1634,7 @@ impl<'p> Cg<'p> {
         let stub = self.stub(&d, fail, pre);
         self.a.test_rr(W32, Rax, Rax);
         self.a.jcc(Cond::E, stub);
+        self.untag(old);
         Ok(())
     }
 
@@ -1486,7 +1651,8 @@ impl<'p> Cg<'p> {
         for s in list {
             let r = self.stmt(s);
             if let Some(d) = trapped(r)? {
-                // Everything after this statement is unreachable.
+                // Everything after this statement is unreachable, and is
+                // not compiled.
                 self.emit_trap(&d);
                 return Ok(());
             }
@@ -1495,6 +1661,13 @@ impl<'p> Cg<'p> {
     }
 
     fn stmt(&mut self, s: &'p Stmt) -> CR<()> {
+        let old = self.tag(What::Source, s.span);
+        let r = self.stmt_kind(s);
+        self.untag(old);
+        r
+    }
+
+    fn stmt_kind(&mut self, s: &'p Stmt) -> CR<()> {
         match &s.kind {
             StmtKind::Decl(d) => self.decl(d),
             StmtKind::Assign { target, value } => self.assign(target, value),
@@ -1591,15 +1764,11 @@ impl<'p> Cg<'p> {
     /// whose branches are chosen by a choice member's position, or by
     /// whether a nullable value is present. `restart` evaluates it again.
     fn on(&mut self, name: &Name, value: &'p Expr, branches: &'p [OnBranch]) -> CR<()> {
-        let counter = self.temp();
-        self.a.store_imm(W64, counter.mem(0), 0);
-        let (top, restart, end) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
-        self.a.jmp(top);
-        self.a.bind(restart);
-        self.a.load(W64, Rax, counter.mem(0));
-        self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.store(W64, counter.mem(0), Rax);
-        self.a.bind(top);
+        let used = branches
+            .iter()
+            .any(|b| stmts_use_restarts(&b.body.stmts, &name.norm));
+        let (restart, end) = (self.a.new_label(), self.a.new_label());
+        let counter = self.counter(name, used, restart);
         self.f.contexts.push(Ctx {
             name: name.norm.clone(),
             restart,
@@ -1614,57 +1783,136 @@ impl<'p> Cg<'p> {
 
     fn on_body(&mut self, value: &'p Expr, branches: &'p [OnBranch], end: Label) -> CR<()> {
         let not = || unsupported(value.span, "`on` needs a choice or a nullable value");
-        match self.shape(value)? {
+        // How many cases there are: a choice's members, or null and present.
+        let cases = match self.shape(value)? {
             Shape::Obj(sc) => {
                 // The presence byte: 0 for null.
                 let b = self.nullable_base(sc).ok_or_else(not)?;
                 let o = self.obj(value)?;
                 self.addr_of(Rax, o.base);
                 self.a.load_u8(Rax, Mem::Base(Rax, b.size() as i32));
+                2
             }
             Shape::Scalar => {
                 let v = self.expr(value)?;
-                if !matches!(v.sc, Sc::Choice(_)) {
+                let Sc::Choice(id) = v.sc else {
                     return Err(not());
-                }
+                };
+                self.choices[id as usize].len()
             }
             _ => return Err(not()),
+        };
+        // Every case has exactly one branch (the checker, L0811); a choice
+        // always holds one of its members (records are zeroed, and nothing
+        // computes a choice). So the last branch is taken without a test,
+        // and nothing follows the branches: no stop for "no branch
+        // matches" (R100).
+        let mut covered = vec![false; cases];
+        for b in branches {
+            for label in &b.labels {
+                let k = match label {
+                    OnLabel::Member(m) => {
+                        self.members
+                            .get(&m.norm)
+                            .ok_or_else(|| unsupported(m.span, "not a choice member"))?
+                            .1 as usize
+                    }
+                    OnLabel::Null(_) => 0,
+                    OnLabel::NotNull(_) => 1,
+                };
+                if let Some(c) = covered.get_mut(k) {
+                    *c = true;
+                }
+            }
+        }
+        if covered.iter().any(|c| !c) || branches.is_empty() {
+            return Err(unsupported(
+                value.span,
+                "an `on` must have a branch for every case (L0811)",
+            ));
         }
         let t = self.temp();
         self.a.store(W64, t.mem(0), Rax);
-        for b in branches {
-            let (body, next) = (self.a.new_label(), self.a.new_label());
-            for label in &b.labels {
-                self.a.load(W64, Rax, t.mem(0));
-                match label {
-                    OnLabel::Member(m) => {
-                        let &(_, k) = self
-                            .members
-                            .get(&m.norm)
-                            .ok_or_else(|| unsupported(m.span, "not a choice member"))?;
-                        self.a.cmp_ri(W64, Rax, k as i32);
-                        self.a.jcc(Cond::E, body);
-                    }
-                    OnLabel::Null(_) => {
-                        self.a.test_rr(W32, Rax, Rax);
-                        self.a.jcc(Cond::E, body);
-                    }
-                    OnLabel::NotNull(_) => {
-                        self.a.test_rr(W32, Rax, Rax);
-                        self.a.jcc(Cond::Ne, body);
+        let last = branches.len() - 1;
+        for (n, b) in branches.iter().enumerate() {
+            let next = self.a.new_label();
+            if n < last {
+                let body = self.a.new_label();
+                for label in &b.labels {
+                    self.a.load(W64, Rax, t.mem(0));
+                    match label {
+                        OnLabel::Member(m) => {
+                            let k = self.members[&m.norm].1;
+                            self.a.cmp_ri(W64, Rax, k as i32);
+                            self.a.jcc(Cond::E, body);
+                        }
+                        OnLabel::Null(_) => {
+                            self.a.test_rr(W32, Rax, Rax);
+                            self.a.jcc(Cond::E, body);
+                        }
+                        OnLabel::NotNull(_) => {
+                            self.a.test_rr(W32, Rax, Rax);
+                            self.a.jcc(Cond::Ne, body);
+                        }
                     }
                 }
+                self.a.jmp(next);
+                self.a.bind(body);
             }
-            self.a.jmp(next);
-            self.a.bind(body);
             self.block(&b.body)?;
-            self.a.jmp(end);
+            if n < last {
+                self.jump_after(&b.body, end);
+            }
             self.a.bind(next);
         }
-        // Every case has a branch (checked), as in the VM.
-        let d = Diagnostic::error("L1005", value.span, "no branch of `on` matches");
-        self.emit_trap(&d);
+        self.omit(
+            "L1005 `on`",
+            value.span,
+            format!(
+                "every case has a branch (L0811): the last branch is taken without a \
+                 compare, and there is no stop after the branches ({} compare(s) left out)",
+                branches[last].labels.len()
+            ),
+        );
         Ok(())
+    }
+
+    /// The jump to `end` after a branch's body, unless the body never
+    /// reaches its end (it ends in `return`, `leave`, `restart`, or a
+    /// context that always does, L0504's rule): then the jump could never
+    /// run (R100).
+    fn jump_after(&mut self, body: &Block, end: Label) {
+        if !crate::check::terminates(body) {
+            self.a.jmp(end);
+        }
+    }
+
+    /// The restart counter of a context and its `restart` path. A for-each
+    /// walks its items by it, and a context that reads `.restarts()`
+    /// counts with it; any other context has none (R100, D7 (b)):
+    /// `restart` just checks the arms again. Binds `restart`.
+    fn counter(&mut self, name: &Name, used: bool, restart: Label) -> Option<Loc> {
+        if !used {
+            self.a.bind(restart);
+            self.omit(
+                "restart counter",
+                name.span,
+                format!("`{}.restarts()` is never read", name.text),
+            );
+            return None;
+        }
+        let counter = self.temp();
+        let old = self.tag_item(Ins::ContextCounter);
+        let top = self.a.new_label();
+        self.a.store_imm(W64, counter.mem(0), 0);
+        self.a.jmp(top);
+        self.a.bind(restart);
+        self.a.load(W64, Rax, counter.mem(0));
+        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+        self.a.store(W64, counter.mem(0), Rax);
+        self.a.bind(top);
+        self.untag(old);
+        Some(counter)
     }
 
     fn context(
@@ -1679,19 +1927,18 @@ impl<'p> Cg<'p> {
         //   restart: counter := counter + 1
         //   top: arms (or: if counter < length, item := array[counter]) ...
         //   end:
-        let counter = self.temp();
         let array = match (each, default) {
             (Some(fe), Some(body)) => Some(self.foreach_items(&fe.array, body)?),
             _ => None,
         };
-        self.a.store_imm(W64, counter.mem(0), 0);
-        let (top, restart, end) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
-        self.a.jmp(top);
-        self.a.bind(restart);
-        self.a.load(W64, Rax, counter.mem(0));
-        self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.store(W64, counter.mem(0), Rax);
-        self.a.bind(top);
+        let used = each.is_some()
+            || arms.iter().any(|a| {
+                expr_uses_restarts(&a.cond, &name.norm)
+                    || stmts_use_restarts(&a.body.stmts, &name.norm)
+            })
+            || default.is_some_and(|d| stmts_use_restarts(&d.stmts, &name.norm));
+        let (restart, end) = (self.a.new_label(), self.a.new_label());
+        let counter = self.counter(name, used, restart);
         self.f.contexts.push(Ctx {
             name: name.norm.clone(),
             restart,
@@ -1707,17 +1954,20 @@ impl<'p> Cg<'p> {
     #[allow(clippy::too_many_arguments)]
     fn context_body(
         &mut self,
-        counter: Loc,
+        counter: Option<Loc>,
         each: Option<&'p ForEach>,
         array: Option<Each>,
         arms: &'p [Branch],
         default: Option<&'p Block>,
         end: Label,
     ) -> CR<()> {
+        let walk = || unsupported(Span::default(), "a for-each without its position");
         if let (Some(fe), Some(Each::Coll(c)), Some(body)) = (each, &array, default) {
+            let counter = counter.ok_or_else(walk)?;
             return self.foreach_coll(counter, fe, *c, body, end);
         }
         if let (Some(fe), Some(Each::Arr(arr)), Some(body)) = (each, array, default) {
+            let counter = counter.ok_or_else(walk)?;
             // R76: stop when the items run out; otherwise bind the item.
             self.a.load(W64, Rcx, counter.mem(0));
             self.dim(Rdx, arr.dims[0]);
@@ -1761,22 +2011,28 @@ impl<'p> Cg<'p> {
             let r = self.block(body);
             self.f.scopes.pop();
             r?;
-            self.a.jmp(end);
+            // Falling off the body leaves the for-each: `end` is next.
             return Ok(());
         }
         for arm in arms {
+            let old = self.tag(What::Source, arm.cond.span);
             let r = self.cond(&arm.cond, arm.cond.span);
             if let Some(d) = trapped(r)? {
                 // This arm's condition always stops the program, so later
                 // arms are never reached.
                 self.emit_trap(&d);
+                self.untag(old);
                 return Ok(());
             }
             let next = self.a.new_label();
             self.a.test_rr(W32, Rax, Rax);
             self.a.jcc(Cond::E, next);
+            self.untag(old);
             self.block(&arm.body)?;
-            self.a.jmp(end);
+            // After the last arm with no `else`, `end` is the next label.
+            if default.is_some() || !std::ptr::eq(arm, arms.last().expect("an arm")) {
+                self.jump_after(&arm.body, end);
+            }
             self.a.bind(next);
         }
         if let Some(d) = default {
@@ -1825,7 +2081,9 @@ impl<'p> Cg<'p> {
             return Ok(Each::Arr(r));
         };
         let copy = self.temp_array(r.elem, &dims, e.span)?;
+        let old = self.tag_item(Ins::Snapshot);
         self.copy_array(&r, &copy, e.span, StoreMode::Declare)?;
+        self.untag(old);
         Ok(Each::Arr(copy))
     }
 
@@ -2419,7 +2677,7 @@ impl<'p> Cg<'p> {
     /// sizing bit-pattern literals as the VM does.
     fn decl_scalar(&mut self, d: &Decl, v: Val) -> CR<Sc> {
         if let Some(Implied::Sc(Sc::Bits(w))) = self.implied(&d.name, d.name.span)? {
-            Interp::size_bits(v.sc.sample(v.lit), w, d.span).map_err(CErr::Trap)?;
+            Interp::size_bits(v.sc.sample(v.lit), w, d.span).map_err(type_error)?;
             self.fit_check(v, w, d.span);
             return Ok(Sc::Bits(w));
         }
@@ -2479,7 +2737,7 @@ impl<'p> Cg<'p> {
                 let sc = match elem {
                     // A name without a unit takes the width of its first item.
                     Sc::Bits(w) if w != 0 => {
-                        Interp::size_bits(v.sc.sample(v.lit), w, e.span).map_err(CErr::Trap)?;
+                        Interp::size_bits(v.sc.sample(v.lit), w, e.span).map_err(type_error)?;
                         self.fit_check(v, w, span);
                         elem
                     }
@@ -2832,7 +3090,7 @@ impl<'p> Cg<'p> {
     /// value in rax.
     fn store_check(&mut self, target: Sc, v: Val, span: Span) -> CR<()> {
         let mut t = target.sample(None);
-        Interp::store_into(&mut t, v.sc.sample(v.lit), span).map_err(CErr::Trap)?;
+        Interp::store_into(&mut t, v.sc.sample(v.lit), span).map_err(type_error)?;
         if let Sc::Bits(w) = target {
             if w == 0 && v.sc == Sc::Bits(0) && v.lit.is_none() {
                 // Only 0 fits in a width-0 pattern (VM: `size_bits`).
@@ -2930,7 +3188,7 @@ impl<'p> Cg<'p> {
                         &b.to_string(),
                         1,
                     );
-                    return Err(CErr::Trap(d));
+                    return Err(type_error(d));
                 }
                 (DimV::K(_), DimV::K(_)) => {
                     return Err(unsupported(
@@ -3100,10 +3358,12 @@ impl<'p> Cg<'p> {
 
     // ----- arrays ------------------------------------------------------------
 
-    /// Evaluate indices into slots (all of them first, as the VM does).
-    fn indices(&mut self, indices: &'p [Expr]) -> CR<Vec<Loc>> {
+    /// Evaluate indices into slots (all of them first, as the VM does),
+    /// with what is known about each when compiling.
+    fn indices(&mut self, indices: &'p [Expr]) -> CR<Vec<Ix>> {
         let mut out = Vec::new();
         for i in indices {
+            let position = self.const_position(i)?;
             if self.is_array(i)? {
                 self.arr(i)?;
                 return Err(trap("L1010", i.span, "expected a number, found a array"));
@@ -3120,22 +3380,80 @@ impl<'p> Cg<'p> {
             }
             let t = self.temp();
             self.a.store(W64, t.mem(0), Rax);
-            out.push(t);
+            let known = match v.sc {
+                Sc::Choice(id) => Known::Choice(id),
+                _ => position.map_or(Known::Nothing, Known::Position),
+            };
+            out.push(Ix {
+                loc: t,
+                known,
+                span: i.span,
+            });
         }
         Ok(out)
     }
 
-    /// rax = address of `r[idx...]`, checking each index (L1001).
-    fn index_addr(&mut self, r: &ArrRef, idx: &[Loc], span: Span) {
-        let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
-        let d = Diagnostic::error("L1001", span, msg);
-        let routine = self.rt.fail_bounds;
-        let stub = self.stub(&d, routine, vec![]);
-        for (k, loc) in idx.iter().enumerate() {
-            self.a.load(W64, Rdx, loc.mem(0));
-            self.dim(R8, r.dims[k]);
-            self.a.cmp_rr(W64, Rdx, R8);
-            self.a.jcc(Cond::Ae, stub);
+    /// Whether index `ix` is proved inside a dimension of `dim` when
+    /// compiling, and why: a choice's member is always below its member
+    /// count (R102), and a constant position (`first`, `last`, `last - 1`
+    /// of a declared array) is checked here. Then its run-time check could
+    /// never fail, and is left out (R100).
+    fn index_proof(&self, ix: &Ix, dim: DimV) -> Option<String> {
+        let DimV::K(n) = dim else {
+            return None;
+        };
+        match ix.known {
+            Known::Choice(id) => {
+                let members = self.choices[id as usize].len() as u64;
+                (members <= n).then(|| {
+                    format!("a choice index: always one of its {members} members, below {n} (R102)")
+                })
+            }
+            Known::Position(k) => (0..n as i128).contains(&k).then(|| {
+                format!(
+                    "a constant position {k}, inside 0..{} of a declared array",
+                    n - 1
+                )
+            }),
+            Known::Nothing => None,
+        }
+    }
+
+    /// rax = address of `r[idx...]`, checking each index (L1001) that
+    /// isn't proved inside its dimension.
+    fn index_addr(&mut self, r: &ArrRef, idx: &[Ix], span: Span) {
+        let proofs: Vec<Option<String>> = idx
+            .iter()
+            .enumerate()
+            .map(|(k, ix)| self.index_proof(ix, r.dims[k]))
+            .collect();
+        let stub = if proofs.iter().any(|p| p.is_none()) {
+            let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
+            let d = Diagnostic::error("L1001", span, msg);
+            let routine = self.rt.fail_bounds;
+            Some(self.stub(&d, routine, vec![]))
+        } else {
+            None
+        };
+        for (k, (ix, proof)) in idx.iter().zip(proofs).enumerate() {
+            self.a.load(W64, Rdx, ix.loc.mem(0));
+            match (proof, stub) {
+                (Some(reason), _) => {
+                    self.omit("L1001 index", ix.span, reason);
+                    if k > 0 {
+                        // The row length, for the step below.
+                        self.dim(R8, r.dims[k]);
+                    }
+                }
+                (None, Some(stub)) => {
+                    let old = self.tag_item(Ins::Check("L1001"));
+                    self.dim(R8, r.dims[k]);
+                    self.a.cmp_rr(W64, Rdx, R8);
+                    self.a.jcc(Cond::Ae, stub);
+                    self.untag(old);
+                }
+                (None, None) => unreachable!("a stub for every unproved index"),
+            }
             if k == 0 {
                 self.a.mov_rr(W64, R10, Rdx);
             } else {
@@ -3148,6 +3466,49 @@ impl<'p> Cg<'p> {
         self.a.imul_rr(W64, R10, Rcx);
         self.addr_of(Rax, r.base);
         self.a.alu_rr(Alu::Add, W64, Rax, R10);
+    }
+
+    /// The value of a position known when compiling: `first`, `last` of an
+    /// array whose length is known, constants, and `+`/`-` of them.
+    fn const_position(&mut self, e: &Expr) -> CR<Option<i128>> {
+        Ok(match &e.kind {
+            ExprKind::First => Some(0),
+            ExprKind::Last { length } => self.static_length(length)?.map(|n| n as i128 - 1),
+            ExprKind::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub),
+                lhs,
+                rhs,
+            } => match (self.const_position(lhs)?, self.const_position(rhs)?) {
+                (Some(l), Some(r)) if *op == BinOp::Add => Some(l + r),
+                (Some(l), Some(r)) => Some(l - r),
+                _ => None,
+            },
+            ExprKind::Int(_)
+            | ExprKind::Name(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. } => self.fold(e),
+            _ => None,
+        })
+    }
+
+    /// The length `length` (a `.length` expression) has when it is known
+    /// when compiling: a declared array's, or a function result's (whose
+    /// size is always fixed). `last` of a call's result is then a
+    /// constant, and the call is made once (R100).
+    fn static_length(&mut self, length: &Expr) -> CR<Option<u64>> {
+        let ExprKind::Length { base, used: false } = &length.kind else {
+            return Ok(None);
+        };
+        if !self.is_array(base)? {
+            return Ok(None);
+        }
+        Ok(match self.array_ty(base) {
+            Ok(Ty::A(_, dims)) => match dims.first() {
+                Some(Dim::Fixed(n)) => Some(*n),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     /// Is this expression an array value? A nullable named text is one
@@ -3417,7 +3778,7 @@ impl<'p> Cg<'p> {
                         &b.to_string(),
                         1,
                     );
-                    return Err(CErr::Trap(d));
+                    return Err(type_error(d));
                 }
                 (DimV::K(_), DimV::K(_)) => {
                     return Err(unsupported(
@@ -3616,7 +3977,7 @@ impl<'p> Cg<'p> {
     /// type must match, as for declarations.
     fn init_check(&mut self, want: Sc, v: Val, span: Span) -> CR<()> {
         if let (Sc::Bits(w), Sc::Bits(_)) = (want, v.sc) {
-            Interp::size_bits(v.sc.sample(v.lit), w, span).map_err(CErr::Trap)?;
+            Interp::size_bits(v.sc.sample(v.lit), w, span).map_err(type_error)?;
             self.fit_check(v, w, span);
             return Ok(());
         }
@@ -3957,7 +4318,9 @@ impl<'p> Cg<'p> {
                         if is_procedure && self.arg_is_global(arg) {
                             // As for arrays: the procedure may change it.
                             let t = ABase::At(self.temp_obj(ps, arg.span)?);
+                            let old = self.tag_item(Ins::Snapshot);
                             self.copy_bytes(o.base, t, ps.size() as u64);
+                            self.untag(old);
                             t
                         } else {
                             o.base
@@ -4088,7 +4451,9 @@ impl<'p> Cg<'p> {
                     if is_procedure && self.arg_is_global(arg) {
                         if let Some(dims) = r.fixed_dims() {
                             let copy = self.temp_array(r.elem, &dims, arg.span)?;
+                            let old = self.tag_item(Ins::Snapshot);
                             self.copy_array(&r, &copy, arg.span, StoreMode::Declare)?;
+                            self.untag(old);
                             r = copy;
                         }
                     }
@@ -4184,8 +4549,10 @@ impl<'p> Cg<'p> {
         }
         self.f.out_words = self.f.out_words.max(words.len() as u32);
         if self.funcs[idx].has_contracts {
+            let old = self.tag_item(Ins::CallLineSet);
             self.a
                 .store_imm(W64, Mem::Symbol(self.rt.call_line, 0), span.line as i32);
+            self.untag(old);
         }
         self.a.call(self.funcs[idx].label);
         self.f.callee_stack = self.f.callee_stack.max(self.funcs[idx].stack);
@@ -4438,7 +4805,7 @@ impl<'p> Cg<'p> {
                     .iter()
                     .rev()
                     .find(|c| c.name == ctx.norm)
-                    .map(|c| c.counter)
+                    .and_then(|c| c.counter)
                     .ok_or_else(|| unsupported(ctx.span, "not an enclosing context"))?;
                 self.a.load(W64, Rax, counter.mem(0));
                 Ok(Val::of(Sc::Int))
@@ -4452,6 +4819,13 @@ impl<'p> Cg<'p> {
             // R99: the last position, the length of what is indexed less
             // one (a length is never negative, so this can't overflow).
             ExprKind::Last { length } => {
+                if let Some(n) = self.static_length(length)? {
+                    // Known when compiling: what is indexed isn't
+                    // evaluated again for its length (a call's result
+                    // would be computed twice).
+                    self.imm(Rax, n as i64 - 1);
+                    return Ok(Val::of(Sc::Int));
+                }
                 self.expr(length)?;
                 self.a.alu_ri(Alu::Sub, W64, Rax, 1);
                 Ok(Val::of(Sc::Int))
@@ -4631,7 +5005,7 @@ impl<'p> Cg<'p> {
             Interp::binary(op, l, r, span)
         };
         match e {
-            Err(d) => CErr::Trap(d),
+            Err(d) => type_error(d),
             Ok(_) => unsupported(span, format!("`{}` on these values", op.symbol())),
         }
     }
@@ -4655,7 +5029,7 @@ impl<'p> Cg<'p> {
         } else {
             Interp::binary(op, ls, rs, span)
         };
-        let result = result.map_err(CErr::Trap)?;
+        let result = result.map_err(type_error)?;
         let rsc = Sc::of(&result).ok_or_else(|| unsupported(span, "unexpected array result"))?;
         self.a.mov_rr(W64, Rcx, Rax);
         self.a.load(W64, Rax, t.mem(0));
@@ -4713,6 +5087,7 @@ impl<'p> Cg<'p> {
             ph('d', 0)
         );
         let stub = self.fail_stub("L1020", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+        let old = self.tag_item(Ins::Check("L1020"));
         for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
             match i32::try_from(bound) {
                 Ok(k) => self.a.cmp_ri(W64, Rax, k),
@@ -4723,6 +5098,7 @@ impl<'p> Cg<'p> {
             }
             self.a.jcc(cond, stub);
         }
+        self.untag(old);
     }
 
     fn convert(
@@ -4745,6 +5121,7 @@ impl<'p> Cg<'p> {
             self.a.new_label(),
             self.a.new_label(),
         );
+        let old = self.tag_item(Ins::Convert);
         self.imm(Rcx, num);
         self.a.imul_wide(W64, Rcx);
         if add != 0 {
@@ -4811,6 +5188,7 @@ impl<'p> Cg<'p> {
         self.a.test_rr(W64, Rax, Rax);
         self.a.jcc(Cond::G, overflow);
         self.a.bind(done);
+        self.untag(old);
     }
 
     /// rax = rax `op` rcx on whole numbers, stopping on overflow (L1009) and
@@ -4847,6 +5225,7 @@ impl<'p> Cg<'p> {
                     (self.a.new_label(), self.a.new_label(), self.a.new_label());
                 self.a.test_rr(W64, Rcx, Rcx);
                 self.a.jcc(Cond::E, zero);
+                let old = self.tag_item(Ins::RemMod);
                 // x rem -1 is 0 (and idiv would fault on i64::MIN).
                 self.a.cmp_ri(W64, Rcx, -1);
                 self.a.jcc(Cond::Ne, ok);
@@ -4867,6 +5246,7 @@ impl<'p> Cg<'p> {
                 self.a.bind(same_sign);
                 self.a.mov_rr(W64, Rax, Rdx);
                 self.a.bind(done);
+                self.untag(old);
             }
             _ => self.compare(op, true),
         }
@@ -4917,6 +5297,7 @@ impl<'p> Cg<'p> {
                 let done = self.a.new_label();
                 self.a.test_rr(W64, Rcx, Rcx);
                 self.a.jcc(Cond::S, negative);
+                let old = self.tag_item(Ins::ShiftAmount);
                 if matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
                     let zero = self.a.new_label();
                     self.a.cmp_ri(W64, Rcx, w as i32);
@@ -4949,6 +5330,7 @@ impl<'p> Cg<'p> {
                     self.mask_rax(w);
                 }
                 self.a.bind(done);
+                self.untag(old);
             }
             _ => self.compare(op, false),
         }
@@ -5024,12 +5406,13 @@ impl<'p> Cg<'p> {
                     Arg::S(v, _) => v.sc.sample(v.lit),
                     Arg::A => Value::array(vec![]),
                 };
-                Interp::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(CErr::Trap)?;
+                Interp::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(type_error)?;
                 let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {
                     unreachable!("less accepts scalars only")
                 };
                 let less = if a.sc == Sc::Int { Cond::L } else { Cond::B };
                 let keep = self.a.new_label();
+                let old = self.tag_item(Ins::MinMax);
                 self.a.load(W64, Rax, ta.mem(0));
                 self.a.load(W64, Rcx, tb.mem(0));
                 self.a.cmp_rr(W64, Rax, Rcx);
@@ -5041,6 +5424,7 @@ impl<'p> Cg<'p> {
                 }
                 self.a.mov_rr(W64, Rax, Rcx);
                 self.a.bind(keep);
+                self.untag(old);
                 Ok(Val::of(a.sc))
             }
             "to_bits8" | "to_bits16" | "to_bits32" | "to_bits64" => {
@@ -5091,12 +5475,14 @@ impl<'p> Cg<'p> {
                     let t = *t;
                     let stub = self.fail_stub("L1009", span, "overflow", vec![]);
                     let done = self.a.new_label();
+                    let old = self.tag_item(Ins::MinMax);
                     self.a.load(W64, Rax, t.mem(0));
                     self.a.test_rr(W64, Rax, Rax);
                     self.a.jcc(Cond::Ns, done);
                     self.a.neg(W64, Rax);
                     self.a.jcc(Cond::O, stub);
                     self.a.bind(done);
+                    self.untag(old);
                     Ok(Val::of(Sc::Int))
                 }
                 a => Err(expected("a number", a)),
@@ -5107,6 +5493,23 @@ impl<'p> Cg<'p> {
             )),
         }
     }
+}
+
+/// An evaluated index: its slot, and what is known about it when
+/// compiling.
+struct Ix {
+    loc: Loc,
+    known: Known,
+    span: Span,
+}
+
+#[derive(Clone, Copy)]
+enum Known {
+    /// A member of this choice (R102).
+    Choice(u16),
+    /// A position known when compiling.
+    Position(i128),
+    Nothing,
 }
 
 /// What a call produced.
@@ -5210,6 +5613,91 @@ fn mentions(e: &Expr, norm: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Does `e` read `ctx.restarts()` (`ctx` lowercased)?
+fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
+    let any = |es: &[Expr]| es.iter().any(|e| expr_uses_restarts(e, ctx));
+    let init = |i: &Init| init_uses_restarts(i, ctx);
+    match &e.kind {
+        ExprKind::Restarts(n) => n.norm == ctx,
+        ExprKind::Int(_)
+        | ExprKind::Bits(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Decimal(_)
+        | ExprKind::Str(_)
+        | ExprKind::Name(_)
+        | ExprKind::Null
+        | ExprKind::First => false,
+        ExprKind::Index { indices, .. } => any(indices),
+        ExprKind::Call { args, .. } => any(args),
+        ExprKind::Length { base, .. }
+        | ExprKind::Field { base, .. }
+        | ExprKind::Last { length: base } => expr_uses_restarts(base, ctx),
+        ExprKind::Unary { operand, .. } => expr_uses_restarts(operand, ctx),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_uses_restarts(lhs, ctx) || expr_uses_restarts(rhs, ctx)
+        }
+        ExprKind::Element { base, indices } => expr_uses_restarts(base, ctx) || any(indices),
+        ExprKind::MethodCall { receiver, args, .. } => {
+            expr_uses_restarts(receiver, ctx) || any(args)
+        }
+        ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
+        ExprKind::IsNull { value, .. }
+        | ExprKind::Convert { value, .. }
+        | ExprKind::RangeCheck { value, .. } => expr_uses_restarts(value, ctx),
+        ExprKind::View {
+            base,
+            start,
+            length,
+        } => {
+            expr_uses_restarts(base, ctx)
+                || expr_uses_restarts(start, ctx)
+                || length.as_ref().is_some_and(|l| expr_uses_restarts(l, ctx))
+        }
+    }
+}
+
+fn init_uses_restarts(i: &Init, ctx: &str) -> bool {
+    match i {
+        Init::Expr(e) | Init::Fill { value: e, .. } => expr_uses_restarts(e, ctx),
+        Init::List { items, .. } => items.iter().any(|i| init_uses_restarts(i, ctx)),
+    }
+}
+
+/// Does any statement (at any depth) read `ctx.restarts()`?
+fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
+    let e = |e: &Expr| expr_uses_restarts(e, ctx);
+    let opt = |c: &Option<Expr>| c.as_ref().is_some_and(|c| expr_uses_restarts(c, ctx));
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Decl(d) => d.dims.iter().any(e) || init_uses_restarts(&d.init, ctx),
+        StmtKind::Assign { target, value } => e(target) || e(value),
+        StmtKind::Call(x) | StmtKind::Discard(x) => e(x),
+        StmtKind::Return { value, cond } => opt(value) || opt(cond),
+        StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
+        StmtKind::Context {
+            each,
+            arms,
+            default,
+            ..
+        } => {
+            each.as_ref().is_some_and(|fe| e(&fe.array))
+                || arms
+                    .iter()
+                    .any(|a| e(&a.cond) || stmts_use_restarts(&a.body.stmts, ctx))
+                || default
+                    .as_ref()
+                    .is_some_and(|d| stmts_use_restarts(&d.stmts, ctx))
+        }
+        StmtKind::On {
+            value, branches, ..
+        } => {
+            e(value)
+                || branches
+                    .iter()
+                    .any(|b| stmts_use_restarts(&b.body.stmts, ctx))
+        }
+    })
 }
 
 /// Does any statement assign to `norm` (or an element or field of it)?

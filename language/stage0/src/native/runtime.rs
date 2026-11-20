@@ -664,6 +664,31 @@ impl Runtime {
         rt
     }
 
+    /// Name every routine's entry for the listing (`listing.rs`).
+    pub fn name_labels(&self, a: &mut Asm) {
+        for (label, name) in [
+            (self.write, "write"),
+            (self.flush, "flush"),
+            (self.out, "out"),
+            (self.out_byte, "out_byte"),
+            (self.fmt_i64, "fmt_i64"),
+            (self.out_i64, "out_i64"),
+            (self.fmt_hex, "fmt_hex"),
+            (self.out_hex, "out_hex"),
+            (self.out_text, "out_text"),
+            (self.text_size, "text_size"),
+            (self.fail, "fail"),
+            (self.fail_bounds, "fail_bounds"),
+            (self.read_file, "read_file"),
+            (self.text_starts, "text_starts"),
+            (self.text_find, "text_find"),
+            (self.text_find_last, "text_find_last"),
+            (self.parse_integer, "parse_integer"),
+        ] {
+            a.name_label(label, name);
+        }
+    }
+
     /// The process entry point: set up the standard handles (and, on
     /// Linux, the program's own stack of `stack_bytes`), initialize the
     /// module-level values, run the entry procedure, flush, and exit with

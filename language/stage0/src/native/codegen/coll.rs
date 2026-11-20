@@ -183,7 +183,7 @@ impl<'p> Cg<'p> {
         let msg = |m: &str| format!("text of {m} characters doesn't fit in a text of {n}");
         match r.dims[0] {
             DimV::K(m) if m > n as u64 => {
-                return Err(CErr::Trap(
+                return Err(type_error(
                     Diagnostic::error("L1011", span, msg(&m.to_string())).with_help(help),
                 ))
             }
@@ -356,6 +356,16 @@ impl<'p> Cg<'p> {
         span: Span,
     ) -> CR<ArrRef> {
         let b = self.arr(base)?;
+        // Known when compiling: the start and length, and the array's.
+        let size = match b.dims[0] {
+            DimV::K(n) => Some(n as i128),
+            DimV::At(_) => None,
+        };
+        let first = self.const_position(start)?;
+        let count = match length {
+            Some(l) => self.const_position(l)?,
+            None => None,
+        };
         let s = self.int_operand(start)?;
         let l = match length {
             Some(l) => Some(self.int_operand(l)?),
@@ -367,32 +377,58 @@ impl<'p> Cg<'p> {
         self.dim(Rax, b.dims[0]);
         self.a.store(W64, n.mem(0), Rax);
         let fail = self.rt.fail;
-        let outside = format!("a view starts at {}, outside 0..{}", ph('d', 0), ph('d', 1));
-        let d = Diagnostic::error("L1001", span, outside);
-        let stub = self.stub(&d, fail, vec![]);
         self.a.load(W64, Rdx, s.mem(0));
         self.a.load(W64, R8, n.mem(0));
-        // Unsigned: a negative start is above any length.
-        self.a.cmp_rr(W64, Rdx, R8);
-        self.a.jcc(Cond::A, stub);
+        match (first, size) {
+            (Some(k), Some(n)) if (0..=n).contains(&k) => self.omit(
+                "L1001 view start",
+                start.span,
+                format!("a constant start {k}, inside 0..{n} of a declared array"),
+            ),
+            _ => {
+                let outside = format!("a view starts at {}, outside 0..{}", ph('d', 0), ph('d', 1));
+                let d = Diagnostic::error("L1001", span, outside);
+                let stub = self.stub(&d, fail, vec![]);
+                let old = self.tag_item(Ins::Check("L1001"));
+                // Unsigned: a negative start is above any length.
+                self.a.cmp_rr(W64, Rdx, R8);
+                self.a.jcc(Cond::A, stub);
+                self.untag(old);
+            }
+        }
         match l {
             Some(l) => {
-                let past = format!(
-                    "the view [{} for {}] goes past the end of an array of {}",
-                    ph('d', 0),
-                    ph('d', 1),
-                    ph('d', 2)
-                );
-                let d = Diagnostic::error("L1001", span, past);
-                let stub = self.stub(&d, fail, vec![]);
                 self.a.load(W64, R8, l.mem(0));
-                self.a.load(W64, R9, n.mem(0));
-                self.a.test_rr(W64, R8, R8);
-                self.a.jcc(Cond::S, stub);
-                self.a.mov_rr(W64, Rax, R9);
-                self.a.alu_rr(Alu::Sub, W64, Rax, Rdx);
-                self.a.cmp_rr(W64, R8, Rax);
-                self.a.jcc(Cond::G, stub);
+                match (first, count, size) {
+                    (Some(k), Some(c), Some(n))
+                        if (0..=n).contains(&k) && (0..=n - k).contains(&c) =>
+                    {
+                        self.omit(
+                            "L1001 view length",
+                            span,
+                            format!("a constant view [{k} for {c}] inside a declared array of {n}"),
+                        );
+                    }
+                    _ => {
+                        let past = format!(
+                            "the view [{} for {}] goes past the end of an array of {}",
+                            ph('d', 0),
+                            ph('d', 1),
+                            ph('d', 2)
+                        );
+                        let d = Diagnostic::error("L1001", span, past);
+                        let stub = self.stub(&d, fail, vec![]);
+                        let old = self.tag_item(Ins::Check("L1001"));
+                        self.a.load(W64, R9, n.mem(0));
+                        self.a.test_rr(W64, R8, R8);
+                        self.a.jcc(Cond::S, stub);
+                        self.a.mov_rr(W64, Rax, R9);
+                        self.a.alu_rr(Alu::Sub, W64, Rax, Rdx);
+                        self.a.cmp_rr(W64, R8, Rax);
+                        self.a.jcc(Cond::G, stub);
+                        self.untag(old);
+                    }
+                }
                 self.a.store(W64, len.mem(0), R8);
             }
             None => {
@@ -734,7 +770,9 @@ impl<'p> Cg<'p> {
             .cap
             .ok_or_else(|| unsupported(span, "this collection can't be copied here"))?;
         let base = self.temp_coll(&c.ty, cap, span)?;
+        let old = self.tag_item(Ins::Snapshot);
         self.coll_copy(c, base, &c.ty, cap);
+        self.untag(old);
         Ok(CollRef {
             base,
             ty: c.ty,
@@ -1521,7 +1559,7 @@ impl<'p> Cg<'p> {
         let r = self.block(body);
         self.f.scopes.pop();
         r?;
-        self.a.jmp(end);
+        // Falling off the body leaves the for-each: `end` is next.
         Ok(())
     }
 
@@ -1543,12 +1581,37 @@ impl<'p> Cg<'p> {
     pub(super) fn emit_routines(&mut self) {
         while let Some((l, search, sc, order)) = self.pending_routines.pop() {
             self.a.bind(l);
+            let (item, what) = if search {
+                (Ins::SearchRoutine, "search")
+            } else {
+                (Ins::CompareRoutine, "compare")
+            };
+            self.tag(What::Inserted(item), Span::default());
+            let name = format!(
+                "{what} {}{}",
+                self.describe_key(sc),
+                match order {
+                    0 => String::new(),
+                    k => format!(" (order {k})"),
+                }
+            );
+            self.a.name_label(l, &name);
             if search {
                 self.emit_search(sc, order);
             } else {
                 self.emit_ordered_cmp(sc, order);
                 self.a.ret();
             }
+        }
+    }
+
+    /// A key type, as the listing names its routines.
+    fn describe_key(&self, sc: Sc) -> String {
+        match self.agg_kind(sc) {
+            Some(AggKind::Record { text, .. }) => text.clone(),
+            Some(AggKind::Text(n)) => format!("text[{n}]"),
+            Some(AggKind::Nullable(b)) => format!("nullable {}", self.describe_key(*b)),
+            None => sc.describe(),
         }
     }
 

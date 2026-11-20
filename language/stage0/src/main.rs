@@ -25,6 +25,7 @@ mod parser;
 mod process;
 mod project;
 mod ranges;
+mod scalars;
 mod span;
 mod taster;
 #[cfg(test)]
@@ -205,6 +206,15 @@ pub fn check_parsed(
     program.imported = imported;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
+    // Type errors certain from the program alone (L0834), once the rest
+    // checks: the VM would stop at them every time (R100).
+    if !diags
+        .iter()
+        .chain(&c.diags)
+        .any(|d| d.severity == Severity::Error)
+    {
+        c.diags.extend(scalars::check(&program));
+    }
     // R102: arrays indexed by a choice become plain arrays for the unit
     // checker and the engines (member counts, lists in member order).
     check::lower_choice_arrays(&mut program);
@@ -1144,7 +1154,8 @@ procedure scan(void) {
             "0x00000000\n0x000000f0\n0xc0000003\n0xc0000003\n0x00ff00f0\n0xfffffff0\n31\n0x90\n2\n"
         );
         let plus = BITS_PLUS;
-        assert_eq!(run(plus).unwrap_err(), vec!["L1010"]);
+        // `+` on bit patterns can never work: a check error (L0834, R100).
+        assert_eq!(run(plus).unwrap_err(), vec!["L0834"]);
         let shift = BITS_SHIFT;
         assert_eq!(run(shift).unwrap(), "0x00000000\n0x00000000\n0x00000003\n");
         let percent = "procedure main(void) {\n    print(7 % 3);\n    return;\n}\n";

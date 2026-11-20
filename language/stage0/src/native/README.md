@@ -1,7 +1,8 @@
 # Native back end (phase 1): x86-64 for Windows and Linux
 
-`lane build <file.lane> --start <procedure> [--target <target>] [-o out]`
-compiles a program to an x86-64 executable: a Windows console executable
+`lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+[--listing <file> [--listing-format json]]` compiles a program to an
+x86-64 executable: a Windows console executable
 (`windows-x86-64`, the default on Windows) or a static Linux executable
 (`linux-x86-64`). Nothing else is involved: no C compiler, no linker, no
 libc (R15, R52). The executable goes next to the `.lane` file by default
@@ -31,10 +32,13 @@ installed (otherwise those runs are skipped, with a note).
 | `linux.rs` | The Linux part of the runtime, the same routines with raw `syscall`s |
 | `io_runtime.rs` | Routines of the process built-ins for both systems, emitted only when a program uses them |
 | `target.rs` | The targets, and what differs between them |
-| `x86.rs` | The x86-64 encoder |
+| `x86.rs` | The x86-64 encoder; it records where each instruction starts, and its tag |
+| `disasm.rs` | A decoder for the forms the encoder writes, sharing no code with it, for the listing |
+| `listing.rs` | `--listing`: the code traced to its source, the catalogue of inserted code, the summary |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
 | `elf.rs` | The ELF64 executable writer (static, no interpreter, no sections) |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
+| `listing_tests.rs` | The listing against the executable, and scans for code that can never run |
 
 ## Targets
 
@@ -210,10 +214,14 @@ register:
   in member order); a choice index is its member's position.
 - **Anchors** (R99): `first` is 0 (`xor eax, eax`); `x.size()` and
   `restarts()` are compiled as everywhere else. `last` is the `.length`
-  of what is indexed, less one: a
-  constant for a declared array, the length slot of a parameter or view.
-  It is compiled as that `.length` expression, so a call's result is
-  computed again for its length, as in the VM.
+  of what is indexed, less one: a constant for a declared array and for
+  a function's result (whose size is always known when compiling, so
+  the function isn't called again for its length, as the VM does), the
+  length slot of a parameter or view.
+- **Positions known when compiling** (`first`, `last`, `last - 1`,
+  constants) inside a declared array, and a choice index (R102), have
+  no bounds check: it could never fail (R100). Nor does a view whose
+  start and length are constant and inside.
 - **Text helpers:** `starts_with`, `find`, `find_last`, and
   `parse_integer` are runtime routines on a pointer and a length;
   trailing spaces are padding (a single character is itself). A
@@ -310,11 +318,20 @@ One fixed template per operation, no optimisation (13.1):
   (callee: `[rbp + 16 + 8k]`), scalar results in rax, every register
   except rsp and rbp clobbered. Runtime routines use the Windows x64
   convention.
-- Contexts become jumps exactly as in the VM: a restart counter per
-  context (`.restarts()`), `restart` increments it and re-checks the arms,
-  `leave` jumps past the end. A for-each walks a copy of its array only
+- Contexts become jumps as in the VM: `restart` re-checks the arms,
+  `leave` jumps past the end. A for-each counts its position, and a
+  context whose `.restarts()` is read counts its passes (`restart`
+  increments the counter); any other context has no counter (R100,
+  certification.md D7). No jump is emitted after a branch that never
+  reaches its end (it returns, leaves, or restarts), nor to the very
+  next instruction. A for-each walks a copy of its array only
   when the body could change the original (an assignment to it, or a
   procedure call for module-level arrays); parameters never need one.
+- `on` compares the value with each branch's members but the last's:
+  the checker makes it exhaustive (L0811), and the back end checks the
+  same before relying on it, so the last branch is the fall-through and
+  nothing follows the branches. Nor does anything follow a function's
+  body: every path ends in `return` (L0504).
 - A function is emitted the first time it is needed (its result type is
   needed at the call), with a jump over it when that is in the middle of
   another function. Functions nobody calls are not compiled.
@@ -335,11 +352,36 @@ known at run time (the index, the length, the path). `fail` flushes
 standard output, writes the record to standard error, and exits with 1.
 
 Type errors that the VM finds while running (L1010, L1017: `"a" + 1`, a
-number as a condition, `+` on bit patterns) depend only on types here, so
-the message is computed when compiling by asking the VM's own semantics
-(`Interp::binary`, `store_into`, `size_bits`) about sample values, and the
-program stops with it at the same point. Code after such a statement is
-unreachable and is not compiled.
+number as a condition, `+` on bit patterns) depend only on types here,
+so they are never compiled into a stop, code with no other path (R100).
+The checker reports the ones certain from the program, L0834, asking the
+VM's own semantics (`Interp::binary`, `store_into`, `size_bits`) about
+sample values of the static types (`scalars.rs`); any other is a build
+error here, with the VM's message (`Interp::binary` asked the same way).
+A length or size known when compiling not to fit (L1011, L0620, a
+literal beyond 64 bits) is still a compiled stop at the same point as
+the VM's, and the code after it is not compiled.
+
+## Listing
+
+`--listing <file>` writes, beside the build, every instruction of the
+code section (address, bytes, instruction) under the source line it was
+compiled from, or named as catalogued inserted code: a prologue or
+epilogue, a check (its compare, jump, and failure path, by diagnostic
+code), a conversion, `rem`/`mod`, a shift amount, a copy the source
+doesn't write, a generated routine, a runtime routine, the entry point.
+Then the catalogue entries used, with what each does, and a summary:
+instructions and bytes per class and entry, every check kept (each
+failure path and its jumps), and every check left out with the reason.
+`--listing-format json` writes the same as JSON.
+
+The code generator tags each instruction while emitting it (`Asm::
+set_tag`); the encoder records where each starts. The listing is made
+from the finished executable: its code section, cut at those starts and
+decoded by `disasm.rs`, which shares no code with the encoder and
+refuses any form the encoder doesn't write. A tested property: the
+listed bytes, concatenated, are the code section, on both targets. The
+executable is the same with or without `--listing` (R34).
 
 ## Stack
 

@@ -1303,6 +1303,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       first in a file, before everything else, so there are no conditional imports.",
     ),
     (
+        "L0834",
+        "A type error certain from the program",
+        "The operands of this operator, this condition, or this stored value have types that \
+      can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
+      (`if 5`), `+` on bit patterns (they use `+%`), or a bit-pattern literal too wide for \
+      its name. `lane run` would stop here with L1010 or L1017 every time it got here, and a \
+      native program would contain a stop that can never do anything else, so it is reported \
+      when checking (R100: no code that can never run). The types come from the names' units \
+      and the literals; an expression whose type isn't certain (a name without a unit, a \
+      call, a field) is left to run time.",
+    ),
+    (
         "L0841",
         "Project root",
         "`use` reads modules from the project root: the nearest folder at or above the program's \
