@@ -64,7 +64,7 @@ with a VM, a tree-walking interpreter, and a first native back end
   errors is proven at compile time.
 - **All memory is static.** No heap, no recursion, no program-wide
   globals.
-- **Nothing hidden.** No operator precedence, no hidden optimisations,
+- **Nothing hidden.** No operator precedence, no untraceable optimisations,
   and no representation changes behind the programmer's back.
   Conversions between units, declared once in `.recipe` files, are the
   one deliberate implicit step (R25), and every one is reported.
@@ -174,13 +174,16 @@ meaning.
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
-| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). The null default is a word too: `gas__litres_nq otherwise 0`. Null tests are `is null` / `is not null` (R94). | Decided; implemented in stage 0, natively too |
+| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; `otherwise` being removed |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; implemented in stage 0, natively too (`x := x.add(...)` runs in place) |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
+| R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; needs recipe ranges (R22, R86) first |
+| R99 | `last` names the last position of an array or view: `x[last]`, `x[last - 1]`, `line__text[last - 3 for 4]`. Negative indices don't exist; an index below the first position or past `last` is an error, never a wrap-around. | Decided; being built |
+| R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 
 ---
 
@@ -1400,9 +1403,11 @@ interference need abstract cache models or measurement.
 ### 13.1 Compilation (R15)
 
 - Lane → intermediate representation → machine code, with no C in
-  between. Fixed, reviewable code-generation templates; no optimising
-  transformations. The compiler reports optimisation opportunities and
-  the programmer applies them in source.
+  between. Code generation uses fixed, reviewable templates. The aim is
+  traceability: every machine instruction traces to a source line
+  (DO-178C 6.4.4.2 for Level A). Optimisations are allowed only when they
+  keep that tracing and are documented and verified; the compiler reports
+  other opportunities for the programmer to apply in source.
 - A trace map links each source line to object addresses and
   requirement IDs, plus DWARF debug info.
 - Dead code is a compile error.
@@ -1775,7 +1780,7 @@ design", to be addressed together):
 15. Code generation independent of the prover.
 16. Justified assumptions.
 17. A **checked narrowing** outcome and per-variable subranges.
-18. A **defensive code** construct, exempt from the dead-code rule.
+18. Validating outside inputs where they enter (R100): the form of the check and how its range becomes proven.
 19. Effect contracts (`global`/`depends`) and an effectful-read class
     for I/O and registers.
 19a. **Addresses without pointers:** DMA buffers and similar need a
