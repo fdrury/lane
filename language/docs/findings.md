@@ -825,7 +825,7 @@ Undoing steps reads
 ---
 
 #### LN-188: Magic numbers: may expressions contain number literals?
-- Status: fixed (COMMIT): R108, number literals only in constant declarations, ranges and sizes, plus `0` and `1` in expressions (L0851)
+- Status: fixed (7e953bd): R108, number literals only in constant declarations, ranges and sizes, plus `0` and `1` in expressions (L0851)
 - Source: owner question, 2026-11-20
 - Rules: R14, R98
 
@@ -1151,7 +1151,7 @@ because `first` is 0. Fix: suggest `first + (width__count_i - 1)`, and
 make `first` inside the term L0826.
 
 #### LN-092: A text constant from a call needs its size written
-- Status: fixed (COMMIT): R109, a constant takes its size from its value (L0852 when it is known only when the program runs)
+- Status: fixed (7e953bd): R109, a constant takes its size from its value (L0852 when it is known only when the program runs)
 - Source: AoC 2016 finding 43
 - Rules: R42; L0609
 
@@ -1181,7 +1181,7 @@ and sections 4.5 and 13.7 still use `round_down`, `round_up` and
 `round_nearest`.
 
 #### LN-096: `point`, `of` and `offset` aren't reserved yet
-- Status: fixed (COMMIT): R101's keyword is `reading`; `reading`, `of` and `offset` are reserved everywhere, and `is point of` is L0850
+- Status: fixed (7e953bd): R101's keyword is `reading`; `reading`, `of` and `offset` are reserved everywhere, and `is point of` is L0850
 - Source: notes R93 status
 - Rules: R93
 
