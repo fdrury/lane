@@ -54,7 +54,7 @@ Counts by area and status:
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-194 | 3 | 4 | 0 | 0 | 0 | 7 |
-| **Total** | | **79** | **61** | **10** | **41** | **3** | **194** |
+| **Total** | | **79** | **61** | **9** | **42** | **3** | **194** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
