@@ -1,0 +1,1649 @@
+# Lane findings register
+
+Every finding about Lane has one entry here, with a stable ID. A finding
+is a problem, a gap, or an open choice, found by writing Lane programs, by
+a review, or while designing. Each source keeps its own text and
+numbering, and shows the register ID beside each finding.
+
+- **IDs** are `LN-001`, `LN-002`, and so on, in one series. An ID is never
+  reused or renumbered. Entries are grouped by area, but a new finding
+  takes the next free number, whatever its area.
+- **A new finding gets its ID here first**, then is reported in its
+  source (an AoC README, a review, the design notes) with the ID beside
+  it.
+- **One point, one entry.** When several sources raise the same point,
+  the entry lists every source.
+- **Statuses:**
+  - `open`: a known problem; work can start without an owner decision.
+  - `decision needed`: the owner must choose before work can go on.
+  - `decided`: the owner has chosen; what remains is building it.
+  - `fixed`: done; the entry cites the commit or the rule.
+  - `wontfix`: will not change; the entry says why.
+  - `duplicate of LN-…`: merged into another entry; the ID still
+    resolves.
+- **Sources** use short names:
+  - "AoC 2015 finding N": `projects/advent-of-code/2015/README.md`;
+  - "AoC 2016 finding N", "AoC 2016 pain point N" (its "Top remaining
+    pain points"): `projects/advent-of-code/2016/README.md`;
+  - "coreutils finding N", "coreutils blocker", "coreutils status":
+    `projects/coreutils/README.md`;
+  - "review 11-18 #N" (consensus findings), "review 11-18 other",
+    "review 11-18 must-have N" (AoC must-haves):
+    `review-2026-11-18.md`;
+  - "safety scorecard N", "safety risk N", "safety native" (native back
+    end and certification), "safety next N" (the three things to settle):
+    `review-2026-11-19-safety.md`;
+  - "learnability": `review-2026-11-19-learnability.md`;
+  - "certification Dn", "certification 4.7 item N", "certification 7.7":
+    `certification.md`;
+  - "notes Rn status", "notes OQ N" (section 15, open questions),
+    "notes 13.10": `design-notes.md`.
+
+## Summary
+
+Counts by area and status:
+
+| Area | IDs | open | decision needed | decided | fixed | wontfix | Total |
+|------|-----|-----:|----------------:|--------:|------:|--------:|------:|
+| Language design | 001-078 | 16 | 39 | 4 | 16 | 3 | 78 |
+| Compiler and checker | 079-105 | 18 | 0 | 0 | 9 | 0 | 27 |
+| Engines and native | 106-124 | 13 | 0 | 1 | 5 | 0 | 19 |
+| Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 15 |
+| Tooling | 140-142 | 1 | 0 | 2 | 0 | 0 | 3 |
+| Certification | 143-162 | 9 | 8 | 2 | 1 | 0 | 20 |
+| coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
+| Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
+| **Total** | | **81** | **57** | **10** | **36** | **3** | **187** |
+
+No entry is a duplicate yet: every repeated point was merged when the
+register was made.
+
+### Decisions needed, by impact
+
+Highest impact first: what blocks certified builds or the core of the
+language, then what blocks programs being written today, then syntax
+and naming.
+
+1. LN-145: may a certified build keep run-time checks, or must every check be proved away (D3)?
+2. LN-002: is a value's type its name, or declared and checked against the name?
+3. LN-019: make "the prover never changes the generated code" a rule.
+4. LN-015: an effect class for reads of the outside world, and effect functions for procedures.
+5. LN-001: how error tracking proves feedback loops (integrators, filters).
+6. LN-025: the floating-point rules (NaN, infinity, rounding, contraction).
+7. LN-013: let guards stand among the declarations (R97), the top AoC pain point.
+8. LN-017: escape hatches for proof: checked narrowing, predicates, justified assumptions.
+9. LN-018: how outside values are validated where they enter, and count as proved.
+10. LN-032: `add` on a full collection: an outcome, or a capacity proof.
+11. LN-012: a variant on restarting contexts, and a bound on `.restarts()` in never-ending ones.
+12. LN-026: frozen widths and atomic access for shared and persisted data.
+13. LN-072: the concurrency and timing architecture (tasks, channels, protected objects).
+14. LN-170: UTF-8 and multibyte text.
+15. LN-165: raw bytes as a 64 KiB `Byte_Chunk` (provisional).
+16. LN-167: reading files and standard input, and file numbers (provisional).
+17. LN-168: writing, creating and appending to files (provisional).
+18. LN-163: program arguments as built-ins (provisional).
+19. LN-164: the exit status (provisional).
+20. LN-166: writing to standard output and standard error (provisional).
+21. LN-169: reading the current folder (provisional).
+22. LN-144: `xor`, `==` and `!=` on flags (D2).
+23. LN-150: contracts in certified builds: proof only, or also checked (D8).
+24. LN-151: the qualified tools as a separate executable (D9).
+25. LN-147: Level A coverage of shared `on` branches, `compare` and choice tables (D5).
+26. LN-146: the source for traceability once modules are merged (D4).
+27. LN-148: how a flag computed with operators is counted (D6).
+28. LN-149: restart counters only where `.restarts()` is read (D7).
+29. LN-024: a `calibration` storage class.
+30. LN-016: frame contracts (`global`, `depends`).
+31. LN-070: domain types, quantity kinds and declared operations in recipes.
+32. LN-058: locals shaped like an argument, and the size of an array result.
+33. LN-004: case-insensitive clashes: may a parameter shadow a module constant?
+34. LN-005: one placement for the nullable marker, and one meaning for `null`.
+35. LN-014: definite assignment instead of placeholder values.
+36. LN-033: sorted collections: exact keys only, a heap, stated timing.
+37. LN-034: a required maximum for array parameters of any length.
+38. LN-008: `compare`'s syntax, and whether it folds into `on`.
+39. LN-028: wrapping arithmetic for angles and timers.
+40. LN-071: hardware addresses without pointers (DMA).
+41. LN-184: larger or growable buffers under static memory.
+42. LN-181: sorting input larger than static memory.
+43. LN-003: one case rule.
+44. LN-006: `.` with fewer roles; `.length` and `.size()` with names.
+45. LN-007: keywords with more than one meaning.
+46. LN-010: views: `for all`, aliasing, timing, strides.
+47. LN-011: an `index` unit, and no `-1` sentinels.
+48. LN-066: bounded fractions (`_r`).
+49. LN-065: the syntax for bounded recursion.
+50. LN-069: the units of intermediate results.
+51. LN-073: conflicts between libraries' recipes.
+52. LN-068: syntax for array operations, variants and test doubles.
+53. LN-074: named dimensions (R56).
+54. LN-009: the dispatch-header form, or retire it.
+55. LN-039: no parentheses around comparisons inside `and` and `or`.
+56. LN-067: renderings for units with SI prefixes.
+57. LN-075: complexity limits (R41).
+
+### Not in the register
+
+These record what went well, or measurements, and name no problem, so
+they have no ID: AoC 2015 findings 9, 24 and 41; AoC 2016 findings 11,
+12, 23, 24 and 52; the 2026-11-18 review's "What every reviewer would
+keep"; the learnability review's "What is easy and good"; and the safety
+review's "Promising" list.
+
+---
+
+## Language design
+
+#### LN-001: Error tracking can't be proved for feedback loops
+- Status: decision needed
+- Source: review 11-18 #1; safety scorecard 1; notes OQ 10, R12 status
+- Rules: R12
+
+An integrator, filter or PID loop in a never-ending context gains
+rounding error every cycle, so worst-case bounds grow without limit and
+the build would always fail. That is the core code of the domain.
+Proposed: prove per-operation rounding only, give state variables a
+declared error invariant, and prototype a PID and a small EKF first.
+
+#### LN-002: A value's type comes from its name
+- Status: decision needed
+- Source: review 11-18 #12; safety scorecard 12; learnability (cheat-sheet test, "`__` has no single meaning", the representation letter, simplification 1); notes OQ 3, R1 status; AoC 2015 finding 8
+- Rules: R1, R3, R29, R44, R70, R89, R95
+
+Renaming a value can change its type, and most of what a newcomer must
+remember is the name grammar (about 18 of 60 rules). `__` means a unit, a
+type and unit, or a record type, and the representation letter sits
+mid-name in maps. Choices: declare the type and check the name against
+it; unit-first naming with an optional type word; or the collection kind
+in the declaration word.
+
+#### LN-003: One case rule
+- Status: decision needed
+- Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
+- Rules: R28, R31, R79, R93
+
+Capitals are for fixed values (R93), but record types and record
+variables are capitalized too (R79). A constant computed on each pass
+reads like a compile-time constant, while a for-each item is lower case.
+Proposed: UPPER for fixed values, everything else lower.
+
+#### LN-004: Case-insensitive names clash
+- Status: decision needed
+- Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples)
+- Rules: R28, R73, R97; L0410, L0604, L0607
+
+A module constant `TOTAL__TEASPOONS_I` and a parameter
+`total__teaspoons_i` are one name, and so are a function and the local
+that holds its result. The messages now say why, once (3123873,
+3eb4ce0), but this is still the most common first error of a new day.
+To decide: let parameters and locals shadow module constants, or keep
+the error.
+
+#### LN-005: Nullable markers and null mechanisms
+- Status: decision needed
+- Source: learnability (`_ni` and `_n`, three null mechanisms, simplification 3); safety risk 1
+- Rules: R82, R91, R94
+
+A nullable number has `n` before its letter (`_ni`); anything else a
+bare `_n`. `null` is a value, a branch label and a discard target. With
+`otherwise` gone (LN-031), `on` and the `is null` guards remain.
+Proposed: always a trailing `_n`, and one meaning for `null`.
+
+#### LN-006: `.` has many roles
+- Status: decision needed
+- Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
+- Rules: R26, R58, R77, R85
+
+`.` marks fields, methods, module qualifiers, `.length`, `.restarts()`
+and named dimensions, and `.length` and `.size()` differ only by their
+parentheses. Proposed: `.capacity()` and `.used()`, and `::` for
+modules.
+
+#### LN-007: Keywords with more than one meaning
+- Status: decision needed
+- Source: review 11-18 other; learnability (words with several roles, stale notes)
+- Rules: R27, R93
+
+`start`, `gives`, `all`, `each`, `for`, `null` and `not` each have more
+than one role, against R27. `out` is still a lexer keyword. `not a and b`
+relies on an order nobody wrote.
+
+#### LN-008: `compare`'s syntax is open, and it isn't built
+- Status: decision needed
+- Source: notes R20 status, OQ 6, 13.7; learnability (two dispatch shapes, simplification 6)
+- Rules: R17, R20, R81
+
+The three-way `compare` is decided, but not its syntax, and stage 0
+doesn't have it. As sketched it lacks `start`, unlike `on`. Proposed:
+`start context_x on compare(a, b) { ... }`, leaving three context heads
+(`if`, `for`, `on`).
+
+#### LN-009: The dispatch-header alternative
+- Status: decision needed
+- Source: notes R47 status, OQ 7; review 11-18 #5
+- Rules: R46, R47, R55
+
+The owner's dispatch-header form is still listed as an alternative to
+arms on the `start` line. Decide it, or retire it.
+
+#### LN-010: Views: second meanings, aliasing, timing
+- Status: decision needed
+- Source: learnability (simplification 7); safety risk 10
+- Rules: R21, R84
+
+`[6 for all]` gives `all` a second meaning ("to the end"); proposed
+`[6 for rest]`. Views also raise aliasing with result slots and timing
+that depends on text content (against R21), and a column view would
+need a stride.
+
+#### LN-011: `count` is overloaded
+- Status: decision needed
+- Source: learnability ("`count` is overloaded", simplification 8)
+- Rules: R44, R99
+
+`count` holds indices, positions, lengths, IDs, and sentinels such as
+`NOT_FOUND__COUNT_I := -1`. Proposed: an `index` unit, and nullable
+results instead of sentinels.
+
+#### LN-012: A bound on restarting contexts
+- Status: decision needed
+- Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
+- Rules: R7, R77
+
+A loop with no variant hung on bad input (2016 day 10), and `.restarts()`
+can overflow in a never-ending context, the class of the 787 GCU and
+Patriot counter bugs. Proposed: each `restart` must make a declared
+variant decrease, and `.restarts()` in a never-ending context needs a
+declared bound.
+
+#### LN-013: Declarations come before the guards that make them safe
+- Status: decision needed
+- Source: AoC 2016 findings 27, 28, the note after 43, pain point 1
+- Rules: R82, R97
+
+R97 puts every declaration first, so an initializer can't rely on a
+guard. Code opens a context or an `on` only to declare after a guard,
+up to eight levels deep, and 2016 day 17 hashes each route before the
+guard that skips it. Proposed: let `leave`, `restart` and `return … if`
+guards stand among the declarations.
+
+#### LN-014: A value chosen by a condition needs a placeholder
+- Status: decision needed
+- Source: coreutils finding 1
+- Rules: R97, R100
+
+Every variable is initialized where it is declared, so `tee` writes a
+value that is always replaced. Initializing with `create_file` would
+have emptied the file before `-a` was read, a real bug. Proposed:
+`variable x__t;` with no value when every path assigns it before it is
+read (definite assignment, as in Ada, Java and Rust).
+
+#### LN-015: Effects: reading the outside world
+- Status: decision needed
+- Source: review 11-18 #7; safety scorecard 7; notes OQ 19 and OQ (from the AoC 2015 samples); AoC 2015 finding 21; coreutils finding 2
+- Rules: R37, R53, R72; L0622
+
+`read_file` and `file_length` can still be called from functions, so a
+"pure" result depends on the file system, while the process built-ins
+are for procedures only (L0622). Procedures give no results, so state
+that a read changes (a stream's position) can't be put in a helper.
+Proposed: an effect class for reads of files, registers and the like,
+and user effect functions callable only from procedures.
+
+#### LN-016: Frame contracts (`global`, `depends`)
+- Status: decision needed
+- Source: review 11-18 #7; safety scorecard 7; notes OQ 19
+- Rules: R53
+
+Without frame contracts, a modular proof must assume that every
+procedure call changes all the state it can reach. Proposed: SPARK-style
+contracts, checked against the `.liner` specs.
+
+#### LN-017: Escape hatches for proof
+- Status: decision needed
+- Source: review 11-18 #3; safety scorecard 3; notes OQ 16, OQ 17
+- Rules: R22, R98, R100
+
+Code driven by input can't be proved without checks, and solvers give
+up on nonlinear fixed point. Proposed: a checked `narrow x into T`
+outcome (fits, too low, too high), per-variable predicates, and reviewed
+`assume … because "…"` lines listed in reports. Ranges on each
+declaration (R22) cover part of it.
+
+#### LN-018: Validating outside values where they enter
+- Status: decision needed
+- Source: notes OQ 18; certification D3; AoC 2015 finding 43
+- Rules: R100
+
+R100 makes the validation of values from hardware, files and other
+partitions live code. Its form, and how the validated range then counts
+as proved, aren't designed. Most checks kept in the AoC days are of this
+kind (195 of 621 stores). D3 depends on it.
+
+#### LN-019: The prover must not decide the generated code
+- Status: decision needed
+- Source: review 11-18 #2; safety scorecard 2; notes OQ 15; certification D3 (c), section 5
+- Rules: R34, R100
+
+If widths or kept checks follow the prover's results, the object code
+depends on the prover and solver versions. That breaks reproducible
+builds and makes the prover a TQL-1 tool. Described but not yet a rule:
+code generation uses only declared ranges and fixed rules, and the
+prover only accepts or rejects.
+
+#### LN-020: Defensive code and the dead-code rule
+- Status: decided (R100)
+- Source: review 11-18 #4; safety scorecard 4
+- Rules: R49, R100
+
+Plausibility checks against bit flips are provably dead in the abstract
+machine. R100 decides it: protection against hardware faults belongs to
+the system (ECC, lockstep cores), and validation of outside values is
+live code, not defensive code.
+
+#### LN-021: `else if` read as first match
+- Status: fixed (R55, de3086a)
+- Source: review 11-18 #5; safety scorecard 5
+- Rules: R55
+
+Exclusive `else if` arms crashed where C, Ada and Python programmers
+expect the first true arm to win. Arms are now evaluated in order, and
+the first true arm runs.
+
+#### LN-022: Every loop carried a four-line `else`
+- Status: fixed (R49 narrowed, R51, 1b3d15a)
+- Source: AoC 2015 finding 2; review 11-18 #6; safety scorecard 6
+- Rules: R49, R51
+
+Only a chain with `else if` needs a final `else` now, and `x++;`
+exists; 2015 day 5 went from 141 to 108 lines. L0210 (a comment on an
+`else` that only exits) is still an error, not a lint.
+
+#### LN-023: C interoperability
+- Status: decided (R54; R35 deferred)
+- Source: review 11-18 #8; safety scorecard 8; notes OQ 24
+- Rules: R35, R54
+
+AUTOSAR calls the application from C, and test harnesses need C. C
+calling Lane is decided (R54) and planned; its details (OQ 24) and the
+build are still to come. Lane calling C is deferred.
+
+#### LN-024: Calibration parameters
+- Status: decision needed
+- Source: review 11-18 #9; safety scorecard 9; notes OQ 22, 11.2
+- Rules: R53
+
+Parameters tuned while the vehicle runs (XCP, A2L) would break constant
+folding and proofs that use constant values. Proposed: a `calibration`
+storage class, never folded, proved over its whole declared range, with
+A2L generated from recipes.
+
+#### LN-025: Floating-point rules
+- Status: decision needed
+- Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
+- Rules: R59, R60
+
+Floats are allowed but discouraged (R59), without the rules the reviews
+asked for: NaN and infinity, rounding mode, contraction (FMA),
+flush-to-zero, float-to-whole conversion, and `nearest_fraction`.
+Proposed: an opt-in profile with binary32 and binary64, nearest-even, no
+contraction, no NaN or infinity, `compare` only. Not built.
+
+#### LN-026: Frozen widths and atomic access
+- Status: decision needed
+- Source: review 11-18 #11; safety scorecard 11; notes OQ 14x
+- Rules: R22, R86
+
+A range change in a recipe can silently resize a value, breaking A2L
+types, layouts stored in the field, and debug information. A value that
+crosses into 64 bits on a 32-bit core tears under interrupts. Proposed:
+freeze the widths of calibrated, measured, persisted or shared data, and
+review the layout report as a configuration item.
+
+#### LN-027: Implicit unit conversion
+- Status: fixed (R25, a12c3bf, 6dca5d8)
+- Source: review 11-18 #13; safety scorecard 13, risk 6
+- Rules: R25
+
+A conversion is implicit only when it is exact. One that can round names
+its rounding after the value, never converts into a set item or map
+key, and is listed by `lane units`.
+
+#### LN-028: Angles and wrapping arithmetic
+- Status: decision needed
+- Source: review 11-18 #14; safety scorecard 14; notes OQ 12
+- Rules: R18, R63
+
+Radians now exist beside turns (R18). Still open: wrapping (modular)
+arithmetic for headings and timers; wrapping bit patterns cover hashes
+only.
+
+#### LN-029: The scope of the plan
+- Status: wontfix (R52)
+- Source: review 11-18 #15; safety scorecard 15, next 3
+- Rules: R52
+
+The reviewers called the plan (a self-hosted compiler, many targets, an
+own prover, a WCET tool, an RTOS, qualification) many person-decades,
+and asked to defer R90 and record and replay. The owner keeps it:
+standing alone takes priority (R52).
+
+#### LN-030: Hidden changes through methods
+- Status: fixed (R85, R92, 51fcb70)
+- Source: safety risk 4, next 1; learnability (R85 against R37 and R92, simplification 4)
+- Rules: R37, R85, R92
+
+`x.f();` and `take_*` changed values with no visible `:=`. A change is
+now always written `x := x.f(...);` (the statement form is L0809), and
+collection methods never change the collection.
+
+#### LN-031: Defaults that hide absence (`otherwise`)
+- Status: fixed (R91, c6ff28a)
+- Source: AoC 2015 findings 30, 39; safety risk 1, scorecard 4
+- Rules: R82, R91
+
+`find(":") otherwise 0` turned malformed input into a plausible 0. There
+is no null default now. The 71 defaults in the AoC days became guards
+and outcomes, which exposed four silent bugs.
+
+#### LN-032: `add` on a full collection has no outcome
+- Status: decision needed
+- Source: safety risk 1, next 1; certification D3
+- Rules: R38, R92
+
+Adding to a full queue, set or map stops the program (L1018). A
+certified build with no run-time checks (D3) needs either an outcome
+(`full`) or a proof that the collection has room.
+
+#### LN-033: Sorted collections: keys, equal items, timing
+- Status: decision needed
+- Source: safety risk 7
+- Rules: R17, R24, R88, R92, R103
+
+Keys that carry error can't use `==` or `<`, a set used as a priority
+queue merges equal entries, and insertion cost and WCET aren't stated
+as a function of capacity. Proposed: exact keys only, a separate heap,
+and stated timing. Items sort by declaration order (R92, R103), not by
+R24's reordered layout.
+
+#### LN-034: Array parameters of any length
+- Status: decision needed
+- Source: safety risk 9, next 2
+- Rules: R75
+
+The proofs and WCET of a function with a `name[]` parameter depend on
+its call sites. Proposed: require a maximum length in `requires`.
+
+#### LN-035: No hardware access model
+- Status: open
+- Source: review 11-18 other; notes 11.3
+- Rules: R53, R62
+
+Read-to-clear and write-1-to-clear fields, required access width,
+barriers, unlock sequences (ENDINIT), interrupt priorities and volatile
+access aren't designed yet.
+
+#### LN-036: Automotive topics not covered
+- Status: open
+- Source: review 11-18 other
+
+E2E protection, freedom from interference, watchdogs, NvM, ECC RAM
+initialization, linker sections, and binary delivery with proof
+certificates.
+
+#### LN-037: No sample time or multirate typing
+- Status: open
+- Source: review 11-18 other
+
+The sample time (`dt`) and discretization are the heart of control code,
+and nothing in the types carries them.
+
+#### LN-038: No user generics
+- Status: wontfix (R16)
+- Source: review 11-18 other
+- Rules: R16
+
+Without generics, each container or solver is a built-in (a larger
+qualified core) or a hand copy. R16 stands: the language provides
+fixed-capacity building blocks.
+
+#### LN-039: Parentheses around comparisons inside `and` and `or`
+- Status: decision needed
+- Source: review 11-18 other; notes OQ 8
+- Rules: R14
+
+"A comparison binds tighter" is the same in every language, so
+`(a < b) and (c < d)` could drop its parentheses safely.
+
+#### LN-040: No precedence means deep parentheses
+- Status: wontfix (R14)
+- Source: AoC 2015 finding 36
+- Rules: R14
+
+`((a - b) - (2 * y)) - 1` is the price of having no precedence, which is
+a founding rule.
+
+#### LN-041: No conditional expression
+- Status: open
+- Source: AoC 2015 finding 19; review 11-18 must-have 5
+- Rules: R47, R69
+
+Choosing between two values needs a variable, a default and a context.
+
+#### LN-042: `return` had no `if` form
+- Status: fixed (R47)
+- Source: AoC 2015 findings 5, 19; notes OQ (from the AoC 2015 samples)
+- Rules: R47
+
+`return city__count if same__flag;` works now, like `leave … if`.
+
+#### LN-043: Counted loops
+- Status: fixed (R76, R77, 5042bb7)
+- Source: AoC 2015 finding 15; review 11-18 must-have 5
+- Rules: R76, R77
+
+For-each contexts and `context_x.restarts() < N` replace the five-line
+counted loop and its off-by-one.
+
+#### LN-044: One result per function
+- Status: fixed (R79, R82, R38; fac55de, 2c298c7)
+- Source: AoC 2015 findings 1, 12; review 11-18 #7, must-have 2
+- Rules: R38, R79, R82
+
+Records, nullable results and outcomes give several results, or "none",
+from one function.
+
+#### LN-045: Containers, and maps keyed by text
+- Status: fixed (R92, R95, 239de47)
+- Source: AoC 2015 finding 10; review 11-18 must-have 4
+- Rules: R88, R92, R95
+
+Queues, sets and maps with fixed capacity, and named text types as map
+keys, replaced hand-hashed tables and parallel arrays.
+
+#### LN-046: No choice types
+- Status: fixed (R80, R81, fac55de)
+- Source: AoC 2015 finding 16
+- Rules: R80, R81
+
+Choices and `on` replace bare numbers; leaving a member out is L0811.
+
+#### LN-047: Arrays indexed by a choice
+- Status: fixed (R102, 32ab584)
+- Source: AoC 2015 finding 34; AoC 2016 finding 4
+- Rules: R102
+
+Turning tables and register files are constant arrays indexed by a
+choice, with no `on`.
+
+#### LN-048: Bit operations
+- Status: fixed (R63, e724ac1)
+- Source: AoC 2015 finding 6; review 11-18 must-have 7
+- Rules: R63
+
+#### LN-049: Sorted sets sorted only smallest first
+- Status: fixed (R103, ddef84b)
+- Source: AoC 2016 finding 5
+- Rules: R103
+
+A set names its own order, so "most common first, ties alphabetical" no
+longer stores a negated count.
+
+#### LN-050: Text couldn't be sliced or compared in parts
+- Status: fixed (R84, 239de47)
+- Source: AoC 2015 finding 11
+- Rules: R21, R84
+
+Views, `starts_with`, `find`, and whole-array `:=` and `==` replaced
+character-by-character comparison.
+
+#### LN-051: Rows of a 2-D array, and example input
+- Status: fixed (86b2804; `\n` in literals)
+- Source: AoC 2015 finding 26; AoC 2016 findings 2, 10
+- Rules: R42, R84
+
+A row is read where an array is read and assigned whole
+(`grid[i] := row;`), and an example input is one literal with `\n`.
+
+#### LN-052: Arrays couldn't be initialized from a call
+- Status: fixed (R42)
+- Source: AoC 2015 finding 3
+- Rules: R42
+
+Every day now declares `input__text[INPUT_CAPACITY__COUNT_I] := read_file(...)`
+in one step.
+
+#### LN-053: An array can't be refilled in one statement
+- Status: open
+- Source: AoC 2015 finding 4
+- Rules: R42
+
+`grid__flag := { all true };` is L0201: the fill form is only an
+initializer.
+
+#### LN-054: Record literals are long
+- Status: open
+- Source: AoC 2015 finding 23
+- Rules: R87
+
+A literal names every field, one per line, so a two-field record takes
+four lines. Recipes have no constants, so capacities are repeated by
+hand.
+
+#### LN-055: No constant collections
+- Status: open
+- Source: AoC 2015 finding 28; notes OQ (containers)
+- Rules: R83
+
+A fixed table is a `variable` map filled by assignments. Wanted: a
+constant collection with a literal.
+
+#### LN-056: Collections can't be fields, elements or payloads
+- Status: open
+- Source: AoC 2015 finding 40; notes OQ (containers)
+- Rules: R38, R92
+
+A record can't hold a collection, so an outcome can't carry "the map, or
+the malformed line", and readers that build a collection read their
+lines in the procedure instead.
+
+#### LN-057: No `remove(key)` on sets and maps
+- Status: open
+- Source: notes OQ (containers), OQ 25
+- Rules: R92
+
+#### LN-058: A local can't take its argument's shape
+- Status: decision needed
+- Source: AoC 2016 findings 20, 39; notes OQ 13a
+- Rules: R42, R75
+
+A function's locals and result have constant sizes, so 2016 day 8's
+screen is always 6 by 50, and day 16's example builds a 35-million
+character array to grow "1" into "100". To decide: a local declared as a
+copy of an array parameter, and how an array result's size is stated.
+
+#### LN-059: Giving a number its unit takes a constant
+- Status: open
+- Source: AoC 2015 finding 38; AoC 2016 finding 35
+- Rules: R96, R101
+
+A number parsed by hand is a `count`, and giving it a unit takes a
+`ONE__X_I` constant (`GROUND + (restarts() * ONE__FLOORS_I)`). Wanted: a
+lighter way.
+
+#### LN-060: Guards fit only `leave`, `restart` and `return`
+- Status: open
+- Source: coreutils finding 6
+- Rules: R47, R51
+
+`length__count_i += 1 if not in__flag;` is L0201. Proposed: a trailing
+guard on `++`, `--`, `+=` and `-=`.
+
+#### LN-061: No guard form for outcomes
+- Status: open
+- Source: coreutils finding 4
+- Rules: R38, R91
+
+Each `write_file` takes ten lines of `on` when most callers only stop or
+report. Proposed: `leave context_x if w is FAILED__WRITE_RESULT;`.
+
+#### LN-062: A nullable value can't be compared with a present one
+- Status: open
+- Source: AoC 2016 finding 50
+- Rules: R82, R91, R94, R106
+
+"Is the operand register c?" is `(x is not null) and (x == C)`, written
+out each time. Fix: allow `==` and `!=` between a nullable value and a
+present one (a flag, not a default), or name the `and` form in L0815's
+help.
+
+#### LN-063: Digit separators
+- Status: decided (R105, 683f659)
+- Source: AoC 2016 finding 42
+- Rules: R105
+
+`4_294_967_295` is to be built. The grouping rule (threes for decimals
+of five or more digits, fours for hex and binary) is still to confirm.
+
+#### LN-064: Rounding on whole-number division
+- Status: decided (R104, 683f659)
+- Source: notes OQ 11, R65 status
+- Rules: R25, R65, R104
+
+Division that can leave a remainder names its rounding, as a conversion
+does. To be built.
+
+#### LN-065: Bounded recursion syntax
+- Status: decision needed
+- Source: notes OQ 0a, 0d
+- Rules: R5
+
+A contract-style line such as `recursion at most 64;`, with a measure
+that decreases, settled together with `requires` and `ensures`.
+
+#### LN-066: Bounded fractions (`_r`)
+- Status: decision needed
+- Source: notes OQ 1
+- Rules: R70
+
+A value with "resolution 1/10" that can still hold 1/3 exactly. Candidate:
+numerator and denominator stored, the denominator bounded, results
+rounded to the nearest such fraction.
+
+#### LN-067: Units with SI prefixes
+- Status: decision needed
+- Source: notes OQ 4
+- Rules: R74
+
+Whether prefixed units need explicit renderings.
+
+#### LN-068: Syntax for array operations, variants and test doubles
+- Status: decision needed
+- Source: notes OQ 6, R43 status
+- Rules: R34, R43
+
+Substitution at the `.liner` boundary (variants, test doubles) isn't
+built, and its syntax, like that of array operations, isn't settled.
+
+#### LN-069: Units of intermediate results
+- Status: decision needed
+- Source: notes OQ 13
+- Rules: R4, R96
+
+#### LN-070: Domain types, quantity kinds and declared operations
+- Status: decision needed
+- Source: notes OQ 13b, R4 status, 13.7
+- Rules: R4
+
+Dimensions are checked, but quantity kinds (torque and energy share a
+dimension), declared operations and domain types in recipes aren't
+designed or built.
+
+#### LN-071: Hardware addresses without pointers
+- Status: decision needed
+- Source: notes OQ 19a, R62 status
+- Rules: R62
+
+DMA buffers need an address. Proposed: statically placed buffers, and one
+restricted, reported built-in that hands an address to a register.
+
+#### LN-072: Concurrency and timing architecture
+- Status: decision needed
+- Source: notes OQ 23, R53 status, 11.1
+- Rules: R53
+
+Tasks, channels and protected objects are proposed, not designed.
+
+#### LN-073: Conflicts between libraries' recipes
+- Status: decision needed
+- Source: notes OQ 26
+- Rules: R26, R96
+
+#### LN-074: Named dimensions
+- Status: decision needed
+- Source: notes R56 status
+- Rules: R33, R56
+
+`grid__flag[x: 140, y: 140]` is proposed; its syntax isn't final.
+
+#### LN-075: Complexity limits
+- Status: decision needed
+- Source: notes R41 status
+- Rules: R41
+
+HIS-style limits on nesting, complexity and size, enforced by the
+linter, are proposed.
+
+#### LN-076: A shared module's types must live at the project root
+- Status: open
+- Source: AoC 2016 finding 49, pain point 4
+- Rules: R26, R43; L0849
+
+A type a module's signature names must be in a recipe both the module
+and its importer read, so the assembunny types sit in the root recipe
+under names that avoid every year's. Proposed: a module exports types
+from its own recipe, imported by name.
+
+#### LN-077: Text has no `\b` escape
+- Status: open
+- Source: coreutils finding 7
+- Rules: L0103
+
+`fold` writes `to_bits8(8)` for a backspace. Proposed: `\b`, or a
+general `\xHH`.
+
+#### LN-078: Positions counted back from the last item in use
+- Status: open
+- Source: AoC 2016 finding 51
+- Rules: R99
+
+Undoing steps reads
+`steps[first + ((count__count_i - 1) - context_steps.restarts())]`; a
+`last` anchor doesn't help, since the capacity is past the steps in use.
+
+---
+
+## Compiler and checker
+
+#### LN-079: Names without `__` skip the type rules
+- Status: open
+- Source: learnability (error-message table); safety risk 3, scorecard 12, next 2
+- Rules: R1, R2, R70
+
+`variable steps := 5;` is accepted, with no type, unit or representation
+letter. Proposed: refuse a name with no type (R2).
+
+#### LN-080: The prover isn't built
+- Status: open
+- Source: notes 13.7, 12.1; review 11-18 #3; certification D3
+- Rules: R22, R100
+
+Range, index, division and overflow obligations are checked at run time
+in stage 0. Until the prover discharges them, no AoC program is proved,
+and stage 0 builds are development builds.
+
+#### LN-081: An intermediate beyond 64 bits passes the checker
+- Status: open
+- Source: AoC 2016 finding 32; safety risk 3, next 2
+- Rules: R14, R22, R86
+
+`lane ranges` shows an intermediate up to 10^19, the VM and the
+tree-walker give the exact answer, and native code stops with L1009.
+5.3 says such a subexpression is a compile error. The spec, the VM
+(128-bit) and native code (64-bit) mean three things by a whole number.
+
+#### LN-082: A run-time constant can't declare a range
+- Status: open
+- Source: AoC 2016 finding 33
+- Rules: R22, R98
+
+`constant LENGTH__COUNT_I range 0 to 55 := message__text.size();` is
+L0721, and `range ?` doesn't read `requires`, so a `variable` repeats the
+precondition.
+
+#### LN-083: `range ?` gives up on totals over input
+- Status: open
+- Source: AoC 2015 finding 42; AoC 2016 findings 36, 44
+- Rules: R98
+
+83 of 190 locals don't calculate: mostly running totals in loops over
+input whose length isn't known when compiling, and hand-written number
+parsers. Relations between two values (`n - p`, `LOW - next` inside
+`if LOW > next`) aren't used, so checks stay where values are large.
+
+#### LN-084: A narrower parameter range is checked only at run time
+- Status: open
+- Source: coreutils finding 8
+- Rules: R22, R98
+
+`fold` passes a column `0 to COLUMN_LIMIT` to a parameter
+`0 to COLUMN_LIMIT - 8` with no report when compiling. Proposed: report
+the narrowing at the call, or ask for a proof.
+
+#### LN-085: A guard narrows a variable, not a field
+- Status: open
+- Source: AoC 2016 finding 31
+- Rules: R22
+
+After a guard on `y__operand_n.value__count_i`, storing it in a narrower
+field keeps a run-time check. Proposed: narrow a field of a constant or
+parameter as a variable is narrowed.
+
+#### LN-086: Guards that can never fire
+- Status: open
+- Source: AoC 2015 finding 29; AoC 2016 findings 41, 51, pain point 2
+- Rules: R82, R92, R100
+
+A map read for a key from the same map, `index_of` after `add`,
+`first()` after `size() > 1`, and `find` already checked in another
+function all stay nullable. The guards they need never fire, which R100
+forbids in spirit, and they keep decision and MC/DC coverage below 100%.
+
+#### LN-087: A store in an arm doesn't carry past the context
+- Status: open
+- Source: AoC 2016 finding 34
+- Rules: R82
+
+An arm that fills a missing value ("get or insert") leaves the variable
+nullable after the context (L0815).
+
+#### LN-088: A context arm that always returns proved nothing
+- Status: fixed (R82, ddef84b)
+- Source: AoC 2016 finding 19
+- Rules: R82
+
+A context with one arm that never leaves to the lines after it now
+proves its condition false, like a guard.
+
+#### LN-089: A nullable choice proved present can't be acted on
+- Status: open
+- Source: AoC 2016 finding 30
+- Rules: R81, R82; L0811, L0701
+
+After a guard, `on` over the value is still L0811, whose help gives the
+same error, and a non-nullable copy checks and runs but doesn't build
+natively (L0701).
+
+#### LN-090: A view of an array of nullable values is refused
+- Status: open
+- Source: AoC 2016 finding 47
+- Rules: R82, R84
+
+The elements may be null, not the array, but any view of it is L0815.
+
+#### LN-091: L0827's help writes `first` twice
+- Status: open
+- Source: AoC 2016 finding 46
+- Rules: R99; L0826, L0827
+
+The suggested index counts the anchor twice, and the checker accepts it
+because `first` is 0. Fix: suggest `first + (width__count_i - 1)`, and
+make `first` inside the term L0826.
+
+#### LN-092: A text constant from a call needs its size written
+- Status: open
+- Source: AoC 2016 finding 43
+- Rules: R42; L0609
+
+The function's result has a fixed size, but the constant must repeat
+it, and the help suggests a literal.
+
+#### LN-093: A record named `…_Set` reads as a collection
+- Status: open
+- Source: coreutils finding 5
+- Rules: R89; L0807, L0821
+
+The messages never name the clash with the collection suffix. Proposed:
+refuse such a record name where the recipe declares it, naming R89.
+
+#### LN-094: No unused-variable diagnostic; module-level variables accepted
+- Status: open
+- Source: certification 3.6
+- Rules: R53
+
+#### LN-095: Stage 0 has three rounding names, R25 has five
+- Status: open
+- Source: notes R25 status, 4.5, 13.7; commit 683f659
+- Rules: R25
+
+R25 names five directions (`round_toward_negative` and so on); stage 0
+and sections 4.5 and 13.7 still use `round_down`, `round_up` and
+`round_nearest`.
+
+#### LN-096: `point`, `of` and `offset` aren't reserved yet
+- Status: open
+- Source: notes R93 status
+- Rules: R93
+
+#### LN-097: A text helper on a call's result was refused
+- Status: fixed (86b2804)
+- Source: AoC 2016 finding 3
+- Rules: R85
+
+#### LN-098: Follow-on errors after a misspelt function
+- Status: fixed (86b2804)
+- Source: AoC 2016 finding 9
+
+#### LN-099: An outcome member took the name of a value
+- Status: fixed (ddef84b)
+- Source: AoC 2016 finding 18
+- Rules: R28, R38
+
+The clash is now one error naming the member.
+
+#### LN-100: Gaps found by AoC 2015 days 11-18
+- Status: fixed (25900b3, 4a2cb66, 3123873)
+- Source: AoC 2015 finding 32
+
+Null proofs in statement order, row views read in place, one error for a
+name clash, constant arithmetic in sizes, 2-D text lists padded alike on
+both engines, and targeted help.
+
+#### LN-101: Gaps found by AoC 2015 days 19-25
+- Status: fixed (3eb4ce0)
+- Source: AoC 2015 finding 36
+
+A character passed as text, a leading `+` in `parse_integer`, module
+constants that call functions, one error per case clash, and
+`leave … if x is null;` proving `x` present.
+
+#### LN-102: Messages for newcomer mistakes
+- Status: fixed (1b3d15a, fac55de, 239de47)
+- Source: review 11-18 other; learnability (error-message table)
+
+Targeted errors for other languages' keywords (L0212), `*=`, misused
+`++`, nullables, views, methods and collection names; L0405's help now
+suggests `digit_value__count_i`.
+
+#### LN-103: Run-time errors show no values or call stack
+- Status: open
+- Source: review 11-18 other; notes 13.5
+
+#### LN-104: Units weren't checked
+- Status: fixed (R96, 28bdb09, f1d5e13)
+- Source: AoC 2015 findings 7, 31, 37; AoC 2016 findings 13-16; review 11-18 #12; safety next 2
+- Rules: R96, R101
+
+Units are checked from recipes. The checker found mismatches in nine
+2015 days and four kinds in 2016 (units used for positions or counts, an
+ID used as a rotation), all fixed in the programs.
+
+#### LN-105: Ranges exposed unchecked input in the AoC days
+- Status: fixed (3099d8e, 1553050)
+- Source: AoC 2015 finding 44; AoC 2016 findings 25, 26
+- Rules: R22, R98
+
+Overflows, negative spans and walks off the grid that went on silently
+are now malformed lines or L1020 stops.
+
+---
+
+## Engines and native
+
+#### LN-106: Widths don't follow ranges yet
+- Status: open
+- Source: notes R86 and R22 status, OQ 14x, 5.2
+- Rules: R22, R86
+
+Every whole number is 64-bit natively and 128-bit in the VM.
+
+#### LN-107: Wide integers on small processors
+- Status: open
+- Source: notes OQ 14
+- Rules: R86
+
+The direction is set (multi-word arithmetic, identical results on every
+target); nothing is built.
+
+#### LN-108: Fixed point (`_q`) isn't built
+- Status: open
+- Source: notes 13.7
+- Rules: R70
+
+#### LN-109: The VM's memory per element
+- Status: open
+- Source: AoC 2015 finding 20; AoC 2016 finding 39, pain point 3
+- Rules: R86
+
+Every value is a 32-byte cell: 493 MB for 16 MB of digits (2015 day 10),
+1.64 GB for 2016 day 16. Wanted: flags, characters and small ranged
+numbers stored at their width, and a report of memory per array.
+
+#### LN-110: An empty collection costs its capacity in the VM
+- Status: open
+- Source: AoC 2016 finding 40, pain point 3
+- Rules: R92
+
+A function that declares a 4,000,000-item queue takes 41 ms a call.
+Proposed: let storage grow up to the capacity, which stays a limit.
+
+#### LN-111: Native result slots aren't shared
+- Status: open
+- Source: AoC 2016 finding 39
+
+Each call's result has its own stack slot, so five 35 MB results give a
+244 MB stack though no two are alive at once.
+
+#### LN-112: Large arrays and records copied through calls
+- Status: open
+- Source: AoC 2015 findings 13, 34; AoC 2016 days 21-25 times, pain point 3; notes OQ (from the AoC 2015 samples)
+- Rules: R37
+
+The VM shares arrays, records and collections (c14fe23), but native
+code copies them: 2016 day 25 copies its 64-instruction computer each
+step (410 ns an instruction, against day 12's 51 ns). Proposed:
+read-only references for arguments and results, and an in-place
+`x := f(x)`.
+
+#### LN-113: `.size()` reads the whole text each time
+- Status: open
+- Source: AoC 2016 finding 48, pain point 3
+- Rules: R21, R58
+
+`.size()` reads like `.length` but scans N characters; reading it once
+made 2016 day 24 19 to 45 times faster. Proposed: keep a text's used
+length beside it, or a lint for `.size()` in a loop that doesn't change
+the text.
+
+#### LN-114: A line loop copied the rest of the input
+- Status: fixed (R84, ddef84b)
+- Source: AoC 2016 finding 17
+- Rules: R84
+
+A view is a pointer and a length on every engine.
+
+#### LN-115: Removing the smallest item shifted the whole set
+- Status: fixed (3eb4ce0)
+- Source: AoC 2015 finding 33
+- Rules: R92
+
+#### LN-116: Speed for AoC
+- Status: fixed (27991f2, e956b15, 0e0c217)
+- Source: review 11-18 other, must-have 1
+
+A slot-resolved VM, a release build and native executables.
+
+#### LN-117: A number past 64 bits in the input crashes natively
+- Status: open
+- Source: AoC 2016 finding 38
+- Rules: R100
+
+`parse_integer()` gives a value in the VM and stops with L1009 natively,
+so validation where the value enters can't help. Proposed: null for
+digits that don't fit 64 bits, on every engine.
+
+#### LN-118: Nullable text and bit patterns don't build natively
+- Status: open
+- Source: AoC 2016 note after finding 43, pain point 4; notes 13.7
+- Rules: R82; L0701
+
+#### LN-119: Native gaps found by coreutils
+- Status: open
+- Source: coreutils finding 9
+- Rules: L0701
+
+A for-each over a view of an array the body changes, and a hex literal
+passed as a `bits8` argument, don't compile natively, though the VM runs
+both.
+
+#### LN-120: A 2-D character array listed as texts didn't build natively
+- Status: fixed (86b2804)
+- Source: AoC 2016 finding 1
+- Rules: R42
+
+#### LN-121: Type errors known when compiling became native stops
+- Status: fixed (R100, c08bef2)
+- Source: safety risk 2; certification 3.6
+- Rules: R100; L0834
+
+A type error certain from the program is a check error (L0834); any
+other is a native build error, never a compiled stop.
+
+#### LN-122: Some stops decided when compiling are still compiled
+- Status: open
+- Source: certification 4.6, 4.7 item 7; safety risk 2
+- Rules: R100; L0620, L1011
+
+A length or size known not to fit (L1011, L0620, a literal beyond 64
+bits) still compiles to a stop. They should be check errors.
+
+#### LN-123: Stack margins are asserted, not derived
+- Status: open
+- Source: safety native
+- Rules: R5
+
+`OS_STACK_BYTES` and `STACK_BYTES` are fixed numbers, not derived.
+
+#### LN-124: Optimisation and template code
+- Status: decided (notes 13.1)
+- Source: review 11-18 other
+- Rules: R15
+
+Template code may cost two to five times `-O2`. Decided: optimisations
+are allowed only when they keep the tracing to source and are documented
+and verified; the compiler reports other opportunities.
+
+---
+
+## Standard library
+
+#### LN-125: No standard-library modules yet
+- Status: open
+- Source: notes R72 status, OQ 21, OQ (from the AoC 2015 samples); AoC 2015 finding 14; review 11-18 must-have 3
+- Rules: R72
+
+`print`, `read_file` and the text helpers are built-ins; R72 wants them
+in modules a program imports. Reading lines, parsing numbers and
+choosing the input file from the command line aren't designed.
+
+#### LN-126: Helpers copied between programs
+- Status: fixed (R26, 2c298c7, 1278e14)
+- Source: AoC 2015 findings 14, 25, 39, 40
+- Rules: R26, R43
+
+The shared helpers and MD5 are modules; 29 copies went.
+
+#### LN-127: Numbers in aligned columns
+- Status: open
+- Source: AoC 2016 finding 6
+
+`parse_integer` gives null at a leading space, so each number needs two
+loops. Proposed: skip leading spaces, or `t.find_not(" ")`.
+
+#### LN-128: `find` drops a pattern's trailing spaces silently
+- Status: open
+- Source: AoC 2016 finding 29
+- Rules: R21
+
+`find(" a ")` also matches `" and"`. Proposed: a warning for a pattern
+with trailing spaces, or a pattern that keeps them.
+
+#### LN-129: CRLF input
+- Status: open
+- Source: AoC 2015 finding 36; AoC 2016 finding 51
+
+A Windows line ending stops with L1011 or makes line 1 malformed.
+Wanted: a line helper that drops `\r`.
+
+#### LN-130: No `\r` or `\t` escape
+- Status: fixed (ddef84b)
+- Source: AoC 2016 finding 21
+- Rules: L0103
+
+#### LN-131: No search from the end
+- Status: fixed (86b2804)
+- Source: AoC 2016 finding 7
+
+`t.find_last(other)`.
+
+#### LN-132: Set membership read indirectly
+- Status: fixed (R92, 86b2804)
+- Source: AoC 2016 finding 8
+- Rules: R92
+
+`s.contains(x)` and `m.contains(key)`.
+
+#### LN-133: No character from a code
+- Status: fixed
+- Source: AoC 2015 finding 22
+
+`character_from_code` is a built-in.
+
+#### LN-134: No way to sort an array
+- Status: open
+- Source: AoC 2016 finding 27; review 11-18 must-have 6; notes OQ 25, 13.8b
+- Rules: R16, R88
+
+A sorted set merges equal items, so 2016 day 11 wrote an insertion sort.
+Wanted: a language-provided `sorted()`.
+
+#### LN-135: Next-permutation and search helpers
+- Status: open
+- Source: AoC 2015 finding 17; notes 13.8b
+- Rules: R5, R16
+
+A queue now serves as the stack (R92). Still wanted: `next_permutation`,
+and a stated pattern for turning depth-first recursion into a context
+with a stack.
+
+#### LN-136: gcd, lcm and powmod
+- Status: open
+- Source: review 11-18 must-have 8
+
+#### LN-137: Formatting and asserts
+- Status: open
+- Source: review 11-18 must-have 9
+
+#### LN-138: Big integers
+- Status: open
+- Source: review 11-18 must-have 10
+
+Low priority.
+
+#### LN-139: A state machine library
+- Status: decided (R107, 683f659)
+- Rules: R107
+
+The design is to come.
+
+---
+
+## Tooling
+
+#### LN-140: Pinned libraries (`use lib`)
+- Status: open
+- Source: notes R26 status, 13.7
+- Rules: R26
+
+#### LN-141: The Lane Plain English checker
+- Status: decided (R90)
+- Source: notes R90 status
+- Rules: R90
+
+Not built.
+
+#### LN-142: The comment lint and checked doc references
+- Status: decided (R68)
+- Source: notes R68 status, 13.8a
+- Rules: R68
+
+The tooling is planned.
+
+---
+
+## Certification
+
+#### LN-143: Do `and` and `or` stop early? (D1)
+- Status: decided (R106, 683f659)
+- Source: certification D1
+- Rules: R106
+
+Yes: left to right, stopping once the result is known; coverage is
+masking MC/DC.
+
+#### LN-144: `xor`, `==` and `!=` on flags (D2)
+- Status: decision needed
+- Source: certification D2, 3.6, section 7; AoC 2016 finding 37
+- Rules: R63, R106
+
+`xor` on two flags passed the checker and then stopped on every engine;
+it is now refused when checking (L0834, c08bef2), though the notes allow
+it. Recommended: (a) `xor` works on flags, and `==` and `!=` between
+flags count as Boolean operators (Taster already counts them so).
+
+#### LN-145: Must every inserted check be removable by proof? (D3)
+- Status: decision needed
+- Source: certification D3, 4.6, 4.7 item 7; safety risk 2, native, next 1
+- Rules: R100
+
+Recommended: (a) a certified build has no run-time checks; one the
+prover can't discharge is a compile error. The alternative keeps checks
+in flight code, routed to a declared safe-state handler, with branches
+no test can take. Needs LN-080, LN-032 and LN-018.
+
+#### LN-146: The source for traceability once modules are merged (D4)
+- Status: decision needed
+- Source: certification D4
+
+Recommended: (a) the files as written. Stage 0 already follows it.
+
+#### LN-147: Coverage of shared branches, `compare` and choice tables (D5)
+- Status: decision needed
+- Source: certification D5, 7.7
+
+Recommended: (b) each member once at Level A. Taster counts it for `on`,
+but not yet for choice-indexed tables or `compare`.
+
+#### LN-148: A flag computed with operators and used later (D6)
+- Status: decision needed
+- Source: certification D6
+
+Recommended: (a) counted where it is written, and again where it steers
+control flow.
+
+#### LN-149: Restart counters (D7)
+- Status: decision needed
+- Source: certification D7
+- Rules: R77
+
+Recommended: (b) a counter only where `.restarts()` is read. Native code
+follows it; the bound for never-ending contexts is LN-012.
+
+#### LN-150: Contracts in certified builds (D8)
+- Status: decision needed
+- Source: certification D8
+
+Recommended: (a) proof obligations only, no code.
+
+#### LN-151: Packaging the qualified tools (D9)
+- Status: decision needed
+- Source: certification D9, 7.7
+
+Recommended: (b) the qualified functions as a second small executable in
+the same download.
+
+#### LN-152: No object-code listing
+- Status: fixed (c08bef2)
+- Source: safety native
+
+`lane build --listing` lists every instruction under its source line or
+a catalogued piece of inserted code, snapshots (for-each copies)
+included.
+
+#### LN-153: The listing checker
+- Status: open
+- Source: certification 4.7 item 1; safety native
+
+The listing is written from the compiler's own tags; only the decoding
+is independent. A separate, qualified checker must confirm each
+instruction against its template.
+
+#### LN-154: Template IDs per source operation
+- Status: open
+- Source: certification 4.7 item 2
+
+#### LN-155: The condition table for Taster
+- Status: open
+- Source: certification 4.7 item 3
+
+#### LN-156: The published catalogue and the runtime's evidence
+- Status: open
+- Source: certification 4.7 item 4; safety native
+
+Requirements, tests and object-level MC/DC per catalogue entry and per
+runtime routine; the runtime is target software that needs its own
+evidence.
+
+#### LN-157: Data and the memory map aren't listed
+- Status: open
+- Source: certification 4.7 item 5
+
+#### LN-158: Hashes of the sources and toolchain in the listing
+- Status: open
+- Source: certification 4.7 item 6
+
+#### LN-159: Taster measures the VM, not the executable
+- Status: open
+- Source: certification 7.7
+
+#### LN-160: Requirement IDs and the test harness
+- Status: open
+- Source: certification 7.7
+
+Taster can't yet refuse a test without a requirement ID (F04, F11).
+
+#### LN-161: Taster recognizes flags by form, not by type
+- Status: open
+- Source: certification 7.7
+
+#### LN-162: Claims about the certification process
+- Status: decided (certification section 5)
+- Source: review 11-18 other
+
+Test generation and developer contracts aren't independence, and a
+prover that reduces testing is TQL-4. Section 5 sets each tool's level;
+the compiler is verified per build, not qualified.
+
+---
+
+## coreutils
+
+The process interface (notes 13.10) was added for coreutils in the
+smallest form that fits Lane's rules. Each piece is a placeholder for the
+owner to redesign, ideally as standard-library modules (R72), so each is
+`decision needed`.
+
+#### LN-163: Program arguments (provisional)
+- Status: decision needed
+- Source: notes 13.10; coreutils status, blockers note
+- Rules: R45, R72
+
+`argument_count()` and `argument(position)` are built-ins rather than a
+parameter of `main`, so any procedure can read them. An argument longer
+than a 64 KiB chunk stops with L1011.
+
+#### LN-164: The exit status (provisional)
+- Status: decision needed
+- Source: notes 13.10
+- Rules: R7, R37
+
+`set_exit_status(status)` sets the status for a normal end, so every
+path still ends in `return`. A run-time error always exits with 1.
+
+#### LN-165: Raw bytes as a `Byte_Chunk` (provisional)
+- Status: decision needed
+- Source: notes 13.10; coreutils finding 3, blockers note
+- Rules: R21, R84
+
+Arguments and reads come as fixed 64 KiB chunks of `bits8`, and every
+use repeats `[first for NAME.size__count_i]`. Suggested: a view of the
+used part.
+
+#### LN-166: Standard output and standard error (provisional)
+- Status: decision needed
+- Source: notes 13.10
+
+`write_output` and `write_error` write exactly what they are given. A
+closed pipe stops `lane run` with L1022 and ends a Linux executable by
+`SIGPIPE`'s default action.
+
+#### LN-167: Reading files and standard input (provisional)
+- Status: decision needed
+- Source: notes 13.10; coreutils blockers note
+- Rules: R38
+
+`open_file`, `read_chunk` and `close_file` give outcomes. A file number
+is a plain whole number a program could forge, and paths are relative to
+the current folder, unlike `read_file`'s.
+
+#### LN-168: Writing files (provisional)
+- Status: decision needed
+- Source: notes 13.10
+- Rules: R37, R38
+
+`create_file`, `append_file` and `write_file` give outcomes; a created
+file gets mode 0666 less the umask.
+
+#### LN-169: The current folder (provisional)
+- Status: decision needed
+- Source: notes 13.10
+
+`current_folder()` gives the path as bytes; on Windows it is converted
+from UTF-16 to UTF-8, while `open_file` reads paths in the ANSI code
+page.
+
+#### LN-170: UTF-8 and multibyte text
+- Status: decision needed
+- Source: coreutils blocker; notes 13.10
+- Rules: R21
+
+Text is 7-bit ASCII, and tools see bytes. Blocks `wc -m`, `cut -c` and
+`fold` by character, `tr` classes beyond ASCII, and quoting of non-ASCII
+names.
+
+#### LN-171: Directories
+- Status: open
+- Source: coreutils blocker
+
+Listing, walking, creating and removing; blocks `ls`, `du`, `mkdir`,
+`rm -r`, `cp -r`, `mv`.
+
+#### LN-172: File metadata
+- Status: open
+- Source: coreutils blocker
+
+Type, size, times, owner, links, inode; blocks `ls -l`, `stat`, `du`,
+`test`, `touch`, `tail -f`, and "input file is output file" in `cat`.
+
+#### LN-173: File modes, links, renaming and removing
+- Status: open
+- Source: coreutils blocker
+
+Blocks `cp`, `mv`, `ln`, `rm`, `truncate`, `dd`.
+
+#### LN-174: Permissions and ownership
+- Status: open
+- Source: coreutils blocker
+
+Blocks `chmod`, `chown`, `id`, `whoami`, `mkdir -m`.
+
+#### LN-175: Time
+- Status: open
+- Source: coreutils blocker
+
+Clock, time zones, formatting and sleeping; blocks `date`, `sleep`,
+`timeout`, `touch`.
+
+#### LN-176: Signals
+- Status: open
+- Source: coreutils blocker
+
+Handling, sending and default actions; `yes` relies on `SIGPIPE`'s
+default action today.
+
+#### LN-177: Environment and running programs
+- Status: open
+- Source: coreutils blocker, status (`pwd -L`)
+
+Blocks `env`, `printenv`, `nohup`, `timeout`, `pwd -L` and
+`POSIXLY_CORRECT`.
+
+#### LN-178: Changing the current folder and resolving paths
+- Status: open
+- Source: coreutils blocker; notes 13.10
+
+Blocks `realpath`, `readlink -f`, `env -C`.
+
+#### LN-179: Locales
+- Status: open
+- Source: coreutils blocker
+
+Messages, collation and number formats; blocks `sort`, `comm`, `join`,
+`numfmt`, and messages outside the C locale.
+
+#### LN-180: Regular expressions
+- Status: open
+- Source: coreutils blocker
+
+Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
+
+#### LN-181: Sorting input larger than static memory
+- Status: decision needed
+- Source: coreutils blocker
+- Rules: R5
+
+`sort`, `tsort` and `shuf` need temporary files and merging, under a
+no-heap rule.
+
+#### LN-182: Decimal numbers
+- Status: open
+- Source: coreutils blocker
+- Rules: R59, R70
+
+Blocks `seq` with fractions, `printf %f`, `sleep 0.5`; waits for fixed
+point (LN-108) or floats (LN-025).
+
+#### LN-183: Seeking and positioned reads
+- Status: open
+- Source: coreutils blocker
+
+`tail` reads a whole file and keeps its end in a 1 MiB ring; also blocks
+`tac`, `dd skip=`, `split -n`.
+
+#### LN-184: Larger or growable static buffers
+- Status: decision needed
+- Source: coreutils blocker
+- Rules: R5
+
+A held line, field or set is limited to what a tool declares (lines over
+64 KiB in `uniq`, ends over 1 MiB in `tail`, more than 32 files in
+`paste`), and R5 forbids a heap.
+
+#### LN-185: No `--help` or `--version`
+- Status: open
+- Source: coreutils status, "What the GNU test suite would take"
+
+GNU's tests check that both exist and exit 0.
+
+---
+
+## Documentation
+
+#### LN-186: Stale text in the design notes
+- Status: open
+- Source: review 11-18 #16; safety scorecard 16 and its list of contradictions, next 3; learnability (stale notes)
+- Rules: R65, R104
+
+Most of the reviewers' list was cleaned up (bf78c85 and later). Still
+stale: R65's status and OQ 11 call division rounding open (R104 decided
+it); 4.5 and 13.7 use the old rounding names (LN-095); the open
+questions from the AoC 2015 samples still list `return … if` (LN-042)
+and say the VM copies each argument (it shares them, 13.7).
+
+#### LN-187: No normative specification or formal grammar
+- Status: open
+- Source: review 11-18 #15, #16; safety native, next 3; notes OQ 27; certification section 5
+
+The design notes describe the language, but no normative specification
+or formal grammar exists, so the VM is not an independent oracle and
+there is no qualification baseline.

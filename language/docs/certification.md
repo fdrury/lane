@@ -563,14 +563,14 @@ plus these limits".
 ### 3.6 Gaps found while writing this outline
 
 - `xor` on flags is refused (L0834, or L1010 at run time) though the
-  notes allow it (D2).
+  notes allow it (D2) (LN-144).
 - Type errors decided from types alone (L1010, L1017) are check errors
   where the checker is sure of the types (L0834), and native build
   errors otherwise; the native back end compiles no stop for them
   (4.6). The checker is sure only where names carry their type; a full
-  type check of single values is still to come.
+  type check of single values is still to come (LN-121).
 - No unused-variable diagnostic; module-level variables still accepted
-  (R53).
+  (R53) (LN-094).
 
 ---
 
@@ -808,7 +808,7 @@ scans the listing of a sample program for each, so they don't come back:
   error (L0701 with the VM's message), never a compiled stop. A length or
   size known when compiling not to fit (L1011, L0620, a literal beyond
   64 bits) is still a compiled stop (catalogue STOP), as `lane run`
-  stops there; making those check errors is open;
+  stops there; making those check errors is open (LN-122);
 - the restart counter of a context that never uses `.restarts()`
   (D7 (b)); a for-each keeps its counter, which is its position;
 - the second call made for `last` of a call's result: a function's
@@ -847,26 +847,28 @@ bound for never-ending contexts, open question 20, is not):
 
 Still needed for full object-code verification (6.4.4.2.b):
 
-1. **The listing checker** (4.4) as a separate, qualified tool
+1. **The listing checker** (4.4) (LN-153) as a separate, qualified tool
    (D9 (b)): today the listing is written by the compiler, from the
    compiler's own tags; only the decoding is independent. The checker
    must confirm every instruction against its template's pattern and
    every routine against its catalogued bytes.
-2. **Template IDs per source operation**: class S is one entry today;
+2. **Template IDs per source operation** (LN-154): class S is one entry today;
    each operation (`CMP-LT-I64`, `ARM-JUMP`, a copy) needs its own
    template and pattern, and class M is only partly separated from S
    (snapshots and argument copies are; record zeroing, padding and
    ordinary copies are still under their statement).
-3. **The condition table** for Taster (1.9), and per-site constants.
-4. **The published catalogue** (4.5): requirements, tests and
+3. **The condition table** for Taster (1.9), and per-site constants
+   (LN-155).
+4. **The published catalogue** (4.5) (LN-156): requirements, tests and
    object-level MC/DC per entry, per runtime routine (each routine is
    named in the listing, under one entry, RUNTIME, today), and the
    changes between releases.
-5. **Data**: the listing covers the code section; literals, failure
+5. **Data** (LN-157): the listing covers the code section; literals, failure
    records, tables and `.bss` (class D) are not listed yet, nor the
    memory map (6.3.5).
-6. **Hashes** of the sources and the toolchain in the listing's header.
-7. **Remaining class C**: every check the prover can't yet discharge
+6. **Hashes** of the sources and the toolchain in the listing's header
+   (LN-158).
+7. **Remaining class C** (LN-145, LN-122): every check the prover can't yet discharge
    stays (D3), and stops decided when compiling (L1011, L0620) should
    become check errors.
 
@@ -925,7 +927,7 @@ Points that shape the plan:
 
 ## 6. Open decisions for the owner
 
-**D1. Do `and` and `or` stop early?**
+**D1. Do `and` and `or` stop early?** (LN-143)
 - (a) Yes, as today in every engine: Lane's MC/DC is masking with early
   stopping (1.7).
 - (b) No, both sides always evaluated: unique-cause MC/DC possible, but
@@ -938,7 +940,7 @@ so safety and null tests can guard the comparison that follows. Pure
 functions (R37) make the early stop invisible except for which
 obligations apply.
 
-**D2. `xor`, `==` and `!=` on flags.**
+**D2. `xor`, `==` and `!=` on flags.** (LN-144)
 - (a) `xor` works on flags as the notes say (both sides evaluated);
   `==`/`!=` between flags count as Boolean operators for coverage; a
   comparison with `true` or `false` is an error (write the flag, or
@@ -950,7 +952,7 @@ obligations apply.
 Recommendation: **(a)**. It matches the notes, keeps every Boolean
 operator visible to Taster, and removes a run-time type error.
 
-**D3. Must every compiler-inserted check be removable by proof (R100)?**
+**D3. Must every compiler-inserted check be removable by proof (R100)?** (LN-145)
 - (a) Yes: a certified build emits no run-time checks. Each check is a
   proof obligation; one the prover can't discharge is a compile error.
   The VM keeps its checks as a development cross-check.
@@ -966,7 +968,7 @@ provably impossible or an outcome; validation of outside values at
 their entry (open question 18). Until then stage 0 builds are
 development builds, and the sequences in 4.6 go now.
 
-**D4. What is the source for traceability once modules are merged?**
+**D4. What is the source for traceability once modules are merged?** (LN-146)
 - (a) The files as written (`.lane`, `.liner`, `.recipe`), through the
   spans stage 0 already records; the merged program is internal.
 - (b) Write the merged program out as a source artifact and trace to
@@ -978,7 +980,7 @@ are traced as the source of conversion factors, layouts and generated
 routines.
 
 **D5. Coverage of shared `on` branches, `compare` outcomes and
-choice-indexed tables at Level A.**
+choice-indexed tables at Level A.** (LN-147)
 - (a) The minimum: each branch once; tables need only statement
   coverage.
 - (b) Each member once: in a shared branch, in a `compare` outcome list,
@@ -988,7 +990,7 @@ Recommendation: **(b)**, in the Lane code standard for Level A and as
 Taster's report. Otherwise moving logic from an operator expression
 into a shared branch or a table lowers what testing must show.
 
-**D6. A flag computed with operators and used later.**
+**D6. A flag computed with operators and used later.** (LN-148)
 - (a) Counted where it is written (DO-178C's definition of decision),
   and again, as one condition, where it steers control flow.
 - (b) Traced through the flag to the branch that uses it.
@@ -996,7 +998,7 @@ into a shared branch or a table lowers what testing must show.
 Recommendation: **(a)**, with Taster showing a flag's later uses beside
 its decision so a reviewer sees the whole logic.
 
-**D7. Restart counters.**
+**D7. Restart counters.** (LN-149)
 - (a) Keep a counter in every context (today).
 - (b) Emit one only where `.restarts()` is used; in a never-ending
   context, `.restarts()` needs a declared bound (R77, open question 20).
@@ -1006,14 +1008,14 @@ statement and the counter overflow in never-ending contexts. Stage 0
 native code follows it for the counters (4.6); the declared bound is
 not built.
 
-**D8. Contracts in certified builds.**
+**D8. Contracts in certified builds.** (LN-150)
 - (a) Proof obligations only: no code.
 - (b) Also checked at run time, as in stage 0.
 
 Recommendation: **(a)**, for the reasons of D3; stage 0 keeps checking
 them at run time.
 
-**D9. Packaging the qualified tools.**
+**D9. Packaging the qualified tools.** (LN-151)
 - (a) Everything in the one `lane` binary, with a protection argument.
 - (b) The qualified functions (listing check, checker rules, Taster,
   trace, harness) as a second small executable in the same download.
@@ -1155,17 +1157,17 @@ didn't run.
 
 ### 7.7 Limits
 
-- **VM only.** Coverage is of the source as the VM runs it, not of the
+- **VM only.** (LN-159) Coverage is of the source as the VM runs it, not of the
   flight executable. Measuring the native executable through the
   listing (1.9, 4.3), and object-code coverage of class G and R code
   (4.2), come later; until then this is development evidence, and the
   differential tests (VM against native) are what connect it to the
   executable.
-- No requirement IDs yet (F04), so it can't refuse a test without one
+- No requirement IDs yet (LN-160) (F04), so it can't refuse a test without one
   (1.9); the harness (F11) will name the runs.
 - Choice-indexed tables (R102, D5 "each member read") are not counted,
-  nor `compare` outcomes (not built).
+  nor `compare` outcomes (not built) (LN-147).
 - Flags are recognised by form and name (7.3), not from the checker's
-  types.
+  types (LN-161).
 - Not qualified (section 5: TQL-5 when relied on); D9 would move it to
-  the separate qualified executable.
+  the separate qualified executable (LN-151).

@@ -88,10 +88,10 @@ meaning.
 
 | # | Rule | Status |
 |---|------|--------|
-| R1 | A value's type is encoded in its name (see 4.1). | Decided; exact name grammar open |
+| R1 | A value's type is encoded in its name (see 4.1). | Decided; exact name grammar open (LN-002) |
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
-| R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet |
+| R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
 | R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
@@ -99,7 +99,7 @@ meaning.
 | R9 | Conditionals are the arms of a named context (R47). Every arm ends in `leave`, `restart`, or `return`. Guards need not be exclusive or exhaustive (R49, R55). | Decided; implemented |
 | R10 | Contexts, arms, and function bodies are delimited by braces, which are always required. | Decided |
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
-| R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open |
+| R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open (LN-001) |
 | R13 | Every statement ends with `;`. One statement per line. | Decided; implemented |
 | R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
@@ -107,13 +107,13 @@ meaning.
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided |
 | R18 | Angles have both units, `turns` and `radians`. The standard math library is written in turns: wrapping and common fractions are exact, especially with `_r` fractions, where 1/360 turn is exact. Radians come from a declared conversion whose 2π factor carries a declared error, so kinematics written in radians still works. | Decided |
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
-| R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open |
+| R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open (LN-008) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. | Decided; implemented |
-| R22 | Integers declare only a range: `variable floor__count_i range -10000 to 10000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open |
+| R22 | Integers declare only a range: `variable floor__count_i range -10000 to 10000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively (LN-095) |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet (LN-140) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -128,43 +128,43 @@ meaning.
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
-| R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed |
+| R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed (LN-075) |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
-| R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec and body implemented in stage 0 (13.3); substitution not yet |
+| R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec and body implemented in stage 0 (13.3); substitution not yet (LN-068) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
-| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open |
+| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open (LN-009) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
 | R49 | Only a chain containing `else if` must end with an `else` arm (L0211), matching MISRA C Rule 15.7. An `else` that only exits must carry a comment saying why (L0210). | Decided; implemented |
 | R50 | License: Apache-2.0. | Decided |
 | R51 | `x++;`, `x--;`, `x += term;` and `x -= term;` are allowed only as statements on their own: never inside an expression or call, and with no prefix form. The right side of `+=`/`-=` is a single term or parenthesized (`x -= (a - b);`, L0114). There is no `*=` or `/=` (L0110). | Decided; implemented |
 | R52 | Lane stands alone: a self-hosted native toolchain takes priority over using existing tools as a certification shortcut. Reviewer advice is adopted only where it doesn't compromise this. | Decided |
-| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists lives in locals of a task's never-ending top-level context. Tasks and interrupts share data only through channels or protected objects. External data uses the calibration and register storage classes. | Decided; mechanisms proposed |
-| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned |
+| R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists lives in locals of a task's never-ending top-level context. Tasks and interrupts share data only through channels or protected objects. External data uses the calibration and register storage classes. | Decided; mechanisms proposed (LN-072) |
+| R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
-| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final |
+| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: 3, y: 5]`, with length `grid__flag.x.length`. | Proposed; syntax not final (LN-074) |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
-| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented |
+| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented (LN-025) |
 | R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
-| R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
+| R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
-| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented. Open: whether `/` should name its rounding, as a conversion does (R25; Open questions, 11) |
+| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented. Open: whether `/` should name its rounding, as a conversion does (R25; Open questions, 11) (LN-064, LN-186) |
 | R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. Procedures carry no unit. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
-| R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
+| R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned (LN-142) |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 | R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). | Decided; implemented |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
-| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet |
+| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet (LN-125) |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
-| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) |
+| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
@@ -173,14 +173,14 @@ meaning.
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[first + 6 for 7]` (7 elements from 6 after `first`) and `line__text[first + 6 for all]` (to the end; `all` is already a keyword). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
-| R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
+| R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; implemented in stage 0, natively too (`x := x.add(...)` runs in place) |
-| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; `point`, `of`, `offset` to become fully reserved |
+| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; `point`, `of`, `offset` to become fully reserved (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
@@ -191,10 +191,10 @@ meaning.
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
-| R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none. | Decided; to be built |
-| R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`); hex and binary literals group by fours. | Decided; to be built (grouping rule to confirm) |
+| R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none. | Decided; to be built (LN-064) |
+| R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`); hex and binary literals group by fours. | Decided; to be built (grouping rule to confirm) (LN-063) |
 | R106 | `and` and `or` evaluate left to right and stop as soon as the result is known, so a safety or null test can guard the comparison after it: `(x is not null) and (x > LIMIT)`. Coverage uses masking MC/DC (certification D1). | Decided; implemented |
-| R107 | The standard library includes a state machine library. | Decided; design to come |
+| R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 
 ---
 
@@ -2028,7 +2028,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 
 - **Not yet:** quantity kinds and domain types in
   recipes, fixed point, `compare`, pinned libraries (`use lib`), and the
-  prover.
+  prover (LN-070, LN-108, LN-008, LN-140, LN-080).
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
@@ -2101,7 +2101,7 @@ every engine and natively (Windows and Linux). **Provisional: each piece
 is a placeholder for the owner to redesign**, ideally as the standard
 library modules of R72.
 
-- **Arguments:** `argument_count()` gives how many arguments follow the
+- **Arguments** (LN-163): `argument_count()` gives how many arguments follow the
   program's name; `argument(position)` gives one as a `Byte_Chunk`
   (positions count from 0, R99's counts from `first`; a position with no
   argument stops with L1001). Built-ins, not a parameter of the start
@@ -2109,13 +2109,13 @@ library modules of R72.
   procedure anywhere can read them; they never change while the program
   runs, so functions may call them. `lane run file.lane --start main --
   args...` passes them to the VM and the tree-walker.
-- **The exit status:** `set_exit_status(status)` sets the status the
+- **The exit status** (LN-164): `set_exit_status(status)` sets the status the
   program exits with when it ends normally (0..255, else L1021); a
   run-time error still exits with 1. Chosen over an `exit_with(status)`
   that stops at once, because every path then still ends in `return` (R7,
   no hidden exit) and output is flushed as usual; and over a result of
   the start procedure, because procedures have no results (R37).
-- **Bytes:** raw data is `bits8`, so text keeps its rule (7-bit ASCII,
+- **Bytes** (LN-165, LN-170): raw data is `bits8`, so text keeps its rule (7-bit ASCII,
   R21) and a tool such as `cat` passes any byte through. The language
   provides one record for it, `Byte_Chunk { bytes__bits8[65536];
   size__count_i range 0 to 65536; }`: the first `size__count_i` bytes are
@@ -2123,7 +2123,7 @@ library modules of R72.
   text, parses numbers, and so on in Lane (`projects/coreutils/common/`).
   UTF-8 text is not designed: it blocks many tools (the coreutils
   README's blockers).
-- **Output:** `write_output(value)` and `write_error(value)` write bytes
+- **Output** (LN-166): `write_output(value)` and `write_error(value)` write bytes
   (a `bits8` array, view, or value), text (every character, padding too:
   unlike `print`, they write exactly what they are given), a character,
   or a whole number in decimal, with no newline. Standard output is
@@ -2131,7 +2131,7 @@ library modules of R72.
   output is closed (the reader of a pipe stopped), `lane run` stops with
   L1022; a Linux executable ends at once from `SIGPIPE`'s default action,
   as GNU tools do (exit status 1 if the signal is ignored).
-- **Input and files:** `standard_input()` gives the file number of
+- **Input and files** (LN-167): `standard_input()` gives the file number of
   standard input; `open_file(path)` gives an `Open_Result` (`OPENED` with
   a file number, or `FAILED` with a `File_Error`: not found, permission
   denied, a directory, not a directory, other, no space left);
@@ -2140,7 +2140,7 @@ library modules of R72.
   `close_file(file)` closes it. Failures are outcomes (R38), never
   crashes. Paths are bytes or text, relative to the current folder
   (unlike `read_file`, relative to the program).
-- **Writing files (provisional, added for `tee` and `uniq`):**
+- **Writing files (provisional, added for `tee` and `uniq`)** (LN-168):
   `create_file(path)` empties a file, or creates it, and
   `append_file(path)` opens one to add to its end (creating it if
   missing); both give an `Open_Result`, as `open_file` does. A created
@@ -2152,7 +2152,7 @@ library modules of R72.
   not a procedure, because a failure is an outcome (R38) and procedures
   have no results (R37). On Windows a file to append to is opened as
   Rust's `OpenOptions::append` opens it, so every write goes to the end.
-- **The current folder (provisional, added for `pwd`):**
+- **The current folder (provisional, added for `pwd`)** (LN-169, LN-178):
   `current_folder()` gives a `Folder_Result`: `FOUND` with the folder's
   full path as a `Byte_Chunk`, or `FAILED` with a `File_Error` (the
   folder was removed, or its path is longer than a chunk). On Linux it is
@@ -2162,7 +2162,7 @@ library modules of R72.
   path that isn't valid UTF-16 gets replacement characters, and
   `open_file` still reads paths in the ANSI code page). There is no way
   to change the folder yet (`chdir`).
-- **Effects:** `open_file`, `create_file`, `append_file`, `read_chunk`,
+- **Effects** (LN-015): `open_file`, `create_file`, `append_file`, `read_chunk`,
   `write_file`, and `current_folder` act on, or read, the world outside
   the program, so only procedures may call them (L0622), and functions
   stay free of side effects (R37).
@@ -2170,7 +2170,7 @@ library modules of R72.
   `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
   in a recipe every program reads first (`process::RECIPE` in stage 0),
   so they are ordinary types to the checker and every engine.
-- **Known limits:** a file number is a plain whole number (a program
+- **Known limits** (LN-167, LN-163, LN-171 to LN-177): a file number is a plain whole number (a program
   could forge one; reading or writing one that isn't open gives `FAILED`
   with `OTHER`); an argument longer than a chunk stops with L1011; there
   is no seeking, no directories, links, metadata, permissions,
@@ -2214,19 +2214,21 @@ library modules of R72.
 
 ## 15. Open questions
 
+Each item names its entry in the findings register (`findings.md`).
+
 **From the AoC 2015 samples** (full list with code examples:
 `projects/advent-of-code/2015/README.md`, "Findings for the language
 design", to be addressed together):
 - copying of large arrays, records, and collections through calls (the
-  stage 0 VM copies each argument);
+  stage 0 VM copies each argument) (LN-112);
 - shared parsing helpers in a standard library (imports exist, R26, and
-  the AoC days share theirs in `common/parsing.lane`);
-- case-insensitive collisions (better error);
-- `return … if`;
-- `read_file` treated as pure.
+  the AoC days share theirs in `common/parsing.lane`) (LN-125);
+- case-insensitive collisions (better error) (LN-004);
+- `return … if` (LN-042);
+- `read_file` treated as pure (LN-015).
 
 **Data types**
-- **Containers:** `queue`, `set`, and `map` are decided and in stage 0
+- **Containers** (LN-055, LN-056, LN-057): `queue`, `set`, and `map` are decided and in stage 0
   (R92, section 10.5). Still open: `remove(key)` for sets and maps,
   collections as record fields and array elements, a map literal for
   pre-filling, and the native layout. Linked lists: not planned (a
@@ -2235,14 +2237,14 @@ design", to be addressed together):
 
 **Syntax and naming**
 
-0a. **Bounded recursion syntax (proposal):** a contract-style line, e.g.
+0a. **Bounded recursion syntax (proposal)** (LN-065): a contract-style line, e.g.
     `recursion at most 64;` between the signature and the body (beside
     `requires`/`ensures`). The prover must show each recursive call
     makes progress (a decreasing measure), and stack use is depth ×
     frame size. Mutually recursive functions all declare it.
-0d. **Bounded recursion:** part of the formal-methods contracts. Its
+0d. **Bounded recursion** (LN-065): part of the formal-methods contracts. Its
     syntax is to be settled together with `requires`/`ensures`.
-1. **Bounded fractions (`_r`, R70).** Fixed point and bounded fractions
+1. **Bounded fractions (`_r`, R70).** (LN-066) Fixed point and bounded fractions
    both exist (R70). The owner wants a value with "resolution 1/10" to
    still be able to hold 1/3 exactly, which fixed point (one fixed
    denominator) can't. Candidate design: numerator and denominator
@@ -2250,7 +2252,7 @@ design", to be addressed together):
    nearest such fraction by continued fractions, worst-case error ≤
    1/(2 × max denominator). Trade-off: exact simple ratios vs. speed and
    uneven spacing.
-3. **Exact name grammar / unit-first naming.** The owner proposes that
+3. **Exact name grammar / unit-first naming.** (LN-002) The owner proposes that
    each variable names only its unit, with the unit belonging to a
    quantity kind (`foot` → length) that supplies operations, like
    inheritance. A type word is then needed only where a unit is shared
@@ -2264,39 +2266,40 @@ design", to be addressed together):
    settled as readings and differences (R101). Open: distinct unit
    spellings vs. an optional type word. Ranges are on individual
    declarations (5.2), as the reviewers recommended.
-4. **Prefixed units:** whether units with SI prefixes need explicit
+4. **Prefixed units** (LN-067): whether units with SI prefixes need explicit
    renderings (unit names themselves are plural, R74).
 6. Syntax for `compare` labels, array operations, variants, and test
-   doubles.
-7. The **dispatch-header** alternative to arms on the start line.
-8. Exempting comparisons inside `and`/`or` from mandatory parentheses.
+   doubles (LN-008, LN-068).
+7. The **dispatch-header** alternative to arms on the start line (LN-009).
+8. Exempting comparisons inside `and`/`or` from mandatory parentheses
+   (LN-039).
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
-10. **Error tracking redesign** for feedback loops (5.4).
-11. **Integer division and rounding:** a conversion names how it rounds
+9. **Floating point** (LN-025): decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
+10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
+11. **Integer division and rounding** (LN-064): a conversion names how it rounds
     (R25), but `/` on whole numbers still truncates toward zero (R65).
     Open: whether `/` should name its rounding direction too (4.5).
-12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind).
-13. Units of intermediate results in expressions.
-13a. **Array sizes on results:** parameters take any length (R75), but a
+12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind) (LN-028).
+13. Units of intermediate results in expressions (LN-069).
+13a. **Array sizes on results** (LN-058): parameters take any length (R75), but a
     function's array result has no size in its signature. Native code
     needs the size when compiling (L0701). Open: how the result size is
     stated or found.
-13b. **Types and representation in `.recipe` files** (syntax not yet
+13b. **Types and representation in `.recipe` files** (LN-070) (syntax not yet
     confirmed): domain types with a range, whole/fixed/fraction/float
     representation, and bits width. Whole numbers declare their range on
     each declaration (5.2); records, choices, and named text types are in
     stage 0 (section 4.3).
-14. **Wide integers on small processors:** a 64-bit (or 128-bit) value on
+14. **Wide integers on small processors** (LN-107): a 64-bit (or 128-bit) value on
     an 8- or 16-bit microcontroller is compiled into multi-word
     arithmetic (add-with-carry chains, multiplication and division
     routines), as C compilers do for `uint64_t` on AVR. Slower, but the
     results are identical on every target. Ranges keep most values
     narrow. 128-bit math on x86-64 uses register pairs (`add`/`adc`;
     `mul` gives a 128-bit product).
-14x. Integer width rule. Direction: width follows from the declared range
+14x. Integer width rule (LN-106, LN-026). Direction: width follows from the declared range
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
     Ranges exist (5.2), but storage doesn't follow them yet: stage 0's
@@ -2306,26 +2309,26 @@ design", to be addressed together):
 
 **Verification**
 
-15. Code generation independent of the prover.
-16. Justified assumptions.
-17. A **checked narrowing** outcome and per-variable subranges.
-18. Validating outside inputs where they enter (R100): the form of the check and how its range becomes proven.
+15. Code generation independent of the prover (LN-019).
+16. Justified assumptions (LN-017).
+17. A **checked narrowing** outcome and per-variable subranges (LN-017).
+18. Validating outside inputs where they enter (R100): the form of the check and how its range becomes proven (LN-018).
 19. Effect contracts (`global`/`depends`) and an effectful-read class
-    for I/O and registers.
-19a. **Addresses without pointers:** DMA buffers and similar need a
+    for I/O and registers (LN-016, LN-015).
+19a. **Addresses without pointers** (LN-071): DMA buffers and similar need a
     hardware address. Proposal: statically placed buffers, plus one
     restricted, reported built-in for handing an address to a register,
     instead of general pointers or a Rust-style `unsafe`.
-20. Mandatory `variant` on restarting contexts.
+20. Mandatory `variant` on restarting contexts (LN-012).
 
 **System**
 
-21. **I/O design:** reading lines, parsing numbers, choosing the input
+21. **I/O design** (LN-125): reading lines, parsing numbers, choosing the input
     file from the command line.
-22. **Calibration** storage class.
-23. **Concurrency and timing architecture** (11.1).
-24. Details of C calling Lane (R54).
+22. **Calibration** storage class (LN-024).
+23. **Concurrency and timing architecture** (11.1) (LN-072).
+24. Details of C calling Lane (R54) (LN-023).
 25. Sorting arrays and a `remove(key)` for sets and maps (the containers
-    themselves are R92).
-26. Conflicts between libraries' recipes.
-27. Writing a formal grammar and a compact language reference.
+    themselves are R92) (LN-134, LN-057).
+26. Conflicts between libraries' recipes (LN-073).
+27. Writing a formal grammar and a compact language reference (LN-187).
