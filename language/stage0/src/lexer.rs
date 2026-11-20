@@ -57,6 +57,9 @@ pub enum Kw {
     // Outcomes (R38).
     Outcome,
     Gives,
+    // Ranges of whole numbers (R22, R98): `range 0 to 9`, `range ?`.
+    Range,
+    To,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
 }
@@ -220,6 +223,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // WIRE__PARSED_LINE gives instruction__instruction, ... }`.
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
     current("gives", KeywordKind::Declaration, Kw::Gives),
+    // A whole number's range (R22, R98), after its name and any sizes:
+    // `variable floor__count_i range -10000 to 10000 := 0;`, or
+    // `range ?` for a local whose range the compiler calculates.
+    current("range", KeywordKind::Declaration, Kw::Range),
+    current("to", KeywordKind::Declaration, Kw::To),
     // Reserved, but the construct is not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
 ];
@@ -297,6 +305,8 @@ pub enum Tok {
     RBracket,
     Comma,
     Semi,
+    /// `?` in `range ?` (R98).
+    Question,
     Percent,
     ShiftLeft,
     ShiftRight,
@@ -340,6 +350,7 @@ impl Tok {
             Tok::RBracket => "`]`".into(),
             Tok::Comma => "`,`".into(),
             Tok::Semi => "`;`".into(),
+            Tok::Question => "`?`".into(),
             Tok::Percent => "`%`".into(),
             Tok::ShiftLeft => "`<<`".into(),
             Tok::ShiftRight => "`>>`".into(),
@@ -777,6 +788,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             b',' => Tok::Comma,
             b'.' => Tok::Dot,
             b';' => Tok::Semi,
+            b'?' => Tok::Question,
             _ => {
                 // Non-ASCII bytes were reported above; skip continuation bytes quietly.
                 if b.is_ascii() && !b.is_ascii_control() {
@@ -801,7 +813,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 45] = [
+    const ALL_KW: [Kw; 47] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -847,6 +859,8 @@ mod tests {
         Kw::Lib,
         Kw::Outcome,
         Kw::Gives,
+        Kw::Range,
+        Kw::To,
     ];
 
     fn position(k: Kw) -> usize {
@@ -896,6 +910,8 @@ mod tests {
             Kw::Lib => 42,
             Kw::Outcome => 43,
             Kw::Gives => 44,
+            Kw::Range => 45,
+            Kw::To => 46,
         }
     }
 

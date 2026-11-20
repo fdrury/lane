@@ -440,7 +440,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                 "`{}` has nothing to round: the value isn't stored where it converts to another unit",
                 p.text
             ),
-            "a rounding method goes right after a value stored where its unit converts and the conversion can round (`variable d__metres_i := distance__feet_i.round_down();`); remove it".into(),
+            "a rounding method goes right after a value stored where its unit converts and the conversion can round (`variable d__metres_i range ? := distance__feet_i.round_down();`); remove it".into(),
         );
     }
     let report = Report {
@@ -590,7 +590,8 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
         | ExprKind::IsNull { value: base, .. }
-        | ExprKind::Convert { value: base, .. } => apply_expr(base, at),
+        | ExprKind::Convert { value: base, .. }
+        | ExprKind::RangeCheck { value: base, .. } => apply_expr(base, at),
         ExprKind::Binary { lhs, rhs, .. } => {
             apply_expr(lhs, at);
             apply_expr(rhs, at);
@@ -1491,6 +1492,10 @@ impl UnitChecker {
         target: Option<&Expr>,
         kind: Dest,
     ) {
+        // A range check (R22) is around the conversion, once applied.
+        if let ExprKind::RangeCheck { value: inner, .. } = &value.kind {
+            return self.store(want, got, inner, dest, target, kind);
+        }
         // `x.round_down()` (or, once applied, its conversion): `x`, and how
         // to round it.
         let (shown, rounding) = match &value.kind {
@@ -1905,7 +1910,7 @@ impl UnitChecker {
                             ".round_nearest()"
                         };
                         format!(
-                            ", e.g. `variable {} := {}{rounding};`",
+                            ", e.g. `variable {} range ? := {}{rounding};`",
                             s.to_ascii_lowercase(),
                             n.text
                         )
@@ -2024,7 +2029,7 @@ impl UnitChecker {
                     ".round_nearest()"
                 };
                 Some(format!(
-                    "e.g. `variable {suggested} := {}{rounding};`",
+                    "e.g. `variable {suggested} range ? := {}{rounding};`",
                     n.text
                 ))
             })
@@ -2216,7 +2221,9 @@ impl UnitChecker {
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 usize::from(self.array_fns.contains(&callee.norm))
             }
-            ExprKind::Convert { value, .. } => self.rank(value),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.rank(value)
+            }
             _ => 0,
         }
     }
@@ -2428,7 +2435,9 @@ impl UnitChecker {
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e),
             // Already converted (`apply` ran): the value's own unit, so
             // `lane units` finds the conversion again.
-            ExprKind::Convert { value, .. } => self.expr(value),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.expr(value)
+            }
             ExprKind::RecordLit { fields, .. } => {
                 for f in fields {
                     let want = self.name_u(&f.name.norm);
@@ -2968,7 +2977,7 @@ pub fn show(e: &Expr) -> String {
     };
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => s.clone(),
-        ExprKind::Convert { value, .. } => show(value),
+        ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
         ExprKind::Bits(v) => format!("0x{v:x}"),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("{s:?}"),

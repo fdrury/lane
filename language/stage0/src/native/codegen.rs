@@ -3193,6 +3193,7 @@ impl<'p> Cg<'p> {
                 None => Shape::Scalar,
             },
             ExprKind::Null => Shape::Null,
+            ExprKind::RangeCheck { value, .. } => self.shape(value)?,
             _ => Shape::Scalar,
         })
     }
@@ -3501,6 +3502,32 @@ impl<'p> Cg<'p> {
                 let at = ABase::At(self.temp_obj(sc, e.span)?);
                 self.construct(at, sc, fields)?;
                 Ok(ObjRef { base: at, sc })
+            }
+            ExprKind::RangeCheck {
+                value,
+                low,
+                high,
+                dest,
+            } => {
+                // A nullable whole number: checked when present, as the VM
+                // does (`null` passes).
+                let o = self.obj(value)?;
+                if self.nullable_base(o.sc) != Some(Sc::Int) {
+                    return Err(trap(
+                        "L1010",
+                        e.span,
+                        "only whole numbers have a range, found a record",
+                    ));
+                }
+                let skip = self.a.new_label();
+                self.addr_of(Rax, o.base);
+                self.a.load_u8(Rcx, Mem::Base(Rax, Sc::Int.size() as i32));
+                self.a.test_rr(W32, Rcx, Rcx);
+                self.a.jcc(Cond::E, skip);
+                self.a.load(W64, Rax, Mem::Base(Rax, 0));
+                self.range_check(*low, *high, dest, e.span);
+                self.a.bind(skip);
+                Ok(o)
             }
             _ => Err(not()),
         }
@@ -4206,6 +4233,23 @@ impl<'p> Cg<'p> {
                 self.convert((*num, *add, *den, *rounding), from, to, e.span);
                 Ok(Val::of(Sc::Int))
             }
+            ExprKind::RangeCheck {
+                value,
+                low,
+                high,
+                dest,
+            } => {
+                let v = self.expr(value)?;
+                if v.sc != Sc::Int {
+                    return Err(trap(
+                        "L1010",
+                        e.span,
+                        format!("only whole numbers have a range, found a {}", v.sc.kind()),
+                    ));
+                }
+                self.range_check(*low, *high, dest, e.span);
+                Ok(Val::of(Sc::Int))
+            }
             ExprKind::Int(s) => match s.parse::<i64>() {
                 Ok(v) => {
                     self.imm(Rax, v);
@@ -4606,6 +4650,27 @@ impl<'p> Cg<'p> {
     /// symmetric.
     /// rax = rax converted (R25, R101): `(rax * num + add) / den`, computed
     /// in 128 bits and rounded as the program wrote, as `Interp::convert`.
+    /// The whole number in rax, stored where the range is `low..=high`
+    /// (R22): a compare and a branch each way to the shared failure
+    /// routine, with the VM's message (L1020). rax is kept; rcx is used.
+    fn range_check(&mut self, low: i64, high: i64, dest: &str, span: Span) {
+        let msg = format!(
+            "{} is outside the range {low} to {high} of {dest}",
+            ph('d', 0)
+        );
+        let stub = self.fail_stub("L1020", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+        for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
+            match i32::try_from(bound) {
+                Ok(k) => self.a.cmp_ri(W64, Rax, k),
+                Err(_) => {
+                    self.imm(Rcx, bound);
+                    self.a.cmp_rr(W64, Rax, Rcx);
+                }
+            }
+            self.a.jcc(cond, stub);
+        }
+    }
+
     fn convert(
         &mut self,
         (num, add, den, rounding): (i64, i64, i64, Rounding),
@@ -5072,7 +5137,9 @@ fn mentions(e: &Expr, norm: &str) -> bool {
         | ExprKind::Length { base, .. }
         | ExprKind::Last { length: base } => mentions(base, norm),
         ExprKind::Unary { operand, .. } => mentions(operand, norm),
-        ExprKind::IsNull { value, .. } | ExprKind::Convert { value, .. } => mentions(value, norm),
+        ExprKind::IsNull { value, .. }
+        | ExprKind::Convert { value, .. }
+        | ExprKind::RangeCheck { value, .. } => mentions(value, norm),
         ExprKind::Binary { lhs, rhs, .. } => mentions(lhs, norm) || mentions(rhs, norm),
         ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
         ExprKind::View {

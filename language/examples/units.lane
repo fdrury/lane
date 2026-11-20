@@ -12,8 +12,9 @@
 // says to store one side in the other's unit first.
 
 // Seconds (metres over metres per second) stored as minutes, rounded up:
-// a flight plan needs at least this long.
-function flight_time__minutes_i(distance__metres_i, speed__metres_per_second_i) {
+// a flight plan needs at least this long. A leg is at most halfway round
+// the Earth, and an airliner flies at 50 to 300 metres per second.
+function flight_time__minutes_i(distance__metres_i range 0 to 20000000, speed__metres_per_second_i range 50 to 300) range 0 to 7000 {
     return (distance__metres_i / speed__metres_per_second_i).round_up();
 }
 
@@ -21,10 +22,10 @@ procedure main(void) {
     constant LEG__NAUTICAL_MILES_I := 120;
     constant CRUISE__KNOTS_I := 240;
     constant RUNWAY__FEET_I := 9000;
-    variable leg__kilometres_i := LEG__NAUTICAL_MILES_I.round_nearest();
-    variable cruise__metres_per_second_i := CRUISE__KNOTS_I.round_nearest();
+    variable leg__kilometres_i range ? := LEG__NAUTICAL_MILES_I.round_nearest();
+    variable cruise__metres_per_second_i range ? := CRUISE__KNOTS_I.round_nearest();
     // A runway is never longer than it says.
-    variable runway__metres_i := RUNWAY__FEET_I.round_down();
+    variable runway__metres_i range ? := RUNWAY__FEET_I.round_down();
     // 222.24 km.
     print(leg__kilometres_i);
     // 123.47 m/s.

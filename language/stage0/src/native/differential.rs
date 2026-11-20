@@ -268,7 +268,7 @@ fn stage0_test_programs_match_the_vm() {
 
 const KITCHEN_SINK: &str = r#"
 constant LIMIT__COUNT_I := 4;
-variable totals__count_i[LIMIT__COUNT_I] := { all 0 };
+variable totals__count_i[LIMIT__COUNT_I] range -1000000000 to 1000000000 := { all 0 };
 variable log__text[16] := "start";
 constant PRIMES__COUNT_I[4] := {
     2,
@@ -277,13 +277,13 @@ constant PRIMES__COUNT_I[4] := {
     7,
 };
 
-procedure add_to_totals(slot__count_i, amount__count_i) {
+procedure add_to_totals(slot__count_i range -1000000000 to 1000000000, amount__count_i range -1000000000 to 1000000000) {
     totals__count_i[first + slot__count_i] += amount__count_i;
     return;
 }
 
-function sum_all__count_i(values__count_i[]) {
-    variable sum__count_i := 0;
+function sum_all__count_i(values__count_i[] range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+    variable sum__count_i range -1000000000 to 1000000000 := 0;
     start context_each for value__count_i in values__count_i {
         sum__count_i += value__count_i;
         restart context_each;
@@ -291,8 +291,8 @@ function sum_all__count_i(values__count_i[]) {
     return sum__count_i;
 }
 
-function reversed__count_i(values__count_i[]) {
-    variable out__count_i[4] := { all 0 };
+function reversed__count_i(values__count_i[] range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+    variable out__count_i[4] range ? := { all 0 };
     start context_each for value__count_i in values__count_i {
         out__count_i[first + (3 - context_each.restarts())] := value__count_i;
         restart context_each;
@@ -308,7 +308,7 @@ function shout__text(word__text[]) {
 }
 
 procedure main(void) {
-    variable order__count_i[4] := PRIMES__COUNT_I;
+    variable order__count_i[4] range ? := PRIMES__COUNT_I;
     variable flags__flag[3] := { all true };
     variable grid__character[2][3] := { all "x" };
     variable empty__text[4] := "";
@@ -386,7 +386,7 @@ fn kitchen_sink_matches_the_vm() {
 
 #[test]
 fn run_time_errors_match_the_vm() {
-    let ensures = "function clamp__count_i(value__count_i)
+    let ensures = "function clamp__count_i(value__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000
 ensures clamp__count_i <= 10;
 {
     return value__count_i;
@@ -400,15 +400,15 @@ procedure main(void) {
 ";
     let o = fails("ensures", ensures, &[], "L1014", 2);
     assert!(o.stderr.contains("called from line 9"), "{}", o.stderr);
-    let to_bits = "procedure main(void) {\n    variable n__count_i := 256;\n    print(to_bits8(n__count_i));\n    return;\n}\n";
+    let to_bits = "procedure main(void) {\n    variable n__count_i range ? := 256;\n    print(to_bits8(n__count_i));\n    return;\n}\n";
     fails("to_bits", to_bits, &[], "L1017", 3);
-    let shift = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    variable n__count_i := -3;\n    print(a__bits32 << n__count_i);\n    return;\n}\n";
+    let shift = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := -3;\n    print(a__bits32 << n__count_i);\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 4);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[2][3] := { all 0 };\n    variable i__count_i := -1;\n    print(grid__count_i[first + 1][first + i__count_i]);\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[2][3] range ? := { all 0 };\n    variable i__count_i range ? := -1;\n    print(grid__count_i[first + 1][first + i__count_i]);\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     let compare = "procedure main(void) {\n    print(\"ab\" == \"ab\");\n    print(\"ab\" == \"abc\");\n    return;\n}\n";
     fails("text_compare", compare, &[], "L1011", 3);
-    let short = "function first_three__count_i(values__count_i[]) {\n    variable out__count_i[3] := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] := { all 1 };\n    print(first_three__count_i(two__count_i));\n    return;\n}\n";
+    let short = "function first_three__count_i(values__count_i[] range -1000000000 to 1000000000) range -1000000000 to 1000000000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all 1 };\n    print(first_three__count_i(two__count_i));\n    return;\n}\n";
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
         "procedure main(void) {\n    print(1);\n    print(\"a\" + 1);\n    return;\n}\n";
@@ -416,7 +416,7 @@ procedure main(void) {
     let condition = "procedure main(void) {\n    start context_x if 5 {\n        leave context_x;\n    } end context_x\n    return;\n}\n";
     fails("condition", condition, &[], "L1010", 2);
     // A variable, so the checker doesn't fold `1 / 0` (L0625).
-    let init = "variable zero__count_i := 0;\nconstant BAD__COUNT_I := 1 / zero__count_i;\nprocedure main(void) {\n    print(BAD__COUNT_I);\n    return;\n}\n";
+    let init = "variable zero__count_i range -1000000000 to 1000000000 := 0;\nconstant BAD__COUNT_I := 1 / zero__count_i;\nprocedure main(void) {\n    print(BAD__COUNT_I);\n    return;\n}\n";
     fails("init", init, &[], "L1002", 2);
 }
 
@@ -469,7 +469,7 @@ fn files_match_the_vm() {
 /// uses 128 bits).
 #[test]
 fn whole_numbers_are_64_bit() {
-    let src = "procedure main(void) {\n    variable big__count_i := 9223372036854775807;\n    print(big__count_i);\n    print(big__count_i + 1);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable big__count_i range ? := 9223372036854775807;\n    print(big__count_i);\n    print(big__count_i + 1);\n    return;\n}\n";
     let dir = Dir::new("overflow", &[]);
     let o = native("overflow", src, "main", &dir.0);
     assert_eq!(o.stdout, "9223372036854775807\n");
@@ -509,8 +509,8 @@ fn record_choice_and_nullable_programs_match_the_vm() {
 /// Every kind of field, printed, compared, assigned through paths, passed,
 /// returned, and kept at module level.
 const SHAPES: &str = "record Point {
-    x__count_i;
-    y__count_i;
+    x__count_i range -1000000000 to 1000000000;
+    y__count_i range -1000000000 to 1000000000;
 }
 
 record Cell {
@@ -519,12 +519,12 @@ record Cell {
     seen__flag;
     mask__bits16;
     at__point;
-    best__count_ni;
+    best__count_ni range -1000000000 to 1000000000;
     near__point_n;
     label__text[6];
-    grid__count_i[2][3];
+    grid__count_i[2][3] range -1000000000 to 1000000000;
     path__point[2];
-    marks__count_ni[3];
+    marks__count_ni[3] range -1000000000 to 1000000000;
 }
 
 choice Gate {
@@ -538,10 +538,10 @@ const SHAPES_PROGRAM: &str = r#"constant ORIGIN__POINT := Point {
     x__count_i := 0,
     y__count_i := 0,
 };
-variable visits__count_i := 0;
+variable visits__count_i range -1000000000 to 1000000000 := 0;
 variable last__point_n := null;
 
-function moved__point(from__point, dx__count_i, dy__count_i) {
+function moved__point(from__point, dx__count_i range -1000000000 to 1000000000, dy__count_i range -1000000000 to 1000000000) {
     variable to__point := from__point;
     to__point.x__count_i += dx__count_i;
     to__point.y__count_i += dy__count_i;
@@ -581,7 +581,7 @@ procedure show_point(p__point_n, if_null__point) {
     return;
 }
 
-procedure show_count(n__count_ni, if_null__count_i) {
+procedure show_count(n__count_ni range -1000000000 to 1000000000, if_null__count_i range -1000000000 to 1000000000) {
     start context_show on n__count_ni {
         null {
             print(if_null__count_i);
@@ -668,8 +668,8 @@ function cell_at__cell(where__point) {
 }
 
 procedure main(void) {
-    variable zero__count_i := 0;
-    variable q__count_ni := 5;
+    variable zero__count_i range ? := 0;
+    variable q__count_ni range ? := 5;
     variable gates__gate_n[3] := { all null };
     variable flags__flag_n[2] := { all true };
     drift(home__point);
@@ -787,7 +787,7 @@ fn record_errors_match_the_vm() {
         name__text := \"car\",
         best__count_ni := null,
     };
-    variable i__count_i := 3;
+    variable i__count_i range ? := 3;
     my__car.history__count_i[first + i__count_i] := 1;
 ",
     );
@@ -806,7 +806,7 @@ fn record_errors_match_the_vm() {
     );
     typed_fails("read_bounds", &read, "L1001", 13);
     let contract = format!(
-        "function speed__count_i(wheel__wheel_state)
+        "function speed__count_i(wheel__wheel_state) range -1000000000 to 1000000000
 requires wheel__wheel_state.speed__count_i > 5;
 {{
     return wheel__wheel_state.speed__count_i;
@@ -867,11 +867,11 @@ fn recipes_fail(name: &str, src: &str, recipes: &[Recipe], code: &str, line: u32
 #[test]
 fn units_are_compile_time_only() {
     let src = "procedure main(void) {
-    variable d__metres_i := 7;
-    variable t__seconds_i := 2;
-    variable v__metres_per_second_i := d__metres_i / t__seconds_i;
+    variable d__metres_i range ? := 7;
+    variable t__seconds_i range ? := 2;
+    variable v__metres_per_second_i range ? := d__metres_i / t__seconds_i;
     constant SIZE__METRES_I := 7;
-    variable a__count_i[to_count(SIZE__METRES_I)] := { all 1 };
+    variable a__count_i[to_count(SIZE__METRES_I)] range ? := { all 1 };
     print(v__metres_per_second_i);
     print(to_count(d__metres_i) + 1);
     print(to_count(-d__metres_i));
@@ -899,9 +899,9 @@ fn unit_conversions_match_the_vm() {
     // The product needs more than 64 bits, the result doesn't; the
     // smallest and largest whole numbers, in each direction.
     let wide = "procedure main(void) {
-    variable f__feet_i := 9223372036854775807;
-    variable m__metres_i := f__feet_i.round_nearest();
-    variable k__kilometres_i := -9223372036854775;
+    variable f__feet_i range ? := 9223372036854775807;
+    variable m__metres_i range ? := f__feet_i.round_nearest();
+    variable k__kilometres_i range ? := -9223372036854775;
     print(m__metres_i);
     m__metres_i := f__feet_i.round_down();
     print(m__metres_i);
@@ -939,8 +939,8 @@ fn readings_match_the_vm() {
     recipes_ok("readings", &src, &recipes, out);
     // The product needs more than 64 bits; the offset is added to all 128.
     let wide = "procedure main(void) {
-    variable c__celsius_i := 5000000000000000001;
-    variable f__fahrenheit_i := c__celsius_i.round_down();
+    variable c__celsius_i range -9223372036854775808 to 9223372036854775807 := 5000000000000000001;
+    variable f__fahrenheit_i range -9223372036854775808 to 9223372036854775807 := c__celsius_i.round_down();
     print(f__fahrenheit_i);
     f__fahrenheit_i := c__celsius_i.round_up();
     print(f__fahrenheit_i);
@@ -974,8 +974,8 @@ fn readings_match_the_vm() {
     // A converted reading beyond 64 bits stops with L1009, as on the VM
     // beyond 128.
     let src = "procedure main(void) {
-    variable c__celsius_i := 9000000000000000000;
-    variable f__fahrenheit_i := 0;
+    variable c__celsius_i range -9000000000000000000 to 9000000000000000000 := 9000000000000000000;
+    variable f__fahrenheit_i range -9223372036854775808 to 9223372036854775807 := 0;
     print(1);
     f__fahrenheit_i := c__celsius_i.round_down();
     print(f__fahrenheit_i);
@@ -1002,8 +1002,8 @@ fn conversions_beyond_64_bits_stop() {
     for (k, value) in ["9223372036854776", "-9223372036854776"].iter().enumerate() {
         let src = format!(
             "procedure main(void) {{
-    variable k__kilometres_i := {value};
-    variable m__metres_i := 0;
+    variable k__kilometres_i range -9223372036854776 to 9223372036854776 := {value};
+    variable m__metres_i range -9223372036854775808 to 9223372036854775807 := 0;
     print(1);
     m__metres_i := k__kilometres_i;
     print(m__metres_i);
@@ -1030,8 +1030,8 @@ fn conversions_beyond_64_bits_stop() {
     }
     // A product beyond 64 bits whose result fits, as on the VM.
     let src = "procedure main(void) {
-    variable i__inches_i := 9223372036854775807;
-    variable h__half_metres_i := 0;
+    variable i__inches_i range ? := 9223372036854775807;
+    variable h__half_metres_i range ? := 0;
     h__half_metres_i := i__inches_i.round_nearest();
     print(h__half_metres_i);
     h__half_metres_i := i__inches_i.round_down();
@@ -1113,8 +1113,8 @@ const EXTRA_TYPES: &str = r#"type tag is text[3];
 
 record Entry {
     name__tag;
-    rank__count_ni;
-    marks__count_i[2];
+    rank__count_ni range -1000000000 to 1000000000;
+    marks__count_i[2] range -1000000000 to 1000000000;
 }
 
 choice Gate {
@@ -1134,15 +1134,15 @@ fn extra() -> Vec<Recipe> {
 /// A queue whose ring wraps; sets and maps of records, choices, flags,
 /// characters, bit patterns, and named text (R88's order, a null field
 /// first); copies, results, parameters, and a module-level queue.
-const MORE_COLLECTIONS: &str = r#"variable log__count_i_queue[4] := {};
+const MORE_COLLECTIONS: &str = r#"variable log__count_i_queue[4] range -1000000000 to 1000000000 := {};
 
-procedure note(n__count_i) {
+procedure note(n__count_i range -1000000000 to 1000000000) {
     log__count_i_queue := log__count_i_queue.add(n__count_i);
     return;
 }
 
 // Prints a nullable number, or the second argument when it is null.
-procedure show_count(n__count_ni, if_null__count_i) {
+procedure show_count(n__count_ni range -1000000000 to 1000000000, if_null__count_i range -1000000000 to 1000000000) {
     start context_show on n__count_ni {
         null {
             print(if_null__count_i);
@@ -1156,8 +1156,8 @@ procedure show_count(n__count_ni, if_null__count_i) {
     return;
 }
 
-function total__count_i(items__count_i_queue) {
-    variable sum__count_i := 0;
+function total__count_i(items__count_i_queue range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+    variable sum__count_i range -1000000000 to 1000000000 := 0;
     start context_each for n__count_i in items__count_i_queue {
         sum__count_i += n__count_i;
         restart context_each;
@@ -1165,7 +1165,7 @@ function total__count_i(items__count_i_queue) {
     return sum__count_i;
 }
 
-function entry__entry(name__tag, rank__count_ni, mark__count_i) {
+function entry__entry(name__tag, rank__count_ni range -1000000000 to 1000000000, mark__count_i range -1000000000 to 1000000000) {
     return Entry {
         name__tag := name__tag,
         rank__count_ni := rank__count_ni,
@@ -1186,18 +1186,18 @@ function starting__entry_set(void) {
 }
 
 procedure main(void) {
-    variable ring__count_i_queue[3] := {
+    variable ring__count_i_queue[3] range -1000000000 to 1000000000 := {
         1,
         2,
         3,
     };
-    variable copy__count_i_queue[5] := {};
+    variable copy__count_i_queue[5] range -1000000000 to 1000000000 := {};
     variable entries__entry_set[8] := starting__entry_set();
     variable last__entry_n := null;
     variable gates__gate_to_entry_map[4] := {};
     variable smallest__entry_n := null;
-    variable flags__flag_to_count_i_map[2] := {};
-    variable numbers__count_i_to_tag_map[4] := {};
+    variable flags__flag_to_count_i_map[2] range ? := {};
+    variable numbers__count_i_to_tag_map[4] range ? := {};
     variable largest__tag_n := null;
     variable letters__character_set[4] := {
         "c",
@@ -1209,7 +1209,7 @@ procedure main(void) {
         0x0F,
         0xFF,
     };
-    variable empty__tag_to_count_i_map[2] := {};
+    variable empty__tag_to_count_i_map[2] range ? := {};
     ring__count_i_queue := ring__count_i_queue.without_first();
     ring__count_i_queue := ring__count_i_queue.without_first();
     ring__count_i_queue := ring__count_i_queue.add(4);
@@ -1307,8 +1307,8 @@ procedure main(void) {
 
 /// Views of rows and of text, the text helpers at their edges, arrays of
 /// named text, nullable named text, and named text keys.
-const MORE_TEXT: &str = r#"function row_total__count_i(row__count_i[]) {
-    variable total__count_i := 0;
+const MORE_TEXT: &str = r#"function row_total__count_i(row__count_i[] range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+    variable total__count_i range -1000000000 to 1000000000 := 0;
     start context_each for n__count_i in row__count_i {
         total__count_i += n__count_i;
         restart context_each;
@@ -1328,7 +1328,7 @@ function first_or_default__tag(name__tag_n) {
 }
 
 // Prints a nullable number, or the second argument when it is null.
-procedure show_count(n__count_ni, if_null__count_i) {
+procedure show_count(n__count_ni range -1000000000 to 1000000000, if_null__count_i range -1000000000 to 1000000000) {
     start context_show on n__count_ni {
         null {
             print(if_null__count_i);
@@ -1347,7 +1347,7 @@ function shout__tag(name__tag) {
 }
 
 procedure main(void) {
-    variable grid__count_i[3][4] := { all 1 };
+    variable grid__count_i[3][4] range ? := { all 1 };
     variable line__text[20] := "  12 -7 abc 0042";
     variable names__tag[3] := {
         "a",
@@ -1362,7 +1362,7 @@ procedure main(void) {
         " a",
         "b",
     };
-    variable counts__tag_to_count_i_map[3] := {};
+    variable counts__tag_to_count_i_map[3] range ? := {};
     variable word__text[8] := line__text[first + 2 for 2];
     grid__count_i[first + 1][first + 2] := 5;
     grid__count_i[first + 2][first] := 7;
@@ -1540,7 +1540,7 @@ fn text_and_collection_errors_match_the_vm() {
         (
             "fit_key",
             format!(
-                "    variable m__tag_to_count_i_map[2] := {{}};\n{line}    \
+                "    variable m__tag_to_count_i_map[2] range ? := {{}};\n{line}    \
                  m__tag_to_count_i_map[line__text[first for 4]] := 1;\n"
             ),
             "L1011",
@@ -1560,7 +1560,7 @@ fn text_and_collection_errors_match_the_vm() {
         ),
         (
             "from_code_negative",
-            "    variable n__count_i := -1;\n    print(character_from_code(n__count_i));\n"
+            "    variable n__count_i range ? := -1;\n    print(character_from_code(n__count_i));\n"
                 .to_string(),
             "L1019",
             3,
@@ -1575,8 +1575,8 @@ fn text_and_collection_errors_match_the_vm() {
         ),
         (
             "assigned_full",
-            "    variable a__count_i_queue[3] := {\n        1,\n        2,\n        3,\n    };\n    \
-             variable b__count_i_queue[2] := {};\n    b__count_i_queue := a__count_i_queue;\n"
+            "    variable a__count_i_queue[3] range ? := {\n        1,\n        2,\n        3,\n    };\n    \
+             variable b__count_i_queue[2] range ? := {};\n    b__count_i_queue := a__count_i_queue;\n"
                 .to_string(),
             "L1018",
             8,
@@ -1671,7 +1671,7 @@ fn anchored_positions_match_the_vm() {
         shared::ANCHORS_OUTPUT,
     );
     let src = shared::main_with(
-        "    variable xs__count_i[2] := { all 0 };
+        "    variable xs__count_i[2] range ? := { all 0 };
     print(xs__count_i[first - 1]);
 ",
     );
@@ -1690,7 +1690,7 @@ fn last_and_return_guards_match_the_vm() {
     );
     for (k, index) in ["last + 1", "last - 2"].into_iter().enumerate() {
         let src = shared::main_with(&format!(
-            "    variable xs__count_i[2] := {{ all 0 }};
+            "    variable xs__count_i[2] range ? := {{ all 0 }};
     print(xs__count_i[{index}]);
 "
         ));
@@ -1886,4 +1886,26 @@ fn aoc_days_7_to_10() {
     let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
     aoc("09", day09, "solve", routes, "[AoC example removed]\n");
     aoc_day("10", "example", "1", "[AoC example removed]\n6\n6\n");
+}
+
+/// Range checks (R22) natively: a compare and a branch to the shared
+/// failure routine, with the VM's exact message, for a variable, an array
+/// element, a field, a parameter, a result (also a nullable one, where
+/// `null` passes), and a converted value.
+#[test]
+fn range_checks_match_the_vm() {
+    use crate::tests_ranges::{failing_store, types, FAILURES};
+    recipes_ok(
+        "ranges_pass",
+        &failing_store(2),
+        &types(),
+        "1\n2\n2\ntrue\n200\n",
+    );
+    for (k, (input, says)) in FAILURES.iter().enumerate() {
+        let name = format!("ranges_fail{k}");
+        let o = same_with(&name, &failing_store(*input), &types(), "main", &[]);
+        assert_eq!(o.exit, 1, "{input}");
+        assert!(o.stderr.contains(says), "{input}: {}", o.stderr);
+        assert!(o.stderr.contains("[L1020]"), "{}", o.stderr);
+    }
 }

@@ -30,6 +30,10 @@ pub fn walk_items<V: VisitMut + ?Sized>(v: &mut V, items: &mut [Item]) {
 }
 
 pub fn walk_function<V: VisitMut + ?Sized>(v: &mut V, f: &mut Function) {
+    for p in &mut f.params {
+        walk_range(v, &mut p.range);
+    }
+    walk_range(v, &mut f.result_range);
     for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
         v.expr(e);
     }
@@ -41,7 +45,16 @@ pub fn walk_decl<V: VisitMut + ?Sized>(v: &mut V, d: &mut Decl, module_level: bo
     for e in &mut d.dims {
         v.expr(e);
     }
+    walk_range(v, &mut d.range);
     walk_init(v, &mut d.init);
+}
+
+/// The bounds of a declared range (R22).
+pub fn walk_range<V: VisitMut + ?Sized>(v: &mut V, range: &mut Option<RangeSpec>) {
+    if let Some(RangeSpec::Bounds { low, high, .. }) = range {
+        v.expr(low);
+        v.expr(high);
+    }
 }
 
 pub fn walk_init<V: VisitMut + ?Sized>(v: &mut V, init: &mut Init) {
@@ -169,6 +182,6 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
                 v.expr(l);
             }
         }
-        ExprKind::Convert { value, .. } => v.expr(value),
+        ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => v.expr(value),
     }
 }

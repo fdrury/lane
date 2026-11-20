@@ -191,6 +191,18 @@ pub enum ExprKind {
         from: String,
         to: String,
     },
+    /// A run-time range check (R22, R98), never written: `ranges::apply`
+    /// wraps a value stored into a ranged whole number when the checker
+    /// can't prove it lies in `low..=high`. The value passes through
+    /// unchanged; one outside the range stops the program (L1020). `null`
+    /// passes. `dest` describes where it is stored, for the message
+    /// (`` `floor__count_i` ``, `the result of `f__count_i``).
+    RangeCheck {
+        value: Box<Expr>,
+        low: i64,
+        high: i64,
+        dest: String,
+    },
 }
 
 /// How a conversion rounds (R25). Rounding follows the mathematical value:
@@ -304,6 +316,25 @@ impl Init {
     }
 }
 
+/// The range a whole number declares (R22, R98), written after its name
+/// and any array sizes: `range LOW to HIGH` with constant bounds, or
+/// `range ?`, which asks the compiler to calculate it (local variables
+/// only). For an array it is each element's range; for a collection, the
+/// range of every whole number it holds.
+#[derive(Debug, Clone)]
+pub enum RangeSpec {
+    Bounds { low: Expr, high: Expr, span: Span },
+    Calculated { span: Span },
+}
+
+impl RangeSpec {
+    pub fn span(&self) -> Span {
+        match self {
+            RangeSpec::Bounds { span, .. } | RangeSpec::Calculated { span } => *span,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Decl {
     pub is_const: bool,
@@ -312,6 +343,8 @@ pub struct Decl {
     /// (`[Heading]`, R102); after checking it is replaced by the number of
     /// members.
     pub dims: Vec<Expr>,
+    /// `range LOW to HIGH` or `range ?` (R22, R98).
+    pub range: Option<RangeSpec>,
     pub init: Init,
     pub span: Span,
 }
@@ -323,6 +356,8 @@ pub struct Param {
     /// Array dimensions (R75): `[]` is any length (known at run time),
     /// `[32]` is exactly 32. Empty for a single value.
     pub dims: Vec<Option<Expr>>,
+    /// A whole number's declared range (R22): `x__count_i range 0 to 100`.
+    pub range: Option<RangeSpec>,
 }
 
 /// `for item in array` on a context's start line (R76).
@@ -427,6 +462,9 @@ pub struct Function {
     pub result: Option<Name>,
     pub name: Name,
     pub params: Vec<Param>,
+    /// A whole-number result's range, after the parameter list (R22):
+    /// `function lights__count_i(grid__flag[][]) range 0 to 1000000`.
+    pub result_range: Option<RangeSpec>,
     /// Contracts (checked at run time in stage 0; proven later).
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
@@ -439,6 +477,8 @@ pub struct Function {
 pub struct FieldDecl {
     pub name: Name,
     pub dims: Vec<Expr>,
+    /// A whole number's range (R22): `speed__count_i range 0 to 300;`.
+    pub range: Option<RangeSpec>,
     pub span: Span,
 }
 
@@ -505,6 +545,8 @@ pub struct OutcomeMember {
     /// The payload's name, read as a field of the outcome value inside the
     /// member's `on` branch (`line__parsed_line.instruction__instruction`).
     pub payload: Option<Name>,
+    /// A whole-number payload's range (R22), after its name.
+    pub range: Option<RangeSpec>,
 }
 
 /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
@@ -574,6 +616,9 @@ pub struct Program {
     /// unit checker read their signatures and never check them again; the
     /// loader then merges every module's items into `items` to run them.
     pub imported: Vec<Imported>,
+    /// The ranges of this program's whole numbers and its run-time range
+    /// checks, for `lane ranges` (R22, R98).
+    pub ranges: crate::ranges::Report,
 }
 
 /// An item imported from a module, with the module's path for messages.

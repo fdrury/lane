@@ -47,17 +47,17 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "function twice__count_i(x__count_i) {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "function twice__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (
             "warning",
-            "procedure main(void) {\n    variable Total__count_i := 3;\n    print(Total__count_i);\n    return;\n}\n",
+            "procedure main(void) {\n    variable Total__count_i range ? := 3;\n    print(Total__count_i);\n    return;\n}\n",
             "L0902",
         ),
         (
             "run_error",
-            "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    variable k__count_i := 2;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
+            "procedure main(void) {\n    variable a__count_i[2] range ? := { all 0 };\n    variable k__count_i range ? := 2;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
             "L1001",
         ),
     ];
@@ -105,7 +105,7 @@ fn each_diagnostic_is_reported_once() {
 fn units_are_listed_and_checked() {
     let p = Program::new(
         "units",
-        "procedure main(void) {\n    variable d__metres_i := 7;\n    print(to_count(d__metres_i));\n    variable far__metres_i := d__metres_i * d__metres_i;\n    return;\n}\n",
+        "procedure main(void) {\n    variable d__metres_i range ? := 7;\n    print(to_count(d__metres_i));\n    variable far__metres_i range ? := d__metres_i * d__metres_i;\n    return;\n}\n",
     );
     std::fs::write(
         p.0.join("units.recipe"),

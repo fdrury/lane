@@ -577,6 +577,9 @@ impl Loader {
             .filter(|i| item_norm(i).is_some_and(|n| public_names.contains(n)))
             .cloned()
             .collect();
+        // Importers read the signatures' ranges as numbers, so they need
+        // none of the module's constants to know them (R22).
+        let public = crate::ranges::fold_signatures(&program, public);
         let mut declared = HashMap::new();
         for item in &program.items {
             let (name, file) = match item {
@@ -651,6 +654,14 @@ impl Loader {
             };
             if params(f) != params(s) {
                 problems.push("its parameters differ".to_string());
+            } else if f
+                .params
+                .iter()
+                .zip(&s.params)
+                .any(|(a, b)| !same_range(&a.range, &b.range))
+                || !same_range(&f.result_range, &s.result_range)
+            {
+                problems.push("its ranges differ".to_string());
             }
             if !same_exprs(&f.requires, &s.requires) {
                 problems.push("its `requires` lines differ".to_string());
@@ -944,6 +955,23 @@ impl VisitMut for Rename<'_> {
 /// are written and how names are capitalized.
 fn same_exprs(a: &[Expr], b: &[Expr]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| shape(x) == shape(y))
+}
+
+/// Two declared ranges are written the same (R22).
+fn same_range(a: &Option<RangeSpec>, b: &Option<RangeSpec>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(RangeSpec::Calculated { .. }), Some(RangeSpec::Calculated { .. })) => true,
+        (
+            Some(RangeSpec::Bounds {
+                low: l1, high: h1, ..
+            }),
+            Some(RangeSpec::Bounds {
+                low: l2, high: h2, ..
+            }),
+        ) => shape(l1) == shape(l2) && shape(h1) == shape(h2),
+        _ => false,
+    }
 }
 
 /// An expression's structure without spans or the written case of names.

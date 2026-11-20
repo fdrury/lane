@@ -64,7 +64,7 @@ COMMANDS
       same kind is wanted (feet into metres) is converted there, by the
       exact factor (and a reading's offset). An exact conversion is
       implicit; one that can round says how, after the value:
-          variable d__metres_i := distance__feet_i.round_down();
+          variable d__metres_i range ? := distance__feet_i.round_down();
       or `.round_up()`, or `.round_nearest()` (ties to even). Down is
       toward negative infinity, so -2.5 becomes -3. `+`, `-`, and
       comparisons never convert, so store one side first.
@@ -91,6 +91,12 @@ COMMANDS
       and every place the program deliberately strips a unit with
       `to_count(...)`.
 
+  ranges <file.lane>
+      Lists every whole number's range: declared, or calculated for
+      `range ?` (with the stores it came from), the storage width it
+      implies, the ones that couldn't be calculated and why, and every
+      run-time range check, kept or omitted because it is proved.
+
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 
@@ -105,6 +111,26 @@ COMMANDS
 
   help
       This text.
+
+RANGES OF WHOLE NUMBERS
+  A whole number (a name ending in `_i`, or `_ni` if it may be missing)
+  says which values it can hold, after its name and any sizes:
+      variable floor__count_i range -10000 to 10000 := 0;
+      variable grid__count_i[10][10] range 0 to 9 := { all 0 };
+      function lights__count_i(grid__flag[][]) range 0 to 1000000 {
+      procedure visit(x__count_i range 0 to 511) {
+  Parameters, results, record fields, and module-level variables declare
+  their range: they are where values cross from one part of a program to
+  another. A local variable may write `range ?` instead, and the compiler
+  calculates it from everything stored in it:
+      variable total__count_i range ? := 0;
+  That works when every store is bounded: a running total needs a loop
+  whose number of passes is known (a for-each over an array,
+  `if context_x.restarts() < N`, or a counter `if i__count_i < LIMIT`
+  stepped on every pass). Otherwise Lane says which store is unbounded
+  (L0723), and you declare the range. Constants need none. Until the
+  prover exists, every store the compiler can't prove in range is checked
+  while the program runs (L1020); one it can prove has no check at all.
 
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)

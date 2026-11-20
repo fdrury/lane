@@ -21,6 +21,7 @@ syn case match
 syn keyword laneDeclaration constant variable function procedure void record choice type unit equals
 " Imports (R26) and outcomes (R38).
 syn keyword laneDeclaration use local lib outcome gives
+syn keyword laneDeclaration range to
 " Contextual keywords: words only in a reading scale (R101), not reserved.
 syn keyword laneDeclaration point of offset
 syn keyword laneControl     in return start end leave restart if else for compare on

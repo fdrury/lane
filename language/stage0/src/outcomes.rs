@@ -96,12 +96,16 @@ pub fn lower(program: &mut Program) {
             span: tag.span,
             name: tag,
             dims: Vec::new(),
+            range: None,
         }];
-        for p in o.members.iter().filter_map(|m| m.payload.clone()) {
+        for m in &o.members {
+            let Some(p) = m.payload.clone() else { continue };
             fields.push(FieldDecl {
                 span: p.span,
                 name: p,
                 dims: Vec::new(),
+                // A whole-number payload keeps its range (R22).
+                range: m.range.clone(),
             });
         }
         program.items.push(Item::Record(RecordDecl {

@@ -191,6 +191,9 @@ enum Op {
     Items,
     /// Pop a number; push it converted by `conversions[id]` (R25).
     Convert(u32),
+    /// Pop a value; push it back after checking it against the range
+    /// `ranges[id]` (R22, L1020).
+    RangeCheck(u32),
 }
 
 struct Failure {
@@ -231,6 +234,9 @@ pub struct Ir {
     /// Each unit conversion: `num`, `add`, `den`, the rounding, and the
     /// units, for messages (`ExprKind::Convert`).
     conversions: Vec<(i64, i64, i64, Rounding, String, String)>,
+    /// Each range check: low, high, and the destination, for messages
+    /// (`ExprKind::RangeCheck`).
+    ranges: Vec<(i64, i64, String)>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -291,6 +297,7 @@ pub fn compile(program: &Program) -> Ir {
             label_sets: Vec::new(),
             specs: Vec::new(),
             conversions: Vec::new(),
+            ranges: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -993,6 +1000,17 @@ impl Compiler {
                     .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
                 let id = (self.ir.conversions.len() - 1) as u32;
                 self.emit(Op::Convert(id), e.span);
+            }
+            ExprKind::RangeCheck {
+                value,
+                low,
+                high,
+                dest,
+            } => {
+                self.expr(value);
+                self.ir.ranges.push((*low, *high, dest.clone()));
+                let id = (self.ir.ranges.len() - 1) as u32;
+                self.emit(Op::RangeCheck(id), e.span);
             }
             ExprKind::Int(s) => match s.parse::<i128>() {
                 Ok(v) => self.constant(Value::Int(v), e.span),
@@ -1721,6 +1739,12 @@ impl<'a> Vm<'a> {
                     let (num, add, den, rounding, from, to) = &self.ir.conversions[*id as usize];
                     let v = self.pop();
                     let v = Interp::convert(v, *num, *add, *den, *rounding, from, to, span)?;
+                    self.stack.push(v);
+                }
+                Op::RangeCheck(id) => {
+                    let (low, high, dest) = &self.ir.ranges[*id as usize];
+                    let v = self.pop();
+                    let v = Interp::range_check(v, *low, *high, dest, span)?;
                     self.stack.push(v);
                 }
             }

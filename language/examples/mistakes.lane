@@ -1,7 +1,7 @@
 // Deliberately broken: shows what Lane's diagnostics look like.
 constant VNE_AIRSPEED__KNOTS_I := 250;
-variable airspeed__knots_i := 0;
-variable margin__knots_i := 10;
+variable airspeed__knots_i range 0 to 400 := 0;
+variable margin__knots_i range 0 to 50 := 10;
 
 procedure check_speed(void) {
     airspeed__knots_i = 120;

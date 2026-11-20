@@ -7,10 +7,10 @@
 //! use       := "use" ("local" | "lib") NAME ("." NAME)* "{" NAME ("," NAME)* "}" ";"
 //!              -- every item listed (R26); `lib` is not supported yet
 //! spec      := (decl | signature)*                   -- `.liner` files (R43)
-//! signature := ("function" | "procedure") NAME "(" params ")" (";" | contract+)
+//! signature := ("function" | "procedure") NAME "(" params ")" range? (";" | contract+)
 //! recipe    := (record | choice | outcome | texttype | unit)*  -- `.recipe` files
-//! outcome   := "outcome" TYPE "{" (NAME ("gives" NAME)? ",")+ "}"  -- R38
-//! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* ";")+ "}"
+//! outcome   := "outcome" TYPE "{" (NAME ("gives" NAME range?)? ",")+ "}"  -- R38
+//! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* range? ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
 //! unit      := "unit" NAME ("is" expr | "equals" expr expr
@@ -18,13 +18,15 @@
 //!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101),
 //!              -- where `point`, `of`, and `offset` are contextual words
 //! item      := decl | function
-//! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
+//! decl      := ("constant" | "variable") NAME ("[" expr "]")* range? ":=" init ";"
 //!                                          -- a size, or a choice's name (R102)
+//! range     := "range" expr "to" expr | "range" "?"   -- whole numbers (R22, R98)
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
 //!            | "{" (NAME ":=" init ",")+ "}"  -- one item per choice member (R102)
-//! function  := "function" NAME "(" params ")" contract* block   -- NAME carries the result unit (R66)
+//! function  := "function" NAME "(" params ")" range? contract* block   -- NAME carries the result unit (R66)
 //!            | "procedure" NAME "(" params ")" contract* block
-//! params    := "void" | NAME ("," NAME)* ","?      -- always by value
+//! params    := "void" | param ("," param)* ","?     -- always by value
+//! param     := NAME ("[" "]")* range?
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
@@ -570,11 +572,13 @@ impl<'a> Parser<'a> {
                     dims.push(self.expr()?);
                     self.expect(Tok::RBracket, "`]`")?;
                 }
+                let range = self.opt_range()?;
                 let end = self.expect(Tok::Semi, "`;` after the field")?;
                 prev_line = end.end_line;
                 fields.push(FieldDecl {
                     name: fname,
                     dims,
+                    range,
                     span: fstart.to(end),
                 });
             }
@@ -768,9 +772,11 @@ impl<'a> Parser<'a> {
                 ));
             }
             prev_line = member.span.end_line;
+            let mut range = None;
             let payload = if self.eat_kw(Kw::Gives) {
                 let p = self.name("the payload's name, such as `instruction__instruction`")?;
                 prev_line = p.span.end_line;
+                range = self.opt_range()?;
                 Some(p)
             } else {
                 None
@@ -791,6 +797,7 @@ impl<'a> Parser<'a> {
             members.push(OutcomeMember {
                 name: member,
                 payload,
+                range,
             });
         }
         let close = self.expect(Tok::RBrace, "`}`")?;
@@ -819,6 +826,15 @@ impl<'a> Parser<'a> {
             dims.push(self.expr()?);
             self.expect(Tok::RBracket, "`]`")?;
         }
+        let range = self.opt_range()?;
+        if range.is_some() && *self.peek() == Tok::LBracket {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error("L0722", span, "array sizes come before the range")
+                    .with_help("write `variable grid__count_i[10][10] range 0 to 9 := { all 0 };`"),
+            );
+            return Err(());
+        }
         if !self.eat(&Tok::Assign) {
             self.error_expected("`:=` (every constant and variable needs a starting value)");
             return Err(());
@@ -829,9 +845,38 @@ impl<'a> Parser<'a> {
             is_const,
             name,
             dims,
+            range,
             init,
             span: start.to(end),
         })
+    }
+
+    /// `range LOW to HIGH` or `range ?` (R22, R98), if the next word is
+    /// `range`. The bounds are constant expressions, which the range
+    /// checker folds; a record literal is not recognized in them, so a
+    /// result's range may be followed directly by the body's `{`.
+    fn opt_range(&mut self) -> PResult<Option<RangeSpec>> {
+        if !self.at_kw(Kw::Range) {
+            return Ok(None);
+        }
+        let start = self.bump().span;
+        if *self.peek() == Tok::Question {
+            let end = self.bump().span;
+            return Ok(Some(RangeSpec::Calculated {
+                span: start.to(end),
+            }));
+        }
+        let low = self.header_expr()?;
+        self.expect_kw(
+            Kw::To,
+            "`to` (a range is written `range LOW to HIGH`, or `range ?` for a calculated one)",
+        )?;
+        let high = self.header_expr()?;
+        Ok(Some(RangeSpec::Bounds {
+            span: start.to(high.span),
+            low,
+            high,
+        }))
     }
 
     fn init(&mut self) -> PResult<Init> {
@@ -990,7 +1035,12 @@ impl<'a> Parser<'a> {
                         dims.push(None);
                     }
                 }
-                params.push(Param { name: pname, dims });
+                let range = self.opt_range()?;
+                params.push(Param {
+                    name: pname,
+                    dims,
+                    range,
+                });
                 if self.eat(&Tok::Comma) {
                     if *self.peek() == Tok::RParen {
                         self.bump();
@@ -1002,6 +1052,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        let result_range = self.opt_range()?;
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         let no_contracts = spec && *self.peek() == Tok::Semi;
@@ -1042,6 +1093,7 @@ impl<'a> Parser<'a> {
                 result,
                 name,
                 params,
+                result_range,
                 requires,
                 ensures,
                 body: Block {
@@ -1058,6 +1110,7 @@ impl<'a> Parser<'a> {
             result,
             name,
             params,
+            result_range,
             requires,
             ensures,
             body,

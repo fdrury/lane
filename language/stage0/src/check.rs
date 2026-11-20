@@ -471,7 +471,9 @@ impl Checker {
         match &e.kind {
             // Units are checked after this checker (a conversion is never
             // written, R25).
-            ExprKind::Convert { value, .. } => self.ty_of(value, proofs),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.ty_of(value, proofs)
+            }
             ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_) => {
                 Ty::plain(0)
             }
@@ -1079,7 +1081,7 @@ impl Checker {
                     crate::units::show(of)
                 ),
                 format!(
-                    "a choice indexes only an array declared with it as a dimension: `variable counts__count_i[{text}] := {{ all 0 }};` (R102)"
+                    "a choice indexes only an array declared with it as a dimension: `variable counts__count_i[{text}] range ? := {{ all 0 }};` (R102)"
                 ),
             );
             return;
@@ -1957,7 +1959,15 @@ impl Checker {
                     "L0820",
                     d.name.span,
                     format!("a {} has one capacity in brackets", kind.word()),
-                    format!("e.g. `variable {}[256] := {{}};`", d.name.text),
+                    format!(
+                        "e.g. `variable {}[256]{} := {{}};`",
+                        d.name.text,
+                        if crate::ranges::holds_whole(&d.name.norm) {
+                            " range ?"
+                        } else {
+                            ""
+                        }
+                    ),
                 );
                 None
             }
@@ -2136,7 +2146,7 @@ impl Checker {
                         format!(
                             "`{what}` is indexed by position, so its items don't name choice members"
                         ),
-                        "list the items one per line in order, or declare the array with the choice as its size: `variable x__count_i[Register] := { A__REGISTER := 0, ... };` (R102)",
+                        "list the items one per line in order, or declare the array with the choice as its size: `variable x__count_i[Register] range ? := { A__REGISTER := 0, ... };` (R102)",
                     );
                 } else if items.len() != n {
                     self.diags.push(
@@ -4004,7 +4014,9 @@ impl Checker {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Convert { value, .. } => self.expr(value),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.expr(value)
+            }
             ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
@@ -4684,7 +4696,9 @@ pub(crate) fn fold_constant(
 /// names), for the initialization order (L0626).
 fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
     match &e.kind {
-        ExprKind::Convert { value, .. } => names_in_expr(value, out),
+        ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+            names_in_expr(value, out)
+        }
         ExprKind::Int(_)
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
@@ -5102,7 +5116,8 @@ impl Lower {
             | ExprKind::Field { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::IsNull { value: base, .. }
-            | ExprKind::Convert { value: base, .. } => self.expr(base),
+            | ExprKind::Convert { value: base, .. }
+            | ExprKind::RangeCheck { value: base, .. } => self.expr(base),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);

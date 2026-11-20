@@ -650,7 +650,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix a name, fix the arithmetic, or strip a unit deliberately with `to_count(x)`, \
       which `lane units` lists. Units with the same dimension but different scales (`feet` \
       and `metres`) are different here too: units convert only where a value is stored \
-      (R25), so store one side first (`variable a__metres_i := a__feet_i.round_nearest();`) \
+      (R25), so store one side first (`variable a__metres_i range ? := a__feet_i.round_nearest();`) \
       and the conversion and its rounding happen in one visible place. Readings and \
       differences (R101) have their own rules (L0716); a reading moves only by \
       differences in its own difference unit.",
@@ -682,7 +682,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       absolute zero, can't leave a fraction for a whole number. One that can (feet into \
       metres, × 381/1250) is an error unless the value is followed by its rounding \
       direction, a method on the converted value: \
-      `variable d__metres_i := distance__feet_i.round_down();`, `.round_up()`, or \
+      `variable d__metres_i range ? := distance__feet_i.round_down();`, `.round_up()`, or \
       `.round_nearest()`. Rounding follows the mathematical value: down is toward \
       negative infinity (-2.5 becomes -3), up toward positive infinity (-2.5 becomes -2), \
       and nearest takes the nearer whole number with ties to even (-2.5 becomes -2, 3.5 \
@@ -715,6 +715,70 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       position, such as a volume indexing a table of ways, is converted deliberately with \
       `to_count(volume__litres_i)`, which `lane units` lists; a value that is really a \
       number of things is named `__count_i` (R44).",
+    ),
+    (
+        "L0720",
+        "Missing range",
+        "A whole number (`_i`, or nullable `_ni`) declares the values it can hold (R22), \
+      written after its name and any sizes: `variable floor__count_i range -10000 to 10000 \
+      := 0;`, `variable grid__count_i[10][10] range 0 to 9 := { all 0 };` (each element), \
+      `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a collection \
+      holds: items, keys, and values). Parameters (`x__count_i range 0 to 100`), function \
+      results (after the parameter list: `function lights__count_i(grid__flag[][]) range 0 \
+      to 1000000`), record fields and outcome payloads (`speed__count_i range 0 to 300;`), \
+      and module-level variables declare an explicit range: they are boundaries. A local \
+      variable declares one or `range ?`, which the compiler calculates from everything \
+      stored in it (R98). A constant declares none: its value is its range. The width a \
+      range implies comes next (R86); `lane ranges` shows it.",
+    ),
+    (
+        "L0721",
+        "Range where none belongs",
+        "Only whole numbers take a range (R22): a flag, character, text, choice, record, or \
+      named text has none, and a bit pattern (`__bits32`) has its width. A constant needs \
+      none, since its value is its range, and a procedure has no result to range. `range ?` \
+      is for local variables only: parameters, results, record fields, and module-level \
+      variables declare their range explicitly, because ranges are declared at boundaries \
+      and calculated in between (R98).",
+    ),
+    (
+        "L0722",
+        "Bad range",
+        "A range is written `range LOW to HIGH`, after the name and any array sizes, with \
+      bounds that are constant expressions: numbers, constants, and arithmetic on them \
+      (`range 0 to GRID_SIZE__COUNT_I - 1`), folded when compiling. The lower bound comes \
+      first, and both fit 64 bits.",
+    ),
+    (
+        "L0723",
+        "Range can't be calculated",
+        "`range ?` asks the compiler to calculate a local's range from every value stored in \
+      it: the initializer, assignments, `++`/`--`, and `+=`/`-=`, using the ranges of \
+      everything they read and interval arithmetic (R98). A store that keeps growing the \
+      value, such as a running total in a loop, is calculated only when it adds or subtracts \
+      (`x + d`, possibly clamped with `minimum`/`maximum`) and the number of passes is \
+      bounded: a for-each over an array or collection of known size, `start context_x if \
+      context_x.restarts() < N`, or a counter on the start line (`if i__count_i < \
+      LIMIT__COUNT_I`, with `i__count_i` stepped by at least 1 before every `restart`). \
+      Then the range is the stored values plus the passes times the step. Otherwise declare \
+      a range (`range LOW to HIGH`), which is checked where the value is stored, or bound \
+      the loop. The message names the store that makes the range unbounded.",
+    ),
+    (
+        "L0724",
+        "Value always outside its range",
+        "The value's range, from interval arithmetic, lies wholly outside the range of where it \
+      is stored (R22): the store would always stop the program. Store a value in the range, \
+      or widen the range.",
+    ),
+    (
+        "L0725",
+        "Array or collection stored whole outside its range",
+        "An array or collection stored as a whole (assigned, passed, returned, or used as an \
+      initializer) is not checked item by item, so its range must lie inside the \
+      destination's (R22). Declare the source with the destination's range (`variable \
+      out__count_i[3] range 0 to 9 := ...;`), so each element is checked where it is stored, \
+      or copy it item by item.",
     ),
     (
         "L0624",
@@ -802,6 +866,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Not a character code (run time)",
         "`character_from_code(n)` gives the ASCII character with code `n`, the inverse of \
       `character_code`. Lane text is 7-bit ASCII (R21), so `n` must be in 0..127.",
+    ),
+    (
+        "L1020",
+        "Value outside its range (run time)",
+        "A whole number was stored where its value is outside the declared range: a variable, \
+      an array element, a field, a parameter, a function's result, or a collection's item \
+      (R22). The message names the value, the range, and where it was stored. Until the \
+      prover exists, every store the compiler can't prove in range is checked while the \
+      program runs, on every engine and natively; a store it can prove has no check (R100). \
+      `lane ranges` lists every check, kept or omitted. Widen the range, or validate the \
+      value where it enters the program (from a file or `parse_integer()`, R100).",
     ),
     (
         "L1012",
@@ -1104,7 +1179,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Arrays indexed by a choice",
         "An array's dimension may be a choice instead of a size (R102): \
       `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` \
-      or `variable registers__count_i[Register] := { all 0 };`, also a record field's \
+      or `variable registers__count_i[Register] range ? := { all 0 };`, also a record field's \
       (`registers__count_i[Register];` in a recipe). It has one element per member. A list \
       names every member exactly once, one `MEMBER := value,` per line (a missing, \
       repeated, or foreign member is an error that lists them, as with `on`); `{ all v }` \

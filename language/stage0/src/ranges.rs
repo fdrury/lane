@@ -1,0 +1,3510 @@
+//! Ranges of whole numbers (R22, R86, R98). Checking is compile time; what
+//! reaches the engines and native code is a range check
+//! (`ExprKind::RangeCheck`), wrapped by `apply` around a stored value the
+//! checker can't prove in range.
+//!
+//! **Where ranges are written.** A whole number (`_i`, or nullable `_ni`)
+//! declares its range after its name and any sizes: `range LOW to HIGH`,
+//! with bounds that are constant expressions, or `range ?`. Parameters,
+//! function results, record fields (and outcome payloads), and module-level
+//! variables declare an explicit range; local variables declare one or
+//! `range ?`; constants declare none, since their value is their range.
+//! Omitting a required range is L0720; a range where none belongs (on a
+//! constant, on something that isn't a whole number, or `?` outside a
+//! local variable) is L0721; bad bounds are L0722. For an array the range
+//! is each element's; for a collection it covers every whole number it
+//! holds (a queue's or set's items, a map's keys and values).
+//!
+//! **Intervals.** Every whole-number expression has an interval, from the
+//! declared ranges of what it reads (variables, parameters, fields,
+//! function results), the values of constants, and interval arithmetic:
+//! `+ - * / rem mod`, `minimum`, `maximum`, `absolute_value`, conversions
+//! (R25), `.length` and `.size()` (from declared sizes and capacities),
+//! `character_code` (0 to 127), `find`, `find_last`, and `index_of` (0 to
+//! the length minus 1), `context_x.restarts()` (from the context's pass
+//! bound), and `parse_integer()` (any 64-bit number: a value from outside
+//! is validated where it is stored, R100). Inside an arm, the arm's
+//! condition narrows the variables it compares (`if i < 10` gives `i <=
+//! 9`), as does a guard after it (`leave context_x if i >= 10;`), until the
+//! variable is stored again.
+//!
+//! **`range ?`.** A local's range is calculated from every value stored in
+//! it: its initializer, assignments, `++`/`--`, and `+=`/`-=`. Stores are
+//! iterated to a fixed point. A store that keeps growing the range (a
+//! running total) is bounded only if it is `x + d` or `x - d` (possibly
+//! inside `minimum`/`maximum`, which clamp it) and the number of times it
+//! can run is bounded: the product, over the restarting contexts around it
+//! (inside the variable's block), of each context's pass bound. A context's
+//! passes are bounded by a for-each over something of known length or
+//! capacity, by `context_x.restarts() < N` (or `<= N - 1`) on its arm or a
+//! guard, or by a counter: an arm condition or guard `i < LIMIT` where
+//! every store of `i` in the context adds at least 1 and every `restart`
+//! comes after one (the decreasing mirror image too). The range is then the
+//! stored values' hull plus the passes times each store's step. Anything
+//! else is L0723, naming the variable, the store, and the fix.
+//!
+//! **Run-time checks.** Every store into a ranged whole number (a variable,
+//! an array element, a field, a parameter, a result, a collection item) is
+//! checked while the program runs until the prover exists (L1020), unless
+//! its interval proves it in range: then no check is emitted (R100). A
+//! value whose interval lies wholly outside is L0724, and an array or
+//! collection stored whole must have its range inside the destination's
+//! (L0725). `lane ranges` lists every range and every check, kept or
+//! omitted.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::diag::{Diagnostic, Severity};
+use crate::names::{self, CollKind};
+use crate::span::Span;
+use crate::units::show;
+
+/// Beyond any 64-bit value: an interval bound this large is unbounded.
+pub const INF: i128 = 1 << 100;
+
+fn sat(x: i128) -> i128 {
+    x.clamp(-INF, INF)
+}
+
+fn add_b(a: i128, b: i128) -> i128 {
+    if a.abs() >= INF {
+        return a.signum() * INF;
+    }
+    if b.abs() >= INF {
+        return b.signum() * INF;
+    }
+    sat(a + b)
+}
+
+fn mul_b(a: i128, b: i128) -> i128 {
+    if a == 0 || b == 0 {
+        return 0;
+    }
+    let sign = a.signum() * b.signum();
+    if a.abs() >= INF || b.abs() >= INF {
+        return sign * INF;
+    }
+    match a.checked_mul(b) {
+        Some(p) => sat(p),
+        None => sign * INF,
+    }
+}
+
+/// Truncating division toward zero, with unbounded operands.
+fn div_b(a: i128, b: i128) -> i128 {
+    if b.abs() >= INF {
+        return 0;
+    }
+    if a.abs() >= INF {
+        return a.signum() * b.signum() * INF;
+    }
+    a / b
+}
+
+/// A closed interval of whole numbers; a bound of `INF` in size is
+/// unbounded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Iv {
+    pub lo: i128,
+    pub hi: i128,
+}
+
+impl Iv {
+    pub fn new(lo: i128, hi: i128) -> Iv {
+        Iv {
+            lo: sat(lo),
+            hi: sat(hi),
+        }
+    }
+
+    pub fn point(v: i128) -> Iv {
+        Iv::new(v, v)
+    }
+
+    pub fn full() -> Iv {
+        Iv::new(-INF, INF)
+    }
+
+    fn i64_full() -> Iv {
+        Iv::new(i64::MIN as i128, i64::MAX as i128)
+    }
+
+    pub fn hull(self, o: Iv) -> Iv {
+        Iv::new(self.lo.min(o.lo), self.hi.max(o.hi))
+    }
+
+    pub fn meet(self, o: Iv) -> Option<Iv> {
+        let (lo, hi) = (self.lo.max(o.lo), self.hi.min(o.hi));
+        (lo <= hi).then_some(Iv { lo, hi })
+    }
+
+    pub fn contains(self, o: Iv) -> bool {
+        self.lo <= o.lo && o.hi <= self.hi
+    }
+
+    pub fn bounded(self) -> bool {
+        self.lo > -INF && self.hi < INF
+    }
+
+    pub fn fits64(self) -> bool {
+        self.lo >= i64::MIN as i128 && self.hi <= i64::MAX as i128
+    }
+
+    fn add(self, o: Iv) -> Iv {
+        Iv::new(add_b(self.lo, o.lo), add_b(self.hi, o.hi))
+    }
+
+    fn neg(self) -> Iv {
+        Iv::new(-self.hi, -self.lo)
+    }
+
+    fn sub(self, o: Iv) -> Iv {
+        self.add(o.neg())
+    }
+
+    fn mul(self, o: Iv) -> Iv {
+        let c = [
+            mul_b(self.lo, o.lo),
+            mul_b(self.lo, o.hi),
+            mul_b(self.hi, o.lo),
+            mul_b(self.hi, o.hi),
+        ];
+        Iv::new(*c.iter().min().unwrap(), *c.iter().max().unwrap())
+    }
+
+    /// `/` truncates toward zero (R65); a divisor of 0 is a run-time error,
+    /// so it gives no value.
+    fn div(self, o: Iv) -> Option<Iv> {
+        let mut parts = Vec::new();
+        if o.lo <= -1 {
+            parts.push((o.lo, o.hi.min(-1)));
+        }
+        if o.hi >= 1 {
+            parts.push((o.lo.max(1), o.hi));
+        }
+        let mut out: Option<Iv> = None;
+        for (p, q) in parts {
+            for a in [self.lo, self.hi] {
+                for b in [p, q] {
+                    let v = Iv::point(div_b(a, b));
+                    out = Some(out.map_or(v, |x| x.hull(v)));
+                }
+            }
+        }
+        out
+    }
+
+    /// `rem` has the sign of the left side and is smaller than the right
+    /// side in size (R64).
+    fn rem(self, o: Iv) -> Option<Iv> {
+        let m = o.lo.abs().max(o.hi.abs()) - 1;
+        if m < 0 {
+            return None;
+        }
+        let lo = if self.lo >= 0 { 0 } else { self.lo.max(-m) };
+        let hi = if self.hi <= 0 { 0 } else { self.hi.min(m) };
+        Some(Iv::new(lo, hi))
+    }
+
+    /// `mod` has the sign of the right side (R64).
+    fn modulo(self, o: Iv) -> Option<Iv> {
+        let mut out: Option<Iv> = None;
+        if o.hi >= 1 {
+            let hi = add_b(o.hi, -1);
+            let hi = if self.lo >= 0 { hi.min(self.hi) } else { hi };
+            out = Some(Iv::new(0, hi));
+        }
+        if o.lo <= -1 {
+            let lo = add_b(o.lo, 1);
+            let lo = if self.hi <= 0 { lo.max(self.lo) } else { lo };
+            let v = Iv::new(lo, 0);
+            out = Some(out.map_or(v, |x| x.hull(v)));
+        }
+        out
+    }
+
+    fn abs(self) -> Iv {
+        if self.lo >= 0 {
+            self
+        } else if self.hi <= 0 {
+            self.neg()
+        } else {
+            Iv::new(0, (-self.lo).max(self.hi))
+        }
+    }
+
+    fn min(self, o: Iv) -> Iv {
+        Iv::new(self.lo.min(o.lo), self.hi.min(o.hi))
+    }
+
+    fn max(self, o: Iv) -> Iv {
+        Iv::new(self.lo.max(o.lo), self.hi.max(o.hi))
+    }
+
+    /// `LOW to HIGH`, with `unbounded` for a missing bound.
+    pub fn show(self) -> String {
+        let b = |x: i128| {
+            if x <= -INF {
+                "-unbounded".to_string()
+            } else if x >= INF {
+                "unbounded".to_string()
+            } else {
+                x.to_string()
+            }
+        };
+        format!("{} to {}", b(self.lo), b(self.hi))
+    }
+
+    /// The storage a range implies (R86): the smallest unsigned width that
+    /// holds it if it has no negatives, else the smallest signed one.
+    pub fn width(self) -> &'static str {
+        if !self.bounded() {
+            return "-";
+        }
+        if !self.fits64() {
+            return "over 64 bits";
+        }
+        if self.lo >= 0 {
+            match self.hi {
+                h if h <= u8::MAX as i128 => "unsigned 8",
+                h if h <= u16::MAX as i128 => "unsigned 16",
+                h if h <= u32::MAX as i128 => "unsigned 32",
+                _ => "unsigned 64",
+            }
+        } else {
+            let fits = |lo: i128, hi: i128| self.lo >= lo && self.hi <= hi;
+            if fits(i8::MIN as i128, i8::MAX as i128) {
+                "signed 8"
+            } else if fits(i16::MIN as i128, i16::MAX as i128) {
+                "signed 16"
+            } else if fits(i32::MIN as i128, i32::MAX as i128) {
+                "signed 32"
+            } else {
+                "signed 64"
+            }
+        }
+    }
+}
+
+// ----- names ----------------------------------------------------------------
+
+/// A unit that is a whole number: `count_i`, `metres_ni`.
+fn whole_unit(unit: &str) -> bool {
+    matches!(unit.rsplit_once('_'), Some((base, "i" | "ni")) if !base.is_empty())
+        && names::number_unit(unit).is_some()
+}
+
+/// Does a value with this name hold whole numbers: a whole number, an
+/// array of them, or a collection of them (as items, keys, or values)?
+pub fn holds_whole(norm: &str) -> bool {
+    let Some(unit) = names::unit(norm) else {
+        return false;
+    };
+    // A collection whose parts aren't allowed (L0821: an inexact or
+    // nullable key or item) is reported there, not here.
+    let exact =
+        |u: &str| names::number_unit(u).is_none() || u.ends_with("_i") && !u.ends_with("_ni");
+    match names::collection(unit) {
+        Some((CollKind::Map, inner)) => match names::map_parts(inner) {
+            Some((k, v)) => exact(k) && (whole_unit(k) || whole_unit(v)),
+            None => false,
+        },
+        Some((_, inner)) => exact(inner) && whole_unit(inner),
+        None => whole_unit(unit),
+    }
+}
+
+fn is_coll(norm: &str) -> bool {
+    names::collection_of(norm).is_some()
+}
+
+/// The record type a value's name holds, from its unit
+/// (`first__point` and `first__point_n` hold `point`).
+fn record_unit(norm: &str) -> Option<String> {
+    let unit = names::unit(norm)?;
+    Some(names::nullable_base(unit).unwrap_or_else(|| unit.to_string()))
+}
+
+type Key = (u16, u32, u32);
+
+fn key(s: Span) -> Key {
+    (s.file, s.line, s.col)
+}
+
+/// Fold a constant expression (R22: range bounds are folded when
+/// compiling).
+fn fold(e: &Expr, consts: &dyn Fn(&str) -> Option<i128>) -> Option<i128> {
+    match &e.kind {
+        ExprKind::Int(s) => s.parse::<i128>().ok(),
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => fold(operand, consts).map(|v| -v),
+        ExprKind::Binary { op, lhs, rhs } => {
+            let (a, b) = (fold(lhs, consts)?, fold(rhs, consts)?);
+            match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
+                BinOp::Div if b != 0 => Some(a / b),
+                BinOp::Rem if b != 0 => Some(a % b),
+                BinOp::Mod if b != 0 => Some(((a % b) + b) % b),
+                _ => None,
+            }
+        }
+        ExprKind::Name(n) => consts(&n.norm),
+        ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
+            fold(&args[0], consts)
+        }
+        ExprKind::Convert { .. } | ExprKind::RangeCheck { .. } => None,
+        _ => None,
+    }
+}
+
+// ----- the program's signatures ----------------------------------------------
+
+#[derive(Debug, Clone)]
+struct PSig {
+    text: String,
+    whole: bool,
+    aggregate: bool,
+    /// `None` if a whole parameter's range is missing or bad (reported).
+    iv: Option<Iv>,
+}
+
+#[derive(Debug, Clone)]
+struct FnSig {
+    text: String,
+    params: Vec<PSig>,
+    result_whole: bool,
+    result: Option<Iv>,
+    aggregate: bool,
+}
+
+#[derive(Debug, Clone)]
+struct FieldSig {
+    text: String,
+    whole: bool,
+    iv: Option<Iv>,
+    dims: Vec<Option<i128>>,
+}
+
+#[derive(Debug, Clone)]
+struct GVar {
+    whole: bool,
+    iv: Option<Iv>,
+    dims: Vec<Option<i128>>,
+    coll: bool,
+}
+
+#[derive(Default)]
+struct Globals {
+    /// Named text types and their sizes (R95): `type molecule is text[1000];`.
+    text_sizes: HashMap<String, i128>,
+    fns: HashMap<String, FnSig>,
+    records: HashMap<String, HashMap<String, FieldSig>>,
+    vars: HashMap<String, GVar>,
+    consts: HashMap<String, i128>,
+}
+
+impl Globals {
+    fn field(&self, record: Option<&str>, field: &str) -> Option<&FieldSig> {
+        if let Some(r) = record.and_then(|r| self.records.get(r)) {
+            if let Some(f) = r.get(field) {
+                return Some(f);
+            }
+        }
+        // Without a known record, a field name that means one thing
+        // everywhere.
+        let mut found = self.records.values().filter_map(|r| r.get(field));
+        let first = found.next()?;
+        found
+            .all(|f| f.iv == first.iv && f.dims == first.dims)
+            .then_some(first)
+    }
+}
+
+// ----- the report -------------------------------------------------------------
+
+/// How a variable got its range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum How {
+    Declared,
+    Calculated,
+    Constant,
+    Parameter,
+    Result,
+    Field,
+    /// `range ?` that couldn't be calculated (L0723).
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct VarEntry {
+    pub name: String,
+    pub span: Span,
+    pub how: How,
+    pub range: Option<Iv>,
+    /// Where a calculated range came from.
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Section {
+    /// `function f__count_i`, `procedure solve`, `module level`, or
+    /// `record Point`.
+    pub title: String,
+    pub span: Span,
+    pub vars: Vec<VarEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckEntry {
+    pub span: Span,
+    pub value: String,
+    pub dest: String,
+    pub range: Iv,
+    /// The stored value's interval (`None`: only `null`).
+    pub interval: Option<Iv>,
+    pub kept: bool,
+}
+
+/// Why a `range ?` couldn't be calculated, grouped for the report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Why {
+    /// A store that adds on every pass of a context with no pass bound.
+    UnboundedLoop,
+    /// A store whose new value grows from the old other than by `+`/`-`.
+    Growth,
+    /// A value with no bound, such as the length of an array parameter.
+    UnboundedInput,
+    /// Computed from another `?` that couldn't be calculated.
+    Depends,
+    /// Calculated, but wider than 64 bits.
+    TooWide,
+}
+
+impl Why {
+    pub fn describe(self) -> &'static str {
+        match self {
+            Why::UnboundedLoop => "adds on every pass of a loop with no pass bound",
+            Why::Growth => "grows by other than `+` or `-` (such as `x * 10`)",
+            Why::UnboundedInput => "stores a value with no bound (such as an array parameter's length)",
+            Why::Depends => "is computed from a value with no bound (another `?` that couldn't be calculated, or a constant with no bound)",
+            Why::TooWide => "calculated, but wider than 64 bits",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    pub sections: Vec<Section>,
+    pub checks: Vec<CheckEntry>,
+    pub failures: Vec<(String, Span, Why)>,
+}
+
+/// Where `apply` puts run-time checks: by the address of the stored value.
+#[derive(Debug, Default)]
+pub struct Plan {
+    at: HashMap<usize, (i64, i64, String)>,
+}
+
+// ----- analysis of one function -------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rel {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+}
+
+impl Rel {
+    fn of(op: BinOp) -> Option<Rel> {
+        Some(match op {
+            BinOp::Lt => Rel::Lt,
+            BinOp::Le => Rel::Le,
+            BinOp::Gt => Rel::Gt,
+            BinOp::Ge => Rel::Ge,
+            BinOp::Eq => Rel::Eq,
+            _ => return None,
+        })
+    }
+
+    /// `a op b` as `b op' a`.
+    fn flip(self) -> Rel {
+        match self {
+            Rel::Lt => Rel::Gt,
+            Rel::Le => Rel::Ge,
+            Rel::Gt => Rel::Lt,
+            Rel::Ge => Rel::Le,
+            Rel::Eq => Rel::Eq,
+        }
+    }
+
+    /// `not (a op b)`; `!=` says nothing about a bound.
+    fn negate(self) -> Option<Rel> {
+        Some(match self {
+            Rel::Lt => Rel::Ge,
+            Rel::Le => Rel::Gt,
+            Rel::Gt => Rel::Le,
+            Rel::Ge => Rel::Lt,
+            Rel::Eq => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Subject {
+    Var(usize),
+    Restarts(usize),
+    /// An element of a local array, `a[first + x][first + y]`: the array,
+    /// its indices as written, and the variables they read.
+    Elem(usize, std::rc::Rc<str>, std::rc::Rc<[usize]>),
+}
+
+impl Subject {
+    /// Does storing variable `v` change what this fact is about?
+    fn stored_by(&self, v: usize) -> bool {
+        match self {
+            Subject::Var(w) => *w == v,
+            Subject::Restarts(_) => false,
+            Subject::Elem(a, _, vars) => *a == v || vars.contains(&v),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Bound<'p> {
+    Expr(&'p Expr),
+    /// A counter (see the module comment): context `ctx`'s pass number is
+    /// bounded because `var` moves by at least 1 each pass and is `rel`
+    /// `bound` here.
+    Induction {
+        ctx: usize,
+        var: usize,
+        rel: Rel,
+        bound: &'p Expr,
+    },
+}
+
+/// Something known at a point of the program: `subject rel bound`.
+#[derive(Debug, Clone)]
+struct Fact<'p> {
+    subject: Subject,
+    rel: Rel,
+    bound: Bound<'p>,
+}
+
+#[derive(Debug, Clone)]
+enum VarKind<'p> {
+    /// An explicit range; `None` if missing or bad (already reported).
+    Declared(Option<Iv>),
+    /// `range ?`, or a constant: calculated.
+    Calc,
+    /// A for-each item: its array's range, evaluated at the context.
+    Item(&'p Expr, Vec<Fact<'p>>),
+    /// Not a whole number.
+    Plain,
+}
+
+#[derive(Debug, Clone)]
+struct Var<'p> {
+    name: Name,
+    kind: VarKind<'p>,
+    is_const: bool,
+    is_param: bool,
+    rank: usize,
+    coll: bool,
+    dims: Vec<Option<i128>>,
+    /// The contexts around the declaration.
+    outer: Vec<usize>,
+    sites: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+struct Ctx<'p> {
+    name: Name,
+    each: Option<(&'p Expr, Vec<Fact<'p>>)>,
+    /// The facts at each `restart` of this context (with its guard).
+    restarts: Vec<Vec<Fact<'p>>>,
+    /// The blocks that may restart it.
+    blocks: Vec<&'p Block>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Dest {
+    /// A local variable (or an element or item of one).
+    Var(usize),
+    /// A parameter, result, field, or module-level variable.
+    Fixed(Option<Iv>),
+}
+
+#[derive(Debug, Clone)]
+struct Site<'p> {
+    value: &'p Expr,
+    facts: Vec<Fact<'p>>,
+    ctxs: Vec<usize>,
+    dest: Dest,
+    aggregate: bool,
+    /// The destination, for messages: `` `x__count_i` ``.
+    what: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Bind {
+    Var(usize),
+    Ctx(usize),
+}
+
+struct Fa<'p, 'g> {
+    g: &'g Globals,
+    title: String,
+    span: Span,
+    result: Option<(bool, Option<Iv>, bool, String)>,
+    vars: Vec<Var<'p>>,
+    ctxs: Vec<Ctx<'p>>,
+    sites: Vec<Site<'p>>,
+    bind: HashMap<Key, Bind>,
+    scopes: Vec<HashMap<String, usize>>,
+    consts: Vec<HashMap<String, i128>>,
+    stack: Vec<usize>,
+    r: Vec<Option<Iv>>,
+    frozen: Vec<bool>,
+    /// Closed form: this variable reads as unbounded; and these not yet
+    /// solved ones too.
+    full: Option<usize>,
+    unsolved: HashSet<usize>,
+    ub_cache: RefCell<HashMap<usize, i128>>,
+    ub_busy: RefCell<HashSet<usize>>,
+    diags: Vec<Diagnostic>,
+    /// Range-checking messages (L0723-L0725) are reported only for a
+    /// program without other errors, to avoid cascades.
+    quiet: bool,
+    /// For a store calculated in closed form: how far it moves the
+    /// variable, and how many times.
+    notes: HashMap<usize, String>,
+    failures: Vec<(usize, Why)>,
+}
+
+impl<'p, 'g> Fa<'p, 'g> {
+    fn new(g: &'g Globals, title: String, span: Span, quiet: bool) -> Self {
+        Fa {
+            g,
+            title,
+            span,
+            result: None,
+            vars: Vec::new(),
+            ctxs: Vec::new(),
+            sites: Vec::new(),
+            bind: HashMap::new(),
+            scopes: vec![HashMap::new()],
+            consts: vec![HashMap::new()],
+            stack: Vec::new(),
+            r: Vec::new(),
+            frozen: Vec::new(),
+            full: None,
+            unsolved: HashSet::new(),
+            ub_cache: RefCell::new(HashMap::new()),
+            ub_busy: RefCell::new(HashSet::new()),
+            diags: Vec::new(),
+            quiet,
+            notes: HashMap::new(),
+            failures: Vec::new(),
+        }
+    }
+
+    fn const_of(&self, norm: &str) -> Option<i128> {
+        for c in self.consts.iter().rev() {
+            if let Some(v) = c.get(norm) {
+                return Some(*v);
+            }
+        }
+        self.g.consts.get(norm).copied()
+    }
+
+    fn fold(&self, e: &Expr) -> Option<i128> {
+        fold(e, &|n| self.const_of(n))
+    }
+
+    fn lookup(&self, norm: &str) -> Option<usize> {
+        self.scopes.iter().rev().find_map(|s| s.get(norm).copied())
+    }
+
+    fn var_of(&self, n: &Name) -> Option<usize> {
+        match self.bind.get(&key(n.span)) {
+            Some(Bind::Var(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    fn ctx_of(&self, n: &Name) -> Option<usize> {
+        match self.bind.get(&key(n.span)) {
+            Some(Bind::Ctx(c)) => Some(*c),
+            _ => None,
+        }
+    }
+
+    // ----- walking a body: names, facts, contexts, and stores ----------------
+
+    fn declare(&mut self, var: Var<'p>) -> usize {
+        let id = self.vars.len();
+        self.scopes
+            .last_mut()
+            .expect("scope")
+            .insert(var.name.norm.clone(), id);
+        self.vars.push(var);
+        self.r.push(None);
+        self.frozen.push(false);
+        id
+    }
+
+    fn site(
+        &mut self,
+        value: &'p Expr,
+        facts: &[Fact<'p>],
+        dest: Dest,
+        aggregate: bool,
+        what: String,
+    ) {
+        let id = self.sites.len();
+        if let Dest::Var(v) = dest {
+            self.vars[v].sites.push(id);
+        }
+        self.sites.push(Site {
+            value,
+            facts: facts.to_vec(),
+            ctxs: self.stack.clone(),
+            dest,
+            aggregate,
+            what,
+        });
+    }
+
+    /// The sites of an initializer of a value of `rank` sizes.
+    fn init_sites(
+        &mut self,
+        init: &'p Init,
+        rank: usize,
+        coll: bool,
+        facts: &[Fact<'p>],
+        dest: Dest,
+        what: &str,
+    ) {
+        match init {
+            Init::Expr(e) => self.site(e, facts, dest, rank > 0 || coll, what.to_string()),
+            Init::Fill { value, .. } => self.site(value, facts, dest, false, what.to_string()),
+            Init::List { items, .. } => {
+                for i in items {
+                    match i {
+                        Init::List { .. } => {
+                            self.init_sites(i, rank.saturating_sub(1), false, facts, dest, what)
+                        }
+                        _ => self.init_sites(i, rank.saturating_sub(1), false, facts, dest, what),
+                    }
+                }
+            }
+        }
+    }
+
+    fn scan_init(&mut self, init: &'p Init, facts: &[Fact<'p>]) {
+        match init {
+            Init::Expr(e) | Init::Fill { value: e, .. } => self.scan(e, facts),
+            Init::List { items, .. } => {
+                for i in items {
+                    self.scan_init(i, facts);
+                }
+            }
+        }
+    }
+
+    /// Bind the names in `e` and note the stores inside it: arguments of
+    /// calls and fields of record literals.
+    fn scan(&mut self, e: &'p Expr, facts: &[Fact<'p>]) {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                if let Some(v) = self.lookup(&n.norm) {
+                    self.bind.insert(key(n.span), Bind::Var(v));
+                }
+            }
+            ExprKind::Restarts(n) => {
+                if let Some(c) = self
+                    .stack
+                    .iter()
+                    .rev()
+                    .find(|&&c| self.ctxs[c].name.norm == n.norm)
+                {
+                    self.bind.insert(key(n.span), Bind::Ctx(*c));
+                }
+            }
+            ExprKind::Index { base, indices } => {
+                if let Some(v) = self.lookup(&base.norm) {
+                    self.bind.insert(key(base.span), Bind::Var(v));
+                }
+                for i in indices {
+                    self.scan(i, facts);
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                for a in args {
+                    self.scan(a, facts);
+                }
+                let args: Vec<&'p Expr> = args.iter().collect();
+                self.call_sites(callee, &args, facts);
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                self.scan(receiver, facts);
+                for a in args {
+                    self.scan(a, facts);
+                }
+                if crate::builtins::Method::find(&method.norm).is_none() {
+                    let mut all: Vec<&'p Expr> = vec![receiver];
+                    all.extend(args.iter());
+                    self.call_sites(method, &all, facts);
+                }
+            }
+            ExprKind::RecordLit { ty, fields, .. } => {
+                for f in fields {
+                    self.scan_init(&f.init, facts);
+                    let Some(sig) = self.g.field(Some(&ty.norm), &f.name.norm).cloned() else {
+                        continue;
+                    };
+                    if sig.whole {
+                        let what = format!("the field `{}` of `{}`", sig.text, ty.text);
+                        self.init_sites(
+                            &f.init,
+                            sig.dims.len(),
+                            false,
+                            facts,
+                            Dest::Fixed(sig.iv),
+                            &what,
+                        );
+                    }
+                }
+            }
+            ExprKind::Length { base, .. }
+            | ExprKind::Unary { operand: base, .. }
+            | ExprKind::Field { base, .. }
+            | ExprKind::IsNull { value: base, .. }
+            | ExprKind::Last { length: base }
+            | ExprKind::Convert { value: base, .. }
+            | ExprKind::RangeCheck { value: base, .. } => self.scan(base, facts),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.scan(lhs, facts);
+                self.scan(rhs, facts);
+            }
+            ExprKind::Element { base, indices } => {
+                self.scan(base, facts);
+                for i in indices {
+                    self.scan(i, facts);
+                }
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => {
+                self.scan(base, facts);
+                self.scan(start, facts);
+                if let Some(l) = length {
+                    self.scan(l, facts);
+                }
+            }
+            ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Str(_)
+            | ExprKind::Null
+            | ExprKind::First => {}
+        }
+    }
+
+    fn call_sites(&mut self, callee: &Name, args: &[&'p Expr], facts: &[Fact<'p>]) {
+        let Some(sig) = self.g.fns.get(&callee.norm).cloned() else {
+            return;
+        };
+        for (p, a) in sig.params.iter().zip(args) {
+            if p.whole {
+                let what = format!("the parameter `{}` of `{}`", p.text, sig.text);
+                self.site(a, facts, Dest::Fixed(p.iv), p.aggregate, what);
+            }
+        }
+    }
+
+    /// The facts a condition gives when it is true (`positive`) or false.
+    fn facts_of(&self, cond: &'p Expr, positive: bool, out: &mut Vec<Fact<'p>>) {
+        match &cond.kind {
+            ExprKind::Binary {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } if positive => {
+                self.facts_of(lhs, true, out);
+                self.facts_of(rhs, true, out);
+            }
+            ExprKind::Binary {
+                op: BinOp::Or,
+                lhs,
+                rhs,
+            } if !positive => {
+                self.facts_of(lhs, false, out);
+                self.facts_of(rhs, false, out);
+            }
+            ExprKind::Unary {
+                op: UnOp::Not,
+                operand,
+            } => self.facts_of(operand, !positive, out),
+            ExprKind::Binary { op, lhs, rhs } => {
+                let Some(rel) = Rel::of(*op) else { return };
+                let rel = if positive {
+                    rel
+                } else {
+                    match rel.negate() {
+                        Some(r) => r,
+                        None => return,
+                    }
+                };
+                if let Some(s) = self.subject(lhs) {
+                    out.push(Fact {
+                        subject: s,
+                        rel,
+                        bound: Bound::Expr(rhs),
+                    });
+                }
+                if let Some(s) = self.subject(rhs) {
+                    out.push(Fact {
+                        subject: s,
+                        rel: rel.flip(),
+                        bound: Bound::Expr(lhs),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A value a fact can be about: a local whole number (or parameter),
+    /// or a context's `restarts()`.
+    fn subject(&self, e: &Expr) -> Option<Subject> {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                let v = self.var_of(n)?;
+                let var = &self.vars[v];
+                (var.rank == 0 && !var.coll && !matches!(var.kind, VarKind::Plain))
+                    .then_some(Subject::Var(v))
+            }
+            ExprKind::Restarts(n) => self.ctx_of(n).map(Subject::Restarts),
+            ExprKind::Index { .. } => self.elem_subject(e),
+            _ => None,
+        }
+    }
+
+    /// `a[i]...` with every index, of a local array of whole numbers.
+    fn elem_subject(&self, e: &Expr) -> Option<Subject> {
+        let ExprKind::Index { base, indices } = &e.kind else {
+            return None;
+        };
+        let a = self.var_of(base)?;
+        let var = &self.vars[a];
+        if var.coll || var.rank != indices.len() || matches!(var.kind, VarKind::Plain) {
+            return None;
+        }
+        let text: Vec<String> = indices.iter().map(show).collect();
+        let mut vars = Vec::new();
+        for i in indices {
+            self.each_name(i, &mut |n| {
+                if let Some(v) = self.var_of(n) {
+                    vars.push(v);
+                }
+            });
+            // A context's pass number changes with every restart, which
+            // leaves the block the fact belongs to.
+        }
+        Some(Subject::Elem(a, text.join("][").into(), vars.into()))
+    }
+
+    /// Add facts, and for each bound on a variable, the counter facts it
+    /// gives the contexts around (checked when evaluated).
+    fn add_facts(&self, new: Vec<Fact<'p>>, facts: &mut Vec<Fact<'p>>) {
+        for f in new {
+            if let (Subject::Var(v), Bound::Expr(b)) = (f.subject.clone(), &f.bound) {
+                if !self.vars[v].is_param && f.rel != Rel::Eq {
+                    for &c in &self.stack {
+                        if !self.vars[v].outer.contains(&c) {
+                            facts.push(Fact {
+                                subject: Subject::Restarts(c),
+                                rel: Rel::Le,
+                                bound: Bound::Induction {
+                                    ctx: c,
+                                    var: v,
+                                    rel: f.rel,
+                                    bound: b,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+            facts.push(f);
+        }
+    }
+
+    fn kill(&self, v: usize, facts: &mut Vec<Fact<'p>>) {
+        facts.retain(|f| !f.subject.stored_by(v));
+    }
+
+    fn function(&mut self, f: &'p Function) {
+        for p in &f.params {
+            let whole = holds_whole(&p.name.norm);
+            let iv = self.g.fns.get(&f.name.norm).and_then(|s| {
+                s.params
+                    .iter()
+                    .find(|q| q.text.eq_ignore_ascii_case(&p.name.text))
+                    .and_then(|q| q.iv)
+            });
+            let var = Var {
+                name: p.name.clone(),
+                kind: if whole {
+                    VarKind::Declared(iv)
+                } else {
+                    VarKind::Plain
+                },
+                is_const: false,
+                is_param: true,
+                rank: p.dims.len(),
+                coll: is_coll(&p.name.norm),
+                dims: vec![None; p.dims.len()],
+                outer: Vec::new(),
+                sites: Vec::new(),
+            };
+            self.declare(var);
+        }
+        if let Some(sig) = self.g.fns.get(&f.name.norm) {
+            self.result = Some((
+                sig.result_whole,
+                sig.result,
+                sig.aggregate,
+                format!("the result of `{}`", sig.text),
+            ));
+        }
+        let mut facts = Vec::new();
+        for c in &f.requires {
+            self.scan(c, &facts);
+            let mut new = Vec::new();
+            self.facts_of(c, true, &mut new);
+            self.add_facts(new, &mut facts);
+        }
+        self.block(&f.body, &mut facts);
+    }
+
+    fn block(&mut self, b: &'p Block, facts: &mut Vec<Fact<'p>>) {
+        self.scopes.push(HashMap::new());
+        self.consts.push(HashMap::new());
+        for s in &b.stmts {
+            self.stmt(s, facts);
+        }
+        self.scopes.pop();
+        self.consts.pop();
+    }
+
+    fn decl(&mut self, d: &'p Decl, facts: &mut Vec<Fact<'p>>, module_level: bool) {
+        for dim in &d.dims {
+            self.scan(dim, facts);
+        }
+        self.scan_init(&d.init, facts);
+        let whole = holds_whole(&d.name.norm);
+        let dims: Vec<Option<i128>> = d.dims.iter().map(|x| self.fold(x)).collect();
+        let coll = is_coll(&d.name.norm);
+        let what = format!("`{}`", d.name.text);
+        if module_level {
+            if whole && !d.is_const {
+                let iv = self.g.vars.get(&d.name.norm).and_then(|g| g.iv);
+                self.init_sites(&d.init, d.dims.len(), coll, facts, Dest::Fixed(iv), &what);
+            }
+            return;
+        }
+        let kind = if !whole {
+            VarKind::Plain
+        } else if d.is_const {
+            VarKind::Calc
+        } else {
+            match &d.range {
+                Some(RangeSpec::Calculated { .. }) => VarKind::Calc,
+                Some(RangeSpec::Bounds { low, high, .. }) => {
+                    VarKind::Declared(self.bounds(low, high))
+                }
+                None => VarKind::Declared(None),
+            }
+        };
+        let var = Var {
+            name: d.name.clone(),
+            kind,
+            is_const: d.is_const,
+            is_param: false,
+            rank: d.dims.len(),
+            coll,
+            dims,
+            outer: self.stack.clone(),
+            sites: Vec::new(),
+        };
+        // The initializer is read before the name exists.
+        let id = self.vars.len();
+        self.vars.push(var);
+        self.r.push(None);
+        self.frozen.push(false);
+        if whole {
+            self.init_sites(&d.init, d.dims.len(), coll, facts, Dest::Var(id), &what);
+        }
+        self.scopes
+            .last_mut()
+            .expect("scope")
+            .insert(d.name.norm.clone(), id);
+        if d.is_const && d.dims.is_empty() {
+            if let Init::Expr(e) = &d.init {
+                if let Some(v) = self.fold(e) {
+                    self.consts
+                        .last_mut()
+                        .expect("scope")
+                        .insert(d.name.norm.clone(), v);
+                }
+            }
+        }
+    }
+
+    fn bounds(&self, low: &Expr, high: &Expr) -> Option<Iv> {
+        let (l, h) = (self.fold(low)?, self.fold(high)?);
+        let iv = Iv { lo: l, hi: h };
+        (l <= h && iv.fits64()).then_some(iv)
+    }
+
+    /// The local variable a place stores into, if any: the root of
+    /// `x`, `x[i]`, `x.f`, `x.f[i]`.
+    fn root(&self, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            ExprKind::Name(n) => self.lookup(&n.norm),
+            ExprKind::Index { base, .. } => self.lookup(&base.norm),
+            ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => self.root(base),
+            _ => None,
+        }
+    }
+
+    /// The local variables assigned anywhere in `stmts` (declared outside).
+    fn stored_in(&self, stmts: &[Stmt], out: &mut HashSet<usize>) {
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Assign { target, .. } => {
+                    if let Some(v) = self.root(target) {
+                        out.insert(v);
+                    }
+                }
+                StmtKind::Context { arms, default, .. } => {
+                    for a in arms {
+                        self.stored_in(&a.body.stmts, out);
+                    }
+                    if let Some(d) = default {
+                        self.stored_in(&d.stmts, out);
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for b in branches {
+                        self.stored_in(&b.body.stmts, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn restarts_in(stmts: &[Stmt], name: &str) -> bool {
+        stmts.iter().any(|s| match &s.kind {
+            StmtKind::Restart { target, .. } => target.norm == name,
+            StmtKind::Context { arms, default, .. } => {
+                arms.iter().any(|a| Self::restarts_in(&a.body.stmts, name))
+                    || default
+                        .as_ref()
+                        .is_some_and(|d| Self::restarts_in(&d.stmts, name))
+            }
+            StmtKind::On { branches, .. } => branches
+                .iter()
+                .any(|b| Self::restarts_in(&b.body.stmts, name)),
+            _ => false,
+        })
+    }
+
+    fn stmt(&mut self, s: &'p Stmt, facts: &mut Vec<Fact<'p>>) {
+        match &s.kind {
+            StmtKind::Decl(d) => self.decl(d, facts, false),
+            StmtKind::Assign { target, value } => {
+                self.scan(target, facts);
+                self.scan(value, facts);
+                self.assign(target, value, facts);
+                if let Some(v) = self.root(target) {
+                    self.kill(v, facts);
+                }
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) => self.scan(e, facts),
+            StmtKind::Return { value, cond } => {
+                let mut at = facts.clone();
+                if let Some(c) = cond {
+                    self.scan(c, facts);
+                    let mut new = Vec::new();
+                    self.facts_of(c, true, &mut new);
+                    self.add_facts(new, &mut at);
+                }
+                if let Some(v) = value {
+                    self.scan(v, &at);
+                    if let Some((true, iv, _, what)) = self.result.clone() {
+                        let aggregate = self.is_aggregate(v);
+                        self.site(v, &at, Dest::Fixed(iv), aggregate, what);
+                    }
+                }
+                if let Some(c) = cond {
+                    let mut new = Vec::new();
+                    self.facts_of(c, false, &mut new);
+                    self.add_facts(new, facts);
+                }
+            }
+            StmtKind::Leave { cond, .. } => {
+                if let Some(c) = cond {
+                    self.scan(c, facts);
+                    let mut new = Vec::new();
+                    self.facts_of(c, false, &mut new);
+                    self.add_facts(new, facts);
+                }
+            }
+            StmtKind::Restart { target, cond } => {
+                let mut at = facts.clone();
+                if let Some(c) = cond {
+                    self.scan(c, facts);
+                    let mut new = Vec::new();
+                    self.facts_of(c, true, &mut new);
+                    self.add_facts(new, &mut at);
+                }
+                if let Some(&c) = self
+                    .stack
+                    .iter()
+                    .rev()
+                    .find(|&&c| self.ctxs[c].name.norm == target.norm)
+                {
+                    self.ctxs[c].restarts.push(at);
+                }
+                if let Some(c) = cond {
+                    let mut new = Vec::new();
+                    self.facts_of(c, false, &mut new);
+                    self.add_facts(new, facts);
+                }
+            }
+            StmtKind::Context {
+                name,
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                let mut blocks: Vec<&'p Block> = arms.iter().map(|a| &a.body).collect();
+                blocks.extend(default.iter());
+                self.context(
+                    name,
+                    each.as_ref(),
+                    arms,
+                    default.as_ref(),
+                    blocks,
+                    None,
+                    facts,
+                );
+            }
+            StmtKind::On {
+                name,
+                value,
+                branches,
+                ..
+            } => {
+                self.scan(value, facts);
+                let blocks: Vec<&'p Block> = branches.iter().map(|b| &b.body).collect();
+                self.context(name, None, &[], None, blocks, Some(branches), facts);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn context(
+        &mut self,
+        name: &'p Name,
+        each: Option<&'p ForEach>,
+        arms: &'p [Branch],
+        default: Option<&'p Block>,
+        blocks: Vec<&'p Block>,
+        branches: Option<&'p [OnBranch]>,
+        facts: &mut Vec<Fact<'p>>,
+    ) {
+        let mut stored = HashSet::new();
+        let mut restarting = false;
+        for b in &blocks {
+            self.stored_in(&b.stmts, &mut stored);
+            restarting |= Self::restarts_in(&b.stmts, &name.norm);
+        }
+        let mut entry = facts.clone();
+        if restarting || each.is_some() {
+            entry.retain(|f| !stored.iter().any(|&v| f.subject.stored_by(v)));
+        }
+        if let Some(fe) = each {
+            self.scan(&fe.array, &entry);
+        }
+        let id = self.ctxs.len();
+        self.ctxs.push(Ctx {
+            name: name.clone(),
+            each: each.map(|fe| (&fe.array, entry.clone())),
+            restarts: Vec::new(),
+            blocks: blocks.clone(),
+        });
+        self.stack.push(id);
+        if let Some(fe) = each {
+            // The item: a read-only copy of each element.
+            self.scopes.push(HashMap::new());
+            let whole = holds_whole(&fe.item.norm);
+            let dims = self.item_dims(&fe.array);
+            let var = Var {
+                name: fe.item.clone(),
+                kind: if whole {
+                    VarKind::Item(&fe.array, entry.clone())
+                } else {
+                    VarKind::Plain
+                },
+                is_const: true,
+                is_param: false,
+                rank: dims.len(),
+                coll: false,
+                dims,
+                outer: self.stack.clone(),
+                sites: Vec::new(),
+            };
+            self.declare(var);
+            if let Some(b) = default {
+                let mut f = entry.clone();
+                self.block(b, &mut f);
+            }
+            self.scopes.pop();
+        } else if let Some(branches) = branches {
+            for b in branches {
+                let mut f = entry.clone();
+                self.block(&b.body, &mut f);
+            }
+        } else {
+            let mut negated: Vec<Fact<'p>> = Vec::new();
+            for arm in arms {
+                let mut at = entry.clone();
+                at.extend(negated.iter().cloned());
+                self.scan(&arm.cond, &at);
+                let mut new = Vec::new();
+                self.facts_of(&arm.cond, true, &mut new);
+                let mut inside = at.clone();
+                self.add_facts(new, &mut inside);
+                self.block(&arm.body, &mut inside);
+                let mut not = Vec::new();
+                self.facts_of(&arm.cond, false, &mut not);
+                let mut with = Vec::new();
+                self.add_facts(not, &mut with);
+                negated.extend(with);
+            }
+            if let Some(d) = default {
+                let mut at = entry.clone();
+                at.extend(negated);
+                self.block(d, &mut at);
+            }
+        }
+        self.stack.pop();
+        facts.retain(|f| !stored.iter().any(|&v| f.subject.stored_by(v)));
+    }
+
+    /// The sizes of a for-each item: its array's after the first.
+    fn item_dims(&self, array: &Expr) -> Vec<Option<i128>> {
+        let dims = self.dims_of(array);
+        dims.into_iter().skip(1).collect()
+    }
+
+    /// The sizes of an array expression, as far as declarations tell.
+    fn dims_of(&self, e: &Expr) -> Vec<Option<i128>> {
+        let dims = self.declared_dims(e);
+        if !dims.is_empty() {
+            return dims;
+        }
+        // A named text type is text of its declared size.
+        let norm = match &e.kind {
+            ExprKind::Name(n) => &n.norm,
+            ExprKind::Field { field, .. } => &field.norm,
+            _ => return dims,
+        };
+        match record_unit(norm).and_then(|u| self.g.text_sizes.get(&u).copied()) {
+            Some(size) => vec![Some(size)],
+            None => dims,
+        }
+    }
+
+    fn declared_dims(&self, e: &Expr) -> Vec<Option<i128>> {
+        match &e.kind {
+            ExprKind::Name(n) => match self.var_of(n).or_else(|| self.lookup(&n.norm)) {
+                Some(v) => self.vars[v].dims.clone(),
+                None => self
+                    .g
+                    .vars
+                    .get(&n.norm)
+                    .map_or(Vec::new(), |g| g.dims.clone()),
+            },
+            ExprKind::Index { base, indices } => {
+                let dims = match self.var_of(base).or_else(|| self.lookup(&base.norm)) {
+                    Some(v) => self.vars[v].dims.clone(),
+                    None => self
+                        .g
+                        .vars
+                        .get(&base.norm)
+                        .map_or(Vec::new(), |g| g.dims.clone()),
+                };
+                dims.into_iter().skip(indices.len()).collect()
+            }
+            ExprKind::Field { base, field } => self
+                .g
+                .field(self.record_of(base).as_deref(), &field.norm)
+                .map_or(Vec::new(), |f| f.dims.clone()),
+            ExprKind::Element { base, indices } => {
+                self.dims_of(base).into_iter().skip(indices.len()).collect()
+            }
+            ExprKind::Str(s) => vec![Some(s.len() as i128)],
+            ExprKind::View { .. } => vec![None],
+            _ => vec![None],
+        }
+    }
+
+    /// The record type of a record-valued expression, from names.
+    fn record_of(&self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Name(n) => record_unit(&n.norm),
+            ExprKind::Index { base, .. } => {
+                let unit = names::unit(&base.norm)?;
+                match names::collection(unit) {
+                    Some((CollKind::Map, inner)) => {
+                        let (_, v) = names::map_parts(inner)?;
+                        Some(names::nullable_base(v).unwrap_or_else(|| v.to_string()))
+                    }
+                    Some((_, inner)) => Some(inner.to_string()),
+                    None => record_unit(&base.norm),
+                }
+            }
+            ExprKind::Field { field, .. } => record_unit(&field.norm),
+            ExprKind::Element { base, .. } => self.record_of(base),
+            ExprKind::Call { callee, .. } => record_unit(&callee.norm),
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } => match crate::builtins::Method::find(&method.norm) {
+                Some(_) => self
+                    .record_of(receiver)
+                    .map(|u| match names::collection(&u) {
+                        Some((CollKind::Map, inner)) => {
+                            names::map_parts(inner).map_or(u.clone(), |(_, v)| v.to_string())
+                        }
+                        Some((_, inner)) => inner.to_string(),
+                        None => u,
+                    }),
+                None => record_unit(&method.norm),
+            },
+            ExprKind::RecordLit { ty, .. } => Some(ty.norm.clone()),
+            _ => None,
+        }
+    }
+
+    fn is_aggregate(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Name(n) => match self.var_of(n).or_else(|| self.lookup(&n.norm)) {
+                Some(v) => self.vars[v].rank > 0 || self.vars[v].coll,
+                None => self
+                    .g
+                    .vars
+                    .get(&n.norm)
+                    .is_some_and(|g| !g.dims.is_empty() || g.coll),
+            },
+            ExprKind::Index { base, indices } => {
+                if is_coll(&base.norm) {
+                    return false;
+                }
+                self.dims_of(e).len() > 0 && {
+                    let _ = indices;
+                    true
+                }
+            }
+            ExprKind::Field { .. } | ExprKind::Element { .. } => !self.dims_of(e).is_empty(),
+            ExprKind::View { .. } => true,
+            ExprKind::Call { callee, .. } => {
+                self.g.fns.get(&callee.norm).is_some_and(|f| f.aggregate)
+            }
+            ExprKind::MethodCall { method, .. } => {
+                match crate::builtins::Method::find(&method.norm) {
+                    Some(m) => m.gives_collection(),
+                    None => self.g.fns.get(&method.norm).is_some_and(|f| f.aggregate),
+                }
+            }
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.is_aggregate(value)
+            }
+            _ => false,
+        }
+    }
+
+    /// The stores of an assignment.
+    fn assign(&mut self, target: &'p Expr, value: &'p Expr, facts: &[Fact<'p>]) {
+        match &target.kind {
+            ExprKind::Name(n) => {
+                if let Some(v) = self.lookup(&n.norm) {
+                    if matches!(self.vars[v].kind, VarKind::Plain) {
+                        return;
+                    }
+                    let what = format!("`{}`", n.text);
+                    let var = &self.vars[v];
+                    let aggregate = var.rank > 0 || var.coll;
+                    // `q := q.add(item);` stores one item.
+                    if let (
+                        true,
+                        VarKind::Declared(_),
+                        ExprKind::MethodCall {
+                            receiver,
+                            method,
+                            args,
+                        },
+                    ) = (var.coll, &var.kind, &value.kind)
+                    {
+                        if method.norm == "add" && args.len() == 1 {
+                            self.site(
+                                &args[0],
+                                facts,
+                                Dest::Var(v),
+                                false,
+                                format!("an item of {what}"),
+                            );
+                            self.site(receiver, facts, Dest::Var(v), true, what);
+                            return;
+                        }
+                    }
+                    self.site(value, facts, Dest::Var(v), aggregate, what);
+                } else if let Some(g) = self.g.vars.get(&n.norm).cloned() {
+                    if g.whole {
+                        let aggregate = !g.dims.is_empty() || g.coll;
+                        let what = format!("`{}`", n.text);
+                        if let (
+                            true,
+                            ExprKind::MethodCall {
+                                receiver,
+                                method,
+                                args,
+                            },
+                        ) = (g.coll, &value.kind)
+                        {
+                            if method.norm == "add" && args.len() == 1 {
+                                self.site(
+                                    &args[0],
+                                    facts,
+                                    Dest::Fixed(g.iv),
+                                    false,
+                                    format!("an item of {what}"),
+                                );
+                                self.site(receiver, facts, Dest::Fixed(g.iv), true, what);
+                                return;
+                            }
+                        }
+                        self.site(value, facts, Dest::Fixed(g.iv), aggregate, what);
+                    }
+                }
+            }
+            ExprKind::Index { base, indices } => {
+                let what = format!("`{}`", base.text);
+                let (dest, rank, coll, whole) = match self.lookup(&base.norm) {
+                    Some(v) => {
+                        let var = &self.vars[v];
+                        (
+                            Dest::Var(v),
+                            var.rank,
+                            var.coll,
+                            !matches!(var.kind, VarKind::Plain),
+                        )
+                    }
+                    None => match self.g.vars.get(&base.norm) {
+                        Some(g) => (Dest::Fixed(g.iv), g.dims.len(), g.coll, g.whole),
+                        None => return,
+                    },
+                };
+                if !whole {
+                    return;
+                }
+                if coll {
+                    // `m[key] := value;`: a map's value, and its key if that
+                    // is a whole number.
+                    let unit = names::unit(&base.norm).unwrap_or("");
+                    let (k, val) = names::collection(unit)
+                        .and_then(|(_, inner)| names::map_parts(inner))
+                        .unwrap_or(("", ""));
+                    if whole_unit(val) {
+                        self.site(value, facts, dest, false, format!("a value of {what}"));
+                    }
+                    if whole_unit(k) {
+                        if let Some(i) = indices.first() {
+                            self.site(i, facts, dest, false, format!("a key of {what}"));
+                        }
+                    }
+                    return;
+                }
+                self.site(value, facts, dest, rank > indices.len(), what);
+            }
+            ExprKind::Field { base, field } => {
+                let Some(sig) = self
+                    .g
+                    .field(self.record_of(base).as_deref(), &field.norm)
+                    .cloned()
+                else {
+                    return;
+                };
+                if sig.whole {
+                    let what = format!("the field `{}`", sig.text);
+                    self.site(
+                        value,
+                        facts,
+                        Dest::Fixed(sig.iv),
+                        !sig.dims.is_empty(),
+                        what,
+                    );
+                }
+            }
+            ExprKind::Element { base, indices } => {
+                let ExprKind::Field { base: rb, field } = &base.kind else {
+                    return;
+                };
+                let Some(sig) = self
+                    .g
+                    .field(self.record_of(rb).as_deref(), &field.norm)
+                    .cloned()
+                else {
+                    return;
+                };
+                if sig.whole {
+                    let what = format!("the field `{}`", sig.text);
+                    let aggregate = sig.dims.len() > indices.len();
+                    self.site(value, facts, Dest::Fixed(sig.iv), aggregate, what);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ----- intervals ------------------------------------------------------------
+
+    fn var_iv(&self, v: usize) -> Option<Iv> {
+        if self.full == Some(v) || self.unsolved.contains(&v) {
+            return match self.vars[v].kind {
+                VarKind::Plain => None,
+                _ => Some(Iv::full()),
+            };
+        }
+        match &self.vars[v].kind {
+            VarKind::Declared(iv) => Some(iv.unwrap_or_else(Iv::full)),
+            VarKind::Calc => self.r[v],
+            VarKind::Item(array, facts) => self.eval(array, facts),
+            VarKind::Plain => None,
+        }
+    }
+
+    /// The constraint a fact puts on its subject.
+    fn constraint(&self, f: &Fact) -> Iv {
+        match &f.bound {
+            Bound::Expr(e) => {
+                let Some(b) = self.eval(e, &[]) else {
+                    return Iv::full();
+                };
+                match f.rel {
+                    Rel::Lt => Iv::new(-INF, add_b(b.hi, -1)),
+                    Rel::Le => Iv::new(-INF, b.hi),
+                    Rel::Gt => Iv::new(add_b(b.lo, 1), INF),
+                    Rel::Ge => Iv::new(b.lo, INF),
+                    Rel::Eq => b,
+                }
+            }
+            Bound::Induction {
+                ctx,
+                var,
+                rel,
+                bound,
+            } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound)),
+        }
+    }
+
+    fn narrow(&self, subject: Subject, base: Iv, facts: &[Fact]) -> Option<Iv> {
+        let mut iv = base;
+        for f in facts.iter().filter(|f| f.subject == subject) {
+            iv = iv.meet(self.constraint(f))?;
+        }
+        Some(iv)
+    }
+
+    /// The most a context's `restarts()` can be inside its body.
+    fn ctx_ub(&self, c: usize) -> i128 {
+        if let Some(&u) = self.ub_cache.borrow().get(&c) {
+            return u;
+        }
+        if !self.ub_busy.borrow_mut().insert(c) {
+            return INF;
+        }
+        let ctx = &self.ctxs[c];
+        let mut ub: i128 = 0;
+        for facts in &ctx.restarts {
+            let at = self
+                .narrow(Subject::Restarts(c), Iv::new(0, INF), facts)
+                .map_or(-1, |iv| iv.hi);
+            ub = ub.max(add_b(at, 1));
+        }
+        if let Some((array, facts)) = &ctx.each {
+            let len = self.length(array, facts);
+            ub = ub.min(add_b(len.hi, -1).max(0));
+        }
+        self.ub_busy.borrow_mut().remove(&c);
+        self.ub_cache.borrow_mut().insert(c, ub);
+        ub
+    }
+
+    fn restarts_iv(&self, c: usize, facts: &[Fact]) -> Option<Iv> {
+        self.narrow(Subject::Restarts(c), Iv::new(0, self.ctx_ub(c)), facts)
+    }
+
+    /// A counter's bound on context `c`'s pass number: `var rel bound`
+    /// here, and `var` moves at least 1 on each pass (see `counter`).
+    fn induction(&self, c: usize, var: usize, rel: Rel, bound: &Expr) -> i128 {
+        let up = matches!(rel, Rel::Lt | Rel::Le);
+        if !self.counter(c, var, up) {
+            return INF;
+        }
+        let (Some(b), Some(v)) = (self.eval(bound, &[]), self.var_iv(var)) else {
+            return INF;
+        };
+        let k = match rel {
+            Rel::Lt => add_b(add_b(b.hi, -1), -v.lo),
+            Rel::Le => add_b(b.hi, -v.lo),
+            Rel::Gt => add_b(v.hi, -add_b(b.lo, 1)),
+            Rel::Ge => add_b(v.hi, -b.lo),
+            Rel::Eq => INF,
+        };
+        k.max(0)
+    }
+
+    /// Is `var` a counter of context `c`: declared outside it, every store
+    /// of it inside `c` adds at least 1 (`up`) or takes at least 1, and
+    /// every `restart` of `c` comes after such a store?
+    fn counter(&self, c: usize, var: usize, up: bool) -> bool {
+        let v = &self.vars[var];
+        if v.outer.contains(&c) || v.is_param || v.sites.is_empty() {
+            return false;
+        }
+        for &s in &v.sites {
+            let site = &self.sites[s];
+            if !site.ctxs.contains(&c) {
+                continue;
+            }
+            let Some(step) = self.step(site.value, var, &site.facts) else {
+                return false;
+            };
+            if (up && step.lo < 1) || (!up && step.hi > -1) {
+                return false;
+            }
+        }
+        let ctx = &self.ctxs[c];
+        ctx.blocks
+            .iter()
+            .all(|b| self.covers(&b.stmts, var, &ctx.name.norm, false))
+    }
+
+    /// `x + d`, `d + x`, or `x - d`: the step `d` (negated for `-`).
+    fn step(&self, e: &Expr, var: usize, facts: &[Fact]) -> Option<Iv> {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return None;
+        };
+        let is_var = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if self.var_of(n) == Some(var));
+        match op {
+            BinOp::Add if is_var(lhs) && !self.mentions(rhs, var) => self.eval(rhs, facts),
+            BinOp::Add if is_var(rhs) && !self.mentions(lhs, var) => self.eval(lhs, facts),
+            BinOp::Sub if is_var(lhs) && !self.mentions(rhs, var) => {
+                self.eval(rhs, facts).map(Iv::neg)
+            }
+            _ => None,
+        }
+    }
+
+    /// Does every `restart` of the context come after a step of `var`?
+    fn covers(&self, stmts: &[Stmt], var: usize, ctx: &str, done: bool) -> bool {
+        self.covered(stmts, var, ctx, done).is_some()
+    }
+
+    /// `None` if a `restart` of `ctx` in `stmts` can come before a step of
+    /// `var`; otherwise whether every path through `stmts` that goes on
+    /// after them has stepped it. A nested context steps it on every such
+    /// path if it isn't a for-each (which may run no pass), every arm
+    /// steps it, and an `else` (or, for `on`, every case) is there; a
+    /// conditional exit before the step, other than leaving `ctx`, keeps
+    /// it unknown.
+    fn covered(&self, stmts: &[Stmt], var: usize, ctx: &str, mut done: bool) -> Option<bool> {
+        let mut sure = true;
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Assign {
+                    target:
+                        Expr {
+                            kind: ExprKind::Name(n),
+                            ..
+                        },
+                    value,
+                } if self.var_of(n) == Some(var) => {
+                    if self.step(value, var, &[]).is_some() {
+                        done = true;
+                    }
+                }
+                StmtKind::Restart { target, cond } => {
+                    if target.norm == ctx {
+                        if !done {
+                            return None;
+                        }
+                    } else if cond.is_some() && !done {
+                        sure = false;
+                    }
+                }
+                StmtKind::Leave { target, cond } => {
+                    if cond.is_some() && target.norm != ctx && !done {
+                        sure = false;
+                    }
+                }
+                StmtKind::Context {
+                    each,
+                    arms,
+                    default,
+                    ..
+                } => {
+                    let mut all = default.is_some() && each.is_none();
+                    for b in arms.iter().map(|a| &a.body).chain(default.iter()) {
+                        all &= self.covered(&b.stmts, var, ctx, done)?;
+                    }
+                    done |= all;
+                }
+                StmtKind::On { branches, .. } => {
+                    let mut all = true;
+                    for b in branches {
+                        all &= self.covered(&b.body.stmts, var, ctx, done)?;
+                    }
+                    done |= all;
+                }
+                _ => {}
+            }
+        }
+        Some(done && sure)
+    }
+
+    /// Does `e` read local variable `var` (or an element of it)?
+    fn mentions(&self, e: &Expr, var: usize) -> bool {
+        let mut found = false;
+        self.each_name(e, &mut |n| {
+            if self.var_of(n) == Some(var) {
+                found = true;
+            }
+        });
+        found
+    }
+
+    fn each_name(&self, e: &Expr, f: &mut dyn FnMut(&Name)) {
+        match &e.kind {
+            ExprKind::Name(n) => f(n),
+            ExprKind::Index { base, indices } => {
+                f(base);
+                for i in indices {
+                    self.each_name(i, f);
+                }
+            }
+            ExprKind::Call { args, .. } => {
+                for a in args {
+                    self.each_name(a, f);
+                }
+            }
+            ExprKind::MethodCall { receiver, args, .. } => {
+                self.each_name(receiver, f);
+                for a in args {
+                    self.each_name(a, f);
+                }
+            }
+            ExprKind::Length { base, .. }
+            | ExprKind::Unary { operand: base, .. }
+            | ExprKind::Field { base, .. }
+            | ExprKind::IsNull { value: base, .. }
+            | ExprKind::Last { length: base }
+            | ExprKind::Convert { value: base, .. }
+            | ExprKind::RangeCheck { value: base, .. } => self.each_name(base, f),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.each_name(lhs, f);
+                self.each_name(rhs, f);
+            }
+            ExprKind::Element { base, indices } => {
+                self.each_name(base, f);
+                for i in indices {
+                    self.each_name(i, f);
+                }
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => {
+                self.each_name(base, f);
+                self.each_name(start, f);
+                if let Some(l) = length {
+                    self.each_name(l, f);
+                }
+            }
+            ExprKind::RecordLit { fields, .. } => {
+                for fi in fields {
+                    if let Init::Expr(e) | Init::Fill { value: e, .. } = &fi.init {
+                        self.each_name(e, f);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The capacity of an array, text, or collection expression.
+    fn length(&self, e: &Expr, facts: &[Fact]) -> Iv {
+        let unknown = Iv::new(0, INF);
+        match &e.kind {
+            ExprKind::View { base, length, .. } => {
+                let whole = self.length(base, facts);
+                match length {
+                    Some(l) => self
+                        .eval(l, facts)
+                        .and_then(|x| x.meet(Iv::new(0, whole.hi)))
+                        .unwrap_or(Iv::new(0, whole.hi)),
+                    None => Iv::new(0, whole.hi),
+                }
+            }
+            ExprKind::Str(s) => Iv::point(s.len() as i128),
+            ExprKind::Name(_)
+            | ExprKind::Index { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Element { .. } => match self.dims_of(e).first() {
+                Some(Some(n)) => Iv::point(*n),
+                _ => unknown,
+            },
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if crate::builtins::Method::find(&method.norm)
+                .is_some_and(|m| m.gives_collection()) =>
+            {
+                self.length(receiver, facts)
+            }
+            _ => unknown,
+        }
+    }
+
+    fn eval(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
+        match &e.kind {
+            ExprKind::Int(s) => s.parse::<i128>().ok().map(Iv::point),
+            ExprKind::Name(n) => self.name_iv(n, facts),
+            ExprKind::Index { base, .. } => {
+                let iv = self.name_iv(base, facts)?;
+                match self.elem_subject(e) {
+                    Some(subject) => self.narrow(subject, iv, facts),
+                    None => Some(iv),
+                }
+            }
+            ExprKind::Element { base, .. } => self.eval(base, facts),
+            ExprKind::Field { base, field } => {
+                let f = self.g.field(self.record_of(base).as_deref(), &field.norm)?;
+                f.whole.then(|| f.iv.unwrap_or_else(Iv::full))
+            }
+            ExprKind::Call { callee, args } => self.call_iv(&callee.norm, args, facts),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => match crate::builtins::Method::find(&method.norm) {
+                Some(m) => self.method_iv(receiver, m, args, facts),
+                None => self.fn_result(&method.norm),
+            },
+            ExprKind::Restarts(n) => {
+                let c = self.ctx_of(n)?;
+                self.restarts_iv(c, facts)
+            }
+            ExprKind::Length { base, used } => {
+                let len = self.length(base, facts);
+                Some(if *used { Iv::new(0, len.hi) } else { len })
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => self.eval(operand, facts).map(Iv::neg),
+            ExprKind::Binary { op, lhs, rhs } => {
+                let arithmetic = matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod
+                );
+                if !arithmetic {
+                    return None;
+                }
+                let (a, b) = (self.eval(lhs, facts)?, self.eval(rhs, facts)?);
+                match op {
+                    BinOp::Add => Some(a.add(b)),
+                    BinOp::Sub => Some(a.sub(b)),
+                    BinOp::Mul => Some(a.mul(b)),
+                    BinOp::Div => a.div(b),
+                    BinOp::Rem => a.rem(b),
+                    _ => a.modulo(b),
+                }
+            }
+            ExprKind::First => Some(Iv::point(0)),
+            ExprKind::Last { length } => self.eval(length, facts).map(|l| l.add(Iv::point(-1))),
+            ExprKind::View { base, .. } => self.eval(base, facts),
+            ExprKind::Convert {
+                value,
+                num,
+                add,
+                den,
+                rounding,
+                ..
+            } => {
+                let v = self.eval(value, facts)?;
+                let conv = |x: i128| -> i128 {
+                    if x.abs() >= INF {
+                        return x.signum() * INF;
+                    }
+                    let p = mul_b(x, *num as i128);
+                    let p = add_b(p, *add as i128);
+                    if p.abs() >= INF {
+                        return p.signum() * INF;
+                    }
+                    rounding.divide(p, *den as i128)
+                };
+                Some(Iv::new(conv(v.lo), conv(v.hi)))
+            }
+            ExprKind::RangeCheck {
+                value, low, high, ..
+            } => self
+                .eval(value, facts)?
+                .meet(Iv::new(*low as i128, *high as i128)),
+            _ => None,
+        }
+    }
+
+    fn name_iv(&self, n: &Name, facts: &[Fact]) -> Option<Iv> {
+        match self.var_of(n) {
+            Some(v) => {
+                let base = self.var_iv(v)?;
+                self.narrow(Subject::Var(v), base, facts)
+            }
+            None => {
+                if let Some(k) = self.g.consts.get(&n.norm) {
+                    return Some(Iv::point(*k));
+                }
+                let g = self.g.vars.get(&n.norm)?;
+                g.whole.then(|| g.iv.unwrap_or_else(Iv::full))
+            }
+        }
+    }
+
+    fn fn_result(&self, norm: &str) -> Option<Iv> {
+        let f = self.g.fns.get(norm)?;
+        f.result_whole.then(|| f.result.unwrap_or_else(Iv::full))
+    }
+
+    fn call_iv(&self, callee: &str, args: &[Expr], facts: &[Fact]) -> Option<Iv> {
+        let arg = |k: usize| args.get(k).and_then(|a| self.eval(a, facts));
+        match callee {
+            "character_code" => match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Str(s)) if s.len() == 1 => Some(Iv::point(s.as_bytes()[0] as i128)),
+                _ => Some(Iv::new(0, 127)),
+            },
+            "minimum" => Some(arg(0)?.min(arg(1)?)),
+            "maximum" => Some(arg(0)?.max(arg(1)?)),
+            "absolute_value" => Some(arg(0)?.abs()),
+            "file_length" => Some(Iv::new(0, i64::MAX as i128)),
+            "to_count" => {
+                if let Some(v) = arg(0) {
+                    return Some(v);
+                }
+                let width = args.first().map_or(64, bits_width);
+                Some(Iv::new(0, (1i128 << width) - 1))
+            }
+            _ => self.fn_result(callee),
+        }
+    }
+
+    fn method_iv(
+        &self,
+        receiver: &Expr,
+        m: crate::builtins::Method,
+        args: &[Expr],
+        facts: &[Fact],
+    ) -> Option<Iv> {
+        use crate::builtins::Method;
+        match m {
+            Method::First | Method::Last => self.eval(receiver, facts),
+            Method::Add => {
+                let r = self.eval(receiver, facts);
+                let a = args.first().and_then(|a| self.eval(a, facts));
+                match (r, a) {
+                    (Some(r), Some(a)) => Some(r.hull(a)),
+                    (r, a) => r.or(a),
+                }
+            }
+            Method::WithoutFirst | Method::WithoutLast => self.eval(receiver, facts),
+            Method::IndexOf | Method::Find | Method::FindLast => {
+                let len = self.length(receiver, facts);
+                Some(Iv::new(0, add_b(len.hi, -1).max(0)))
+            }
+            Method::ParseInteger => Some(Iv::i64_full()),
+            Method::Contains | Method::StartsWith => None,
+        }
+    }
+
+    // ----- solving `range ?` ------------------------------------------------------
+
+    fn calc_vars(&self) -> Vec<usize> {
+        (0..self.vars.len())
+            .filter(|&v| matches!(self.vars[v].kind, VarKind::Calc))
+            .collect()
+    }
+
+    fn site_iv(&self, s: usize) -> Option<Iv> {
+        let site = &self.sites[s];
+        self.eval(site.value, &site.facts)
+    }
+
+    /// The hull of a variable's stores, evaluated with the current ranges.
+    fn stores_hull(&self, v: usize) -> Option<Iv> {
+        let mut acc: Option<Iv> = None;
+        for &s in &self.vars[v].sites {
+            if let Some(iv) = self.site_iv(s) {
+                acc = Some(acc.map_or(iv, |a| a.hull(iv)));
+            }
+        }
+        acc
+    }
+
+    fn set(&mut self, v: usize, iv: Option<Iv>) -> bool {
+        if self.r[v] == iv {
+            return false;
+        }
+        self.r[v] = iv;
+        self.ub_cache.borrow_mut().clear();
+        true
+    }
+
+    /// Calculate every `range ?` of the function. First upward from
+    /// nothing, widening a bound that keeps moving to unbounded, until no
+    /// store adds anything: then every range holds every value its stores
+    /// can make. Then downward: each range is narrowed to its stores'
+    /// hull, and a range still unbounded is calculated in closed form
+    /// from its steps and pass bounds; both keep every range holding
+    /// every value, since they evaluate the stores with ranges that do.
+    fn solve(&mut self) {
+        let vars = self.calc_vars();
+        if vars.is_empty() {
+            return;
+        }
+        let mut settled = false;
+        for round in 0..100 {
+            let mut grew = false;
+            for &v in &vars {
+                let before = self.r[v];
+                let mut acc = before;
+                if let Some(iv) = self.stores_hull(v) {
+                    acc = Some(acc.map_or(iv, |a| a.hull(iv)));
+                }
+                if acc == before {
+                    continue;
+                }
+                // Widen a bound that is still moving after a few rounds.
+                if let (true, Some(b), Some(a)) = (round >= 3, before, acc) {
+                    acc = Some(Iv::new(
+                        if a.lo < b.lo { -INF } else { a.lo },
+                        if a.hi > b.hi { INF } else { a.hi },
+                    ));
+                }
+                grew |= self.set(v, acc);
+            }
+            if !grew {
+                settled = true;
+                break;
+            }
+        }
+        if !settled {
+            for &v in &vars {
+                self.set(v, Some(Iv::full()));
+            }
+        }
+        for _ in 0..20 {
+            let mut changed = false;
+            for &v in &vars {
+                let hull = self.stores_hull(v);
+                let narrowed = match (hull, self.r[v]) {
+                    (Some(h), Some(r)) => h.meet(r),
+                    _ => None,
+                };
+                changed |= self.set(v, narrowed);
+            }
+            for &v in &vars {
+                if self.r[v].is_some_and(|r| !r.bounded()) {
+                    if let Ok((iv, notes)) = self.closed_form(v) {
+                        let narrowed = self.r[v].and_then(|r| r.meet(iv));
+                        if self.set(v, narrowed) {
+                            changed = true;
+                            for (s, n) in notes {
+                                self.notes.insert(s, n);
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for &v in &vars {
+            let Some(r) = self.r[v] else { continue };
+            // A constant needs no range (its value is its range): an
+            // unbounded one is checked where it is stored.
+            if self.vars[v].is_const {
+                continue;
+            }
+            if !r.bounded() {
+                let (why, site, ctx) = match self.closed_form(v) {
+                    Err(e) => e,
+                    Ok(_) => (Why::Growth, self.vars[v].sites.last().copied(), None),
+                };
+                self.fail(v, site, why, ctx);
+            } else if !r.fits64() {
+                let last = self.vars[v].sites.last().copied();
+                self.fail(v, last, Why::TooWide, None);
+            }
+        }
+    }
+
+    /// How many times a store can run in one life of `var`: the product
+    /// of the pass bounds of the contexts around it, inside `var`'s block.
+    fn passes(&self, s: usize, var: usize) -> (i128, Option<usize>) {
+        let site = &self.sites[s];
+        let mut n: i128 = 1;
+        for &c in &site.ctxs {
+            if self.vars[var].outer.contains(&c) {
+                continue;
+            }
+            let ub = self.restarts_iv(c, &site.facts).map_or(0, |iv| iv.hi);
+            if ub >= INF {
+                return (INF, Some(c));
+            }
+            n = mul_b(n, add_b(ub, 1));
+        }
+        (n, None)
+    }
+
+    /// `x + d` with clamps: the step's interval, and the values a clamp
+    /// can reset it to.
+    fn drift(&self, e: &Expr, var: usize, facts: &[Fact]) -> Option<(Iv, Option<Iv>)> {
+        let is_self = |x: &Expr| match &x.kind {
+            ExprKind::Name(n) => self.var_of(n) == Some(var),
+            ExprKind::Index { base, .. } => self.var_of(base) == Some(var),
+            _ => false,
+        };
+        if is_self(e) {
+            return Some((Iv::point(0), None));
+        }
+        match &e.kind {
+            // A collection with one more item holds what it held and the
+            // item; one with an item less, only what it held.
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if is_self(receiver) => match method.norm.as_str() {
+                "add" if args.len() == 1 && !self.mentions(&args[0], var) => {
+                    Some((Iv::point(0), Some(self.eval(&args[0], facts)?)))
+                }
+                "without_first" | "without_last" => Some((Iv::point(0), None)),
+                _ => None,
+            },
+            ExprKind::Binary { op, lhs, rhs } => {
+                let (l, r) = (self.mentions(lhs, var), self.mentions(rhs, var));
+                match (op, l, r) {
+                    (BinOp::Add, true, false) | (BinOp::Sub, true, false) => {
+                        let (d, reset) = self.drift(lhs, var, facts)?;
+                        let k = self.eval(rhs, facts)?;
+                        let k = if *op == BinOp::Sub { k.neg() } else { k };
+                        Some((d.add(k), reset.map(|x| x.add(k))))
+                    }
+                    (BinOp::Add, false, true) => {
+                        let (d, reset) = self.drift(rhs, var, facts)?;
+                        let k = self.eval(lhs, facts)?;
+                        Some((d.add(k), reset.map(|x| x.add(k))))
+                    }
+                    _ => None,
+                }
+            }
+            ExprKind::Call { callee, args }
+                if matches!(callee.norm.as_str(), "minimum" | "maximum") && args.len() == 2 =>
+            {
+                let (a, b) = match (self.mentions(&args[0], var), self.mentions(&args[1], var)) {
+                    (true, false) => (&args[0], &args[1]),
+                    (false, true) => (&args[1], &args[0]),
+                    _ => return None,
+                };
+                let (d, reset) = self.drift(a, var, facts)?;
+                let k = self.eval(b, facts)?;
+                Some((d, Some(reset.map_or(k, |x| x.hull(k)))))
+            }
+            _ => None,
+        }
+    }
+
+    /// A variable's range from its stores: the hull of what they store
+    /// when the variable itself is unbounded, plus, for each store that
+    /// steps it (`x + d`), the step times how many times the store can run.
+    /// The other variables' current ranges are used. Gives the range and a
+    /// note per stepping store, or why it can't be calculated.
+    #[allow(clippy::type_complexity)]
+    fn closed_form(
+        &mut self,
+        v: usize,
+    ) -> Result<(Iv, Vec<(usize, String)>), (Why, Option<usize>, Option<usize>)> {
+        self.full = Some(v);
+        self.ub_cache.borrow_mut().clear();
+        let result = self.closed_form_inner(v);
+        self.full = None;
+        self.ub_cache.borrow_mut().clear();
+        result
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn closed_form_inner(
+        &self,
+        v: usize,
+    ) -> Result<(Iv, Vec<(usize, String)>), (Why, Option<usize>, Option<usize>)> {
+        let sites = self.vars[v].sites.clone();
+        let (mut lo, mut hi) = (INF, -INF);
+        let (mut down, mut up) = (0i128, 0i128);
+        let mut notes = Vec::new();
+        for &s in &sites {
+            let Some(j) = self.site_iv(s) else { continue };
+            let site = &self.sites[s];
+            if j.lo > -INF {
+                lo = lo.min(j.lo);
+            }
+            if j.hi < INF {
+                hi = hi.max(j.hi);
+            }
+            if j.bounded() {
+                continue;
+            }
+            if !self.mentions(site.value, v) {
+                let why = if self.mentions_unbounded(site.value) {
+                    Why::Depends
+                } else {
+                    Why::UnboundedInput
+                };
+                return Err((why, Some(s), None));
+            }
+            let Some((d, reset)) = self.drift(site.value, v, &site.facts) else {
+                // It reads itself other than as a step: the store grows it
+                // (`x * 10 + d`), whatever else it reads.
+                return Err((Why::Growth, Some(s), None));
+            };
+            if !d.bounded() {
+                return Err((Why::Depends, Some(s), None));
+            }
+            let (n, culprit) = self.passes(s, v);
+            if let Some(r) = reset {
+                lo = lo.min(r.lo);
+                hi = hi.max(r.hi);
+            }
+            if j.hi >= INF && d.hi > 0 {
+                if n >= INF {
+                    return Err((Why::UnboundedLoop, Some(s), culprit));
+                }
+                up = add_b(up, mul_b(n, d.hi));
+            }
+            if j.lo <= -INF && d.lo < 0 {
+                if n >= INF {
+                    return Err((Why::UnboundedLoop, Some(s), culprit));
+                }
+                down = add_b(down, mul_b(n, -d.lo));
+            }
+            let ctxs: Vec<String> = site
+                .ctxs
+                .iter()
+                .filter(|c| !self.vars[v].outer.contains(c) && self.ctx_ub(**c) > 0)
+                .map(|&c| self.ctxs[c].name.text.clone())
+                .collect();
+            notes.push((
+                s,
+                format!(
+                    "`{}` (line {}): a step of {}, at most {} times (passes of {})",
+                    show(site.value),
+                    site.value.span.line,
+                    d.show(),
+                    if n >= INF {
+                        "unbounded".to_string()
+                    } else {
+                        n.to_string()
+                    },
+                    ctxs.join(" x ")
+                ),
+            ));
+        }
+        if lo > hi {
+            return Err((Why::Growth, sites.last().copied(), None));
+        }
+        let iv = Iv::new(add_b(lo, -down), add_b(hi, up));
+        if !iv.bounded() {
+            // A clamp or a store with no bound: name the store.
+            let culprit = sites
+                .iter()
+                .copied()
+                .find(|&s| self.mentions_unbounded(self.sites[s].value))
+                .map(|s| (Why::Depends, s))
+                .or_else(|| {
+                    sites
+                        .iter()
+                        .copied()
+                        .find(|&s| self.site_iv(s).is_some_and(|j| !j.bounded()))
+                        .map(|s| (Why::UnboundedInput, s))
+                });
+            return Err(match culprit {
+                Some((why, s)) => (why, Some(s), None),
+                None => (Why::UnboundedInput, sites.last().copied(), None),
+            });
+        }
+        Ok((iv, notes))
+    }
+
+    /// Does `e` read a calculated variable whose range is still unbounded
+    /// (other than the one being calculated)?
+    fn mentions_unbounded(&self, e: &Expr) -> bool {
+        let mut found = false;
+        self.each_name(e, &mut |n| {
+            if let Some(w) = self.var_of(n) {
+                if Some(w) != self.full
+                    && matches!(self.vars[w].kind, VarKind::Calc)
+                    && self.r[w].is_some_and(|r| !r.bounded())
+                {
+                    found = true;
+                }
+            }
+        });
+        found
+    }
+
+    fn fail(&mut self, v: usize, s: Option<usize>, why: Why, culprit: Option<usize>) {
+        self.r[v] = Some(Iv::full());
+        self.frozen[v] = true;
+        if self.failures.iter().any(|(w, _)| *w == v) {
+            return;
+        }
+        self.failures.push((v, why));
+        let var = &self.vars[v];
+        let name = var.name.text.clone();
+        let decl_line = var.name.span.line;
+        let store = s.map(|s| {
+            let site = &self.sites[s];
+            (show(site.value), site.value.span)
+        });
+        let (msg, help) = match (why, &store) {
+            (Why::UnboundedLoop, Some((text, span))) => {
+                let ctx = culprit.map_or("a context".to_string(), |c| {
+                    format!("`{}`", self.ctxs[c].name.text)
+                });
+                (
+                    format!(
+                        "the range of `{name}` can't be calculated: `{text}` (line {}) moves it on every pass of {ctx}, and nothing bounds how many passes there are",
+                        span.line
+                    ),
+                    format!(
+                        "declare a range, `variable {name} range LOW to HIGH := ...;` (checked where it is stored), or bound the loop: `start {c} if {c}.restarts() < N`, a for-each over an array, or a counter compared with a limit on the start line (`if i__count_i < LIMIT__COUNT_I`) and stepped on every pass",
+                        c = culprit.map_or("context_x".to_string(), |c| self.ctxs[c].name.text.clone())
+                    ),
+                )
+            }
+            (Why::Growth, Some((text, span))) => (
+                format!(
+                    "the range of `{name}` can't be calculated: `{text}` (line {}) can make it grow each time it runs",
+                    span.line
+                ),
+                format!(
+                    "declare a range, `variable {name} range LOW to HIGH := ...;`, checked where it is stored; only `x + d` and `x - d` (or a clamp with `minimum`/`maximum`) in a bounded loop are calculated"
+                ),
+            ),
+            (Why::Depends, Some((text, span))) => (
+                format!(
+                    "the range of `{name}` can't be calculated: `{text}` (line {}) uses a value whose range can't be calculated either",
+                    span.line
+                ),
+                "declare that value's range first, or declare this one: `range LOW to HIGH`".to_string(),
+            ),
+            (Why::UnboundedInput, Some((text, span))) => (
+                format!(
+                    "the range of `{name}` can't be calculated: `{text}` (line {}) has no bound",
+                    span.line
+                ),
+                format!(
+                    "declare a range, `variable {name} range LOW to HIGH := ...;`; the value is then checked where it is stored (the length of an array parameter isn't known when compiling, and a value from outside, such as `parse_integer()`, can be any 64-bit number)"
+                ),
+            ),
+            (Why::TooWide, _) => (
+                format!(
+                    "the calculated range of `{name}`, {}, is wider than 64 bits",
+                    self.r[v].map_or("?".into(), |x| x.show())
+                ),
+                format!("declare a narrower range: `variable {name} range LOW to HIGH := ...;`"),
+            ),
+            (_, None) => (
+                format!("the range of `{name}` (line {decl_line}) can't be calculated"),
+                format!("declare a range: `variable {name} range LOW to HIGH := ...;`"),
+            ),
+        };
+        if !self.quiet {
+            self.diags
+                .push(Diagnostic::error("L0723", var.name.span, msg).with_help(help));
+        }
+    }
+
+    // ----- deciding the checks ----------------------------------------------------
+
+    fn decide(&mut self, plan: &mut Plan, report: &mut Report) {
+        for s in 0..self.sites.len() {
+            let site = self.sites[s].clone();
+            let range = match site.dest {
+                Dest::Fixed(iv) => iv,
+                Dest::Var(v) => match &self.vars[v].kind {
+                    VarKind::Declared(iv) => *iv,
+                    _ => continue,
+                },
+            };
+            let Some(range) = range else { continue };
+            let j = self.eval(site.value, &site.facts);
+            let text = show(site.value);
+            if site.aggregate {
+                if let Some(j) = j {
+                    if !range.contains(j) && !self.quiet {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0725",
+                                site.value.span,
+                                format!(
+                                    "`{text}` holds {}, but {} takes {}: a whole array or collection is stored as it is, so its range must lie inside the destination's",
+                                    j.show(),
+                                    site.what,
+                                    range.show()
+                                ),
+                            )
+                            .with_help("declare matching ranges, or copy it item by item, so each item is checked where it is stored"),
+                        );
+                    }
+                }
+                continue;
+            }
+            let kept = match j {
+                None => false,
+                Some(j) if range.contains(j) => false,
+                Some(j) if j.meet(range).is_none() => {
+                    if !self.quiet {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0724",
+                                site.value.span,
+                                format!(
+                                    "`{text}` is always outside the range of {}: it is {}, and the range is {}",
+                                    site.what,
+                                    j.show(),
+                                    range.show()
+                                ),
+                            )
+                            .with_help("store a value in the range, or widen the range"),
+                        );
+                    }
+                    continue;
+                }
+                Some(_) => true,
+            };
+            if kept {
+                plan.at.insert(
+                    site.value as *const Expr as usize,
+                    (range.lo as i64, range.hi as i64, site.what.clone()),
+                );
+            }
+            report.checks.push(CheckEntry {
+                span: site.value.span,
+                value: text,
+                dest: site.what.clone(),
+                range,
+                interval: j,
+                kept,
+            });
+        }
+    }
+
+    fn section(&self) -> Section {
+        let mut vars = Vec::new();
+        for (v, var) in self.vars.iter().enumerate() {
+            let how = match (&var.kind, var.is_param, var.is_const) {
+                (VarKind::Plain, ..) | (VarKind::Item(..), ..) => continue,
+                (VarKind::Declared(_), true, _) => How::Parameter,
+                (VarKind::Declared(_), false, _) => How::Declared,
+                (VarKind::Calc, _, true) => How::Constant,
+                (VarKind::Calc, _, false) => How::Calculated,
+            };
+            let failed = self.failures.iter().any(|(w, _)| *w == v);
+            let how = if failed { How::Failed } else { how };
+            let range = match &var.kind {
+                VarKind::Declared(iv) => *iv,
+                _ if failed => None,
+                _ => self.r[v],
+            };
+            let mut sources = Vec::new();
+            if matches!(var.kind, VarKind::Calc) && !failed {
+                for &s in &var.sites {
+                    let site = &self.sites[s];
+                    let shown = show(site.value);
+                    let iv = self.site_iv(s);
+                    match (self.notes.get(&s), iv) {
+                        (Some(note), _) => sources.push(note.clone()),
+                        (_, Some(j)) => sources.push(format!(
+                            "`{shown}` (line {}): {}",
+                            site.value.span.line,
+                            j.show()
+                        )),
+                        (_, None) => {
+                            sources.push(format!("`{shown}` (line {}): null", site.value.span.line))
+                        }
+                    }
+                }
+            }
+            vars.push(VarEntry {
+                name: var.name.text.clone(),
+                span: var.name.span,
+                how,
+                range,
+                sources,
+            });
+        }
+        if let Some((true, iv, _, _)) = &self.result {
+            vars.insert(
+                0,
+                VarEntry {
+                    name: "result".into(),
+                    span: self.span,
+                    how: How::Result,
+                    range: *iv,
+                    sources: Vec::new(),
+                },
+            );
+        }
+        Section {
+            title: self.title.clone(),
+            span: self.span,
+            vars,
+        }
+    }
+}
+
+/// The widest bit pattern an expression mentions (for `to_count`).
+fn bits_width(e: &Expr) -> u32 {
+    let mut w = 0;
+    fn visit(e: &Expr, w: &mut u32) {
+        let from = |norm: &str| -> u32 {
+            match names::unit(norm) {
+                Some("bits8") => 8,
+                Some("bits16") => 16,
+                Some("bits32") => 32,
+                Some("bits64") => 64,
+                _ => 0,
+            }
+        };
+        match &e.kind {
+            ExprKind::Name(n) => *w = (*w).max(from(&n.norm)),
+            ExprKind::Index { base, .. } => *w = (*w).max(from(&base.norm)),
+            ExprKind::Field { field, .. } => *w = (*w).max(from(&field.norm)),
+            ExprKind::Call { callee, args } => {
+                let k = match callee.norm.as_str() {
+                    "to_bits8" => 8,
+                    "to_bits16" => 16,
+                    "to_bits32" => 32,
+                    "to_bits64" => 64,
+                    _ => from(&callee.norm),
+                };
+                *w = (*w).max(k);
+                if k == 0 {
+                    for a in args {
+                        visit(a, w);
+                    }
+                }
+            }
+            ExprKind::Unary { operand, .. } => visit(operand, w),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                visit(lhs, w);
+                visit(rhs, w);
+            }
+            _ => {}
+        }
+    }
+    visit(e, &mut w);
+    if w == 0 {
+        64
+    } else {
+        w
+    }
+}
+
+// ----- declarations: where ranges are required -----------------------------------
+
+struct Validator<'a> {
+    diags: Vec<Diagnostic>,
+    consts: &'a HashMap<String, i128>,
+    local: Vec<HashMap<String, i128>>,
+}
+
+impl Validator<'_> {
+    fn const_of(&self, n: &str) -> Option<i128> {
+        self.local
+            .iter()
+            .rev()
+            .find_map(|m| m.get(n).copied())
+            .or_else(|| self.consts.get(n).copied())
+    }
+
+    /// The declared range, or `None` (with a diagnostic) if it is bad.
+    fn bounds(&mut self, spec: &RangeSpec, file: &Option<String>) -> Option<Iv> {
+        let RangeSpec::Bounds { low, high, span } = spec else {
+            return None;
+        };
+        let bad = |me: &mut Self, at: Span, msg: String, help: &str| {
+            let mut d = Diagnostic::error("L0722", at, msg).with_help(help);
+            d.file.clone_from(file);
+            me.diags.push(d);
+        };
+        let l = fold(low, &|n| self.const_of(n));
+        let h = fold(high, &|n| self.const_of(n));
+        let (Some(l), Some(h)) = (l, h) else {
+            let at = if l.is_none() { low.span } else { high.span };
+            bad(
+                self,
+                at,
+                format!("a range bound must be a constant: `{}` isn't", show(if l.is_none() { low } else { high })),
+                "write numbers, constants, and arithmetic on them: `range 0 to GRID_SIZE__COUNT_I - 1`",
+            );
+            return None;
+        };
+        if l > h {
+            bad(
+                self,
+                *span,
+                format!("this range is empty: {l} is above {h}"),
+                "write the lower bound first: `range LOW to HIGH`",
+            );
+            return None;
+        }
+        let iv = Iv { lo: l, hi: h };
+        if !iv.fits64() {
+            bad(
+                self,
+                *span,
+                format!("the range {} doesn't fit 64 bits", iv.show()),
+                "whole numbers are at most 64 bits wide",
+            );
+            return None;
+        }
+        Some(iv)
+    }
+
+    fn err(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        msg: String,
+        help: String,
+        file: &Option<String>,
+    ) {
+        let mut d = Diagnostic::error(code, span, msg).with_help(help);
+        d.file.clone_from(file);
+        self.diags.push(d);
+    }
+
+    /// A declared range where an explicit one is required (`what`: "a
+    /// parameter", ...). Gives the range if it is good.
+    fn required(
+        &mut self,
+        name: &Name,
+        range: &Option<RangeSpec>,
+        what: &str,
+        example: &str,
+        file: &Option<String>,
+    ) -> Option<Iv> {
+        let whole = holds_whole(&name.norm);
+        match range {
+            None if whole => {
+                self.err(
+                    "L0720",
+                    name.span,
+                    format!(
+                        "`{}` is a whole number, so {what} declares its range",
+                        name.text
+                    ),
+                    format!("write `{example}` with the values it can hold (R22)"),
+                    file,
+                );
+                None
+            }
+            None => None,
+            Some(spec) if !whole => {
+                self.not_whole(name, spec, file);
+                None
+            }
+            Some(RangeSpec::Calculated { span }) => {
+                self.err(
+                    "L0721",
+                    *span,
+                    format!("`range ?` is only for local variables; {what} declares its range"),
+                    format!("write `{example}`: ranges are declared at boundaries, and calculated in between (R98)"),
+                    file,
+                );
+                None
+            }
+            Some(spec) => self.bounds(spec, file),
+        }
+    }
+
+    fn not_whole(&mut self, name: &Name, spec: &RangeSpec, file: &Option<String>) {
+        self.err(
+            "L0721",
+            spec.span(),
+            format!("`{}` isn't a whole number, so it takes no range", name.text),
+            "only whole numbers (`_i`, `_ni`) declare a range; a bit pattern has its width, and flags, characters, text, choices, and records have none".into(),
+            file,
+        );
+    }
+
+    fn decl(&mut self, d: &Decl, module_level: bool) -> Option<Iv> {
+        let whole = holds_whole(&d.name.norm);
+        let none = &None;
+        match (&d.range, d.is_const) {
+            (Some(spec), _) if !whole => {
+                self.not_whole(&d.name, spec, none);
+                None
+            }
+            (Some(spec), true) => {
+                self.err(
+                    "L0721",
+                    spec.span(),
+                    format!(
+                        "the constant `{}` needs no range: its value is its range",
+                        d.name.text
+                    ),
+                    "remove the range".into(),
+                    none,
+                );
+                None
+            }
+            (_, true) => None,
+            _ if module_level => self.required(
+                &d.name,
+                &d.range,
+                "a module-level variable",
+                &format!("variable {} range LOW to HIGH := ...;", d.name.text),
+                none,
+            ),
+            (None, false) if whole => {
+                self.err(
+                    "L0720",
+                    d.name.span,
+                    format!(
+                        "`{}` is a whole number, so it declares a range, or `range ?` for one the compiler calculates",
+                        d.name.text
+                    ),
+                    format!(
+                        "write `variable {}{} range ? := ...;`, or `range LOW to HIGH` (R22, R98)",
+                        d.name.text,
+                        if d.dims.is_empty() { "" } else { "[...]" }
+                    ),
+                    none,
+                );
+                None
+            }
+            (Some(spec @ RangeSpec::Bounds { .. }), false) => self.bounds(spec, none),
+            _ => None,
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        self.local.push(HashMap::new());
+        for s in &b.stmts {
+            match &s.kind {
+                StmtKind::Decl(d) => {
+                    self.decl(d, false);
+                    if d.is_const && d.dims.is_empty() {
+                        if let Init::Expr(e) = &d.init {
+                            if let Some(v) = fold(e, &|n| self.const_of(n)) {
+                                self.local
+                                    .last_mut()
+                                    .expect("scope")
+                                    .insert(d.name.norm.clone(), v);
+                            }
+                        }
+                    }
+                }
+                StmtKind::Context { arms, default, .. } => {
+                    for a in arms {
+                        self.block(&a.body);
+                    }
+                    if let Some(d) = default {
+                        self.block(d);
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for br in branches {
+                        self.block(&br.body);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.local.pop();
+    }
+}
+
+fn returns_aggregate(f: &Function, array_fns: &HashSet<String>) -> bool {
+    if is_coll(&f.name.norm) {
+        return true;
+    }
+    let mut arrays: HashMap<String, bool> = f
+        .params
+        .iter()
+        .map(|p| {
+            (
+                p.name.norm.clone(),
+                !p.dims.is_empty() || is_coll(&p.name.norm),
+            )
+        })
+        .collect();
+    fn visit(b: &Block, arrays: &mut HashMap<String, bool>, fns: &HashSet<String>) -> bool {
+        for s in &b.stmts {
+            match &s.kind {
+                StmtKind::Decl(d) => {
+                    arrays.insert(
+                        d.name.norm.clone(),
+                        !d.dims.is_empty() || is_coll(&d.name.norm),
+                    );
+                }
+                StmtKind::Return { value: Some(e), .. } => {
+                    let agg = match &e.kind {
+                        ExprKind::Name(n) => arrays.get(&n.norm).copied().unwrap_or(false),
+                        ExprKind::Call { callee, .. } => fns.contains(&callee.norm),
+                        ExprKind::View { .. } => true,
+                        _ => false,
+                    };
+                    if agg {
+                        return true;
+                    }
+                }
+                StmtKind::Context { arms, default, .. } => {
+                    for a in arms {
+                        if visit(&a.body, arrays, fns) {
+                            return true;
+                        }
+                    }
+                    if let Some(d) = default {
+                        if visit(d, arrays, fns) {
+                            return true;
+                        }
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for br in branches {
+                        if visit(&br.body, arrays, fns) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+    visit(&f.body, &mut arrays, array_fns)
+}
+
+/// Check the ranges of a whole program (recipe items included, imported
+/// signatures read): required ranges, `range ?`, and which stores need a
+/// run-time check. `quiet` holds back L0723-L0725 when the program has
+/// other errors.
+pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) {
+    let mut diags = Vec::new();
+    let mut report = Report::default();
+    let mut plan = Plan::default();
+    let mut g = Globals::default();
+    let imported: Vec<&Item> = program.imported.iter().map(|i| &i.item).collect();
+    let all: Vec<&Item> = imported
+        .iter()
+        .copied()
+        .chain(program.items.iter())
+        .collect();
+    let own = |item: &Item| program.items.iter().any(|i| std::ptr::eq(i, item));
+
+    for item in &all {
+        if let Item::TextType(t) = item {
+            if let Some(size) = fold(&t.size, &|_| None) {
+                g.text_sizes.insert(t.name.norm.clone(), size);
+            }
+        }
+    }
+    // Constants first: range bounds and sizes may use them.
+    for item in &all {
+        if let Item::Decl(d) = item {
+            if d.is_const && d.dims.is_empty() {
+                if let Init::Expr(e) = &d.init {
+                    if let Some(v) = fold(e, &|n| g.consts.get(n).copied()) {
+                        g.consts.insert(d.name.norm.clone(), v);
+                    }
+                }
+            }
+        }
+    }
+    let mut v = Validator {
+        diags: Vec::new(),
+        consts: &g.consts,
+        local: Vec::new(),
+    };
+    let mut records: HashMap<String, HashMap<String, FieldSig>> = HashMap::new();
+    let mut fns: HashMap<String, FnSig> = HashMap::new();
+    let mut gvars: HashMap<String, GVar> = HashMap::new();
+    let mut array_fns: HashSet<String> = HashSet::new();
+    loop {
+        let before = array_fns.len();
+        for item in &all {
+            if let Item::Function(f) = item {
+                if f.result.is_some() && returns_aggregate(f, &array_fns) {
+                    array_fns.insert(f.name.norm.clone());
+                }
+            }
+        }
+        if array_fns.len() == before {
+            break;
+        }
+    }
+    for item in &all {
+        let mine = own(item);
+        let quiet_v = |v: &mut Validator, n: usize| {
+            if !mine {
+                v.diags.truncate(n);
+            }
+        };
+        match item {
+            Item::Record(r) => {
+                let n = v.diags.len();
+                let mut fields = HashMap::new();
+                for f in &r.fields {
+                    let iv = v.required(
+                        &f.name,
+                        &f.range,
+                        "a record field",
+                        &format!("{} range LOW to HIGH;", f.name.text),
+                        &r.file,
+                    );
+                    let dims = f.dims.iter().map(|d| fold(d, &|n| v.const_of(n))).collect();
+                    fields.insert(
+                        f.name.norm.clone(),
+                        FieldSig {
+                            text: f.name.text.clone(),
+                            whole: holds_whole(&f.name.norm),
+                            iv,
+                            dims,
+                        },
+                    );
+                }
+                quiet_v(&mut v, n);
+                records.insert(r.name.norm.clone(), fields);
+            }
+            Item::Decl(d) => {
+                let n = v.diags.len();
+                let iv = v.decl(d, true);
+                quiet_v(&mut v, n);
+                gvars.insert(
+                    d.name.norm.clone(),
+                    GVar {
+                        whole: holds_whole(&d.name.norm),
+                        iv,
+                        dims: d.dims.iter().map(|x| fold(x, &|n| v.const_of(n))).collect(),
+                        coll: is_coll(&d.name.norm),
+                    },
+                );
+            }
+            Item::Function(f) => {
+                let n = v.diags.len();
+                let mut params = Vec::new();
+                for p in &f.params {
+                    let iv = v.required(
+                        &p.name,
+                        &p.range,
+                        "a parameter",
+                        &format!(
+                            "{}{} range LOW to HIGH",
+                            p.name.text,
+                            "[]".repeat(p.dims.len())
+                        ),
+                        &None,
+                    );
+                    params.push(PSig {
+                        text: p.name.text.clone(),
+                        whole: holds_whole(&p.name.norm),
+                        aggregate: !p.dims.is_empty() || is_coll(&p.name.norm),
+                        iv,
+                    });
+                }
+                let result = match &f.result {
+                    Some(r) => v.required(
+                        r,
+                        &f.result_range,
+                        "a function's result",
+                        &format!("function {}(...) range LOW to HIGH", f.name.text),
+                        &None,
+                    ),
+                    None => {
+                        if let Some(spec) = &f.result_range {
+                            v.err(
+                                "L0721",
+                                spec.span(),
+                                format!("the procedure `{}` has no result, so it takes no range", f.name.text),
+                                "remove the range, or make it a function whose name carries the result's unit".into(),
+                                &None,
+                            );
+                        }
+                        None
+                    }
+                };
+                if mine {
+                    v.local.clear();
+                    v.block(&f.body);
+                }
+                quiet_v(&mut v, n);
+                fns.insert(
+                    f.name.norm.clone(),
+                    FnSig {
+                        text: f.name.text.clone(),
+                        params,
+                        result_whole: f.result.as_ref().is_some_and(|r| holds_whole(&r.norm)),
+                        result,
+                        aggregate: array_fns.contains(&f.name.norm),
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    // A missing or bad range reads as unbounded, so calculating others
+    // from it would only repeat that error.
+    let quiet = quiet || !v.diags.is_empty();
+    diags.append(&mut v.diags);
+    g.records = records;
+    g.fns = fns;
+    g.vars = gvars;
+
+    // Constants that don't fold: their value's interval, in order.
+    let module_decls: Vec<&Decl> = all
+        .iter()
+        .filter_map(|i| match i {
+            Item::Decl(d) => Some(d),
+            _ => None,
+        })
+        .collect();
+    for d in &module_decls {
+        if !d.is_const || !holds_whole(&d.name.norm) || g.consts.contains_key(&d.name.norm) {
+            continue;
+        }
+        let iv = {
+            let fa = Fa::new(&g, String::new(), d.span, true);
+            init_iv(&fa, &d.init)
+        };
+        if let Some(gv) = g.vars.get_mut(&d.name.norm) {
+            gv.iv = Some(iv.unwrap_or_else(Iv::full));
+        }
+    }
+
+    // Module level: the stores into module-level variables.
+    {
+        let mut fa = Fa::new(&g, "module level".into(), Span::default(), quiet);
+        let mut facts = Vec::new();
+        for item in &program.items {
+            if let Item::Decl(d) = item {
+                fa.decl(d, &mut facts, true);
+            }
+        }
+        fa.decide(&mut plan, &mut report);
+        diags.append(&mut fa.diags);
+        let mut section = Section {
+            title: "module level".into(),
+            span: Span::default(),
+            vars: Vec::new(),
+        };
+        for item in &program.items {
+            if let Item::Decl(d) = item {
+                if !holds_whole(&d.name.norm) {
+                    continue;
+                }
+                let gv = g.vars.get(&d.name.norm);
+                section.vars.push(VarEntry {
+                    name: d.name.text.clone(),
+                    span: d.name.span,
+                    how: if d.is_const {
+                        How::Constant
+                    } else {
+                        How::Declared
+                    },
+                    range: g
+                        .consts
+                        .get(&d.name.norm)
+                        .map(|k| Iv::point(*k))
+                        .or_else(|| gv.and_then(|x| x.iv)),
+                    sources: Vec::new(),
+                });
+            }
+        }
+        if !section.vars.is_empty() {
+            report.sections.push(section);
+        }
+    }
+    for item in &program.items {
+        if let Item::Record(r) = item {
+            let vars: Vec<VarEntry> = r
+                .fields
+                .iter()
+                .filter(|f| holds_whole(&f.name.norm))
+                .map(|f| VarEntry {
+                    name: f.name.text.clone(),
+                    span: f.name.span,
+                    how: How::Field,
+                    range: g
+                        .records
+                        .get(&r.name.norm)
+                        .and_then(|x| x.get(&f.name.norm))
+                        .and_then(|x| x.iv),
+                    sources: Vec::new(),
+                })
+                .collect();
+            if !vars.is_empty() && r.file.is_some() {
+                report.sections.push(Section {
+                    title: format!("record {}", r.name.text),
+                    span: r.span,
+                    vars,
+                });
+            }
+        }
+    }
+    for item in &program.items {
+        let Item::Function(f) = item else { continue };
+        let kind = if f.result.is_some() {
+            "function"
+        } else {
+            "procedure"
+        };
+        let mut fa = Fa::new(&g, format!("{kind} {}", f.name.text), f.name.span, quiet);
+        fa.function(f);
+        fa.solve();
+        fa.decide(&mut plan, &mut report);
+        report.sections.push(fa.section());
+        for (v, why) in &fa.failures {
+            report
+                .failures
+                .push((fa.vars[*v].name.text.clone(), fa.vars[*v].name.span, *why));
+        }
+        diags.append(&mut fa.diags);
+    }
+    let _ = Severity::Error;
+    (diags, report, plan)
+}
+
+/// The interval of an initializer (the hull of a list's items).
+fn init_iv(fa: &Fa, init: &Init) -> Option<Iv> {
+    match init {
+        Init::Expr(e) | Init::Fill { value: e, .. } => fa.eval(e, &[]),
+        Init::List { items, .. } => items
+            .iter()
+            .filter_map(|i| init_iv(fa, i))
+            .reduce(|a, b| a.hull(b)),
+    }
+}
+
+/// Wrap every stored value that `plan` checks in `ExprKind::RangeCheck`.
+/// Run on the program `check` saw, before anything else changes it.
+pub fn apply(program: &mut Program, plan: &Plan) {
+    if plan.at.is_empty() {
+        return;
+    }
+    struct Wrap<'a> {
+        at: &'a HashMap<usize, (i64, i64, String)>,
+    }
+    impl crate::walk::VisitMut for Wrap<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            let addr = e as *const Expr as usize;
+            crate::walk::walk_expr(self, e);
+            if let Some((low, high, dest)) = self.at.get(&addr) {
+                let span = e.span;
+                let value = std::mem::replace(
+                    e,
+                    Expr {
+                        kind: ExprKind::Null,
+                        span,
+                    },
+                );
+                *e = Expr {
+                    kind: ExprKind::RangeCheck {
+                        value: Box::new(value),
+                        low: *low,
+                        high: *high,
+                        dest: dest.clone(),
+                    },
+                    span,
+                };
+            }
+        }
+    }
+    let mut w = Wrap { at: &plan.at };
+    crate::walk::walk_items(&mut w, &mut program.items);
+}
+
+/// `lane ranges`: every whole number's range, declared or calculated (and
+/// where each `?` came from), the width it implies, and every run-time
+/// check, kept or omitted.
+pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
+    let mut out = String::new();
+    let mut calculated = 0;
+    let mut explicit = 0;
+    for s in &report.sections {
+        if s.vars.is_empty() || s.title.starts_with("record ") {
+            continue;
+        }
+        if s.span.line == 0 {
+            out.push_str(&format!("{}\n", s.title));
+        } else {
+            out.push_str(&format!(
+                "{} ({}:{})\n",
+                s.title,
+                file_of(s.span),
+                s.span.line
+            ));
+        }
+        let width = s.vars.iter().map(|v| v.name.len()).max().unwrap_or(0);
+        for v in &s.vars {
+            let how = match v.how {
+                How::Declared => {
+                    explicit += 1;
+                    "declared"
+                }
+                How::Calculated => {
+                    calculated += 1;
+                    "?"
+                }
+                How::Constant => "constant",
+                How::Parameter => "parameter",
+                How::Result => "result",
+                How::Field => "field",
+                How::Failed => "? failed",
+            };
+            let range = match v.range {
+                Some(iv) => format!("{:<24} {}", iv.show(), iv.width()),
+                None if v.how == How::Calculated => "null only".into(),
+                None => "(no range)".into(),
+            };
+            out.push_str(&format!(
+                "  {:<width$}  {:<10} {}   line {}\n",
+                v.name, how, range, v.span.line
+            ));
+            for src in &v.sources {
+                out.push_str(&format!("      from {src}\n"));
+            }
+        }
+    }
+    let kept = report.checks.iter().filter(|c| c.kept).count();
+    let omitted = report.checks.len() - kept;
+    out.push_str(&format!(
+        "Locals: {explicit} declared, {calculated} calculated (`range ?`), {} not calculable.\n",
+        report.failures.len()
+    ));
+    for (name, span, why) in &report.failures {
+        out.push_str(&format!(
+            "  not calculable  {}:{}  `{name}`: {}\n",
+            file_of(*span),
+            span.line,
+            why.describe()
+        ));
+    }
+    out.push_str(&format!(
+        "Run-time range checks: {kept} kept, {omitted} omitted (proved in range, R100).\n"
+    ));
+    for c in &report.checks {
+        let interval = c.interval.map_or("null".into(), |j| j.show());
+        out.push_str(&format!(
+            "  {}  {}:{}:{}  `{}` into {} ({}): {}\n",
+            if c.kept { "kept   " } else { "omitted" },
+            file_of(c.span),
+            c.span.line,
+            c.span.col,
+            c.value,
+            c.dest,
+            c.range.show(),
+            interval
+        ));
+    }
+    out
+}
+
+/// `items` with every range bound of their functions' signatures folded
+/// to a number, using the constants of `program` (a module), so an
+/// importer knows the ranges without the module's constants.
+pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
+    let mut consts: HashMap<String, i128> = HashMap::new();
+    for item in program
+        .imported
+        .iter()
+        .map(|i| &i.item)
+        .chain(&program.items)
+    {
+        if let Item::Decl(d) = item {
+            if d.is_const && d.dims.is_empty() {
+                if let Init::Expr(e) = &d.init {
+                    if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
+                        consts.insert(d.name.norm.clone(), v);
+                    }
+                }
+            }
+        }
+    }
+    let number = |e: &mut Expr| {
+        if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
+            e.kind = ExprKind::Int(v.to_string());
+        }
+    };
+    let fold_spec = |spec: &mut Option<RangeSpec>| {
+        if let Some(RangeSpec::Bounds { low, high, .. }) = spec {
+            number(low);
+            number(high);
+        }
+    };
+    for item in &mut items {
+        if let Item::Function(f) = item {
+            for p in &mut f.params {
+                fold_spec(&mut p.range);
+            }
+            fold_spec(&mut f.result_range);
+        }
+    }
+    items
+}

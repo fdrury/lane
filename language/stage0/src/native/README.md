@@ -32,7 +32,7 @@ Each value's machine type is fixed when compiling:
 
 | Type | Machine form |
 |------|--------------|
-| whole number (`_i`, or a name with no type) | 64-bit signed, every `+ - *` and `/` checked for overflow (L1009) |
+| whole number (`_i`, or a name with no type) | 64-bit signed whatever its declared range (widths from ranges come next, R86), every `+ - *` and `/` checked for overflow (L1009) |
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
 | `__text` | an array of characters |
@@ -256,7 +256,10 @@ Bounds (L1001, also of views), division by zero (L1002), overflow
 (L1009, also of a unit conversion), `requires`/`ensures` (L1013/L1014, with "called from line N"),
 negative shifts (L1015), bit-pattern sizes (L1017), array and text lengths
 (L1011, also text that doesn't fit a named text type), full collections
-(L1018), `character_from_code` (L1019), and files (L1008). Each check jumps to a stub at the end of its function,
+(L1018), `character_from_code` (L1019), files (L1008), and ranges
+(L1020: a whole number stored outside its declared range, where the
+checker couldn't prove it in range; a compare and a branch each way, and
+`null` passes for a nullable value). A store proved in range has no check. Each check jumps to a stub at the end of its function,
 which calls `fail` with a *failure record*: the diagnostic rendered at
 compile time by `render_human`, with placeholders for the values only
 known at run time (the index, the length, the path). `fail` flushes

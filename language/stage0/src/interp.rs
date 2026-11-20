@@ -1458,6 +1458,22 @@ impl<'a> Interp<'a> {
         Ok(Value::Bits { value, width })
     }
 
+    /// A range check (R22, R98), shared with the VM: a whole number
+    /// stored into `dest`, whose range is `low..=high`, must lie in it
+    /// (L1020). `null` passes.
+    pub(crate) fn range_check(v: Value, low: i64, high: i64, dest: &str, span: Span) -> R<Value> {
+        if let Value::Int(n) = v {
+            if n < i128::from(low) || n > i128::from(high) {
+                return Err(rt(
+                    "L1020",
+                    span,
+                    format!("{n} is outside the range {low} to {high} of {dest}"),
+                ));
+            }
+        }
+        Ok(v)
+    }
+
     /// A unit conversion (R25, R101), shared with the VM:
     /// `(v * num + add) / den`, computed exactly and rounded once in the
     /// direction the program wrote (down, up, or nearest with ties to even).
@@ -1511,6 +1527,15 @@ impl<'a> Interp<'a> {
             } => {
                 let v = self.eval(value)?;
                 Self::convert(v, *num, *add, *den, *rounding, from, to, e.span)
+            }
+            ExprKind::RangeCheck {
+                value,
+                low,
+                high,
+                dest,
+            } => {
+                let v = self.eval(value)?;
+                Self::range_check(v, *low, *high, dest, e.span)
             }
             ExprKind::Int(s) => s
                 .parse::<i128>()

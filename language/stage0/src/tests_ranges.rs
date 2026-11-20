@@ -1,0 +1,413 @@
+//! Tests of ranges (R22, R98): where they are required, `range ?`, the
+//! run-time checks (identical on both engines; the native back end runs
+//! these programs too, in `native/differential.rs`), and `lane ranges`.
+
+use crate::tests::{main_with, run_in};
+use crate::Recipe;
+
+fn codes(src: &str) -> Vec<&'static str> {
+    crate::front_end_with(src, &types())
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+fn messages(src: &str) -> Vec<String> {
+    crate::front_end_with(src, &types())
+        .1
+        .iter()
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect()
+}
+
+fn run(src: &str) -> Result<String, Vec<&'static str>> {
+    run_in(&types(), src, "main", ".".into())
+}
+
+pub(crate) const RANGE_TYPES: &str = "unit metres;
+unit centimetres equals 1/100 metres;
+record Car {
+    speed__count_i range 0 to 300;
+    gears__count_i[2] range 1 to 6;
+    best__count_ni range 0 to 9;
+}
+";
+
+pub(crate) fn types() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "ranges.recipe".into(),
+        source: RANGE_TYPES.into(),
+    }]
+}
+
+/// The listing for a program checked with the test recipe.
+fn listing(src: &str) -> String {
+    let (program, _) = crate::front_end_with(src, &types());
+    crate::ranges::listing(&program.ranges, &|_| "main.lane".to_string())
+}
+
+#[test]
+fn whole_numbers_declare_where_ranges_are_required() {
+    // Parameters, results, fields, and module-level variables: explicit.
+    assert_eq!(
+        codes("function f__count_i(x__count_i) range 0 to 9 {\n    return 1;\n}\n"),
+        vec!["L0720"]
+    );
+    assert_eq!(
+        codes("function f__count_i(x__count_i range 0 to 9) {\n    return 1;\n}\n"),
+        vec!["L0720"]
+    );
+    assert_eq!(codes("variable g__count_i := 0;\n"), vec!["L0720"]);
+    let field = "record Box {\n    size__count_i;\n}\n";
+    let d = crate::front_end_with(
+        "",
+        &[Recipe {
+            file: "box.recipe".into(),
+            source: field.into(),
+        }],
+    )
+    .1;
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0720"]);
+    assert_eq!(d[0].file.as_deref(), Some("box.recipe"));
+    // Locals: explicit or `?`, and the fix-it says so.
+    let local = main_with("    variable n__count_i := 0;\n    print(n__count_i);\n");
+    assert_eq!(
+        messages(&local),
+        vec!["L0720: `n__count_i` is a whole number, so it declares a range, or `range ?` for one the compiler calculates"]
+    );
+    let help = crate::front_end_with(&local, &types()).1[0]
+        .help
+        .clone()
+        .unwrap();
+    assert!(
+        help.contains("variable n__count_i range ? := ...;"),
+        "{help}"
+    );
+    // Arrays, collections, and nullable whole numbers need one too.
+    for decl in [
+        "    variable a__count_i[3] := { all 0 };\n",
+        "    variable q__count_i_queue[4] := {};\n",
+        "    variable m__count_i_to_count_i_map[4] := {};\n",
+        "    variable b__count_ni := null;\n",
+    ] {
+        assert_eq!(codes(&main_with(decl)), vec!["L0720"], "{decl}");
+    }
+    // Constants and things that aren't whole numbers need none.
+    let fine = "constant LIMIT__COUNT_I := 9;\nprocedure main(void) {\n    constant SIZE__COUNT_I := LIMIT__COUNT_I + 1;\n    variable on__flag := true;\n    variable b__bits8 := 0x01;\n    variable q__car_queue[2] := {};\n    print(SIZE__COUNT_I);\n    return;\n}\n";
+    assert!(codes(fine).is_empty(), "{:?}", messages(fine));
+}
+
+#[test]
+fn ranges_only_where_they_belong() {
+    for (src, says) in [
+        (
+            "constant LIMIT__COUNT_I range 0 to 9 := 9;\n",
+            "the constant `LIMIT__COUNT_I` needs no range: its value is its range",
+        ),
+        (
+            "procedure main(void) {\n    variable on__flag range 0 to 1 := true;\n    return;\n}\n",
+            "`on__flag` isn't a whole number, so it takes no range",
+        ),
+        (
+            "function f__count_i(x__count_i range ?) range 0 to 9 {\n    return 1;\n}\n",
+            "`range ?` is only for local variables; a parameter declares its range",
+        ),
+        (
+            "variable g__count_i range ? := 0;\n",
+            "`range ?` is only for local variables; a module-level variable declares its range",
+        ),
+        (
+            "procedure p(void) range 0 to 9 {\n    return;\n}\n",
+            "the procedure `p` has no result, so it takes no range",
+        ),
+    ] {
+        let m = messages(src);
+        assert_eq!(m, vec![format!("L0721: {says}")], "{src}");
+    }
+}
+
+#[test]
+fn range_bounds_are_constant_and_ordered() {
+    let src = |range: &str| {
+        main_with(&format!(
+            "    variable n__count_i {range} := 0;\n    print(n__count_i);\n"
+        ))
+    };
+    assert_eq!(codes(&src("range 9 to 0")), vec!["L0722"]);
+    assert_eq!(
+        codes(&src("range 0 to 99999999999999999999")),
+        vec!["L0722"]
+    );
+    let not_constant = "procedure main(void) {\n    variable k__count_i range 0 to 9 := 3;\n    variable n__count_i range 0 to k__count_i := 0;\n    print(n__count_i);\n    return;\n}\n";
+    assert_eq!(codes(not_constant), vec!["L0722"]);
+    // Constants and arithmetic fold; bounds may be negative.
+    let folded = "constant SIZE__COUNT_I := 10;\nprocedure main(void) {\n    variable n__count_i range -SIZE__COUNT_I to (SIZE__COUNT_I * 2) - 1 := -10;\n    variable g__count_i[SIZE__COUNT_I] range 0 to SIZE__COUNT_I - 1 := { all 9 };\n    print(n__count_i);\n    print(g__count_i[last]);\n    return;\n}\n";
+    assert!(codes(folded).is_empty(), "{:?}", messages(folded));
+    assert_eq!(run(folded).unwrap(), "-10\n9\n");
+    // Sizes come before the range.
+    let order = "procedure main(void) {\n    variable g__count_i range 0 to 9 [3] := { all 0 };\n    return;\n}\n";
+    assert!(codes(order).contains(&"L0722"));
+}
+
+/// Calculated ranges: loops bounded by `restarts()`, for-each, counters,
+/// guards, clamps, and stores that only select.
+pub(crate) const CALCULATED: &str = "constant ROWS__COUNT_I := 4;
+
+function score__count_i(cells__count_i[] range 0 to 9) range 0 to 1000 {
+    variable best__count_i range ? := 0;
+    variable steps__count_i range ? := 0;
+    variable lit__count_i range ? := 0;
+    variable row__count_i range ? := 0;
+    variable capped__count_i range ? := 0;
+    variable down__count_i range ? := 20;
+    variable grid__count_i[ROWS__COUNT_I][3] range ? := { all 1 };
+    start context_passes if context_passes.restarts() < 5 {
+        steps__count_i += 2;
+        restart context_passes;
+    } end context_passes
+    start context_rows if row__count_i < ROWS__COUNT_I {
+        start context_cells for cell__count_i in grid__count_i[first + row__count_i] {
+            lit__count_i += cell__count_i;
+            restart context_cells;
+        } end context_cells
+        row__count_i++;
+        restart context_rows;
+    } end context_rows
+    start context_cap {
+        leave context_cap if capped__count_i >= 50;
+        capped__count_i := minimum(capped__count_i + cells__count_i[first], 50);
+        restart context_cap;
+    } end context_cap
+    start context_down if down__count_i > 0 {
+        down__count_i--;
+        best__count_i := maximum(best__count_i, down__count_i);
+        restart context_down;
+    } end context_down
+    return steps__count_i + lit__count_i + capped__count_i + best__count_i;
+}
+
+procedure main(void) {
+    variable cells__count_i[2] range 0 to 9 := {
+        3,
+        4,
+    };
+    print(score__count_i(cells__count_i));
+    return;
+}
+";
+
+#[test]
+fn ranges_are_calculated_from_every_store() {
+    assert!(codes(CALCULATED).is_empty(), "{:?}", messages(CALCULATED));
+    assert_eq!(run(CALCULATED).unwrap(), "91\n");
+    let l = listing(CALCULATED);
+    for (name, range) in [
+        ("steps__count_i", "0 to 10"),
+        ("lit__count_i", "0 to 12"),
+        ("row__count_i", "0 to 4"),
+        ("capped__count_i", "0 to 50"),
+        ("down__count_i", "0 to 20"),
+        ("best__count_i", "0 to 20"),
+        ("grid__count_i", "1 to 1"),
+    ] {
+        let line = l
+            .lines()
+            .find(|x| x.trim_start().starts_with(name))
+            .unwrap_or_else(|| panic!("{name}\n{l}"));
+        assert!(line.contains(&format!(" {range} ")), "{name}: {line}\n{l}");
+    }
+    // Where each `?` came from, and the width it implies.
+    assert!(
+        l.contains("from `steps__count_i + 2` (line 12): a step of 2 to 2, at most 5 times (passes of context_passes)"),
+        "{l}"
+    );
+    assert!(l.contains("unsigned 8"), "{l}");
+    // Every store into the result is proved in range: no check is kept.
+    assert!(l.contains("Run-time range checks: 0 kept"), "{l}");
+}
+
+#[test]
+fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
+    let unbounded = "function total__count_i(values__count_i[] range 0 to 9) range 0 to 1000 {\n    variable sum__count_i range ? := 0;\n    start context_each for v__count_i in values__count_i {\n        sum__count_i += v__count_i;\n        restart context_each;\n    } end context_each\n    return sum__count_i;\n}\n";
+    let d = crate::front_end_with(unbounded, &types()).1;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0723");
+    assert_eq!(
+        d[0].message,
+        "the range of `sum__count_i` can't be calculated: `sum__count_i + v__count_i` (line 4) moves it on every pass of `context_each`, and nothing bounds how many passes there are"
+    );
+    let help = d[0].help.clone().unwrap();
+    assert!(
+        help.contains("variable sum__count_i range LOW to HIGH"),
+        "{help}"
+    );
+    assert!(help.contains("context_each.restarts() < N"), "{help}");
+    let growth = main_with("    variable n__count_i range ? := 1;\n    start context_grow if context_grow.restarts() < 3 {\n        n__count_i := n__count_i * 10;\n        restart context_grow;\n    } end context_grow\n    print(n__count_i);\n");
+    let m = messages(&growth);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with("L0723: the range of `n__count_i` can't be calculated: `n__count_i * 10` (line 4) can make it grow"),
+        "{m:?}"
+    );
+    // A value from outside has no bound until it is validated.
+    let outside = main_with("    variable n__count_ni range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_ni {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_ni * n__count_ni;\n            leave context_m;\n        }\n    } end context_m\n    print(m__count_i);\n");
+    let m = messages(&outside);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].ends_with("`n__count_ni * n__count_ni` (line 9) has no bound"),
+        "{m:?}"
+    );
+}
+
+/// Stores the checker can't prove in range: checked while running, the
+/// same on both engines and natively. The input picks which store fails.
+pub(crate) fn failing_store(input: i64) -> String {
+    format!(
+        "function clamp__count_i(x__count_i range 0 to 100) range 0 to 50 {{
+    return x__count_i;
+}}
+
+function half__count_ni(x__count_i range 0 to 100) range 0 to 20 {{
+    return null if x__count_i == 0;
+    return x__count_i / 2;
+}}
+
+procedure main(void) {{
+    variable digits__text[8] := \"{input}\";
+    variable input__count_ni range ? := digits__text.parse_integer();
+    variable length__metres_ni range ? := digits__text.parse_integer();
+    variable n__count_i range 0 to 100 := 0;
+    variable h__count_ni range 0 to 20 := null;
+    variable g__count_i[3] range 1 to 6 := {{ all 1 }};
+    variable m__metres_i range 0 to 99 := 0;
+    variable cm__centimetres_i range 0 to 250 := 0;
+    variable Fast__Car := Car {{
+        speed__count_i := 10,
+        gears__count_i := {{ all 1 }},
+        best__count_ni := null,
+    }};
+    return if input__count_ni is null;
+    return if length__metres_ni is null;
+    print(1);
+    n__count_i := input__count_ni;
+    print(n__count_i);
+    print(clamp__count_i(n__count_i));
+    h__count_ni := half__count_ni(n__count_i - 2);
+    print(h__count_ni is null);
+    g__count_i[first] := n__count_i;
+    Fast__Car.speed__count_i := n__count_i * 100;
+    m__metres_i := length__metres_ni;
+    cm__centimetres_i := m__metres_i;
+    print(cm__centimetres_i);
+    return;
+}}
+"
+    )
+}
+
+/// Each input of `failing_store` that fails, and the message.
+pub(crate) const FAILURES: &[(i64, &str)] = &[
+    (200, "200 is outside the range 0 to 100 of `n__count_i`"),
+    (
+        60,
+        "60 is outside the range 0 to 50 of the result of `clamp__count_i`",
+    ),
+    (
+        1,
+        "-1 is outside the range 0 to 100 of the parameter `x__count_i` of `half__count_ni`",
+    ),
+    (
+        45,
+        "21 is outside the range 0 to 20 of the result of `half__count_ni`",
+    ),
+    (7, "7 is outside the range 1 to 6 of `g__count_i`"),
+    (
+        4,
+        "400 is outside the range 0 to 300 of the field `speed__count_i`",
+    ),
+    (
+        3,
+        "300 is outside the range 0 to 250 of `cm__centimetres_i`",
+    ),
+];
+
+#[test]
+fn stores_out_of_range_stop_with_the_value_the_range_and_where() {
+    // Null passes a range check; 2 passes them all.
+    assert_eq!(run(&failing_store(2)).unwrap(), "1\n2\n2\ntrue\n200\n");
+    for (input, says) in FAILURES {
+        let src = failing_store(*input);
+        assert_eq!(run(&src), Err(vec!["L1020"]), "{input}");
+        let mut out = Vec::new();
+        let d = crate::run_program(
+            crate::Engine::Vm,
+            &src,
+            &types(),
+            "main",
+            ".".into(),
+            &mut out,
+        )
+        .expect_err("fails");
+        assert_eq!(d[0].message, *says, "{input}");
+        assert!(String::from_utf8(out).unwrap().starts_with("1\n"));
+    }
+    // Every store here has a run-time check, except the constants'.
+    let l = listing(&failing_store(2));
+    assert!(l.contains("Run-time range checks: 8 kept"), "{l}");
+}
+
+#[test]
+fn checks_are_omitted_where_the_range_is_proved() {
+    let src = main_with("    variable n__count_i range 0 to 10 := 3;\n    variable m__count_i range 0 to 20 := 0;\n    start context_add if context_add.restarts() < 5 {\n        m__count_i := n__count_i + context_add.restarts();\n        restart context_add;\n    } end context_add\n    n__count_i := m__count_i;\n    print(n__count_i);\n");
+    let l = listing(&src);
+    assert!(
+        l.contains("omitted  main.lane:2:42  `3` into `n__count_i` (0 to 10): 3 to 3"),
+        "{l}"
+    );
+    assert!(l.contains("omitted  main.lane:5:23  `n__count_i + context_add.restarts()` into `m__count_i` (0 to 20): 0 to 14"), "{l}");
+    assert!(
+        l.contains("kept     main.lane:8:19  `m__count_i` into `n__count_i` (0 to 10): 0 to 20"),
+        "{l}"
+    );
+    assert!(
+        l.contains("Run-time range checks: 1 kept, 3 omitted"),
+        "{l}"
+    );
+    // A store always outside its range is an error when compiling.
+    let always =
+        main_with("    variable n__count_i range 0 to 10 := 11;\n    print(n__count_i);\n");
+    assert_eq!(
+        messages(&always),
+        vec!["L0724: `11` is always outside the range of `n__count_i`: it is 11 to 11, and the range is 0 to 10"]
+    );
+    // An array stored whole must fit inside the destination's range.
+    let whole = "function double__count_i(values__count_i[] range 0 to 9) range 0 to 9 {\n    variable out__count_i[2] range ? := { all 0 };\n    out__count_i[first] := values__count_i[first] * 2;\n    return out__count_i;\n}\n";
+    let m = messages(whole);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(
+        m[0].starts_with(
+            "L0725: `out__count_i` holds 0 to 18, but the result of `double__count_i` takes 0 to 9"
+        ),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn the_listing_shows_declared_and_calculated_ranges() {
+    let l = listing(CALCULATED);
+    assert!(l.contains("function score__count_i (main.lane:3)"), "{l}");
+    assert!(l.contains("  result "), "{l}");
+    let cells = l
+        .lines()
+        .find(|x| x.trim_start().starts_with("cells__count_i"))
+        .unwrap();
+    assert!(
+        cells.contains("parameter") && cells.contains("0 to 9"),
+        "{l}"
+    );
+    assert!(
+        l.contains("Locals: 1 declared, 7 calculated (`range ?`), 0 not calculable."),
+        "{l}"
+    );
+}
