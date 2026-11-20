@@ -41,7 +41,7 @@ numbering, and shows the register ID beside each finding.
 
 ## Summary
 
-Counts by area and status:
+Counts by area and status (the per-area rows are as of the register's creation; the total row is current):
 
 | Area | IDs | open | decision needed | decided | fixed | wontfix | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|------:|
@@ -54,7 +54,7 @@ Counts by area and status:
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **78** | **71** | **12** | **42** | **3** | **205** |
+| **Total** | | **78** | **67** | **15** | **42** | **3** | **205** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
