@@ -933,9 +933,10 @@ Points that shape the plan:
   stop working.
 - (c) Both, with separate words: two ways to do one thing.
 
-Recommendation: **(a)**, written into the specification. Pure functions
-(R37) make the early stop invisible except for which obligations apply,
-and the checker already relies on it.
+**Decided (a)** by the owner (R106): early stopping is kept for speed, and
+so safety and null tests can guard the comparison that follows. Pure
+functions (R37) make the early stop invisible except for which
+obligations apply.
 
 **D2. `xor`, `==` and `!=` on flags.**
 - (a) `xor` works on flags as the notes say (both sides evaluated);
