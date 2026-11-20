@@ -124,7 +124,7 @@ meaning.
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
-| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** returns exactly one value (possibly an array or record) and has no side effects: it can't call procedures. A **procedure** returns nothing and exists for effects such as I/O. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented |
+| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the exit status. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; procedure results being built (LN-197, LN-252) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
@@ -204,6 +204,9 @@ meaning.
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; being built |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
+| R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
+| R118 | Map keys and set items are never nullable. | Decided |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
 
 ---
 

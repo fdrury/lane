@@ -918,7 +918,7 @@ shown or not, and what happens when the result doesn't fit the target's
 capacity (an outcome, or a compile error when it can be known).
 
 #### LN-197: The start procedure returns the exit status
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): procedures may return values; a program always starts with a procedure, whose result is the exit status; being built
 - Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
 - Rules: R37
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 3; decisions LN-238 and LN-239
@@ -953,7 +953,7 @@ no value and have the compiler prove it's assigned before it's read
 ever be read.
 
 #### LN-200: Proving type consistency across module interfaces
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): the bakery requires full, exact version numbers for every dependency (no "latest", no ranges); `use … { X as Y }` renames freely, e.g. for local consistency
 - Source: owner, 2026-11-20; related LN-076
 - Rules: R26, R43
 
@@ -987,7 +987,7 @@ zero, and float-to-whole conversion only through the five rounding
 methods.
 
 #### LN-203: Indentation and line continuation rules
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): 4 spaces, no tabs, continuation lines indented twice and held there, 90 characters maximum, break before an operator
 - Source: owner, 2026-11-20
 - Rules: R28, R31
 
@@ -1038,7 +1038,7 @@ code constant (`ALERT_CODE__COUNT_I`). C and GNU tools write `\a`, `\b`,
 five names.
 
 #### LN-212: May a map key or set item be null?
-- Status: decision needed (recommended: no)
+- Status: decided (owner, 2026-11-20): map keys and set items are never nullable
 - Source: owner, 2026-11-20
 - Rules: R82, R88, R92
 
@@ -1124,7 +1124,7 @@ Options: (a) words after `as`, in a fixed order: a unit to convert to,
 a code mini-language such as `{x:>6.2}`. Recommended: (a).
 
 #### LN-237: Setting formats once for a project
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): formats are declared in the bakery, and only bakery formats can be used in text holes; the bakery syntax itself is to be revisited (LN-249)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 2.7; related LN-196
 - Rules: R43, R53
 
@@ -1135,7 +1135,7 @@ Recommended: (c): the line shows which format applies, and recipe
 scoping still sets it once.
 
 #### LN-238: The start and its exit status
-- Status: decision needed
+- Status: decided via LN-197
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.2, 3.3; related LN-197, LN-164, LN-201
 - Rules: R37, R45, R53
 
@@ -1223,7 +1223,7 @@ one path base, the current folder, for `read_file` too; (b) keep plain
 file numbers. Recommended: (a).
 
 #### LN-246: Bytes
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): the type is called `byte`; raw data is an array of bytes, replacing `Byte_Chunk`
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.3; related LN-165, LN-170
 - Rules: R21, R25, R63
 
@@ -1251,6 +1251,44 @@ The proposal reserves about 30 words (`as`, `format`, `hex`, `width`,
 accept them, with `as` for holes; (b) another word than `as`, such as
 `shown`; (c) write commands as record literals of a language-provided
 type, adding no command keywords. Recommended: (a).
+
+#### LN-249: Bakery syntax needs a redesign
+- Status: open
+- Source: owner, 2026-11-20
+- Rules: R48
+
+The owner doesn't like the current bakery syntax (formats, versions,
+the start). Revisit it as a whole before it grows further.
+
+#### LN-250: Views on every array
+- Status: decided (owner, 2026-11-20); to be built
+- Source: owner, 2026-11-20
+- Rules: R84
+
+Views work today on one-dimensional arrays, text and a row of a grid.
+Allow them on every array, including blocks of a grid
+(`grid[first + 2 for 3][first + 4 for 5]`), which needs strides.
+
+#### LN-251: Infinity allowed, guarded like null
+- Status: decision needed (proposal)
+- Source: owner, 2026-11-20; related LN-202
+- Rules: R59, R82, R98, R116
+
+Allow `infinity` and `-infinity` as float values only where a range
+includes them (`range 0.0 to infinity`). Operations that could make NaN
+from them (`infinity - infinity`, `0 * infinity`, `infinity / infinity`)
+need their operands proven finite, by a guard such as `x is finite`, the
+same way nullable values are proven present.
+
+#### LN-252: Functions are pure, procedures have effects; both may return
+- Status: decided (owner, 2026-11-20); being built with LN-197
+- Source: owner, 2026-11-20
+- Rules: R37
+
+With procedures returning values, the split is about effects, not about
+returning: a function is pure (same inputs, same answer, no outside
+world); a procedure may have effects. Nim's `func` and `proc` work the
+same way; SPARK's functions are pure too.
 
 ## Compiler and checker
 
