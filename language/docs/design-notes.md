@@ -167,7 +167,7 @@ meaning.
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables) |
-| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block. | Decided; implemented in stage 0, natively too |
+| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[first + 6 for 7]` (7 elements from 6 after `first`) and `line__text[first + 6 for all]` (to the end; `all` is already a keyword). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
@@ -188,7 +188,7 @@ meaning.
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828) |
-| R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type. | Decided; to be built |
+| R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 
 ---
 
@@ -1077,7 +1077,12 @@ One family, each a generalization of the last:
      named like a record field (a record if it needs more); a payload
      can't be a collection or plain `text`, and each member's payload has
      its own name (L0829). A variable names the outcome as its unit:
-     `reading__airspeed_reading`.
+     `reading__airspeed_reading`. Members are global names and names
+     ignore case, so a value can't take a member's name: in `outcome
+     Measured_Length { LENGTH__MEASURED_LENGTH gives ..., }`, a parameter
+     `length__measured_length` is the member's name, and L0607 (L0604 at
+     module level) names the member and its outcome (or choice) instead
+     of reporting each use.
    - **Building:** `VALID__AIRSPEED_READING(speed__knots_q)` for a member
      with a payload (stored as a field is, converting units, R25), and
      `FAILED__AIRSPEED_READING` alone for one without (L0830).
@@ -1136,7 +1141,22 @@ One family, each a generalization of the last:
      if x is null;`), for the rest
      of the block, since those lines run only when the condition was
      false; also through `or` (`leave context_x if (x is null) or (y is
-     null);` proves both).
+     null);` proves both);
+   - after a context that acts as such a guard, for the rest of the
+     block: one arm, no `else`, not a for-each, and every path through
+     the arm ends in `return`, in leaving or restarting an enclosing
+     context, or in restarting this one (which tests the condition
+     again), never in leaving it. The lines after it run only when the
+     condition was false, so a guard that needs statements first is
+     written as one:
+     ```
+     start context_stuck if (LEFT__CHIP_VALUES_NI is null) or (RULE__BOT_RULE_N is null) {
+         Next__Factory.faulty__flag := true;
+         return Next__Factory;
+     } end context_stuck
+     // both are present here
+     ```
+
    A proof covers a variable, parameter, or field path
    (`route.best__cost_ni`), never an array element or a call (copy those
    into a constant first). It holds in statement order, at most to the
@@ -1388,7 +1408,11 @@ variable history__volts_q[64] := { all 0 };
   on content.
 - Text compares only at equal lengths, whole (`a__text == b__text`) or
   through views (`line__text[first for 4] == "turn"`, 10.4).
+- Text and character literals have five escapes: `\\`, `\"`, `\n`,
+  `\t`, and `\r` (a carriage return, so a CRLF line break can be
+  named: `symbol__character == "\r"`); any other is L0103.
 - A 1-character literal (`"("`) is a character; stored in text, or
+
   passed to a `name__text[]` or `name__character[]` parameter
   (`count_of__count_i(line__text, "Y")`), it is a text of one. So is any
   other character value, such as `line__text[3]`. UTF-8 is handled as
@@ -1414,11 +1438,18 @@ too: `grid__count_i[first + 1][first for 3]`.
 - Bounds are checked when the view is made: `0 <= start` and
   `start + length <= array.length`, otherwise L1001 (the prover will
   rule this out).
-- Stage 0 copies the window; since views are only ever read, the copy
-  behaves exactly like a pointer and a length. An array reached through
-  a variable (a name, a row `grid[first + 1]`, a field, or an element of an
-  array field) is read in place, so a view costs only its window in both
-  engines; a view of a call's result copies that result first.
+- A view is a pointer and a length on every engine: nothing is copied
+  when it is made or passed, so a view to the end of a long text costs
+  no more than a short one, and a loop over the lines of an input
+  (`input__text[first + start__count_i for all]`) costs the lines, not
+  lines × capacity. An array reached through a variable (a name, a row
+  `grid[first + 1]`, a field, or an element of an array field) is viewed
+  in place; a view of a call's result views that result. A view stored
+  with `:=` (into an array, a field, or a collection) copies only its
+  window. The text helpers (10.6) read a view only as far as they need:
+  `find` and `starts_with` from its start up to the match, so finding
+  the line break near the start of a long view is quick.
+
 
 ### 10.5 Collections (R83, R88, R89, R92, R95, implemented in stage 0 and natively)
 
@@ -1446,6 +1477,29 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   numerically, characters and text by ASCII, records field by field in
   declaration order (never memory layout; a null field comes first),
   choices by member order, flags false first, bit patterns by value.
+- **A set's own order (R103, L0833).** A set may choose its order after
+  its name and capacity:
+  ```
+  variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
+  variable seen__count_i_set[100] range 0 to 999 order (descending) := {};
+  ```
+  A set of records names every field exactly once, each with `ascending`
+  or `descending` (neither is assumed); the first field decides, then
+  the next. A set of single values (numbers, characters, a named text
+  type, a choice) gives one direction and no field, `order
+  (descending)`, since there is no field to name. Writing the default
+  (every field ascending in declaration order, or `order (ascending)`) is
+  an error, and so is an `order` on a map or a queue. The order applies
+  wherever the set is ordered: `first()`, `last()`, `without_first()`,
+  `without_last()`, `contains`, `index_of`, printing, and iteration; a
+  set read with `first()` is a priority queue in that order (AoC 2016
+  day 4: most common letter first, ties alphabetical). It is part of
+  the set's type: a set is assigned, copied, passed, or returned only
+  where the same order is expected, so a parameter and a function's
+  result write it too: `procedure show(tallies__letter_count_set order
+  (count__count_i descending, letter__character ascending))`, `function
+  top__letter_count_set(...) order (...)`, and a `.liner` repeats it.
+
 - **Methods (R92, L0822).** No method changes its collection: a change
   is an assignment (R37). `q := q.add(x);` puts an item at the end of a
   queue or in its place in a set; adding an item a set already holds
@@ -1936,7 +1990,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Named text types, views, collections, and text helpers** (R84, R88,
   R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
   and the VM, with the semantics shared in `collections.rs`, and in the
-  native back end (`native/README.md`).
+  native back end (`native/README.md`). A set's own order (R103, L0833)
+  is checked in the checker and run on every engine and natively.
 - **Outcomes** (R38, section 8): checked in the checker (L0829-L0832),
   lowered to a record and a choice, and run on every engine and
   natively.
@@ -1949,7 +2004,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   nested arrays, records, choice members, collections, and `null`.
   Arrays, records, and collections are shared when copied (`Rc`, copied
   on the first change while shared), so arguments and loads cost a
-  reference count (R37, 7.2).
+  reference count (R37, 7.2). An array value may be a window of a
+  larger one, which is how a view is a pointer and a length (10.4).
+
 - **Not yet:** quantity kinds and domain types in
   recipes, fixed point, `compare`, pinned libraries (`use lib`), and the
   prover.
