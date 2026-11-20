@@ -15,7 +15,14 @@ pub struct Builtin {
 /// (opening a file, reading on from where the last read stopped). They give
 /// a value, so they are functions, but only procedures may call them, so
 /// functions stay free of side effects (R37). Provisional (13.10).
-pub const EFFECT_FUNCTIONS: &[&str] = &["open_file", "read_chunk"];
+pub const EFFECT_FUNCTIONS: &[&str] = &[
+    "open_file",
+    "read_chunk",
+    "create_file",
+    "append_file",
+    "write_file",
+    "current_folder",
+];
 
 /// The built-ins whose result is a type the language provides in its own
 /// recipe (`process::RECIPE`): (built-in, type, lowercased).
@@ -23,6 +30,10 @@ pub const TYPED_RESULTS: &[(&str, &str)] = &[
     ("argument", "byte_chunk"),
     ("open_file", "open_result"),
     ("read_chunk", "read_result"),
+    ("create_file", "open_result"),
+    ("append_file", "open_result"),
+    ("write_file", "write_result"),
+    ("current_folder", "folder_result"),
 ];
 
 pub const ALL: &[Builtin] = &[
@@ -165,6 +176,34 @@ pub const ALL: &[Builtin] = &[
         is_procedure: true,
         arity: 1,
         summary: "close_file(file): close a file that open_file opened",
+    },
+    Builtin {
+        name: "create_file",
+        is_procedure: false,
+        arity: 1,
+        summary: "create_file(path): an Open_Result, a file emptied (or created) for \
+                  write_file, or why it can't be (procedures only)",
+    },
+    Builtin {
+        name: "append_file",
+        is_procedure: false,
+        arity: 1,
+        summary: "append_file(path): an Open_Result, a file (created if missing) that \
+                  write_file adds to at its end, or why it can't be (procedures only)",
+    },
+    Builtin {
+        name: "write_file",
+        is_procedure: false,
+        arity: 2,
+        summary: "write_file(file, bytes): a Write_Result, WRITTEN once all the bytes (or \
+                  text, or a character) are written, or why they can't be (procedures only)",
+    },
+    Builtin {
+        name: "current_folder",
+        is_procedure: false,
+        arity: 0,
+        summary: "current_folder(): a Folder_Result, the current folder's path as a \
+                  Byte_Chunk (UTF-8 on Windows), or why it can't be found (procedures only)",
     },
 ];
 

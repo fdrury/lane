@@ -1,6 +1,6 @@
 //! The process interface (provisional, design notes 13.10): the program's
-//! arguments, standard input and output as bytes, files opened by name,
-//! and the exit status. The VM and the tree-walker share this, as they
+//! arguments, standard input and output as bytes, files opened, created,
+//! or appended to by name, the current folder, and the exit status. The VM and the tree-walker share this, as they
 //! share `collections.rs`; the native back end compiles the same built-ins
 //! (`native/codegen/io.rs`).
 //!
@@ -33,6 +33,7 @@ choice File_Error {
     IS_A_DIRECTORY__FILE_ERROR,
     NOT_A_DIRECTORY__FILE_ERROR,
     OTHER__FILE_ERROR,
+    NO_SPACE__FILE_ERROR,
 }
 
 // Up to 65536 bytes, of which the first `size__count_i` are used.
@@ -51,15 +52,26 @@ outcome Read_Result {
     ENDED__READ_RESULT,
     FAILED__READ_RESULT gives read_error__file_error,
 }
+
+outcome Write_Result {
+    WRITTEN__WRITE_RESULT,
+    FAILED__WRITE_RESULT gives write_error__file_error,
+}
+
+outcome Folder_Result {
+    FOUND__FOLDER_RESULT gives folder__byte_chunk,
+    FAILED__FOLDER_RESULT gives folder_error__file_error,
+}
 ";
 
 /// The members of `File_Error`, in order.
-const FILE_ERRORS: [&str; 5] = [
+const FILE_ERRORS: [&str; 6] = [
     "NOT_FOUND__FILE_ERROR",
     "PERMISSION_DENIED__FILE_ERROR",
     "IS_A_DIRECTORY__FILE_ERROR",
     "NOT_A_DIRECTORY__FILE_ERROR",
     "OTHER__FILE_ERROR",
+    "NO_SPACE__FILE_ERROR",
 ];
 
 /// The process built-ins (the others are in the engines).
@@ -73,6 +85,10 @@ pub const NAMES: &[&str] = &[
     "open_file",
     "read_chunk",
     "close_file",
+    "create_file",
+    "append_file",
+    "write_file",
+    "current_folder",
 ];
 
 /// The file number of standard input.
@@ -179,14 +195,22 @@ impl<'a> Process<'a> {
                 Ok(None)
             }
             "standard_input" => Ok(Some(Value::Int(STANDARD_INPUT))),
-            "open_file" => {
+            "open_file" | "create_file" | "append_file" => {
                 let path = bytes_of(&args[0], name, span)?;
                 let info = record("open_result");
                 let path = match &self.directory {
                     Some(d) => d.join(path_from(&path)),
                     None => path_from(&path),
                 };
-                Ok(Some(match std::fs::File::open(path) {
+                // A created file gets mode 0666 less the umask on Unix, as
+                // GNU's tools create one.
+                let mut options = std::fs::OpenOptions::new();
+                match name {
+                    "open_file" => options.read(true),
+                    "create_file" => options.write(true).create(true).truncate(true),
+                    _ => options.append(true).create(true),
+                };
+                Ok(Some(match options.open(path) {
                     Ok(f) => {
                         let file = self.next_file;
                         self.next_file += 1;
@@ -197,6 +221,51 @@ impl<'a> Process<'a> {
                     Err(e) => {
                         let payload = ("open_error__file_error", file_error(&e));
                         member(&info, 1, "FAILED__OPEN_RESULT", Some(payload))
+                    }
+                }))
+            }
+            "write_file" => {
+                let file = int(&args[0])?;
+                let bytes = bytes_of(&args[1], name, span)?;
+                let info = record("write_result");
+                let written = match self.files.get_mut(&file) {
+                    Some(f) => f.write_all(&bytes),
+                    None => Err(std::io::Error::other("not an open file")),
+                };
+                Ok(Some(match written {
+                    Ok(()) => member(&info, 0, "WRITTEN__WRITE_RESULT", None),
+                    Err(e) => {
+                        let payload = ("write_error__file_error", file_error(&e));
+                        member(&info, 1, "FAILED__WRITE_RESULT", Some(payload))
+                    }
+                }))
+            }
+            "current_folder" => {
+                let info = record("folder_result");
+                let folder = match &self.directory {
+                    Some(d) => Ok(d.clone()),
+                    None => std::env::current_dir(),
+                };
+                let bytes = folder.map(|f| bytes_from(&f)).and_then(|b| {
+                    if b.len() > CHUNK {
+                        Err(std::io::Error::other("longer than a Byte_Chunk"))
+                    } else {
+                        Ok(b)
+                    }
+                });
+                Ok(Some(match bytes {
+                    Ok(b) => {
+                        let data = chunk(&record("byte_chunk"), &b);
+                        member(
+                            &info,
+                            0,
+                            "FOUND__FOLDER_RESULT",
+                            Some(("folder__byte_chunk", data)),
+                        )
+                    }
+                    Err(e) => {
+                        let payload = ("folder_error__file_error", file_error(&e));
+                        member(&info, 1, "FAILED__FOLDER_RESULT", Some(payload))
                     }
                 }))
             }
@@ -276,7 +345,9 @@ fn bytes_of(v: &Value, name: &str, span: Span) -> R<Vec<u8>> {
     };
     let bytes = match v {
         Value::Array(items) => items.iter().map(byte).collect::<Option<Vec<u8>>>(),
-        Value::Int(n) if name != "open_file" => Some(n.to_string().into_bytes()),
+        Value::Int(n) if matches!(name, "write_output" | "write_error") => {
+            Some(n.to_string().into_bytes())
+        }
         v => byte(v).map(|b| vec![b]),
     };
     bytes.ok_or_else(|| {
@@ -302,6 +373,20 @@ fn path_from(bytes: &[u8]) -> std::path::PathBuf {
     std::path::PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// A path's bytes: as they are on Unix; in UTF-8 on Windows, as the
+/// arguments are (a name that isn't valid UTF-16 gets replacement
+/// characters).
+#[cfg(unix)]
+fn bytes_from(path: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn bytes_from(path: &std::path::Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
+
 /// A `File_Error` member for an I/O error.
 fn file_error(e: &std::io::Error) -> Value {
     use std::io::ErrorKind;
@@ -310,6 +395,7 @@ fn file_error(e: &std::io::Error) -> Value {
         ErrorKind::PermissionDenied => 1,
         ErrorKind::IsADirectory => 2,
         ErrorKind::NotADirectory => 3,
+        ErrorKind::StorageFull => 5,
         _ => 4,
     };
     Value::Choice {

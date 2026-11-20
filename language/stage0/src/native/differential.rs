@@ -2251,6 +2251,138 @@ fn standard_input_and_files_match_the_vm() {
     assert_eq!((o.err().as_str(), o.exit), ("c", 0));
 }
 
+const WRITE_FILES: &str = "procedure main(void) {
+    variable made__open_result := create_file(\"made.txt\");
+    start context_made on made__open_result {
+        OPENED__OPEN_RESULT {
+            put(made__open_result.file__count_i, \"first\\n\");
+            close_file(made__open_result.file__count_i);
+            leave context_made;
+        }
+        FAILED__OPEN_RESULT {
+            print(made__open_result.open_error__file_error);
+            leave context_made;
+        }
+    } end context_made
+    extend(\"made.txt\");
+    extend(\"made.txt\");
+    extend(\"missing/x.txt\");
+    put(12345, \"x\");
+    show(\"made.txt\");
+    folder();
+    return;
+}
+
+procedure extend(path__text[]) {
+    variable more__open_result := append_file(path__text);
+    start context_more on more__open_result {
+        OPENED__OPEN_RESULT {
+            put(more__open_result.file__count_i, \"more \");
+            put_byte(more__open_result.file__count_i, to_bits8(65));
+            close_file(more__open_result.file__count_i);
+            leave context_more;
+        }
+        FAILED__OPEN_RESULT {
+            print(more__open_result.open_error__file_error);
+            leave context_more;
+        }
+    } end context_more
+    return;
+}
+
+procedure put(file__count_i range 0 to 9223372036854775807, bytes__text[]) {
+    variable done__write_result := write_file(file__count_i, bytes__text);
+    start context_done on done__write_result {
+        WRITTEN__WRITE_RESULT {
+            print(\"written\");
+            leave context_done;
+        }
+        FAILED__WRITE_RESULT {
+            print(done__write_result.write_error__file_error);
+            leave context_done;
+        }
+    } end context_done
+    return;
+}
+
+procedure put_byte(file__count_i range 0 to 9223372036854775807, byte__bits8) {
+    variable done__write_result := write_file(file__count_i, byte__bits8);
+    start context_done on done__write_result {
+        WRITTEN__WRITE_RESULT {
+            leave context_done;
+        }
+        FAILED__WRITE_RESULT {
+            print(done__write_result.write_error__file_error);
+            leave context_done;
+        }
+    } end context_done
+    return;
+}
+
+procedure show(path__text[]) {
+    variable back__open_result := open_file(path__text);
+    start context_back on back__open_result {
+        OPENED__OPEN_RESULT {
+            variable got__read_result := read_chunk(back__open_result.file__count_i);
+            start context_got on got__read_result {
+                DATA__READ_RESULT {
+                    write_output(got__read_result.chunk__byte_chunk.bytes__bits8[first for got__read_result.chunk__byte_chunk.size__count_i]);
+                    write_output(\"|\\n\");
+                    leave context_got;
+                }
+                ENDED__READ_RESULT, FAILED__READ_RESULT {
+                    print(\"unread\");
+                    leave context_got;
+                }
+            } end context_got
+            close_file(back__open_result.file__count_i);
+            leave context_back;
+        }
+        FAILED__OPEN_RESULT {
+            print(back__open_result.open_error__file_error);
+            leave context_back;
+        }
+    } end context_back
+    return;
+}
+
+// The current folder's last part: the same on every engine and system.
+procedure folder(void) {
+    variable here__folder_result := current_folder();
+    start context_here on here__folder_result {
+        FOUND__FOLDER_RESULT {
+            variable start__count_i range 0 to 65536 := 0;
+            start context_scan for byte__bits8 in here__folder_result.folder__byte_chunk.bytes__bits8[first for here__folder_result.folder__byte_chunk.size__count_i] {
+                start context_separator if (byte__bits8 == 0x2f) or (byte__bits8 == 0x5c) {
+                    start__count_i := context_scan.restarts() + 1;
+                    leave context_separator;
+                } end context_separator
+                restart context_scan;
+            } end context_scan
+            write_output(here__folder_result.folder__byte_chunk.bytes__bits8[first + start__count_i for here__folder_result.folder__byte_chunk.size__count_i - start__count_i]);
+            write_output(\"\\n\");
+            leave context_here;
+        }
+        FAILED__FOLDER_RESULT {
+            print(here__folder_result.folder_error__file_error);
+            leave context_here;
+        }
+    } end context_here
+    return;
+}
+";
+
+#[test]
+fn writing_files_and_the_current_folder_match_the_vm() {
+    let dir = Dir::new("write_files", &[]);
+    let o = process_same("write_files", WRITE_FILES, &[], b"", &dir.0);
+    let want = "written\nwritten\nwritten\nNOT_FOUND__FILE_ERROR\n\
+                OTHER__FILE_ERROR\nfirst\nmore Amore A|\n";
+    let name = format!("lane-diff-{}-write_files\n", std::process::id());
+    assert_eq!(String::from_utf8_lossy(&o.stdout), want.to_string() + &name);
+    assert_eq!((o.err().as_str(), o.exit), ("", 0));
+}
+
 #[test]
 fn process_errors_match_the_vm() {
     let dir = Dir::new("process_errors", &[]);

@@ -1,6 +1,6 @@
 //! Runtime routines for the process built-ins (provisional, design notes
-//! 13.10): arguments, standard input, files opened by name, and writing to
-//! standard error. `codegen/io.rs` calls them. They are emitted only when
+//! 13.10): arguments, standard input, files opened, created, or appended to
+//! by name, writing to them and to standard error, and the current folder. `codegen/io.rs` calls them. They are emitted only when
 //! a program uses one of these built-ins, so other programs (and their
 //! imports) stay as they were.
 //!
@@ -8,9 +8,9 @@
 //! in rcx, rdx, r8, r9; any register but rsp and rbp may change. A failure
 //! comes back as rax = -1 and rdx = the position of a `File_Error` member
 //! (`process::RECIPE`): not found, permission denied, a directory, not a
-//! directory, other.
+//! directory, other, no space left.
 
-use super::linux::{syscall, AT_FDCWD, O_READ, SYS_CLOSE, SYS_OPENAT, SYS_READ};
+use super::linux::{syscall, AT_FDCWD, O_READ, SYS_CLOSE, SYS_OPENAT, SYS_READ, SYS_WRITE};
 use super::pe::Image;
 use super::runtime::Runtime;
 use super::target::Target;
@@ -29,6 +29,16 @@ const PERMISSION_DENIED: i32 = 1;
 const IS_A_DIRECTORY: i32 = 2;
 const NOT_A_DIRECTORY: i32 = 3;
 const OTHER: i32 = 4;
+const NO_SPACE: i32 = 5;
+
+/// Linux's `getcwd` system call.
+const SYS_GETCWD: i32 = 79;
+/// `O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC`, for `create_file`.
+const O_CREATE: i32 = 0x80241;
+/// `O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC`, for `append_file`.
+const O_ADD: i32 = 0x80441;
+/// The mode of a created file, less the umask: 0666, as GNU's tools.
+const CREATE_MODE: i32 = 0o666;
 
 /// Labels of the process routines, for generated code to call.
 pub struct IoRuntime {
@@ -42,6 +52,18 @@ pub struct IoRuntime {
     pub stdin: Label,
     /// `open(rcx = path, rdx = length) -> rax = file`, or a failure.
     pub open: Label,
+    /// `create(rcx = path, rdx = length) -> rax = file`: emptied, or
+    /// created; or a failure.
+    pub create: Label,
+    /// `append(rcx = path, rdx = length) -> rax = file`: written at its
+    /// end, created if missing; or a failure.
+    pub append: Label,
+    /// `write(rcx = file, rdx = pointer, r8 = length) -> rax = 0` once
+    /// every byte is written, or a failure.
+    pub write: Label,
+    /// `folder(rcx = destination, rdx = capacity) -> rax = length`: the
+    /// current folder's path (UTF-8 on Windows), or a failure.
+    pub folder: Label,
     /// `read(rcx = file, rdx = destination, r8 = capacity) -> rax = bytes
     /// read (0 at the end)`, or a failure.
     pub read: Label,
@@ -63,6 +85,10 @@ impl IoRuntime {
             arg_copy: a.new_label(),
             stdin: a.new_label(),
             open: a.new_label(),
+            create: a.new_label(),
+            append: a.new_label(),
+            write: a.new_label(),
+            folder: a.new_label(),
             read: a.new_label(),
             close: a.new_label(),
             err_out: a.new_label(),
@@ -159,6 +185,7 @@ impl IoRuntime {
             (13, PERMISSION_DENIED), // EACCES
             (21, IS_A_DIRECTORY),    // EISDIR
             (20, NOT_A_DIRECTORY),   // ENOTDIR
+            (28, NO_SPACE),          // ENOSPC
         ];
         const EINTR: i32 = 4;
 
@@ -197,14 +224,24 @@ impl IoRuntime {
         a.alu_rr(Alu::Xor, W32, Rax, Rax);
         a.ret();
 
-        // open: openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0).
-        let (bad, failed) = (a.new_label(), a.new_label());
-        a.bind(self.open);
+        // open, create, append: openat(AT_FDCWD, path, flags, 0666), the
+        // flags in r11 (which copy_path keeps).
+        let (bad, failed, opened) = (a.new_label(), a.new_label(), a.new_label());
+        for (entry, flags) in [
+            (self.open, O_READ),
+            (self.create, O_CREATE),
+            (self.append, O_ADD),
+        ] {
+            a.bind(entry);
+            a.mov_ri(W32, R11, flags);
+            a.jmp(opened);
+        }
+        a.bind(opened);
         Self::copy_path(a, path, bad);
         a.mov_ri(W32, Rdi, AT_FDCWD);
         a.lea(Rsi, Mem::Symbol(path, 0));
-        a.mov_ri(W32, Rdx, O_READ);
-        a.alu_rr(Alu::Xor, W32, R10, R10);
+        a.mov_rr(W64, Rdx, R11);
+        a.mov_ri(W32, R10, CREATE_MODE);
         a.mov_ri(W32, Rax, SYS_OPENAT);
         syscall(a);
         a.test_rr(W64, Rax, Rax);
@@ -236,6 +273,48 @@ impl IoRuntime {
         a.neg(W64, Rax);
         Self::emit_error(a, ERRNO);
 
+        // write(file, pointer, length): all of it, resuming after partial
+        // writes and interruptions.
+        let (top, done, failed) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(self.write);
+        a.mov_rr(W64, Rdi, Rcx);
+        a.mov_rr(W64, Rsi, Rdx);
+        a.mov_rr(W64, Rdx, R8);
+        a.bind(top);
+        a.test_rr(W64, Rdx, Rdx);
+        a.jcc(Cond::E, done);
+        a.mov_ri(W32, Rax, SYS_WRITE);
+        syscall(a);
+        a.cmp_ri(W64, Rax, -EINTR);
+        a.jcc(Cond::E, top);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::S, failed);
+        a.alu_rr(Alu::Add, W64, Rsi, Rax);
+        a.alu_rr(Alu::Sub, W64, Rdx, Rax);
+        a.jmp(top);
+        a.bind(done);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.ret();
+        a.bind(failed);
+        a.neg(W64, Rax);
+        Self::emit_error(a, ERRNO);
+
+        // folder(destination, capacity): getcwd gives the length with the
+        // NUL after it.
+        let failed = a.new_label();
+        a.bind(self.folder);
+        a.mov_rr(W64, Rdi, Rcx);
+        a.mov_rr(W64, Rsi, Rdx);
+        a.mov_ri(W32, Rax, SYS_GETCWD);
+        syscall(a);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::S, failed);
+        a.alu_ri(Alu::Sub, W64, Rax, 1);
+        a.ret();
+        a.bind(failed);
+        a.neg(W64, Rax);
+        Self::emit_error(a, ERRNO);
+
         let keep = a.new_label();
         a.bind(self.close);
         a.test_rr(W64, Rcx, Rcx);
@@ -254,6 +333,8 @@ impl IoRuntime {
             (3, NOT_FOUND),         // ERROR_PATH_NOT_FOUND
             (5, PERMISSION_DENIED), // ERROR_ACCESS_DENIED
             (267, NOT_A_DIRECTORY), // ERROR_DIRECTORY
+            (112, NO_SPACE),        // ERROR_DISK_FULL
+            (39, NO_SPACE),         // ERROR_HANDLE_DISK_FULL
         ];
         const ERROR_HANDLE_EOF: i32 = 38;
         const ERROR_BROKEN_PIPE: i32 = 109;
@@ -267,6 +348,8 @@ impl IoRuntime {
         let command_line = img.import(k32, "GetCommandLineW");
         let to_utf8 = img.import(k32, "WideCharToMultiByte");
         let to_argv = img.import("shell32.dll", "CommandLineToArgvW");
+        let write_file = img.import(k32, "WriteFile");
+        let current_directory = img.import(k32, "GetCurrentDirectoryW");
         // The argument list, split once: its count (with the program's
         // name) and its pointers.
         let argc = img.bss(8, 8);
@@ -372,18 +455,32 @@ impl IoRuntime {
         a.add_rsp_imm32(0x28);
         a.ret();
 
-        // open: CreateFileA(path, GENERIC_READ, FILE_SHARE_READ |
-        // FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-        // FILE_ATTRIBUTE_NORMAL, NULL), sharing as Rust's `File::open`.
-        let (bad, failed) = (a.new_label(), a.new_label());
-        a.bind(self.open);
-        a.sub_rsp_imm32(0x38);
+        // open, create, append: CreateFileA(path, access, FILE_SHARE_READ
+        // | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, disposition,
+        // FILE_ATTRIBUTE_NORMAL, NULL), as Rust's `OpenOptions` opens: to
+        // read, GENERIC_READ and OPEN_EXISTING; to create, GENERIC_WRITE
+        // and CREATE_ALWAYS; to append, FILE_GENERIC_WRITE without
+        // FILE_WRITE_DATA (so every write goes to the end) and OPEN_ALWAYS.
+        // The access goes in r11 (which copy_path keeps), the disposition
+        // in its stack slot.
+        let (bad, failed, opened) = (a.new_label(), a.new_label(), a.new_label());
+        for (entry, access, disposition) in [
+            (self.open, 0x8000_0000_u32 as i32, 3),
+            (self.create, 0x4000_0000, 2),
+            (self.append, 0x0012_0114, 4),
+        ] {
+            a.bind(entry);
+            a.sub_rsp_imm32(0x38);
+            a.mov_ri(W32, R11, access);
+            a.store_imm(W64, Mem::Base(Rsp, 0x20), disposition);
+            a.jmp(opened);
+        }
+        a.bind(opened);
         Self::copy_path(a, path, bad);
         a.lea(Rcx, Mem::Symbol(path, 0));
-        a.mov_ri(W32, Rdx, 0x8000_0000_u32 as i32);
+        a.mov_rr(W64, Rdx, R11);
         a.mov_ri(W32, R8, 7);
         a.alu_rr(Alu::Xor, W32, R9, R9);
-        a.store_imm(W64, Mem::Base(Rsp, 0x20), 3);
         a.store_imm(W64, Mem::Base(Rsp, 0x28), 0x80);
         a.store_imm(W64, Mem::Base(Rsp, 0x30), 0);
         a.call_mem(Mem::Symbol(create_file, 0));
@@ -425,6 +522,106 @@ impl IoRuntime {
         Self::emit_error(a, CODES);
         a.bind(end);
         a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.ret();
+
+        // write(file, pointer, length): WriteFile until every byte is
+        // written. Saved: rbx = the handle, rsi = the pointer, rdi = the
+        // bytes left. Frame 0x30: shadow space, a stack argument, and the
+        // count written.
+        let (top, done, failed) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(self.write);
+        a.push(Rbx);
+        a.push(Rsi);
+        a.push(Rdi);
+        a.sub_rsp_imm32(0x30);
+        a.mov_rr(W64, Rbx, Rcx);
+        a.mov_rr(W64, Rsi, Rdx);
+        a.mov_rr(W64, Rdi, R8);
+        a.bind(top);
+        a.test_rr(W64, Rdi, Rdi);
+        a.jcc(Cond::E, done);
+        a.mov_rr(W64, Rcx, Rbx);
+        a.mov_rr(W64, Rdx, Rsi);
+        a.mov_rr(W32, R8, Rdi);
+        a.lea(R9, Mem::Base(Rsp, 0x28));
+        a.store_imm(W64, Mem::Base(Rsp, 0x28), 0);
+        a.store_imm(W64, Mem::Base(Rsp, 0x20), 0);
+        a.call_mem(Mem::Symbol(write_file, 0));
+        a.test_rr(W32, Rax, Rax);
+        a.jcc(Cond::E, failed);
+        a.load(W32, Rax, Mem::Base(Rsp, 0x28));
+        a.alu_rr(Alu::Add, W64, Rsi, Rax);
+        a.alu_rr(Alu::Sub, W64, Rdi, Rax);
+        a.jmp(top);
+        a.bind(done);
+        a.add_rsp_imm32(0x30);
+        a.pop(Rdi);
+        a.pop(Rsi);
+        a.pop(Rbx);
+        a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        a.ret();
+        a.bind(failed);
+        a.call_mem(Mem::Symbol(last_error, 0));
+        a.add_rsp_imm32(0x30);
+        a.pop(Rdi);
+        a.pop(Rsi);
+        a.pop(Rbx);
+        a.mov_rr(W32, Rax, Rax);
+        Self::emit_error(a, CODES);
+
+        // folder(destination, capacity): GetCurrentDirectoryW into `wide`
+        // (32768 UTF-16 units, the longest path Windows has), then
+        // WideCharToMultiByte(CP_UTF8, 0, wide, length, destination,
+        // capacity, NULL, NULL): UTF-8, as the arguments are. Saved: rbx =
+        // the capacity, rsi = the UTF-16 length, rdi = the destination.
+        // Frame 0x40: shadow space and four stack arguments.
+        const WIDE: i32 = 32768;
+        let wide = img.bss(2 * WIDE as u32, 16);
+        let (failed, errored, exit) = (a.new_label(), a.new_label(), a.new_label());
+        a.bind(self.folder);
+        a.push(Rbx);
+        a.push(Rsi);
+        a.push(Rdi);
+        a.sub_rsp_imm32(0x40);
+        a.mov_rr(W64, Rdi, Rcx);
+        a.mov_rr(W64, Rbx, Rdx);
+        a.mov_ri(W32, Rcx, WIDE);
+        a.lea(Rdx, Mem::Symbol(wide, 0));
+        a.call_mem(Mem::Symbol(current_directory, 0));
+        a.test_rr(W32, Rax, Rax);
+        a.jcc(Cond::E, failed);
+        // Too long for the buffer: no error code matches, so OTHER.
+        a.mov_rr(W32, Rsi, Rax);
+        a.mov_ri(W32, Rax, -1);
+        a.cmp_ri(W64, Rsi, WIDE);
+        a.jcc(Cond::Ae, errored);
+        a.mov_ri(W32, Rcx, CP_UTF8);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.lea(R8, Mem::Symbol(wide, 0));
+        a.mov_rr(W64, R9, Rsi);
+        a.store(W64, Mem::Base(Rsp, 0x20), Rdi);
+        a.store(W64, Mem::Base(Rsp, 0x28), Rbx);
+        a.store_imm(W64, Mem::Base(Rsp, 0x30), 0);
+        a.store_imm(W64, Mem::Base(Rsp, 0x38), 0);
+        a.call_mem(Mem::Symbol(to_utf8, 0));
+        a.test_rr(W32, Rax, Rax);
+        a.jcc(Cond::E, failed);
+        a.mov_rr(W32, Rax, Rax);
+        a.jmp(exit);
+        a.bind(failed);
+        a.call_mem(Mem::Symbol(last_error, 0));
+        a.mov_rr(W32, Rax, Rax);
+        a.bind(errored);
+        a.add_rsp_imm32(0x40);
+        a.pop(Rdi);
+        a.pop(Rsi);
+        a.pop(Rbx);
+        Self::emit_error(a, CODES);
+        a.bind(exit);
+        a.add_rsp_imm32(0x40);
+        a.pop(Rdi);
+        a.pop(Rsi);
+        a.pop(Rbx);
         a.ret();
 
         // close: CloseHandle, unless it is standard input.

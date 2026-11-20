@@ -1,12 +1,14 @@
 //! The process built-ins (provisional, design notes 13.10): arguments,
-//! standard input and output as bytes, files opened by name, and the exit
-//! status. The semantics are those of `crate::process`, which the VM and
+//! standard input and output as bytes, files opened, created, or appended
+//! to by name and written, the current folder, and the exit status. The semantics are those of `crate::process`, which the VM and
 //! the tree-walker share; the routines are in `native/io_runtime.rs`.
 //!
-//! `argument`, `open_file`, and `read_chunk` give a record of the
-//! language's recipe (`Byte_Chunk`, and the outcomes `Open_Result` and
-//! `Read_Result`, lowered to records): it is zeroed, then filled in place,
-//! so its bytes are canonical (a null payload is zero bytes).
+//! `argument`, `open_file`, `create_file`, `append_file`, `read_chunk`,
+//! `write_file`, and `current_folder` give a record of the language's
+//! recipe (`Byte_Chunk`, and the outcomes `Open_Result`, `Read_Result`,
+//! `Write_Result`, and `Folder_Result`, lowered to records): it is zeroed,
+//! then filled in place, so its bytes are canonical (a null payload is zero
+//! bytes).
 
 use super::*;
 use crate::process::CHUNK;
@@ -137,7 +139,7 @@ impl<'p> Cg<'p> {
 
     /// Bytes or text as (slot holding its address, slot holding its
     /// length): every item of a one-dimensional `bits8` or character array
-    /// or view (padding too), or a single character.
+    /// or view (padding too), or a single character or byte.
     fn bytes_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
         let (p, n) = (self.temp(), self.temp());
         if self.shape(e)? == Shape::Array {
@@ -154,7 +156,7 @@ impl<'p> Cg<'p> {
             self.a.store(W64, n.mem(0), Rdx);
         } else {
             let v = self.expr(e)?;
-            if v.sc != Sc::Char {
+            if !matches!(v.sc, Sc::Char | Sc::Bits(0) | Sc::Bits(8)) {
                 return Err(unsupported(
                     e.span,
                     "bytes (`bits8`) or text are needed here",
@@ -169,8 +171,9 @@ impl<'p> Cg<'p> {
         Ok((p, n))
     }
 
-    /// `argument(k)`, `open_file(path)`, or `read_chunk(file)`, built in
-    /// `dest` (or a temporary).
+    /// `argument(k)`, `open_file(path)` (or `create_file`, `append_file`),
+    /// `read_chunk(file)`, `write_file(file, bytes)`, or `current_folder()`,
+    /// built in `dest` (or a temporary).
     pub(super) fn io_obj_call(
         &mut self,
         callee: &Name,
@@ -181,10 +184,12 @@ impl<'p> Cg<'p> {
         let norm = callee.norm.as_str();
         let ty = crate::builtins::typed_result(norm).expect("a typed built-in");
         let sc = self.io_type(ty, span)?;
-        // The argument first, as the VM evaluates it.
+        // The arguments first, in order, as the VM evaluates them.
         let t = self.temp();
-        let path = if norm == "open_file" {
+        let path = if matches!(norm, "open_file" | "create_file" | "append_file") {
             Some(self.bytes_arg(&args[0])?)
+        } else if norm == "current_folder" {
+            None
         } else {
             let v = self.expr(&args[0])?;
             if v.sc != Sc::Int {
@@ -193,22 +198,64 @@ impl<'p> Cg<'p> {
             self.a.store(W64, t.mem(0), Rax);
             None
         };
+        let bytes = if norm == "write_file" {
+            Some(self.bytes_arg(&args[1])?)
+        } else {
+            None
+        };
         let dst = match dest {
             Some(d) => d,
             None => ABase::At(self.temp_obj(sc, span)?),
         };
         match norm {
             "argument" => self.io_argument(sc, t, dst, span)?,
-            "open_file" => {
+            "open_file" | "create_file" | "append_file" => {
                 let (p, n) = path.expect("a path");
                 self.zero(dst, sc.size() as u64);
                 self.a.load(W64, Rcx, p.mem(0));
                 self.a.load(W64, Rdx, n.mem(0));
-                let open = self.io_routine(|io| io.open);
+                let open = match norm {
+                    "open_file" => self.io_routine(|io| io.open),
+                    "create_file" => self.io_routine(|io| io.create),
+                    _ => self.io_routine(|io| io.append),
+                };
                 self.a.call(open);
                 let file = self.io_field(sc, "file__count_i");
                 let error = self.io_field(sc, "open_error__file_error");
                 self.io_opened(dst, file, error);
+            }
+            "write_file" => {
+                let (p, n) = bytes.expect("the bytes");
+                let error = self.io_field(sc, "write_error__file_error");
+                self.zero(dst, sc.size() as u64);
+                self.a.load(W64, Rcx, t.mem(0));
+                self.a.load(W64, Rdx, p.mem(0));
+                self.a.load(W64, R8, n.mem(0));
+                let write = self.io_routine(|io| io.write);
+                self.a.call(write);
+                // WRITTEN (0, already zero), or FAILED (1) with its error.
+                self.io_failed(dst, error);
+            }
+            "current_folder" => {
+                let chunk = self.io_field(sc, "folder__byte_chunk");
+                let chunk_sc = self.io_type("byte_chunk", span)?;
+                let bytes = chunk + self.io_field(chunk_sc, "bytes__bits8");
+                let size = chunk + self.io_field(chunk_sc, "size__count_i");
+                let error = self.io_field(sc, "folder_error__file_error");
+                self.zero(dst, sc.size() as u64);
+                self.addr_of(Rcx, dst);
+                self.a.alu_ri(Alu::Add, W64, Rcx, bytes);
+                self.a.mov_ri(W32, Rdx, CHUNK as i32);
+                let folder = self.io_routine(|io| io.folder);
+                self.a.call(folder);
+                // FOUND (0) with the size, or FAILED (1) with its error.
+                let failed = self.a.new_label();
+                self.a.test_rr(W64, Rax, Rax);
+                self.a.jcc(Cond::S, failed);
+                self.addr_of(Rcx, dst);
+                self.a.store(W64, Mem::Base(Rcx, size), Rax);
+                self.a.bind(failed);
+                self.io_failed(dst, error);
             }
             _ => {
                 let chunk = self.io_field(sc, "chunk__byte_chunk");
@@ -245,6 +292,19 @@ impl<'p> Cg<'p> {
             }
         }
         Ok(Called::Obj(ObjRef { base: dst, sc }))
+    }
+
+    /// After a routine: if it failed (rax negative), member 1 (FAILED) with
+    /// the error in rdx (a choice, 4 bytes) at offset `error`, and then on
+    /// to after this; otherwise nothing changes.
+    fn io_failed(&mut self, dst: ABase, error: i32) {
+        let done = self.a.new_label();
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::Ns, done);
+        self.addr_of(Rcx, dst);
+        self.a.store_imm(W32, Mem::Base(Rcx, 0), 1);
+        self.a.store(W32, Mem::Base(Rcx, error), Rdx);
+        self.a.bind(done);
     }
 
     /// After `open`: OPENED (member 0) with the file in rax at offset

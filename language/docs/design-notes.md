@@ -2125,22 +2125,46 @@ library modules of R72.
 - **Input and files:** `standard_input()` gives the file number of
   standard input; `open_file(path)` gives an `Open_Result` (`OPENED` with
   a file number, or `FAILED` with a `File_Error`: not found, permission
-  denied, a directory, not a directory, other); `read_chunk(file)` gives
-  a `Read_Result` (`DATA` with a `Byte_Chunk` of up to 65536 bytes,
-  `ENDED`, or `FAILED` with a `File_Error`); `close_file(file)` closes it.
-  Failures are outcomes (R38), never crashes. Paths are bytes or text,
-  relative to the current folder (unlike `read_file`, relative to the
-  program). `open_file` and `read_chunk` change what the program sees
-  next, so only procedures may call them (L0622), and functions stay free
-  of side effects (R37).
+  denied, a directory, not a directory, other, no space left);
+  `read_chunk(file)` gives a `Read_Result` (`DATA` with a `Byte_Chunk` of
+  up to 65536 bytes, `ENDED`, or `FAILED` with a `File_Error`);
+  `close_file(file)` closes it. Failures are outcomes (R38), never
+  crashes. Paths are bytes or text, relative to the current folder
+  (unlike `read_file`, relative to the program).
+- **Writing files (provisional, added for `tee` and `uniq`):**
+  `create_file(path)` empties a file, or creates it, and
+  `append_file(path)` opens one to add to its end (creating it if
+  missing); both give an `Open_Result`, as `open_file` does. A created
+  file gets mode 0666 less the umask on Linux, as GNU's tools give it.
+  `write_file(file, bytes)` writes bytes, text, or a character (not a
+  number: it writes data, not a report) and gives a `Write_Result`:
+  `WRITTEN` once every byte is written, or `FAILED` with a `File_Error`
+  (`NO_SPACE` for a full disk, as `tee /dev/full` meets). A function,
+  not a procedure, because a failure is an outcome (R38) and procedures
+  have no results (R37). On Windows a file to append to is opened as
+  Rust's `OpenOptions::append` opens it, so every write goes to the end.
+- **The current folder (provisional, added for `pwd`):**
+  `current_folder()` gives a `Folder_Result`: `FOUND` with the folder's
+  full path as a `Byte_Chunk`, or `FAILED` with a `File_Error` (the
+  folder was removed, or its path is longer than a chunk). On Linux it is
+  `getcwd`'s bytes; on Windows it is `GetCurrentDirectoryW`'s UTF-16,
+  converted to UTF-8 by `WideCharToMultiByte`, the form arguments take,
+  so a tool can write it, or compare it with an argument, unchanged (a
+  path that isn't valid UTF-16 gets replacement characters, and
+  `open_file` still reads paths in the ANSI code page). There is no way
+  to change the folder yet (`chdir`).
+- **Effects:** `open_file`, `create_file`, `append_file`, `read_chunk`,
+  `write_file`, and `current_folder` act on, or read, the world outside
+  the program, so only procedures may call them (L0622), and functions
+  stay free of side effects (R37).
 - **The language's recipe:** `File_Error`, `Byte_Chunk`, `Open_Result`,
-  and `Read_Result` are declared in Lane in a recipe every program reads
-  first (`process::RECIPE` in stage 0), so they are ordinary types to the
-  checker and every engine.
+  `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
+  in a recipe every program reads first (`process::RECIPE` in stage 0),
+  so they are ordinary types to the checker and every engine.
 - **Known limits:** a file number is a plain whole number (a program
-  could forge one; reading one that isn't open gives `FAILED` with
-  `OTHER`); an argument longer than a chunk stops with L1011; there is no
-  writing to named files, no seeking, no directories, metadata,
+  could forge one; reading or writing one that isn't open gives `FAILED`
+  with `OTHER`); an argument longer than a chunk stops with L1011; there
+  is no seeking, no directories, links, metadata, permissions,
   environment, signals, or time (the blockers in
   `projects/coreutils/README.md`).
 

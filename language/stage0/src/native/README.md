@@ -65,16 +65,24 @@ The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
 ## The process built-ins (provisional)
 
 `argument_count`, `argument`, `write_output`, `write_error`,
-`set_exit_status`, `standard_input`, `open_file`, `read_chunk`, and
-`close_file` (design notes 13.10) are compiled by `codegen/io.rs`.
-`argument`, `open_file`, and `read_chunk` give a record of the language's
-recipe (`Byte_Chunk`, and the outcomes `Open_Result` and `Read_Result`
-lowered to records), built in place: zeroed (so its bytes are canonical),
-then filled by the routine: `read` writes straight into the chunk's bytes.
+`set_exit_status`, `standard_input`, `open_file`, `create_file`,
+`append_file`, `read_chunk`, `write_file`, `close_file`, and
+`current_folder` (design notes 13.10) are compiled by `codegen/io.rs`,
+with their routines in `io_runtime.rs`. `argument`, the three opens,
+`read_chunk`, `write_file`, and `current_folder` give a record of the
+language's recipe (`Byte_Chunk`, and the outcomes `Open_Result`,
+`Read_Result`, `Write_Result`, and `Folder_Result` lowered to records),
+built in place: zeroed (so its bytes are canonical), then filled by the
+routine: `read` and `folder` write straight into the chunk's bytes.
 `write_output` goes through the output buffer, `write_error` straight to
-standard error. The exit status is a word of static memory that the entry
-point passes to the exit call. File numbers are Linux descriptors or
-Windows handles; standard input is never closed.
+standard error, `write_file` straight to its file (`write` on Linux,
+`WriteFile` on Windows, until every byte is written). The three opens
+share one routine: `openat` with their flags on Linux, `CreateFileA` with
+their access and disposition on Windows. `current_folder` is `getcwd` on
+Linux, and `GetCurrentDirectoryW` then `WideCharToMultiByte` (UTF-8, as
+the arguments) on Windows. The exit status is a word of static memory
+that the entry point passes to the exit call. File numbers are Linux
+descriptors or Windows handles; standard input is never closed.
 
 ## Static types
 
