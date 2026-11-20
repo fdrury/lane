@@ -185,8 +185,8 @@ meaning.
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; `last` implemented, anchors being built |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; being built |
-| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Proposed; not approved |
-| R103 | A record field may be marked `descending` in its recipe, reversing that field's order when records are compared (sets, maps, `<`). Other fields keep ascending order. | Proposed; not approved |
+| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; being built |
+| R103 | A set's sort order is chosen per collection, not per record type: `order (count__count_i descending, letter__character)` after the capacity in its declaration, naming every field once with an optional `descending`. Without it, fields sort ascending in declaration order. The order decides which items are equal (so the list must be complete) and is part of the collection's type. | Proposed |
 
 ---
 
@@ -887,8 +887,8 @@ One family, each a generalization of the last:
    names the choice as its unit and takes no representation letter:
    `variable main__engine_state := STOPPED__ENGINE_STATE;`. Only `==`
    and `!=` against the same choice are allowed: no arithmetic, no
-   ordering, and no use as an index (L0810). Choice-indexed arrays are
-   proposed (R102).
+   ordering, and no arithmetic as an index; arrays may be indexed by a
+   choice itself (R102).
 2. **Flag:** the standard choice `{ false, true }`. Comparisons produce
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
