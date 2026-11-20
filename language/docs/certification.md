@@ -17,7 +17,7 @@ of any language and toolchain used for airborne software:
    (section 3);
 4. what object code the compiler adds with no direct source
    counterpart, and how each piece is made traceable (section 4, the
-   design for `lane build --listing`);
+   design for `lane build --listing`, built in stage 0 as 4.7 says);
 5. which Lane tools need qualification, and how the compiler avoids it
    (section 5);
 6. the decisions this needs from the owner (section 6);
@@ -45,9 +45,10 @@ native back end agree):
   present on the right (R82, section 8 of the notes), and so does every
   bounds-guarded index such as `(i < n) and (a[first + i] > 0)`.
 - **`xor` is not accepted on flags.** Section 5.8 of the notes says
-  `and`, `or`, `xor`, `not` act logically on flags, but stage 0 stops
-  with L1010 ("`xor` needs bit patterns, found a condition") at run time.
-  Decision D2 settles this.
+  `and`, `or`, `xor`, `not` act logically on flags, but stage 0 refuses
+  it: a check error (L0834, "`xor` needs bit patterns") where both sides
+  are known to be flags, and L1010 at run time otherwise. Decision D2
+  settles this.
 - **`==` and `!=` between flags are accepted**, including `a__flag ==
   true`.
 - **Functions have no side effects** (R37). Evaluating or skipping a
@@ -561,11 +562,13 @@ plus these limits".
 
 ### 3.6 Gaps found while writing this outline
 
-- `xor` on flags fails at run time (L1010) though the notes allow it
-  (D2).
-- Type errors the native back end can decide from types alone (L1010,
-  L1017) become a call to `fail` in the executable instead of a compile
-  error. They belong in the checker.
+- `xor` on flags is refused (L0834, or L1010 at run time) though the
+  notes allow it (D2).
+- Type errors decided from types alone (L1010, L1017) are check errors
+  where the checker is sure of the types (L0834), and native build
+  errors otherwise; the native back end compiles no stop for them
+  (4.6). The checker is sure only where names carry their type; a full
+  type check of single values is still to come.
 - No unused-variable diagnostic; module-level variables still accepted
   (R53).
 
@@ -577,7 +580,10 @@ DO-178C asks, at Level A, for extra verification of object code that
 adds branches or effects not visible in the source, whatever form
 coverage is measured on (6.4.4.2.b and its note), and for a planned way
 to find that code (4.4.2.b). This section lists every kind the stage 0
-native back end inserts, and proposes how each is traced.
+native back end inserts, and how each is traced. Status: the listing
+(4.3) and the removals of 4.6 are **built** (2026-11-20); the
+independent listing checker (4.4) and the published catalogue (4.5) are
+not (4.7).
 
 ### 4.1 Inventory (stage 0 native back end, 2026-11-20)
 
@@ -586,7 +592,7 @@ its function that calls `fail` or `fail_bounds`:
 
 | Check | Code | Inserted at |
 |---|---|---|
-| index and view bounds | L1001 | every index, every view; also choice indices (R102) and constant positions such as `x[first]` on a declared array, which can never fail |
+| index and view bounds | L1001 | every index and view whose position isn't known when compiling; none on a choice index (R102) or a constant position inside a declared array (`x[first]`, `x[last - 1]`, a constant view), which can never fail (4.6) |
 | division by zero | L1002 | `/`, `rem`, `mod` |
 | overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count`, `parse_integer` |
 | length mismatch | L1011 | row copies, text fitted to a named text type |
@@ -596,8 +602,8 @@ its function that calls `fail` or `fail_bounds`:
 | full collection | L1018 | `add`, a new map key, copies into a smaller collection |
 | character code | L1019 | `character_from_code` |
 | file errors | L1008 | `read_file` |
-| no `on` branch matched | L1005 | after every `on` (unreachable: `on` is exhaustive, L0811) |
-| type error decided at compile time | L1010, L1017 | an unconditional `fail`; the rest of the block isn't compiled |
+| ranges | L1020 | a store into a ranged whole number that `lane ranges` can't prove in range; none where it can |
+| a length or size known when compiling that can't fit | L1011, L0620, L1009 (a literal beyond 64 bits) | an unconditional `fail` (catalogue STOP); the rest of the block isn't compiled |
 
 **Arithmetic with hidden branches:**
 - unit conversion (R25): 128-bit multiply, offset add with carry, a
@@ -616,9 +622,7 @@ its function that calls `fail` or `fail_bounds`:
   argument (`grid := step(grid);`, notes 7.2) or module-level;
 - a for-each's snapshot of an array or collection its body may change;
 - padding text with spaces when it is fitted (R21, R95);
-- the presence byte of a nullable value; zeroing a value set to null;
-- `last` on a call's result calls the function a second time for its
-  length (a hidden call, and so hidden control coupling).
+- the presence byte of a nullable value; zeroing a value set to null.
 
 **Generated routines, one per key type, emitted after the program:**
 the comparison routine and the binary search routine for set items and
@@ -637,10 +641,10 @@ output (`out`, `out_byte`, `out_i64`, `out_hex`, `out_text`, `flush`,
 handles, module initialization, the entry procedure, flush, exit).
 
 **Frame and control glue:** function prologue and epilogue; a restart
-counter per context, zeroed on entry and incremented on `restart`,
-whether or not `.restarts()` is used; the jumps that make contexts and
-`on`; the compare chain of `on`, which tests the last branch too, though
-nothing else can match.
+counter, zeroed on entry and incremented on `restart`, for a for-each
+(its position) and for a context whose `.restarts()` is read, and for no
+other; the jumps that make contexts and `on`; the compare chain of
+`on`, which doesn't test the last branch.
 
 **Data and image:** literals, failure records and member-name tables
 in `.rdata`; module-level values in `.bss`; the import table
@@ -672,49 +676,76 @@ fixed template per operation and no optimisation (notes 13.1).
 
 ### 4.3 Listing format
 
-`lane build file.lane --start solve --listing` writes, beside the
-executable, a human listing (`.lst`) and the same content as JSON. The
+`lane build file.lane --start solve --listing file.lst` writes a human
+listing; `--listing-format json` writes the same content as JSON. The
 build is unchanged by the flag (R34: no option changes generated code);
-the listing is a report.
+the listing is a report, and the same input gives the same listing, byte
+for byte.
+
+How it is made: while compiling, the code generator gives every
+instruction a tag, the source line it was generated for or a catalogue
+entry of inserted code (with the position that caused it), and the
+encoder records where each instruction starts. The listing reads the
+**finished executable**, cuts its code section at those starts, and
+decodes each instruction with a decoder (`native/disasm.rs`) written
+from the processor manual and sharing no code with the encoder; an
+instruction that doesn't decode to exactly its recorded length, or has
+no tag, is an error in the listing, never a guess. So the listing's
+bytes are the executable's, and a test checks, for several programs and
+Advent of Code days on both targets, that they concatenate to exactly
+the code section read from the executable's headers.
 
 ```
-lane listing  toolchain 0.4.0 (sha256 9f1c…)  edition 2027
-executable    day01.exe  sha256 41ab…   code 2738 bytes
-sources       day01.lane sha256 …   common/parsing.lane sha256 …   lane.recipe sha256 …
-
-address   bytes             instruction            class  template      source
-00401000  55                push rbp               F      FRAME-ENTER   day01.lane:12 function floor__count_i
-00401001  48 89 e5          mov rbp, rsp           F      FRAME-ENTER   day01.lane:12
-00401004  48 81 ec 40 00..  sub rsp, 0x40          F      FRAME-ENTER   day01.lane:12
+; ==== function turned__heading (heading.lane:8) ====
+;   heading.lane:8  function turned__heading(facing__heading) {
+000000014000181b  55                    push rbp                   F FRAME-ENTER
+000000014000181c  48 89 e5              mov rbp, rsp               F FRAME-ENTER
+000000014000181f  48 81 ec 30 00 00 00  sub rsp, 0x30              F FRAME-ENTER
+;   heading.lane:9  start context_turn on facing__heading {
+0000000140001826  48 8b 45 10           mov rax, qword [rbp+0x10]  S
+000000014000182a  48 89 45 f8           mov qword [rbp-0x8], rax   S
+000000014000182e  48 8b 45 f8           mov rax, qword [rbp-0x8]   S
+0000000140001832  48 83 f8 00           cmp rax, 0x0               S
+0000000140001836  0f 84 05 00 00 00     je 0x140001841             S
+000000014000183c  e9 0c 00 00 00        jmp 0x14000184d            S
+;   heading.lane:11  return EAST__HEADING;
+0000000140001841  48 c7 c0 01 00 00 00  mov rax, 0x1               S
+0000000140001848  48 89 ec              mov rsp, rbp               F FRAME-EXIT
+000000014000184b  5d                    pop rbp                    F FRAME-EXIT
+000000014000184c  c3                    ret                        F FRAME-EXIT
 ...
-00401031  48 39 c8          cmp rax, rcx           S      CMP-LT-I64    day01.lane:15:30  condition 1 of arm 1, context_walk
-00401034  0f 9c c0          setl al                S      CMP-LT-I64    day01.lane:15:30
-00401037  0f b6 c0          movzx eax, al          S      CMP-LT-I64    day01.lane:15:30  value point: condition 1
-0040103a  85 c0             test eax, eax          S      ARM-JUMP      day01.lane:15:30
-0040103c  0f 84 93 00 00 00 je 004010d5            S      ARM-JUMP      day01.lane:15:30  decision use: true = fall through
+;   heading.lane:17  return NORTH__HEADING;
+000000014000186c  48 c7 c0 00 00 00 00  mov rax, 0x0               S
 ...
-00401060  0f 83 30 01 00 00 jae 00401196           C      CHK-BOUNDS    day01.lane:16:41  L1001 index
-...
-0040120a  e8 41 02 00 00    call 00401450          R      RT-OUT-I64    day01.lane:21 print
+; ==== summary ====
+; inserted checks omitted: 12 by the back end, 5 range checks by `lane ranges`
+;   omitted  L1005 `on`             heading.lane:9:27  every case has a branch (L0811):
+;            the last branch is taken without a compare, and there is no stop after the
+;            branches (2 compare(s) left out)
+;   omitted  L1001 index            heading.lane:28:24  a choice index: always one of its
+;            4 members, below 4 (R102)
 ```
 
-The JSON form adds, per build:
-- a **condition table**: for each source condition, the instruction
-  after which its value is in `rax`; for each decision, the jump or
-  store that uses it and which direction means true; and every other
-  conditional jump with its class, for Taster (1.9);
-- a **template table**: each template and routine used, with its
-  catalogue ID and version;
-- a **site table** for classes C and H: every check and hidden-branch
-  site with its constants (a conversion's factor and offset, a copy's
-  size);
-- **class totals**, so a certified build can show zero class C bytes.
+Each line is an address, the bytes, the instruction (branch and call
+targets as addresses, with the routine or failure path they reach), the
+class of 4.2, and the catalogue entry; source lines are printed as they
+are written, from the file they are in (modules included, D4 (a)). The
+code is grouped by function and routine group (runtime, generated
+routines, entry point). After the code come the catalogue entries used,
+each with what it does, and a summary: instructions and bytes per class
+and per catalogue entry; each kept check (its failure path, code,
+position, and the jumps to it); and each check left out, with its reason
+(a choice index, a constant position, an `on`'s last branch, a body that
+always returns, a restart counter nobody reads, and every range check
+`lane ranges` proved).
 
-Sources are the files as written (D4): `.lane`, `.liner` and `.recipe`,
-by path and hash. Stage 0 merges modules into one program and renames
-private items `module:name`; spans already record their file, so the
-listing reports the original file and line and the original name with
-its module.
+The JSON form has the same per instruction (`address`, `offset`,
+`bytes`, `text`, `class`, `item`, `routine`, `section`, `file`, `line`,
+`column`), the catalogue, and the summary (`classes`, `items`,
+`checks_kept`, `checks_omitted`, `errors`). Still to add for Taster
+(1.9): the condition table (each condition's value point, each
+decision's use and direction) and per-site constants (a conversion's
+factor, a copy's size); and the source files' hashes.
 
 ### 4.4 The listing checker
 
@@ -748,27 +779,96 @@ Each toolchain release publishes:
   (4.4.2.c);
 - known problems, each naming the constructs it affects (4.4.1.f).
 
-### 4.6 What R100 already removes or should remove
+### 4.6 What R100 removes from the compiler's own output
 
 R100 rules out code that provably never runs. Applied to the compiler's
-own output, these sequences should go now, without waiting for the
-prover, because the compiler already knows they can't run:
+own output, these sequences are gone (2026-11-20), without waiting for
+the prover, because the compiler already knows they can't run; a test
+scans the listing of a sample program for each, so they don't come back:
 
-- bounds checks on choice indices (a choice always holds a member);
+- bounds checks on choice indices (a choice always holds a member: the
+  member count is the dimension, records are zeroed, and nothing
+  computes a choice);
 - bounds checks on constant positions inside a declared array
-  (`x[first]`, `x[last]` when the length is at least one);
-- the L1005 trap after `on`, and the compare on `on`'s last branch
-  (make it the fall-through);
-- traps for type errors decided at compile time (make them compile
-  errors);
-- the restart counter of a context that never uses `.restarts()`;
-- the second call made for `last` of a call's result (compute the
-  length once).
+  (`x[first]`, `x[last]`, `x[last - 1]`), and on a view whose start and
+  length are constant and inside;
+- the L1005 trap after `on`, and the compare on `on`'s last branch,
+  which is the fall-through: the checker makes `on` exhaustive (L0811),
+  and the back end checks it again before relying on it;
+- the L0504 trap after a function body: the checker proves every path
+  ends in `return`, and the back end checks the same rule;
+- the jump to the end of a context after a branch that never reaches
+  its end (it returns, leaves or restarts), and jumps to the very next
+  instruction (after a for-each body, after a last arm with no `else`);
+- traps for type errors decided at compile time: a type error certain
+  from the program (`"a" + 1`, a number as a condition, `+` on bit
+  patterns, a literal too wide for its name) is a check error, L0834,
+  found with the VM's own semantics on sample values of the static
+  types; any type error the checker can't be sure of is a native build
+  error (L0701 with the VM's message), never a compiled stop. A length or
+  size known when compiling not to fit (L1011, L0620, a literal beyond
+  64 bits) is still a compiled stop (catalogue STOP), as `lane run`
+  stops there; making those check errors is open;
+- the restart counter of a context that never uses `.restarts()`
+  (D7 (b)); a for-each keeps its counter, which is its position;
+- the second call made for `last` of a call's result: a function's
+  array result has a size known when compiling, so `last` is a constant.
+
+Across the Advent of Code days built natively (2015 and 2016, 70 entry
+points, each on both targets), the code is 5.7% smaller: 661,788 to
+623,964 bytes on Windows, 662,361 to 624,537 on Linux, runtime included;
+every output is unchanged.
 
 Once the prover discharges range, index, division and overflow
 obligations (notes 12.1, level 0), class C disappears from certified
 builds entirely (D3). What remains (H, M, G, R, F) is small, fixed, and
 verified once per release.
+
+### 4.7 What stage 0 builds, and what remains
+
+Built (2026-11-20), following the recommendations of D3 (a) for what
+the compiler already knows (no check that can't fail; the prover is not
+built, so the other checks stay, D3's interim), D4 (a) (sources as
+written), and D7 (b) (counters only where `.restarts()` is read; the
+bound for never-ending contexts, open question 20, is not):
+
+- `lane build ... --listing <file> [--listing-format json]` (4.3), on
+  both targets, matching the executable byte for byte (tested), with
+  every instruction attributed to a source line or a catalogued piece of
+  inserted code;
+- a decoder independent of the encoder, for exactly the forms the
+  encoder writes (`native/disasm.rs`), that refuses anything else;
+- the catalogue entries, each with its description, in the listing
+  (FRAME-ENTER, FRAME-EXIT, CALL-LINE-SAVE, CALL-LINE-SET,
+  CONTEXT-COUNTER, SKIP-NESTED; CHK-* per diagnostic code, STOP-*;
+  CONVERT, REM-MOD, SHIFT-AMOUNT, MIN-MAX-ABS; SNAPSHOT;
+  ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
+- the removals of 4.6, and L0834 in the checker.
+
+Still needed for full object-code verification (6.4.4.2.b):
+
+1. **The listing checker** (4.4) as a separate, qualified tool
+   (D9 (b)): today the listing is written by the compiler, from the
+   compiler's own tags; only the decoding is independent. The checker
+   must confirm every instruction against its template's pattern and
+   every routine against its catalogued bytes.
+2. **Template IDs per source operation**: class S is one entry today;
+   each operation (`CMP-LT-I64`, `ARM-JUMP`, a copy) needs its own
+   template and pattern, and class M is only partly separated from S
+   (snapshots and argument copies are; record zeroing, padding and
+   ordinary copies are still under their statement).
+3. **The condition table** for Taster (1.9), and per-site constants.
+4. **The published catalogue** (4.5): requirements, tests and
+   object-level MC/DC per entry, per runtime routine (each routine is
+   named in the listing, under one entry, RUNTIME, today), and the
+   changes between releases.
+5. **Data**: the listing covers the code section; literals, failure
+   records, tables and `.bss` (class D) are not listed yet, nor the
+   memory map (6.3.5).
+6. **Hashes** of the sources and the toolchain in the listing's header.
+7. **Remaining class C**: every check the prover can't yet discharge
+   stays (D3), and stops decided when compiling (L1011, L0620) should
+   become check errors.
 
 ---
 
@@ -901,7 +1001,9 @@ its decision so a reviewer sees the whole logic.
   context, `.restarts()` needs a declared bound (R77, open question 20).
 
 Recommendation: **(b)**. It removes inserted code with no source
-statement and the counter overflow in never-ending contexts.
+statement and the counter overflow in never-ending contexts. Stage 0
+native code follows it for the counters (4.6); the declared bound is
+not built.
 
 **D8. Contracts in certified builds.**
 - (a) Proof obligations only: no code.
@@ -924,7 +1026,7 @@ qualified code base stays small. It keeps "one download" (notes 13.8).
 
 Status: **built** (2026-11-20), on the VM only. It follows the
 recommendations of D1 (masking MC/DC with early stopping), D2 (a) for
-`==` and `!=` between flags (`xor` on flags still stops at run time),
+`==` and `!=` between flags (`xor` on flags is still refused, L0834),
 D4 (a), D5 (b) for `on`, and D6 (a). D3, D7, D8 and D9 don't change what
 it measures: contracts and run-time checks are inserted code here (1.6),
 and Taster is part of the one `lane` binary for now.
