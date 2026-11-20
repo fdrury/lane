@@ -894,6 +894,7 @@ language now requires in source.
 - Status: decision needed (proposal from owner discussion, 2026-11-20)
 - Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193
 - Rules: R5, R21, R58
+- Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 1; decisions LN-230 to LN-234
 
 Split today's padded text into two things. **Character arrays** are
 ordinary arrays: fully initialized, no padding meaning, compared only
@@ -907,6 +908,7 @@ the same length.
 - Status: decision needed
 - Source: owner, 2026-11-20
 - Rules: R21, R38, R85
+- Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 2; decisions LN-235 to LN-237
 
 A way to build text from values. C's `printf` is unchecked and positional;
 Rust's `format!` and Zig's formatting are checked when compiling; Swift
@@ -919,6 +921,7 @@ capacity (an outcome, or a compile error when it can be known).
 - Status: decision needed
 - Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
 - Rules: R37
+- Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 3; decisions LN-238 and LN-239
 
 Like C's `int main`, the start procedure would give the exit status as
 its result instead of calling `set_exit_status(n)`. Procedures don't
@@ -929,6 +932,7 @@ start procedure.
 - Status: decision needed
 - Source: owner, 2026-11-20; replaces provisional `argument_count()` / `argument(k)` (LN-163-170)
 - Rules: R37, R100
+- Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 4; decisions LN-240 to LN-243
 
 Instead of a count and an array of byte chunks, a program declares the
 arguments it accepts (options, flags, defaults, repeated operands) in a
@@ -1042,6 +1046,211 @@ A missing entry is already shown by absence, so a null key adds a second
 way to say "nothing". Java's `HashMap` allows one null key; `TreeMap` and
 Ada's ordered maps don't; Rust allows `Option` keys. Recommendation: keys
 and set items are never nullable.
+
+#### LN-230: Text as its own type; character arrays as plain arrays
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 1.2; related LN-195, LN-189, LN-113, LN-128
+- Rules: R21, R58
+
+Options: (a) text is its own type with a capacity and a stored length,
+and character arrays are plain arrays; (b) keep padded text and cache
+its length; (c) character arrays only, with text in a library.
+Recommended: (a), Ada's split with `heapless`'s layout: `.size()`
+becomes instant and trailing spaces become data.
+
+#### LN-231: How text is declared and indexed
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 1.3, 1.6, 1.10
+- Rules: R58, R99, R95
+
+Options: (a) the capacity in brackets (`line__text[80]`), `.length` the
+capacity and `.size()` the used length as on collections, positions only
+inside the used part (`last` is the last character in use, so the
+`x.size()` anchor retires), and arrays of texts only through a named
+text type; (b) a `capacity N` clause. Recommended: (a).
+
+#### LN-232: Text too long for its destination
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 1.4, 2.6
+- Rules: R16, R22, R115
+
+Options: (a) a compile error when the size is known; otherwise a proof
+on `.size()` (a guard narrows it, as for ranges), checked while running
+in development builds and refused by `--certified`; (b) a built-in fit
+outcome (its payload would need a generic type); (c) truncate.
+Recommended: (a).
+
+#### LN-233: Comparing text and character arrays
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 1.5
+- Rules: R17, R84
+
+Options: (a) text compares by its used characters (different sizes are
+unequal); character arrays compare only at equal lengths, proved; text
+against characters through a window of the text's size; (b) arrays of
+different lengths are simply unequal, as in Ada and Rust. Recommended:
+(a).
+
+#### LN-234: Building and converting text
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 1.8, 1.9
+- Rules: R85, R92, R113
+
+Options: (a) `t := t.add(x)` appends (as on a queue), a view shortens,
+`to_text(characters)` and `to_characters(text, fill)` convert, and a
+literal fills a character array only at its exact length; (b) also a `+`
+that joins text. Recommended: (a); `+` stays arithmetic, and holes join
+values.
+
+#### LN-235: Holes in text literals
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 2.2; related LN-196
+- Rules: R13, R97
+
+Options: (a) a hole holds a name or field path only, as in Rust, with
+`\{` and `\}` for braces; (b) any expression, as in Python and Swift.
+Recommended: (a): every hole names something a reader can find, and no
+call hides in a literal.
+
+#### LN-236: Format words
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 2.3, 2.4; related LN-196, LN-137
+- Rules: R25, R63, R103, R105, R108
+
+Options: (a) words after `as`, in a fixed order: a unit to convert to,
+`hex`/`binary`/`octal`, `places N`, a rounding method, `grouped`
+[separator] with R105's positions, `signed`, `width N` [`left`, `right`,
+`zeros`], `labelled`; numbers in formats count as sizes under R108; (b)
+a code mini-language such as `{x:>6.2}`. Recommended: (a).
+
+#### LN-237: Setting formats once for a project
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 2.7; related LN-196
+- Rules: R43, R53
+
+Options: (a) global defaults in the bakery; (b) a format attached to a
+unit or type; (c) named formats declared in a recipe (`format money is
+dollars places 2 grouped ",";`) and used by name (`{x as money}`).
+Recommended: (c): the line shows which format applies, and recipe
+scoping still sets it once.
+
+#### LN-238: The start and its exit status
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 3.2, 3.3; related LN-197, LN-164, LN-201
+- Rules: R37, R45, R53
+
+Options: (A) a single exception: the start procedure may give an exit
+status; (B) any procedure may give one result, read only as the whole
+value of a declaration, an assignment, or a `return`, and the start is a
+function or procedure that may give its status; (C) keep
+`set_exit_status`. Recommended: (B): the effectful built-ins already
+work this way, and helpers can give back failures instead of setting a
+program-wide status.
+
+#### LN-239: Exit status values
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 3.3, 3.6
+- Rules: R22, R103, R115
+
+The start's declared range must lie in 0 to 255, and a start with no
+result exits 0. A run-time stop in a development build gives: (a) 70,
+`EX_SOFTWARE`; (b) 1, as today, the same as an ordinary failure; (c)
+101, as a Rust panic. Recommended: (a).
+
+#### LN-240: Where command-line arguments are declared
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 4.2, 4.3; related LN-198, LN-163
+- Rules: R37, R41, R79, R100
+
+Options: (a) a `command` declaration in a recipe, given to the start as
+one record parameter; (b) the same declaration, given as separate
+parameters; (c) a `getopt`-like library over raw arguments.
+Recommended: (a): one place per option, one parameter, and every use of
+outside input visible as a field of the command.
+
+#### LN-241: GNU argument conventions in the runtime
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 4.6
+- Rules: R72
+
+Clustered flags, `--`, `--name=value`, options after operands, `-` as an
+ordinary operand, and `argparse`'s negative-number rule all follow GNU.
+Long-name prefixes (`--verb` for `--verbose`): (a) accept them, as GNU
+and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
+Recommended: (a), which the coreutils need.
+
+#### LN-242: Arguments of different shapes
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
+- Rules: R57, R80, R82, R38
+
+Options: (a) a default or a nullable field for an optional value, `bare`
+for a value that may be left off, queues for repeats, a choice-typed
+option for exclusive flags (last wins), an outcome-typed option for
+exclusive options with values (only one), and optional operands filled
+from the left (`seq`); (b) declared alternative shapes. Recommended:
+(a).
+
+#### LN-243: Help, version, and usage errors
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 4.5, 4.8; related LN-185
+- Rules: R100
+
+Options: (a) `--help` and `--version` generated from the command and the
+bakery, usage errors in GNU's words with the command's `usage_status`,
+`write_usage_error` for errors the program finds, and the original word
+kept for messages that quote it; (b) each program writes its own.
+Recommended: (a).
+
+#### LN-244: Writing to standard output and standard error
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 5.1; related LN-166
+- Rules: R72
+
+Options: (a) keep `write_output` and `write_error` for text, bytes, and
+characters, drop their number form (holes format numbers), and retire
+`print` for `write_output("{x}\n")`; (b) keep all three as today.
+Recommended: (a): one way to write to standard output.
+
+#### LN-245: Files
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 5.2; related LN-167, LN-168, LN-201
+- Rules: R37, R38
+
+Options: (a) keep the outcomes; an opaque `File` handle, as Ada's
+limited private `File_Type`, so a file can't be forged; procedures only;
+one path base, the current folder, for `read_file` too; (b) keep plain
+file numbers. Recommended: (a).
+
+#### LN-246: Bytes
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 5.3; related LN-165, LN-170
+- Rules: R21, R25, R63
+
+Options: (a) a built-in `bytes` type shaped like text (capacity, stored
+length, views, `add`), replacing `Byte_Chunk`; text converts to bytes
+exactly, so implicitly, and compares with them; bytes to text is
+nullable; (b) keep `Byte_Chunk`. Recommended: (a).
+
+#### LN-247: The current folder, and "folder" or "directory"
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 5.4; related LN-169
+- Rules: R30, R90
+
+Options: (a) keep `current_folder()` as a procedure giving a `path`, and
+say "folder" throughout (`IS_A_FOLDER__FILE_ERROR`); (b) say "directory"
+throughout, as C, Rust, Python, Go, and Ada do. Recommended: (a).
+
+#### LN-248: New reserved words for formats and commands
+- Status: decision needed
+- Source: [proposal](proposals/text-formatting-and-programs.md) 6
+- Rules: R27, R93
+
+The proposal reserves about 30 words (`as`, `format`, `hex`, `width`,
+`command`, `option`, `operand`, `short`, `long`, ...). Options: (a)
+accept them, with `as` for holes; (b) another word than `as`, such as
+`shown`; (c) write commands as record literals of a language-provided
+type, adding no command keywords. Recommended: (a).
 
 ## Compiler and checker
 
