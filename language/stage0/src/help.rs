@@ -146,6 +146,19 @@ POSITIONS: ANCHORED INDICES
   `line__text[first + COMMA__COUNT_I + 1 for all]`. An index past either
   end is an error, never a wrap-around.
 
+ARRAYS INDEXED BY A CHOICE
+  A dimension may be a choice instead of a size, one element per member:
+      constant RIGHT_OF__HEADING[Heading] := {
+          NORTH__HEADING := EAST__HEADING,
+          EAST__HEADING := SOUTH__HEADING,
+          SOUTH__HEADING := WEST__HEADING,
+          WEST__HEADING := NORTH__HEADING,
+      };
+      variable registers__count_i[Register] := { all 0 };
+  The list names every member exactly once. Index it with a value of
+  the choice: `RIGHT_OF__HEADING[facing__heading]`. A for-each visits
+  the elements in member order.
+
 WHERE YOUR PROGRAM RUNS: TARGETS
   A "target" is the kind of machine a program is built for. Programs
   have to be built differently for different machines because they

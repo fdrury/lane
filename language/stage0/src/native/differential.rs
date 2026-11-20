@@ -1635,6 +1635,18 @@ fn aoc_2016_fixes_match_the_vm() {
     }
 }
 
+/// Arrays indexed by a choice (R102) natively, and a choice index out of
+/// a member's range never arises: the size is the number of members.
+#[test]
+fn choice_indexed_arrays_match_the_vm() {
+    recipes_ok(
+        "choice_arrays",
+        shared::CHOICE_ARRAYS,
+        &shared::choice_array_types(),
+        shared::CHOICE_ARRAYS_OUTPUT,
+    );
+}
+
 /// Every anchor of R99 natively (`first`, `last`, `x.size()`, and
 /// `restarts()`, with and without a count), and a position before `first`.
 #[test]

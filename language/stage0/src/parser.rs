@@ -5,7 +5,7 @@
 //! ```text
 //! program   := item*
 //! recipe    := (record | choice | texttype | unit)*  -- `.recipe` files
-//! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
+//! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
 //! unit      := "unit" NAME ("is" expr | "equals" expr expr
@@ -14,7 +14,9 @@
 //!              -- where `point`, `of`, and `offset` are contextual words
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
+//!                                          -- a size, or a choice's name (R102)
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
+//!            | "{" (NAME ":=" init ",")+ "}"  -- one item per choice member (R102)
 //! function  := "function" NAME "(" params ")" contract* block   -- NAME carries the result unit (R66)
 //!            | "procedure" NAME "(" params ")" contract* block
 //! params    := "void" | NAME ("," NAME)* ","?      -- always by value
@@ -640,9 +642,31 @@ impl<'a> Parser<'a> {
             });
         }
         let mut items = Vec::new();
+        // R102: `{ NORTH__HEADING := EAST__HEADING, ... }` names each item's
+        // choice member; then every item does.
+        let mut keys: Vec<Name> = Vec::new();
         loop {
             if *self.peek() == Tok::RBrace {
                 break;
+            }
+            let keyed = matches!(self.peek(), Tok::Ident(_)) && *self.peek_at(1) == Tok::Assign;
+            if !items.is_empty() && keyed == keys.is_empty() {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0828",
+                        span,
+                        "either every item of a list names its choice member, or none does",
+                    )
+                    .with_help(
+                        "an array indexed by a choice lists `MEMBER__CHOICE := value,` for each member (R102); other arrays list plain items",
+                    ),
+                );
+                return Err(());
+            }
+            if keyed {
+                keys.push(self.name("a choice member")?);
+                self.bump();
             }
             let item = self.init()?;
             if !self.eat(&Tok::Comma) {
@@ -660,7 +684,12 @@ impl<'a> Parser<'a> {
             items.push(item);
         }
         let close = self.expect(Tok::RBrace, "`}`")?;
-        Ok(Init::List { items, open, close })
+        Ok(Init::List {
+            items,
+            keys,
+            open,
+            close,
+        })
     }
 
     fn function(&mut self) -> PResult<Function> {

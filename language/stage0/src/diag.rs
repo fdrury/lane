@@ -1100,6 +1100,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       from `first`: `line__text[first + COMMA__COUNT_I + 1 for all]`.",
     ),
     (
+        "L0828",
+        "Arrays indexed by a choice",
+        "An array's dimension may be a choice instead of a size (R102): \
+      `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` \
+      or `variable registers__count_i[Register] := { all 0 };`, also a record field's \
+      (`registers__count_i[Register];` in a recipe). It has one element per member. A list \
+      names every member exactly once, one `MEMBER := value,` per line (a missing, \
+      repeated, or foreign member is an error that lists them, as with `on`); `{ all v }` \
+      fills it. It is indexed with a value of that choice, `x[kind__gate]`, never with a \
+      position (`first`, `last`, ... don't apply, R99), and has no views. Any other array \
+      is indexed by position, so a choice can't index it, and its list doesn't name \
+      members. A for-each visits the elements in the choice's member order. A collection's \
+      capacity is a number, not a choice.",
+    ),
+    (
         "L0818",
         "Type mismatch",
         "The value's type doesn't match where it goes: a record or choice must go where the \

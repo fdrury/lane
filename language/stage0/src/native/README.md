@@ -127,6 +127,9 @@ register:
   bounds are checked when the view is made, with the VM's messages
   (L1001). A view declared into a text array is padded; longer stops
   with L0620, as in the VM.
+- **Arrays indexed by a choice** (R102) arrive as plain arrays (the
+  checker replaces the dimension with the member count and puts the list
+  in member order); a choice index is its member's position.
 - **Anchors** (R99): `first` is 0 (`xor eax, eax`); `x.size()` and
   `restarts()` are compiled as everywhere else. `last` is the `.length`
   of what is indexed, less one: a

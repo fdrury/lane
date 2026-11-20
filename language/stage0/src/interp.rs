@@ -600,7 +600,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Index { base, indices } => {
                 for i in indices {
-                    let i = self.int(i)?;
+                    let i = self.position(i)?;
                     steps.push(Step::Index(i));
                 }
                 Ok(Base::Var(base.norm.clone(), base.span))
@@ -613,7 +613,7 @@ impl<'a> Interp<'a> {
             ExprKind::Element { base, indices } => {
                 let b = self.path(base, steps)?;
                 for i in indices {
-                    let i = self.int(i)?;
+                    let i = self.position(i)?;
                     steps.push(Step::Index(i));
                 }
                 Ok(b)
@@ -1236,6 +1236,20 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// An index: a whole number, or a choice member, whose position in its
+    /// choice indexes an array declared with that choice (R102).
+    fn position(&mut self, e: &Expr) -> R<i128> {
+        match self.eval(e)? {
+            Value::Int(i) => Ok(i),
+            Value::Choice { index, .. } => Ok(index as i128),
+            v => Err(rt(
+                "L1010",
+                e.span,
+                format!("expected a number, found a {}", v.kind()),
+            )),
+        }
+    }
+
     pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
         match (a, b) {
             (Value::Int(x), Value::Int(y)) => Ok(x < y),
@@ -1536,7 +1550,7 @@ impl<'a> Interp<'a> {
                 }
                 let mut idx = Vec::new();
                 for i in indices {
-                    idx.push(self.int(i)?);
+                    idx.push(self.position(i)?);
                 }
                 let root = self.get(&base.norm).ok_or_else(|| {
                     rt(

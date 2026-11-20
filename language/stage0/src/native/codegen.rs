@@ -3050,7 +3050,9 @@ impl<'p> Cg<'p> {
                 return Err(trap("L1010", i.span, "expected a number, found a array"));
             }
             let v = self.expr(i)?;
-            if v.sc != Sc::Int {
+            // A choice member indexes an array declared with its choice by
+            // its position (R102).
+            if !matches!(v.sc, Sc::Int | Sc::Choice(_)) {
                 return Err(trap(
                     "L1010",
                     i.span,

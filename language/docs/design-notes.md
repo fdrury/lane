@@ -187,7 +187,7 @@ meaning.
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; implemented in stage 0, natively too (L0827) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
-| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; being built |
+| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828) |
 | R103 | A set's sort order is chosen per collection, not per record type: `order (count__count_i descending, letter__character)` after the capacity in its declaration, naming every field once with an optional `descending`. Without it, fields sort ascending in declaration order. The order decides which items are equal (so the list must be complete) and is part of the collection's type. | Proposed |
 
 ---
@@ -1187,6 +1187,22 @@ variable history__volts_q[64] := { all 0 };
   `first` is 0 on every engine; each engine reads `last` as `.length - 1`
   of what it indexes, so in stage 0 a call's result is computed once more
   for its length.
+- **Indexed by a choice (R102).** A dimension may be a choice instead of
+  a size, with one element per member:
+  `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };`,
+  `variable registers__count_i[Register] := { all 0 };`, and in a recipe
+  a record field `registers__count_i[Register];`. A list names every
+  member exactly once, one `MEMBER := value,` per line, in any order; a
+  missing, repeated, or foreign member is L0828, which lists them, as
+  `on` does (L0811). It is read and written with a value of that choice,
+  `x[kind__gate]`; a choice isn't a position, so the anchors of R99
+  don't apply, the dimension has no views, and a choice indexes no other
+  array (L0828). `.length` is the number of members, a for-each visits
+  the elements in member order, and the array passes to a `name[]`
+  parameter like any other. After checking, the dimension becomes the
+  number of members and the list is put in member order, so the engines
+  and the native back end see a plain array indexed by the member's
+  position.
 - `samples__volts_q.length` is the array's fixed capacity, written
   without parentheses (R58). A row has one too: `grid[first].length`. It is
   known at compile time for a declared array, and travels with the array
@@ -1707,6 +1723,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   written from `first`, `last`, `x.size()`, or `context_x.restarts()`,
   checked in the checker (L0827, L0826) and evaluated on every engine
   and natively.
+- **Arrays indexed by a choice** (R102, 10.1): declarations and record
+  fields, lists naming every member, and choice indices, checked in the
+  checker (L0828), lowered to plain arrays, and run on every engine and
+  natively.
 - **Named text types, views, collections, and text helpers** (R84, R88,
   R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
   and the VM, with the semantics shared in `collections.rs`, and in the

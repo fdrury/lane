@@ -1281,6 +1281,9 @@ impl<'a> Vm<'a> {
         for k in (0..n).rev() {
             idx[k] = match self.pop() {
                 Value::Int(i) => i,
+                // A choice member indexes an array declared with its choice
+                // (R102) by its position.
+                Value::Choice { index, .. } => index as i128,
                 v => {
                     return Err(rt(
                         "L1010",
@@ -1809,6 +1812,7 @@ impl<'a> Vm<'a> {
         for k in (0..n).rev() {
             idx[k] = match self.pop() {
                 Value::Int(i) => i,
+                Value::Choice { index, .. } => index as i128,
                 v => {
                     return Err(rt(
                         "L1010",

@@ -275,9 +275,15 @@ pub struct Expr {
 #[derive(Debug, Clone)]
 pub enum Init {
     Expr(Expr),
-    /// `{ item, item, }`; nested for multi-dimensional arrays.
+    /// `{ item, item, }`; nested for multi-dimensional arrays. For an
+    /// array indexed by a choice (R102), each item names its member,
+    /// `{ NORTH__HEADING := EAST__HEADING, ... }`, and `keys` holds the
+    /// members as written (empty for a plain list). After checking, the
+    /// items are put in member order and `keys` is emptied
+    /// (`check::lower_choice_arrays`), so the engines see a plain list.
     List {
         items: Vec<Init>,
+        keys: Vec<Name>,
         open: Span,
         close: Span,
     },
@@ -302,6 +308,9 @@ impl Init {
 pub struct Decl {
     pub is_const: bool,
     pub name: Name,
+    /// Sizes, one per dimension. A dimension may name a choice
+    /// (`[Heading]`, R102); after checking it is replaced by the number of
+    /// members.
     pub dims: Vec<Expr>,
     pub init: Init,
     pub span: Span,

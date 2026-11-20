@@ -106,6 +106,10 @@ struct Sym {
     ty: Kind,
     nullable: bool,
     unit: Option<String>,
+    /// For an array: the choice that indexes each declared dimension
+    /// (`[Heading]`, R102), or `None` for a dimension indexed by position.
+    /// Empty when no dimension is a choice.
+    choice_dims: Vec<Option<String>>,
 }
 
 impl Sym {
@@ -121,6 +125,7 @@ impl Sym {
             ty: Kind::Unknown,
             nullable: false,
             unit: None,
+            choice_dims: Vec::new(),
         }
     }
     fn callable(is_procedure: bool, arity: usize) -> Sym {
@@ -135,12 +140,17 @@ impl Sym {
             ty: Kind::Unknown,
             nullable: false,
             unit: None,
+            choice_dims: Vec::new(),
         }
     }
     fn typed(mut self, (ty, nullable, unit): (Kind, bool, Option<String>)) -> Sym {
         self.ty = ty;
         self.nullable = nullable;
         self.unit = unit;
+        self
+    }
+    fn indexed_by(mut self, choice_dims: Vec<Option<String>>) -> Sym {
+        self.choice_dims = choice_dims;
         self
     }
 }
@@ -151,6 +161,8 @@ struct FieldTy {
     dims: usize,
     /// The constant size of each dimension.
     sizes: Vec<usize>,
+    /// The choice that indexes each dimension, if any (R102).
+    choices: Vec<Option<String>>,
     kind: Kind,
     nullable: bool,
     unit: Option<String>,
@@ -804,10 +816,91 @@ impl Checker {
         None
     }
 
-    /// One index of `of` (what is indexed: an array, or a row of one): a
+    /// The choice a dimension names (`[Heading]`, R102), if it names one.
+    fn dim_choice(&self, dim: &Expr) -> Option<String> {
+        match &dim.kind {
+            ExprKind::Name(n) if self.choices.contains_key(&n.norm) => Some(n.norm.clone()),
+            _ => None,
+        }
+    }
+
+    /// The choice of each declared dimension, or empty when none is one.
+    fn dim_choices(&self, dims: &[Expr]) -> Vec<Option<String>> {
+        let choices: Vec<Option<String>> = dims.iter().map(|d| self.dim_choice(d)).collect();
+        if choices.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        choices
+    }
+
+    /// The choices that index the dimensions of an array expression that
+    /// remain to be indexed (`None` for a position), as far as known.
+    fn expr_choices(&self, e: &Expr) -> Vec<Option<String>> {
+        let skip = |v: Vec<Option<String>>, n: usize| v.into_iter().skip(n).collect();
+        let of_name = |n: &Name| {
+            self.lookup(&n.norm)
+                .map_or(Vec::new(), |s| s.choice_dims.clone())
+        };
+        match &e.kind {
+            ExprKind::Name(n) => of_name(n),
+            ExprKind::Index { base, indices } => skip(of_name(base), indices.len()),
+            ExprKind::Element { base, indices } => skip(self.expr_choices(base), indices.len()),
+            ExprKind::Field { base, field } => match self.ty_of(base, true).kind {
+                Kind::Record(r) => self
+                    .records
+                    .get(&r)
+                    .and_then(|t| t.fields.iter().find(|f| f.name.norm == field.norm))
+                    .map_or(Vec::new(), |f| f.choices.clone()),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// The choice's name as declared, and its first member, for messages.
+    fn choice_words(&self, c: &str) -> (String, String) {
+        self.choices
+            .get(c)
+            .map(|t| {
+                (
+                    t.text.clone(),
+                    t.members.first().map_or(String::new(), |m| m.text.clone()),
+                )
+            })
+            .unwrap_or_else(|| (c.to_string(), String::new()))
+    }
+
+    /// One index of `of` (what is indexed: an array, or a row of one).
+    /// `choice` is the choice that indexes this dimension (R102), if any:
+    /// then the index is a value of that choice. Otherwise it is a
     /// position, written from an anchor (R99).
-    fn index_at(&mut self, of: &Expr, i: &Expr) {
-        self.position(of, i, "");
+    fn index_at(&mut self, of: &Expr, i: &Expr, choice: Option<String>) {
+        let Some(c) = choice else {
+            self.position(of, i, "");
+            return;
+        };
+        self.value(i);
+        let t = self.ty_of(i, true);
+        let ok = match &t.kind {
+            Kind::Choice(k) => *k == c,
+            Kind::Unknown => true,
+            _ => false,
+        };
+        if !ok {
+            let (text, example) = self.choice_words(&c);
+            let shown = crate::units::show(of);
+            let desc = self.describe(&t);
+            self.err_help(
+                "L0828",
+                i.span,
+                format!(
+                    "`{shown}` is indexed by the choice `{text}`, so its index is a `{text}` value, and this is a {desc}"
+                ),
+                format!(
+                    "write a member or a `{text}` value, `{shown}[{example}]`; positions such as `first` don't apply (R102)"
+                ),
+            );
+        }
     }
 
     /// A position in `of`; `tail` is the rest of the brackets for messages
@@ -815,13 +908,29 @@ impl Checker {
     fn position(&mut self, of: &Expr, i: &Expr, tail: &str) {
         self.value(i);
         let t = self.ty_of(i, true);
-        if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+        if let Kind::Choice(c) = &t.kind {
+            let (text, _) = self.choice_words(c);
+            let desc = self.describe(&t);
+            self.err_help(
+                "L0828",
+                i.span,
+                format!(
+                    "`{}` is indexed by position, and this is a {desc}",
+                    crate::units::show(of)
+                ),
+                format!(
+                    "a choice indexes only an array declared with it as a dimension: `variable counts__count_i[{text}] := {{ all 0 }};` (R102)"
+                ),
+            );
+            return;
+        }
+        if matches!(t.kind, Kind::Record(_)) {
             let desc = self.describe(&t);
             self.err_help(
                 "L0810",
                 i.span,
                 format!("an index is a position, and this is a {desc}"),
-                "choices are names, not numbers; a position is written from an anchor: `x[first + i]` (R99)",
+                "a position is written from an anchor: `x[first + i]` (R99)",
             );
             return;
         }
@@ -1165,14 +1274,14 @@ impl Checker {
         for f in &r.fields {
             self.check_value_name(&f.name, false);
             for dim in &f.dims {
-                let ok =
-                    matches!(&dim.kind, ExprKind::Int(s) if s.parse::<i128>().is_ok_and(|v| v > 0));
+                let ok = matches!(&dim.kind, ExprKind::Int(s) if s.parse::<i128>().is_ok_and(|v| v > 0))
+                    || self.dim_choice(dim).is_some();
                 if !ok {
                     self.err_help(
                         "L0615",
                         dim.span,
-                        "a field's array size must be a positive whole number",
-                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`",
+                        "a field's array size must be a positive whole number or a choice",
+                        "recipes have no constants yet: write the size, e.g. `history__count_i[8];`, or the choice that indexes it, `registers__count_i[Register];` (R102)",
                     );
                 }
             }
@@ -1202,11 +1311,13 @@ impl Checker {
             let mut sizes: Vec<usize> = f
                 .dims
                 .iter()
-                .map(|d| match &d.kind {
-                    ExprKind::Int(s) => s.parse::<usize>().unwrap_or(1).max(1),
+                .map(|d| match (&d.kind, self.dim_choice(d)) {
+                    (_, Some(c)) => self.choices[&c].members.len().max(1),
+                    (ExprKind::Int(s), None) => s.parse::<usize>().unwrap_or(1).max(1),
                     _ => 1,
                 })
                 .collect();
+            let choices = self.dim_choices(&f.dims);
             // A named text type is an array of its characters (R95).
             if let Some(n) = self.text_size(&f.name.norm) {
                 sizes.push(n);
@@ -1215,6 +1326,7 @@ impl Checker {
                 name: f.name.clone(),
                 dims: sizes.len(),
                 sizes,
+                choices,
                 kind,
                 nullable,
                 unit,
@@ -1290,7 +1402,8 @@ impl Checker {
                         true,
                         const_value,
                     )
-                    .typed(self.name_ty(&d.name.norm));
+                    .typed(self.name_ty(&d.name.norm))
+                    .indexed_by(self.dim_choices(&d.dims));
                     self.declare_global(&d.name, sym);
                 }
                 Item::Function(f) => {
@@ -1492,6 +1605,11 @@ impl Checker {
         }
         let mut sizes = Vec::new();
         for dim in &d.dims {
+            // `[Heading]`: as many elements as the choice has members (R102).
+            if let Some(c) = self.dim_choice(dim) {
+                sizes.push(self.choices[&c].members.len().max(1));
+                continue;
+            }
             self.expr(dim);
             match self.const_size(dim, "an array size") {
                 Some(n) => sizes.push(n),
@@ -1503,7 +1621,8 @@ impl Checker {
             sizes.push(n);
         }
         let want = self.name_full_ty(&d.name.norm, 0);
-        self.check_init(&d.init, &sizes, &want, &d.name.text);
+        let choices = self.dim_choices(&d.dims);
+        self.check_init(&d.init, &sizes, &choices, &want, &d.name.text);
     }
 
     /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
@@ -1512,6 +1631,15 @@ impl Checker {
     fn check_collection_decl(&mut self, d: &Decl, kind: CollKind) {
         let want = self.name_full_ty(&d.name.norm, 0);
         for dim in &d.dims {
+            if self.dim_choice(dim).is_some() {
+                self.err_help(
+                    "L0828",
+                    dim.span,
+                    "a collection's capacity is a number, not a choice",
+                    "only an array is indexed by a choice (R102)",
+                );
+                return;
+            }
             self.expr(dim);
         }
         let capacity = match d.dims.as_slice() {
@@ -1527,7 +1655,21 @@ impl Checker {
             }
         };
         match &d.init {
-            Init::List { items, open, close } => {
+            Init::List {
+                items,
+                keys,
+                open,
+                close,
+            } => {
+                if !keys.is_empty() {
+                    self.err_help(
+                        "L0828",
+                        keys[0].span,
+                        "a collection's items don't name choice members",
+                        "list its starting items one per line; only an array indexed by a choice names its members (R102)",
+                    );
+                    return;
+                }
                 if kind == CollKind::Map && !items.is_empty() {
                     self.err_help(
                         "L0820",
@@ -1601,7 +1743,16 @@ impl Checker {
 
     /// Check an initializer for an array of `sizes` (empty for a single
     /// value) whose elements have type `want`, for the value `what`.
-    fn check_init(&mut self, init: &Init, sizes: &[usize], want: &Ty, what: &str) {
+    /// `choices` gives the choice that indexes each dimension, if any
+    /// (R102); it may be shorter than `sizes`.
+    fn check_init(
+        &mut self,
+        init: &Init,
+        sizes: &[usize],
+        choices: &[Option<String>],
+        want: &Ty,
+        what: &str,
+    ) {
         match (init, sizes.first()) {
             (Init::Expr(e), None) => {
                 self.expr(e);
@@ -1658,8 +1809,28 @@ impl Checker {
             (Init::Fill { span, .. }, None) | (Init::List { open: span, .. }, None) => {
                 self.err("L0616", *span, "only arrays take `{ ... }` initializers");
             }
-            (Init::List { items, open, close }, Some(&n)) => {
-                if items.len() != n {
+            (
+                Init::List {
+                    items,
+                    keys,
+                    open,
+                    close,
+                },
+                Some(&n),
+            ) => {
+                if let Some(Some(c)) = choices.first() {
+                    let c = c.clone();
+                    self.check_members(&c, items, keys, *open, *close, what);
+                } else if !keys.is_empty() {
+                    self.err_help(
+                        "L0828",
+                        keys[0].span,
+                        format!(
+                            "`{what}` is indexed by position, so its items don't name choice members"
+                        ),
+                        "list the items one per line in order, or declare the array with the choice as its size: `variable x__count_i[Register] := { A__REGISTER := 0, ... };` (R102)",
+                    );
+                } else if items.len() != n {
                     self.diags.push(
                         Diagnostic::error(
                             "L0601",
@@ -1674,10 +1845,92 @@ impl Checker {
                 }
                 self.check_list_layout(items, *open, *close);
                 for item in items {
-                    self.check_init(item, &sizes[1..], want, what);
+                    self.check_init(
+                        item,
+                        &sizes[1..],
+                        choices.get(1..).unwrap_or(&[]),
+                        want,
+                        what,
+                    );
                 }
             }
         }
+    }
+
+    /// R102: the list of an array indexed by choice `c` names each member
+    /// exactly once, `MEMBER__CHOICE := value,`, one per line (L0828).
+    fn check_members(
+        &mut self,
+        c: &str,
+        items: &[Init],
+        keys: &[Name],
+        open: Span,
+        close: Span,
+        what: &str,
+    ) {
+        let (text, example) = self.choice_words(c);
+        if keys.is_empty() {
+            self.err_help(
+                "L0828",
+                open.to(close),
+                format!("`{what}` is indexed by the choice `{text}`, so each item names its member"),
+                format!("write one `MEMBER := value,` per line, such as `{example} := ...,`, or fill it with `{{ all ... }}` (R102)"),
+            );
+            return;
+        }
+        let members = self
+            .choices
+            .get(c)
+            .map_or(Vec::new(), |t| t.members.clone());
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for k in keys {
+            if members.iter().any(|m| m.norm == k.norm) {
+                *count.entry(k.norm.clone()).or_default() += 1;
+            } else {
+                self.err_help(
+                    "L0828",
+                    k.span,
+                    format!("`{}` is not a member of `{text}`", k.text),
+                    format!(
+                        "the members are {}",
+                        members
+                            .iter()
+                            .map(|m| format!("`{}`", m.text))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+            }
+        }
+        let missing: Vec<String> = members
+            .iter()
+            .filter(|m| !count.contains_key(&m.norm))
+            .map(|m| format!("`{}`", m.text))
+            .collect();
+        let twice: Vec<String> = members
+            .iter()
+            .filter(|m| count.get(&m.norm).is_some_and(|&n| n > 1))
+            .map(|m| format!("`{}`", m.text))
+            .collect();
+        let mut problems = Vec::new();
+        if !missing.is_empty() {
+            problems.push(format!("missing {}", missing.join(", ")));
+        }
+        if !twice.is_empty() {
+            problems.push(format!("listed more than once: {}", twice.join(", ")));
+        }
+        if !problems.is_empty() {
+            self.err_help(
+                "L0828",
+                open.to(close),
+                format!(
+                    "`{what}` must give every member of `{text}` exactly once: {}",
+                    problems.join("; ")
+                ),
+                "list each member on its own line, `MEMBER := value,`, or fill the array with `{ all ... }`",
+            );
+        }
+        let _ = items;
     }
 
     /// Can `e` be stored where a value of type `want` (named `what`) goes?
@@ -2077,7 +2330,8 @@ impl Checker {
                     false,
                     const_value,
                 )
-                .typed(self.name_ty(&d.name.norm));
+                .typed(self.name_ty(&d.name.norm))
+                .indexed_by(self.dim_choices(&d.dims));
                 self.declare_local(&d.name, sym);
             }
             StmtKind::Assign { target, value } => {
@@ -2807,14 +3061,33 @@ impl Checker {
             Some(l) => format!(" for {}", crate::units::show(l)),
             None => " for all".to_string(),
         };
-        self.position(base, start, &tail);
+        if let Some(Some(c)) = self.expr_choices(base).first() {
+            // A dimension indexed by a choice has no positions to view.
+            let (text, _) = self.choice_words(c);
+            self.err_help(
+                "L0828",
+                start.span,
+                format!(
+                    "`{}` is indexed by the choice `{text}`, so it has no positions to view",
+                    crate::units::show(base)
+                ),
+                "read its elements one by one by member, or visit them all with `for` (R102)",
+            );
+            self.value(start);
+        } else {
+            self.position(base, start, &tail);
+        }
         if let Some(l) = length {
             self.count(l);
         }
     }
 
-    /// Each index of `name[i][j]...`: an anchored position (R99).
+    /// Each index of `name[i][j]...`: an anchored position (R99), or a
+    /// value of the choice that indexes that dimension (R102).
     fn name_indices(&mut self, name: &Name, indices: &[Expr]) {
+        let choices = self
+            .lookup(&name.norm)
+            .map_or(Vec::new(), |s| s.choice_dims.clone());
         for (k, i) in indices.iter().enumerate() {
             let of = Expr {
                 span: name.span,
@@ -2826,13 +3099,14 @@ impl Checker {
                     },
                 },
             };
-            self.index_at(&of, i);
+            self.index_at(&of, i, choices.get(k).cloned().flatten());
         }
     }
 
     /// Each index of `base[i][j]...`, where `base` is not a plain name (an
     /// array field, a call's result).
     fn element_indices(&mut self, base: &Expr, indices: &[Expr]) {
+        let choices = self.expr_choices(base);
         for (k, i) in indices.iter().enumerate() {
             let of = match k {
                 0 => base.clone(),
@@ -2844,7 +3118,7 @@ impl Checker {
                     },
                 },
             };
-            self.index_at(&of, i);
+            self.index_at(&of, i, choices.get(k).cloned().flatten());
         }
     }
 
@@ -3691,7 +3965,7 @@ impl Checker {
                 help,
             );
             for f in fields {
-                self.check_init(&f.init, &[], &Ty::unknown(), &f.name.text);
+                self.check_init(&f.init, &[], &[], &Ty::unknown(), &f.name.text);
             }
             return;
         };
@@ -3711,7 +3985,7 @@ impl Checker {
                             .join(", ")
                     ),
                 );
-                self.check_init(&f.init, &[], &Ty::unknown(), &f.name.text);
+                self.check_init(&f.init, &[], &[], &Ty::unknown(), &f.name.text);
                 continue;
             };
             if seen.contains(&f.name.norm) {
@@ -3723,13 +3997,14 @@ impl Checker {
             }
             seen.push(f.name.norm.clone());
             let sizes = decl.sizes.clone();
+            let choices = decl.choices.clone();
             let want = Ty {
                 kind: decl.kind.clone(),
                 nullable: decl.nullable,
                 dims: Some(0),
                 unit: decl.unit.clone(),
             };
-            self.check_init(&f.init, &sizes, &want, &decl.name.text);
+            self.check_init(&f.init, &sizes, &choices, &want, &decl.name.text);
         }
         let missing: Vec<String> = rec
             .fields
@@ -4152,6 +4427,186 @@ fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
         }
         StmtKind::On { branches, .. } => branches.iter().any(|br| in_block(&br.body)),
         _ => false,
+    }
+}
+
+/// R102, after checking: an array indexed by a choice is an array of as
+/// many elements as the choice has members, in member order. Replace each
+/// dimension that names a choice (of a declaration or a record field) with
+/// the number of members, and put each list that names its members in
+/// member order, so the unit checker and the engines see plain arrays. A
+/// list the checker rejected (a missing or unknown member) is left as it
+/// is; the program does not run.
+pub fn lower_choice_arrays(program: &mut Program) {
+    let mut members: HashMap<String, Vec<String>> = HashMap::new();
+    for item in &program.items {
+        if let Item::Choice(c) = item {
+            members
+                .entry(c.name.norm.clone())
+                .or_insert_with(|| c.members.iter().map(|m| m.norm.clone()).collect());
+        }
+    }
+    if members.is_empty() {
+        return;
+    }
+    let lower = Lower { members };
+    for item in &mut program.items {
+        match item {
+            Item::Decl(d) => lower.decl(d),
+            Item::Function(f) => {
+                f.requires.iter_mut().for_each(|e| lower.expr(e));
+                f.ensures.iter_mut().for_each(|e| lower.expr(e));
+                lower.block(&mut f.body);
+            }
+            Item::Record(r) => {
+                for f in &mut r.fields {
+                    f.dims.iter_mut().for_each(|d| lower.dim(d));
+                }
+            }
+            Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
+        }
+    }
+}
+
+struct Lower {
+    /// Each choice's members, in order.
+    members: HashMap<String, Vec<String>>,
+}
+
+impl Lower {
+    fn dim(&self, d: &mut Expr) {
+        if let ExprKind::Name(n) = &d.kind {
+            if let Some(m) = self.members.get(&n.norm) {
+                d.kind = ExprKind::Int(m.len().to_string());
+            }
+        }
+    }
+
+    /// A member's position in its choice.
+    fn position(&self, key: &Name) -> Option<usize> {
+        self.members
+            .values()
+            .find_map(|m| m.iter().position(|x| *x == key.norm))
+    }
+
+    fn decl(&self, d: &mut Decl) {
+        d.dims.iter_mut().for_each(|e| self.dim(e));
+        self.init(&mut d.init);
+    }
+
+    fn init(&self, i: &mut Init) {
+        match i {
+            Init::Expr(e) | Init::Fill { value: e, .. } => self.expr(e),
+            Init::List { items, keys, .. } => {
+                items.iter_mut().for_each(|i| self.init(i));
+                if keys.is_empty() || keys.len() != items.len() {
+                    return;
+                }
+                let at: Option<Vec<usize>> = keys.iter().map(|k| self.position(k)).collect();
+                let Some(at) = at else { return };
+                let mut sorted: Vec<usize> = at.clone();
+                sorted.sort_unstable();
+                sorted.dedup();
+                if sorted.len() != at.len() {
+                    return;
+                }
+                let mut paired: Vec<(usize, Init)> = at.into_iter().zip(items.drain(..)).collect();
+                paired.sort_by_key(|(k, _)| *k);
+                *items = paired.into_iter().map(|(_, i)| i).collect();
+                keys.clear();
+            }
+        }
+    }
+
+    fn expr(&self, e: &mut Expr) {
+        match &mut e.kind {
+            ExprKind::RecordLit { fields, .. } => {
+                fields.iter_mut().for_each(|f| self.init(&mut f.init))
+            }
+            ExprKind::Index { indices, .. } => indices.iter_mut().for_each(|i| self.expr(i)),
+            ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| self.expr(a)),
+            ExprKind::Element { base, indices } => {
+                self.expr(base);
+                indices.iter_mut().for_each(|i| self.expr(i));
+            }
+            ExprKind::MethodCall { receiver, args, .. } => {
+                self.expr(receiver);
+                args.iter_mut().for_each(|a| self.expr(a));
+            }
+            ExprKind::Length { base, .. }
+            | ExprKind::Last { length: base }
+            | ExprKind::Field { base, .. }
+            | ExprKind::Unary { operand: base, .. }
+            | ExprKind::IsNull { value: base, .. }
+            | ExprKind::Convert { value: base, .. } => self.expr(base),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+            } => {
+                self.expr(base);
+                self.expr(start);
+                if let Some(l) = length {
+                    self.expr(l);
+                }
+            }
+            ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Null
+            | ExprKind::First
+            | ExprKind::Restarts(_) => {}
+        }
+    }
+
+    fn block(&self, b: &mut Block) {
+        for s in &mut b.stmts {
+            match &mut s.kind {
+                StmtKind::Decl(d) => self.decl(d),
+                StmtKind::Assign { target, value } => {
+                    self.expr(target);
+                    self.expr(value);
+                }
+                StmtKind::Call(e) | StmtKind::Discard(e) => self.expr(e),
+                StmtKind::Return { value, cond } => {
+                    value.iter_mut().for_each(|e| self.expr(e));
+                    cond.iter_mut().for_each(|e| self.expr(e));
+                }
+                StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                    cond.iter_mut().for_each(|e| self.expr(e));
+                }
+                StmtKind::Context {
+                    each,
+                    arms,
+                    default,
+                    ..
+                } => {
+                    if let Some(fe) = each {
+                        self.expr(&mut fe.array);
+                    }
+                    for a in arms {
+                        self.expr(&mut a.cond);
+                        self.block(&mut a.body);
+                    }
+                    if let Some(d) = default {
+                        self.block(d);
+                    }
+                }
+                StmtKind::On {
+                    value, branches, ..
+                } => {
+                    self.expr(value);
+                    branches.iter_mut().for_each(|b| self.block(&mut b.body));
+                }
+            }
+        }
     }
 }
 

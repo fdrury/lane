@@ -120,6 +120,9 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
     program.items = items;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
+    // R102: arrays indexed by a choice become plain arrays for the unit
+    // checker and the engines (member counts, lists in member order).
+    check::lower_choice_arrays(&mut program);
     // Units (R96) are checked at compile time; the only thing that reaches
     // the engines is a conversion (R25), wrapped around the value it
     // converts, below.
@@ -1649,7 +1652,7 @@ procedure report(wheel__wheel_state) {{
         );
         assert_eq!(
             typed_codes(&arithmetic),
-            vec!["L0810", "L0810", "L0810", "L0810", "L0810", "L0810"]
+            vec!["L0810", "L0810", "L0810", "L0810", "L0828", "L0810"]
         );
         // Choice values take no representation letter.
         assert!(typed_codes("variable kind__gate_i := AND__GATE;\n").contains(&"L0409"));
@@ -3755,6 +3758,187 @@ procedure main(void) {
             "    variable xs__count_i[4] := { all 0 };\n    variable ys__count_i[2] := { all 0 };\n    print(xs__count_i[first + (ys__count_i.length - 1)]);\n"
         ))
         .is_empty());
+    }
+
+    /// Recipes for arrays indexed by a choice (R102).
+    pub(crate) fn choice_array_types() -> Vec<super::Recipe> {
+        vec![super::Recipe {
+            file: "choices.recipe".into(),
+            source: "choice Heading {
+    NORTH__HEADING,
+    EAST__HEADING,
+    SOUTH__HEADING,
+    WEST__HEADING,
+}
+
+choice Register {
+    A__REGISTER,
+    B__REGISTER,
+}
+
+record Machine {
+    registers__count_i[Register];
+    position__count_i;
+}
+"
+            .into(),
+        }]
+    }
+
+    /// Arrays indexed by a choice (R102): a constant whose list is written
+    /// out of member order, a fill, a choice before a size, a record
+    /// field, a module-level and a local array, a parameter, and a
+    /// for-each in member order (natively too).
+    pub(crate) const CHOICE_ARRAYS: &str = r#"constant RIGHT_OF__HEADING[Heading] := {
+    WEST__HEADING := NORTH__HEADING,
+    NORTH__HEADING := EAST__HEADING,
+    EAST__HEADING := SOUTH__HEADING,
+    SOUTH__HEADING := WEST__HEADING,
+};
+
+function total__count_i(counts__count_i[]) {
+    variable sum__count_i := 0;
+    start context_each for count__count_i in counts__count_i {
+        sum__count_i += count__count_i;
+        restart context_each;
+    } end context_each
+    return sum__count_i;
+}
+
+function stepped__machine(Current__Machine, register__register) {
+    variable Next__Machine := Current__Machine;
+    Next__Machine.registers__count_i[register__register] += 10;
+    Next__Machine.position__count_i++;
+    return Next__Machine;
+}
+
+procedure main(void) {
+    variable facing__heading := NORTH__HEADING;
+    variable steps__count_i[Heading] := { all 0 };
+    variable grid__count_i[Heading][2] := {
+        NORTH__HEADING := {
+            1,
+            2,
+        },
+        EAST__HEADING := {
+            3,
+            4,
+        },
+        SOUTH__HEADING := {
+            5,
+            6,
+        },
+        WEST__HEADING := {
+            7,
+            8,
+        },
+    };
+    variable cpu__machine := Machine {
+        registers__count_i := {
+            B__REGISTER := 5,
+            A__REGISTER := 1,
+        },
+        position__count_i := 0,
+    };
+    start context_turn if context_turn.restarts() < 6 {
+        facing__heading := RIGHT_OF__HEADING[facing__heading];
+        steps__count_i[facing__heading]++;
+        restart context_turn;
+    } end context_turn
+    print(facing__heading);
+    print(steps__count_i);
+    print(steps__count_i[EAST__HEADING]);
+    print(total__count_i(steps__count_i));
+    print(grid__count_i[WEST__HEADING][last]);
+    print(grid__count_i[SOUTH__HEADING]);
+    cpu__machine := cpu__machine.stepped__machine(A__REGISTER);
+    print(cpu__machine.registers__count_i);
+    print(cpu__machine.registers__count_i[B__REGISTER]);
+    print(RIGHT_OF__HEADING.length);
+    start context_each for item__heading in RIGHT_OF__HEADING {
+        print(item__heading);
+        restart context_each;
+    } end context_each
+    return;
+}
+"#;
+
+    pub(crate) const CHOICE_ARRAYS_OUTPUT: &str = "SOUTH__HEADING\n{1, 2, 2, 1}\n2\n6\n8\n{5, 6}\n{11, 5}\n5\n4\nEAST__HEADING\nSOUTH__HEADING\nWEST__HEADING\nNORTH__HEADING\n";
+
+    #[test]
+    fn arrays_indexed_by_a_choice() {
+        let types = choice_array_types();
+        assert_eq!(
+            run_in(&types, CHOICE_ARRAYS, "main", ".".into()).unwrap(),
+            CHOICE_ARRAYS_OUTPUT
+        );
+        let codes = |src: &str| -> Vec<(&'static str, String)> {
+            super::front_end_with(src, &types)
+                .1
+                .iter()
+                .map(|d| (d.code, d.message.clone()))
+                .collect()
+        };
+        let body = |line: &str| {
+            main_with(&format!(
+                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[Heading] := {{ all 0 }};\n    variable plain__count_i[4] := {{ all 0 }};\n{line}"
+            ))
+        };
+        for (line, says) in [
+            (
+                "    steps__count_i[first] := 1;\n",
+                "so its index is a `Heading` value",
+            ),
+            (
+                "    steps__count_i[A__REGISTER] := 1;\n",
+                "this is a `Register` choice",
+            ),
+            (
+                "    plain__count_i[facing__heading] := 1;\n",
+                "is indexed by position",
+            ),
+            (
+                "    print(steps__count_i[first for 2]);\n",
+                "has no positions to view",
+            ),
+        ] {
+            let d = codes(&body(line));
+            assert!(
+                d.len() == 1 && d[0].0 == "L0828" && d[0].1.contains(says),
+                "{line}: {d:?}"
+            );
+        }
+        for (decl, says) in [
+            (
+                "constant R__HEADING[Heading] := {\n    WEST__HEADING := NORTH__HEADING,\n    NORTH__HEADING := EAST__HEADING,\n    NORTH__HEADING := SOUTH__HEADING,\n};\n",
+                "missing `EAST__HEADING`, `SOUTH__HEADING`; listed more than once: `NORTH__HEADING`",
+            ),
+            (
+                "constant R__HEADING[Heading] := {\n    NORTH__HEADING,\n    EAST__HEADING,\n    SOUTH__HEADING,\n    WEST__HEADING,\n};\n",
+                "so each item names its member",
+            ),
+            (
+                "constant R__COUNT_I[2] := {\n    A__REGISTER := 1,\n    B__REGISTER := 2,\n};\n",
+                "is indexed by position, so its items don't name",
+            ),
+            (
+                "constant R__COUNT_I[Register] := {\n    A__REGISTER := 1,\n    C__REGISTER := 2,\n};\n",
+                "`C__REGISTER` is not a member of `Register`",
+            ),
+            (
+                "variable q__count_i_queue[Register] := {};\n",
+                "a collection's capacity is a number",
+            ),
+        ] {
+            let d = codes(&format!("{decl}{}", main_with("")));
+            assert!(
+                d.iter().any(|d| d.0 == "L0828" && d.1.contains(says)),
+                "{decl}: {d:?}"
+            );
+        }
+        // Mixing named and plain items is a syntax error.
+        let d = codes("constant R__COUNT_I[Register] := {\n    A__REGISTER := 1,\n    2,\n};\n");
+        assert!(d.iter().any(|d| d.0 == "L0828"), "{d:?}");
     }
 
     /// Every anchor of R99, with and without a count, and a chain of `+`
