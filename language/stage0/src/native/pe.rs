@@ -547,6 +547,45 @@ impl Image {
     }
 }
 
+/// Where a symbol of an [`Image`] is, for the ELF writer (`elf.rs`), which
+/// lays out the same static data in its own format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticPlace {
+    Rdata(u32),
+    Data(u32),
+    Bss(u32),
+}
+
+impl Image {
+    pub fn rdata_bytes(&self) -> &[u8] {
+        &self.rdata
+    }
+
+    pub fn data_bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    pub fn bss_size(&self) -> u32 {
+        self.bss_size
+    }
+
+    /// Whether anything was imported from a DLL (never on Linux).
+    pub fn has_imports(&self) -> bool {
+        !self.dlls.is_empty()
+    }
+
+    /// Where `symbol` is; `None` for an import slot or a symbol this image
+    /// did not hand out.
+    pub fn static_place(&self, symbol: Symbol) -> Option<StaticPlace> {
+        match self.symbols.get(symbol.0 as usize)? {
+            Place::Rdata(o) => Some(StaticPlace::Rdata(*o)),
+            Place::Data(o) => Some(StaticPlace::Data(*o)),
+            Place::Bss(o) => Some(StaticPlace::Bss(*o)),
+            Place::Import { .. } => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

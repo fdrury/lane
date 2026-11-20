@@ -2,15 +2,22 @@
 //!
 //! They are written with the encoder, like the generated code, and follow
 //! the Windows x64 calling convention (arguments in rcx, rdx, r8, r9; 32
-//! bytes of shadow space; rsp 16-byte aligned at each `call`). Unlike that
-//! convention, they may change any register except rsp and rbp: generated
-//! code keeps nothing in registers across a call.
+//! bytes of shadow space; rsp 16-byte aligned at each `call`) on every
+//! target. Unlike that convention, they may change any register except rsp
+//! and rbp: generated code keeps nothing in registers across a call.
+//!
+//! The few routines that talk to the operating system (writing, exiting,
+//! reading a file, the entry point) are in `windows.rs` and `linux.rs`;
+//! everything here is the same on every target.
 //!
 //! Standard output goes through a 64 KiB buffer, flushed at exit and
 //! before an error message. Errors are written to standard error from a
 //! failure record (see [`encode_record`]), then the process exits with 1.
 
+use super::linux::Linux;
 use super::pe::Image;
+use super::target::Target;
+use super::windows::Kernel32;
 use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Symbol, Width};
 
 use Reg::*;
@@ -19,9 +26,9 @@ use Width::*;
 /// Size of the standard output buffer.
 const OUT_BUFFER: i32 = 0x1_0000;
 /// Size of the buffer that holds the executable's path plus a file name.
-const PATH_BUFFER: i32 = 1024;
+pub(super) const PATH_BUFFER: i32 = 1024;
 /// Chunk size for checking the part of a file that does not fit.
-const SCRATCH: i32 = 4096;
+pub(super) const SCRATCH: i32 = 4096;
 
 /// Stack used by the deepest runtime routine itself (its frames and saved
 /// registers, not counting Windows).
@@ -135,23 +142,42 @@ pub struct Runtime {
     pub call_line: Symbol,
     stdout: Symbol,
     stderr: Symbol,
-    get_std_handle: Symbol,
-    exit_process: Symbol,
+    /// The status the program exits with when it ends normally (0).
+    exit_status: Symbol,
+    os: Os,
+}
+
+/// The operating system's part of the runtime.
+enum Os {
+    Windows(Kernel32),
+    Linux(Linux),
+}
+
+impl Os {
+    /// `write(rcx = handle, rdx = pointer, r8 = length)`.
+    fn emit_write(&self, a: &mut Asm) {
+        match self {
+            Os::Windows(k) => k.emit_write(a),
+            Os::Linux(l) => l.emit_write(a),
+        }
+    }
+
+    /// Exit with the status in rcx; never returns.
+    fn emit_exit(&self, a: &mut Asm) {
+        match self {
+            Os::Windows(k) => k.emit_exit(a),
+            Os::Linux(l) => l.emit_exit(a),
+        }
+    }
 }
 
 impl Runtime {
     /// Emit every runtime routine into `a`, and their data into `img`.
-    pub fn emit(a: &mut Asm, img: &mut Image) -> Runtime {
-        let k32 = "kernel32.dll";
-        let get_std_handle = img.import(k32, "GetStdHandle");
-        let write_file = img.import(k32, "WriteFile");
-        let read_file = img.import(k32, "ReadFile");
-        let create_file = img.import(k32, "CreateFileA");
-        let get_file_size = img.import(k32, "GetFileSize");
-        let close_handle = img.import(k32, "CloseHandle");
-        let module_name = img.import(k32, "GetModuleFileNameA");
-        let last_error = img.import(k32, "GetLastError");
-        let exit_process = img.import(k32, "ExitProcess");
+    pub fn emit(a: &mut Asm, img: &mut Image, target: Target) -> Runtime {
+        let os = match target {
+            Target::WindowsX64 => Os::Windows(Kernel32::import(img)),
+            Target::LinuxX64 => Os::Linux(Linux::new(img)),
+        };
 
         let stdout = img.bss(8, 8);
         let stderr = img.bss(8, 8);
@@ -160,6 +186,7 @@ impl Runtime {
         let out_buf = img.bss(OUT_BUFFER as u32, 16);
         let path_buf = img.bss(PATH_BUFFER as u32, 16);
         let scratch = img.bss(SCRATCH as u32, 16);
+        let exit_status = img.bss(8, 8);
 
         let rt = Runtime {
             out: a.new_label(),
@@ -182,19 +209,13 @@ impl Runtime {
             call_line,
             stdout,
             stderr,
-            get_std_handle,
-            exit_process,
+            exit_status,
+            os,
         };
 
-        // write(rcx = handle, rdx = pointer, r8 = length). Errors are
-        // ignored, as `lane run` ignores them.
+        // write(rcx = handle, rdx = pointer, r8 = length).
         a.bind(rt.write);
-        a.sub_rsp_imm32(0x38);
-        a.lea(R9, Mem::Base(Rsp, 0x28)); // lpNumberOfBytesWritten
-        a.store_imm(W64, Mem::Base(Rsp, 0x20), 0); // lpOverlapped
-        a.call_mem(Mem::Symbol(write_file, 0));
-        a.add_rsp_imm32(0x38);
-        a.ret();
+        rt.os.emit_write(a);
 
         // flush(): write the buffered standard output.
         let done = a.new_label();
@@ -459,195 +480,15 @@ impl Runtime {
         a.jmp(top);
         a.bind(end);
         a.mov_ri(W32, Rcx, 1);
-        a.call_mem(Mem::Symbol(exit_process, 0));
-        a.int3();
+        rt.os.emit_exit(a);
 
         // read_file(rcx = path, rdx = path length, r8 = destination,
-        // r9 = capacity). Seven saved registers, then a 0x40 frame:
-        // shadow space, three stack arguments for CreateFileA at
-        // [rsp+0x20..0x38), and the bytes-read count at [rsp+0x38].
-        let l = |a: &mut Asm| a.new_label();
-        let (absolute, relative, separator, found, cannot_open, exit) =
-            (l(a), l(a), l(a), l(a), l(a), l(a));
-        let (read_more, read_done, read_short, scan, scan_done, rest) =
-            (l(a), l(a), l(a), l(a), l(a), l(a));
-        let (chunk_fits, rest_scan, rest_next, good, close, take_capacity) =
-            (l(a), l(a), l(a), l(a), l(a), l(a));
+        // r9 = capacity).
         a.bind(rt.read_file);
-        for r in [Rbx, Rsi, Rdi, R12, R13, R14, R15] {
-            a.push(r);
+        match &rt.os {
+            Os::Windows(k) => k.emit_read_file(a, path_buf, scratch),
+            Os::Linux(l) => l.emit_read_file(a, path_buf, scratch),
         }
-        a.sub_rsp_imm32(0x40);
-        a.mov_rr(W64, Rsi, Rcx); // path
-        a.mov_rr(W64, R14, Rdx); // path length
-        a.mov_rr(W64, R12, R8); // destination
-        a.mov_rr(W64, R13, R9); // capacity
-                                // An absolute path (`C:...`, `\...`, `/...`) is used as it is.
-        a.alu_rr(Alu::Xor, W32, Rbx, Rbx);
-        a.cmp_ri(W64, R14, 2);
-        a.jcc(Cond::B, relative);
-        a.load_u8(Rax, Mem::Base(Rsi, 1));
-        a.cmp_ri(W32, Rax, b':' as i32);
-        a.jcc(Cond::E, absolute);
-        a.bind(relative);
-        a.test_rr(W64, R14, R14);
-        a.jcc(Cond::E, separator);
-        a.load_u8(Rax, Mem::Base(Rsi, 0));
-        a.cmp_ri(W32, Rax, b'\\' as i32);
-        a.jcc(Cond::E, absolute);
-        a.cmp_ri(W32, Rax, b'/' as i32);
-        a.jcc(Cond::E, absolute);
-        // Otherwise it is relative to the executable's directory.
-        a.bind(separator);
-        a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
-        a.lea(Rdx, Mem::Symbol(path_buf, 0));
-        a.mov_ri(W32, R8, PATH_BUFFER);
-        a.call_mem(Mem::Symbol(module_name, 0));
-        a.test_rr(W32, Rax, Rax);
-        a.jcc(Cond::E, cannot_open);
-        a.cmp_ri(W32, Rax, PATH_BUFFER);
-        a.jcc(Cond::Ae, cannot_open);
-        a.mov_rr(W32, Rbx, Rax);
-        let back = l(a);
-        a.bind(back);
-        a.test_rr(W64, Rbx, Rbx);
-        a.jcc(Cond::E, found);
-        a.lea(Rax, Mem::Symbol(path_buf, 0));
-        a.alu_rr(Alu::Add, W64, Rax, Rbx);
-        a.load_u8(Rcx, Mem::Base(Rax, -1));
-        a.cmp_ri(W32, Rcx, b'\\' as i32);
-        a.jcc(Cond::E, found);
-        a.cmp_ri(W32, Rcx, b'/' as i32);
-        a.jcc(Cond::E, found);
-        a.alu_ri(Alu::Sub, W64, Rbx, 1);
-        a.jmp(back);
-        a.bind(absolute);
-        a.bind(found);
-        // path_buf[rbx..] = path, then a NUL.
-        a.mov_rr(W64, Rax, Rbx);
-        a.alu_rr(Alu::Add, W64, Rax, R14);
-        a.cmp_ri(W64, Rax, PATH_BUFFER - 1);
-        a.jcc(Cond::A, cannot_open);
-        a.lea(Rdi, Mem::Symbol(path_buf, 0));
-        a.alu_rr(Alu::Add, W64, Rdi, Rbx);
-        a.mov_rr(W64, Rcx, R14);
-        a.rep_movsb();
-        a.alu_rr(Alu::Xor, W32, Rax, Rax);
-        a.store8(Mem::Base(Rdi, 0), Rax);
-        // CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
-        // OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL).
-        a.lea(Rcx, Mem::Symbol(path_buf, 0));
-        a.mov_ri(W32, Rdx, 0x8000_0000_u32 as i32);
-        a.mov_ri(W32, R8, 1);
-        a.alu_rr(Alu::Xor, W32, R9, R9);
-        a.store_imm(W64, Mem::Base(Rsp, 0x20), 3);
-        a.store_imm(W64, Mem::Base(Rsp, 0x28), 0x80);
-        a.store_imm(W64, Mem::Base(Rsp, 0x30), 0);
-        a.call_mem(Mem::Symbol(create_file, 0));
-        a.cmp_ri(W64, Rax, -1);
-        a.jcc(Cond::E, cannot_open);
-        a.mov_rr(W64, R15, Rax); // handle
-        a.mov_rr(W64, Rcx, R15);
-        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
-        a.call_mem(Mem::Symbol(get_file_size, 0));
-        a.mov_rr(W32, Rbx, Rax); // file length
-                                 // r14 = bytes to read into the destination: min(length, capacity).
-        a.mov_rr(W64, R14, Rbx);
-        a.cmp_rr(W64, R14, R13);
-        a.jcc(Cond::Be, take_capacity);
-        a.mov_rr(W64, R14, R13);
-        a.bind(take_capacity);
-        a.alu_rr(Alu::Xor, W32, Rsi, Rsi); // bytes read so far
-        a.bind(read_more);
-        a.cmp_rr(W64, Rsi, R14);
-        a.jcc(Cond::Ae, read_done);
-        a.mov_rr(W64, Rcx, R15);
-        a.mov_rr(W64, Rdx, R12);
-        a.alu_rr(Alu::Add, W64, Rdx, Rsi);
-        a.mov_rr(W64, R8, R14);
-        a.alu_rr(Alu::Sub, W64, R8, Rsi);
-        a.lea(R9, Mem::Base(Rsp, 0x38));
-        a.store_imm(W64, Mem::Base(Rsp, 0x38), 0);
-        a.store_imm(W64, Mem::Base(Rsp, 0x20), 0);
-        a.call_mem(Mem::Symbol(read_file, 0));
-        a.test_rr(W32, Rax, Rax);
-        a.jcc(Cond::E, read_short);
-        a.load(W64, Rax, Mem::Base(Rsp, 0x38));
-        a.test_rr(W64, Rax, Rax);
-        a.jcc(Cond::E, read_short);
-        a.alu_rr(Alu::Add, W64, Rsi, Rax);
-        a.jmp(read_more);
-        // The file ended early (or reading failed): use what was read.
-        a.bind(read_short);
-        a.mov_rr(W64, Rbx, Rsi);
-        a.mov_rr(W64, R14, Rsi);
-        a.bind(read_done);
-        // rdi = position of the first byte >= 0x80.
-        a.alu_rr(Alu::Xor, W32, Rdi, Rdi);
-        a.bind(scan);
-        a.cmp_rr(W64, Rdi, R14);
-        a.jcc(Cond::Ae, scan_done);
-        a.mov_rr(W64, Rax, R12);
-        a.alu_rr(Alu::Add, W64, Rax, Rdi);
-        a.load_u8(Rax, Mem::Base(Rax, 0));
-        a.cmp_ri(W32, Rax, 0x80);
-        a.jcc(Cond::Ae, close);
-        a.alu_ri(Alu::Add, W64, Rdi, 1);
-        a.jmp(scan);
-        a.bind(scan_done);
-        // The part beyond the capacity is read in chunks, only to check it.
-        a.bind(rest);
-        a.cmp_rr(W64, Rdi, Rbx);
-        a.jcc(Cond::Ae, good);
-        a.mov_rr(W64, R8, Rbx);
-        a.alu_rr(Alu::Sub, W64, R8, Rdi);
-        a.cmp_ri(W64, R8, SCRATCH);
-        a.jcc(Cond::Be, chunk_fits);
-        a.mov_ri(W32, R8, SCRATCH);
-        a.bind(chunk_fits);
-        a.mov_rr(W64, Rcx, R15);
-        a.lea(Rdx, Mem::Symbol(scratch, 0));
-        a.lea(R9, Mem::Base(Rsp, 0x38));
-        a.store_imm(W64, Mem::Base(Rsp, 0x38), 0);
-        a.store_imm(W64, Mem::Base(Rsp, 0x20), 0);
-        a.call_mem(Mem::Symbol(read_file, 0));
-        a.test_rr(W32, Rax, Rax);
-        a.jcc(Cond::E, good);
-        a.load(W64, R13, Mem::Base(Rsp, 0x38));
-        a.test_rr(W64, R13, R13);
-        a.jcc(Cond::E, good);
-        a.alu_rr(Alu::Xor, W32, Rsi, Rsi);
-        a.bind(rest_scan);
-        a.cmp_rr(W64, Rsi, R13);
-        a.jcc(Cond::Ae, rest_next);
-        a.lea(Rax, Mem::Symbol(scratch, 0));
-        a.alu_rr(Alu::Add, W64, Rax, Rsi);
-        a.load_u8(Rax, Mem::Base(Rax, 0));
-        a.cmp_ri(W32, Rax, 0x80);
-        a.jcc(Cond::Ae, close);
-        a.alu_ri(Alu::Add, W64, Rsi, 1);
-        a.alu_ri(Alu::Add, W64, Rdi, 1);
-        a.jmp(rest_scan);
-        a.bind(rest_next);
-        a.jmp(rest);
-        a.bind(good);
-        a.mov_ri(W64, Rdi, -1);
-        a.bind(close);
-        a.mov_rr(W64, Rcx, R15);
-        a.call_mem(Mem::Symbol(close_handle, 0));
-        a.mov_rr(W64, Rax, Rbx);
-        a.mov_rr(W64, Rdx, Rdi);
-        a.jmp(exit);
-        a.bind(cannot_open);
-        a.call_mem(Mem::Symbol(last_error, 0));
-        a.mov_rr(W32, Rdx, Rax);
-        a.mov_ri(W64, Rax, -1);
-        a.bind(exit);
-        a.add_rsp_imm32(0x40);
-        for r in [R15, R14, R13, R12, Rdi, Rsi, Rbx] {
-            a.pop(r);
-        }
-        a.ret();
 
         // The text helpers (10.6). A pattern arrives without trailing
         // spaces, and so does the text of `find_last`. The text of
@@ -811,28 +652,33 @@ impl Runtime {
         rt
     }
 
-    /// The process entry point: look up the console handles, initialize
-    /// the module-level values, run the entry procedure, flush, and exit
-    /// with 0. Returns the label to use as the image's entry point.
-    pub fn emit_start(&self, a: &mut Asm, init: Label, entry: Label) -> Label {
+    /// The process entry point: set up the standard handles (and, on
+    /// Linux, the program's own stack of `stack_bytes`), initialize the
+    /// module-level values, run the entry procedure, flush, and exit with
+    /// the exit status (0 unless the program set it). Returns the label to
+    /// use as the image's entry point.
+    pub fn emit_start(
+        &self,
+        a: &mut Asm,
+        img: &mut Image,
+        init: Label,
+        entry: Label,
+        stack_bytes: u64,
+    ) -> Label {
         let start = a.new_label();
         a.bind(start);
-        a.sub_rsp_imm32(0x28);
-        a.mov_ri(W32, Rcx, -11); // STD_OUTPUT_HANDLE
-        a.call_mem(Mem::Symbol(self.get_std_handle, 0));
-        a.store(W64, Mem::Symbol(self.stdout, 0), Rax);
-        a.mov_ri(W32, Rcx, -12); // STD_ERROR_HANDLE
-        a.call_mem(Mem::Symbol(self.get_std_handle, 0));
-        a.store(W64, Mem::Symbol(self.stderr, 0), Rax);
+        match &self.os {
+            Os::Windows(k) => k.emit_start(a, self.stdout, self.stderr),
+            Os::Linux(l) => l.emit_start(a, img, stack_bytes, self.stdout, self.stderr),
+        }
         a.call(init);
         // The entry procedure has no caller: "called from line 0", as in
         // `lane run`.
         a.store_imm(W64, Mem::Symbol(self.call_line, 0), 0);
         a.call(entry);
         a.call(self.flush);
-        a.alu_rr(Alu::Xor, W32, Rcx, Rcx);
-        a.call_mem(Mem::Symbol(self.exit_process, 0));
-        a.int3();
+        a.load(W64, Rcx, Mem::Symbol(self.exit_status, 0));
+        self.os.emit_exit(a);
         start
     }
 }

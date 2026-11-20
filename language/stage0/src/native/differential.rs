@@ -3,9 +3,15 @@
 //! Standard output, the error report on standard error (code, message,
 //! and source line, rendered exactly as `lane run` renders it), and the
 //! exit code must all match.
+//!
+//! Every program is built for Windows and for Linux. The Linux executable
+//! runs in WSL (`wsl.exe`) when it is installed; otherwise those runs are
+//! skipped, with a message saying so.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use super::target::Target;
 use crate::diag::render_human;
 use crate::tests as shared;
 use crate::Recipe;
@@ -74,15 +80,77 @@ fn build(src: &str, entry: &str) -> Result<Vec<u8>, String> {
 }
 
 fn build_with(src: &str, recipes: &[Recipe], entry: &str) -> Result<Vec<u8>, String> {
+    build_for(src, recipes, entry, Target::WindowsX64)
+}
+
+fn build_for(
+    src: &str,
+    recipes: &[Recipe],
+    entry: &str,
+    target: Target,
+) -> Result<Vec<u8>, String> {
     let (program, diags) = crate::front_end_with(src, recipes);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == crate::diag::Severity::Error)
         .collect();
     assert!(errors.is_empty(), "check errors: {errors:#?}");
-    super::codegen::build(&program, entry, FILE, src)
+    let files = vec![(FILE.to_string(), src.to_string())];
+    super::codegen::build_files_for(&program, entry, files, target)
         .map(|o| o.exe)
         .map_err(|d| render_human(&d, FILE, src))
+}
+
+/// Whether Linux executables can run here: `wsl.exe` starts and runs a
+/// command. Asked once; when it can't, say so once.
+fn wsl() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let ok = std::process::Command::new("wsl.exe")
+            .args(["-e", "true"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !ok {
+            eprintln!(
+                "note: wsl.exe is not available, so the Linux executables are built but not run"
+            );
+        }
+        ok
+    })
+}
+
+/// Run the Linux executable `exe` in WSL from `dir` (where the files it
+/// reads are), or `None` when WSL isn't available.
+fn run_linux(name: &str, exe: &[u8], dir: &Path) -> Option<Outcome> {
+    let path = dir.join(name);
+    std::fs::write(&path, exe).unwrap();
+    if !wsl() {
+        return None;
+    }
+    let out = std::process::Command::new("wsl.exe")
+        .arg("--cd")
+        .arg(dir)
+        .args(["-e", &format!("./{name}")])
+        .output()
+        .unwrap();
+    Some(Outcome {
+        stdout: String::from_utf8(out.stdout).unwrap(),
+        stderr: String::from_utf8(out.stderr).unwrap(),
+        exit: out.status.code().unwrap_or(-1),
+    })
+}
+
+/// `native_with`, as a Linux executable: `None` when WSL isn't available.
+fn linux_with(
+    name: &str,
+    src: &str,
+    recipes: &[Recipe],
+    entry: &str,
+    dir: &Path,
+) -> Option<Outcome> {
+    let exe = build_for(src, recipes, entry, Target::LinuxX64)
+        .unwrap_or_else(|e| panic!("{name}: Linux build failed:\n{e}"));
+    run_linux(&format!("{name}_linux"), &exe, dir)
 }
 
 fn native(name: &str, src: &str, entry: &str, dir: &Path) -> Outcome {
@@ -119,6 +187,9 @@ fn same_with(
     let vm = on_vm_with(src, recipes, entry, &dir.0);
     let native = native_with(name, src, recipes, entry, &dir.0);
     assert_eq!(native, vm, "{name}: native and VM disagree");
+    if let Some(linux) = linux_with(name, src, recipes, entry, &dir.0) {
+        assert_eq!(linux, vm, "{name}: Linux and VM disagree");
+    }
     native
 }
 
@@ -462,6 +533,12 @@ fn files_match_the_vm() {
     assert!(vm.stderr.contains(reason), "{}", vm.stderr);
     let want = format!("cannot read `data.txt`{reason}");
     assert!(native.stderr.contains(&want), "{}", native.stderr);
+    // On Linux, the reason is the one `lane run` gives there.
+    if let Some(linux) = linux_with("missing", READ, &[], "main", &dir.0) {
+        assert_eq!((linux.exit, error_at(&linux)), (vm.exit, error_at(&vm)));
+        let want = "cannot read `data.txt`: No such file or directory (os error 2)";
+        assert!(linux.stderr.contains(want), "{}", linux.stderr);
+    }
 }
 
 /// Where the native back end deliberately differs from the VM: whole
@@ -1795,6 +1872,16 @@ fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
         exit: o.status.code().unwrap_or(-1),
     };
     assert_eq!(native, vm, "{name}: native and VM disagree");
+    let linux = super::codegen::build_files_for(
+        &loaded.program,
+        entry,
+        loaded.sources.file_table(),
+        Target::LinuxX64,
+    )
+    .unwrap_or_else(|d| panic!("{name}: Linux build failed:\n{}", loaded.sources.render(&d)));
+    if let Some(linux) = run_linux(&format!("{name}_linux"), &linux.exe, &dir.0) {
+        assert_eq!(linux, vm, "{name}: Linux and VM disagree");
+    }
     assert_eq!(
         (vm.stdout.as_str(), vm.exit),
         (stdout, 0),

@@ -1,20 +1,25 @@
-//! Native back end: Lane to Windows x86-64 executables.
+//! Native back end: Lane to x86-64 executables for Windows and Linux.
 //!
 //! Lane stands alone (R52): no C compiler, no external linker, no libc.
 //! The compiler writes machine code and executable files itself:
 //! `codegen` turns the checked syntax tree into machine code with the
 //! `x86` encoder, `runtime` adds the support routines (output, files,
-//! error reports), and `pe` writes the executable. `lane build` drives it;
-//! `lane native-selftest` exercises the encoder and writer alone. See
-//! `README.md` in this folder for the design.
+//! error reports) with the operating system's part from `windows` or
+//! `linux`, and `pe` or `elf` writes the executable (`target` says which).
+//! `lane build` drives it; `lane native-selftest` exercises the encoder
+//! and writer alone. See `README.md` in this folder for the design.
 
 pub mod codegen;
 #[cfg(all(test, windows))]
 mod differential;
+pub mod elf;
+pub mod linux;
 // Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]
 pub mod pe;
 pub mod runtime;
+pub mod target;
+pub mod windows;
 #[allow(dead_code)]
 pub mod x86;
 
@@ -167,10 +172,12 @@ pub fn selftest_command(args: &[String]) -> ExitCode {
     }
 }
 
-/// `lane build <file.lane> --start <procedure> [-o out.exe]`.
+/// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
-        eprintln!("usage: lane build <file.lane> --start <procedure> [-o out.exe]");
+        eprintln!(
+            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out]"
+        );
         ExitCode::from(2)
     };
     let Some(file) = args.first() else {
@@ -178,11 +185,20 @@ pub fn build_command(args: &[String]) -> ExitCode {
     };
     let mut entry = None;
     let mut output = None;
+    let mut target = target::Target::host();
     let mut k = 1;
     while k < args.len() {
         match (args[k].as_str(), args.get(k + 1)) {
             ("--start", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
+            ("--target", Some(t)) => match target::Target::parse(t) {
+                Some(t) => target = t,
+                None => {
+                    let names: Vec<&str> = target::ALL.iter().map(|t| t.name()).collect();
+                    eprintln!("unknown target `{t}`: the targets are {}", names.join(", "));
+                    return ExitCode::from(2);
+                }
+            },
             _ => return usage(),
         }
         k += 2;
@@ -200,7 +216,9 @@ pub fn build_command(args: &[String]) -> ExitCode {
     };
     // By default the executable goes next to the source, where the files
     // it reads are (paths are relative to the executable's folder).
-    let output = output.unwrap_or_else(|| std::path::Path::new(file).with_extension("exe"));
+    let output = output.unwrap_or_else(|| {
+        std::path::Path::new(file).with_extension(target.extension().unwrap_or(""))
+    });
     // The program and every module it imports, merged into one program
     // and so into one executable.
     let loaded = match crate::project::load(std::path::Path::new(file), &source) {
@@ -220,7 +238,12 @@ pub fn build_command(args: &[String]) -> ExitCode {
     {
         return ExitCode::from(1);
     }
-    let built = match codegen::build_files(&loaded.program, &entry, loaded.sources.file_table()) {
+    let built = match codegen::build_files_for(
+        &loaded.program,
+        &entry,
+        loaded.sources.file_table(),
+        target,
+    ) {
         Ok(b) => b,
         Err(d) => {
             eprint!("{}", loaded.sources.render(&d));

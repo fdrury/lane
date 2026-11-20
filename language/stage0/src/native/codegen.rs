@@ -35,6 +35,7 @@ use coll::{Source, CAPACITY, COUNT};
 
 use super::pe::Image;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
+use super::target::Target;
 use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Symbol, Width};
 use crate::ast::*;
 use crate::builtins::Method;
@@ -51,21 +52,6 @@ use Width::*;
 const OS_STACK_BYTES: u64 = 0x4_0000;
 /// Largest stack frame or array the back end accepts.
 const MAX_OBJECT: u64 = 0x6000_0000;
-/// Windows error codes when opening a file, with the text Rust's
-/// `std::io::Error` shows for them (as `lane run` reports them).
-const OS_ERRORS: &[(i32, &str)] = &[
-    (2, "The system cannot find the file specified."),
-    (3, "The system cannot find the path specified."),
-    (5, "Access is denied."),
-    (
-        32,
-        "The process cannot access the file because it is being used by another process.",
-    ),
-    (
-        123,
-        "The filename, directory name, or volume label syntax is incorrect.",
-    ),
-];
 
 // ---------------------------------------------------------------------------
 // Static types
@@ -564,6 +550,7 @@ struct Cg<'p> {
     a: Asm,
     img: Image,
     rt: Runtime,
+    target: Target,
     /// (path, text) of each source file, numbered as spans number them,
     /// for error reports.
     files: Vec<(String, String)>,
@@ -622,18 +609,30 @@ pub fn build(
 
 /// `build`, for a program loaded from several files (modules, R43):
 /// `files[n]` is the (path, text) of the file whose spans have `file` n.
+#[cfg(test)]
 pub fn build_files(
     program: &Program,
     entry: &str,
     files: Vec<(String, String)>,
 ) -> Result<Output, Diagnostic> {
+    build_files_for(program, entry, files, Target::WindowsX64)
+}
+
+/// `build_files`, for a chosen target (`target.rs`).
+pub fn build_files_for(
+    program: &Program,
+    entry: &str,
+    files: Vec<(String, String)>,
+    target: Target,
+) -> Result<Output, Diagnostic> {
     let mut a = Asm::new();
     let mut img = Image::new();
-    let rt = Runtime::emit(&mut a, &mut img);
+    let rt = Runtime::emit(&mut a, &mut img, target);
     let mut cg = Cg {
         a,
         img,
         rt,
+        target,
         files,
         funcs: Vec::new(),
         fn_index: HashMap::new(),
@@ -730,9 +729,11 @@ pub fn build_files(
     };
     let entry_stack = cg.funcs[entry_index].stack;
     cg.emit_routines();
-    let start = cg.rt.emit_start(&mut cg.a, init, entry_label);
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
+    let start = cg
+        .rt
+        .emit_start(&mut cg.a, &mut cg.img, init, entry_label, stack);
     cg.img.set_stack(stack, stack);
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
     let code = cg.a.finish().map_err(|e| {
@@ -743,7 +744,11 @@ pub fn build_files(
         )
     })?;
     let entry_offset = code.label_offset(start);
-    let exe = cg.img.write(&code, entry_offset).map_err(|e| {
+    let exe = match target {
+        Target::WindowsX64 => cg.img.write(&code, entry_offset),
+        Target::LinuxX64 => super::elf::write(&cg.img, &code, entry_offset),
+    };
+    let exe = exe.map_err(|e| {
         Diagnostic::error(
             "L0701",
             Span::default(),
@@ -3015,14 +3020,15 @@ impl<'p> Cg<'p> {
     }
 
     /// After `read_file`: rax = length, rdx = first non-ASCII byte or -1;
-    /// or rax = -1 and rdx = the Windows error code. The messages are the
-    /// ones `lane run` prints (Rust's text for the common error codes).
+    /// or rax = -1 and rdx = the operating system's error code. The
+    /// messages are the ones `lane run` prints there (Rust's text for the
+    /// common error codes).
     fn file_checks(&mut self, p: Loc, n: Loc, call: Span) {
         let path = vec![Pre::Load(Rdx, p), Pre::Load(R8, n)];
         let opened = self.a.new_label();
         self.a.cmp_ri(W64, Rax, -1);
         self.a.jcc(Cond::Ne, opened);
-        for (code, text) in OS_ERRORS {
+        for (code, text) in self.target.os_errors() {
             let msg = format!("cannot read `{}`: {text} (os error {code})", ph('t', 0));
             let stub = self.fail_stub("L1008", call, &msg, path.clone());
             self.a.cmp_ri(W64, Rdx, *code);
