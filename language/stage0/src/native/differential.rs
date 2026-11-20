@@ -2025,3 +2025,255 @@ fn range_checks_match_the_vm() {
         assert!(o.stderr.contains("[L1020]"), "{}", o.stderr);
     }
 }
+
+// ----- The process built-ins (provisional, design notes 13.10).
+
+/// What a run printed, byte for byte (`cat` passes any byte through).
+#[derive(Debug, PartialEq, Eq)]
+struct Bytes {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit: i32,
+}
+
+impl Bytes {
+    /// Shown shortly, for a failed comparison: the exit status, standard
+    /// error, and the end of standard output.
+    fn shown(&self) -> String {
+        let tail = &self.stdout[self.stdout.len().saturating_sub(300)..];
+        format!(
+            "exit {}, stderr {:?}, {} bytes out, ending {:?}",
+            self.exit,
+            self.err(),
+            self.stdout.len(),
+            String::from_utf8_lossy(tail)
+        )
+    }
+
+    fn err(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+
+    /// The error code and line of a failed run.
+    fn error_at(&self) -> (String, u32) {
+        error_at(&Outcome {
+            stdout: String::new(),
+            stderr: self.err(),
+            exit: self.exit,
+        })
+    }
+}
+
+/// Run `src` (entry `main`) with `args` and `stdin` in `dir`: on the VM,
+/// natively, and (with WSL) as a Linux executable. All must agree; the
+/// outcome is returned. Standard error is what the program wrote there,
+/// then the error report.
+fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) -> Bytes {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut process = crate::process::Process::new(
+        args.iter().map(|a| a.as_bytes().to_vec()).collect(),
+        Box::new(stdin),
+        Box::new(&mut err),
+    );
+    process.directory = Some(dir.to_path_buf());
+    let (program, diags) = crate::front_end_with(src, &[]);
+    let result = crate::run_process(
+        crate::Engine::Vm,
+        program,
+        diags,
+        "main",
+        dir.to_path_buf(),
+        &mut out,
+        process,
+    );
+    let (report, exit) = match result {
+        Ok((_, status)) => (String::new(), status as i32),
+        Err(diags) => (
+            diags.iter().map(|d| render_human(d, FILE, src)).collect(),
+            1,
+        ),
+    };
+    err.extend_from_slice(report.as_bytes());
+    let vm = Bytes {
+        stdout: out,
+        stderr: err,
+        exit,
+    };
+    let run = |mut cmd: std::process::Command| {
+        use std::io::Write;
+        let mut child = cmd
+            .args(args)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin).unwrap();
+        let o = child.wait_with_output().unwrap();
+        Bytes {
+            stdout: o.stdout,
+            stderr: o.stderr,
+            exit: o.status.code().unwrap_or(-1),
+        }
+    };
+    let exe = build(src, "main").unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
+    let path = dir.join(format!("{name}.exe"));
+    std::fs::write(&path, exe).unwrap();
+    let native = run(std::process::Command::new(&path));
+    assert!(
+        native == vm,
+        "{name}: native and VM disagree:\n{}\n{}",
+        native.shown(),
+        vm.shown()
+    );
+    let linux = build_for(src, &[], "main", Target::LinuxX64)
+        .unwrap_or_else(|e| panic!("{name}: Linux build failed:\n{e}"));
+    let linux_name = format!("{name}_linux");
+    std::fs::write(dir.join(&linux_name), linux).unwrap();
+    if wsl() {
+        let mut cmd = std::process::Command::new("wsl.exe");
+        cmd.arg("--cd")
+            .arg(dir)
+            .args(["-e", &format!("./{linux_name}")]);
+        let linux = run(cmd);
+        assert!(
+            linux == vm,
+            "{name}: Linux and VM disagree:\n{}\n{}",
+            linux.shown(),
+            vm.shown()
+        );
+    }
+    vm
+}
+
+const ECHO_ARGUMENTS: &str = "procedure main(void) {
+    variable k__count_i range ? := 0;
+    write_output(argument_count());
+    write_output(\"\\n\");
+    start context_args if k__count_i < argument_count() {
+        constant WORD__BYTE_CHUNK := argument(k__count_i);
+        write_output(WORD__BYTE_CHUNK.bytes__bits8[first for WORD__BYTE_CHUNK.size__count_i]);
+        write_output(\"|\");
+        write_output(WORD__BYTE_CHUNK.size__count_i);
+        write_output(\"\\n\");
+        k__count_i++;
+        restart context_args;
+    } end context_args
+    write_error(\"done \");
+    write_error(k__count_i);
+    write_error(\"\\n\");
+    set_exit_status(3);
+    return;
+}
+";
+
+const COPY_FILES: &str = "procedure main(void) {
+    copy(standard_input());
+    open_and_copy(\"data.bin\");
+    open_and_copy(\"missing.txt\");
+    copy(12345);
+    write_output(0x41);
+    write_output(\"b\");
+    write_error(\"c\");
+    print(\"end\");
+    return;
+}
+
+procedure open_and_copy(path__text[]) {
+    variable attempt__open_result := open_file(path__text);
+    start context_open on attempt__open_result {
+        OPENED__OPEN_RESULT {
+            copy(attempt__open_result.file__count_i);
+            close_file(attempt__open_result.file__count_i);
+            leave context_open;
+        }
+        FAILED__OPEN_RESULT {
+            print(attempt__open_result.open_error__file_error);
+            leave context_open;
+        }
+    } end context_open
+    return;
+}
+
+procedure copy(file__count_i range 0 to 9223372036854775807) {
+    variable got__read_result := read_chunk(file__count_i);
+    variable total__count_i range 0 to 1000000 := 0;
+    start context_read on got__read_result {
+        DATA__READ_RESULT {
+            write_output(got__read_result.chunk__byte_chunk.bytes__bits8[first for got__read_result.chunk__byte_chunk.size__count_i]);
+            total__count_i += got__read_result.chunk__byte_chunk.size__count_i;
+            got__read_result := read_chunk(file__count_i);
+            restart context_read;
+        }
+        ENDED__READ_RESULT {
+            print(total__count_i);
+            leave context_read;
+        }
+        FAILED__READ_RESULT {
+            print(got__read_result.read_error__file_error);
+            leave context_read;
+        }
+    } end context_read
+    return;
+}
+";
+
+#[test]
+fn arguments_and_the_exit_status_match_the_vm() {
+    let dir = Dir::new("arguments", &[]);
+    let o = process_same(
+        "arguments",
+        ECHO_ARGUMENTS,
+        &["one", "two words ", "", "caf\u{e9}"],
+        b"",
+        &dir.0,
+    );
+    let want = "4\none|3\ntwo words |10\n|0\ncaf\u{e9}|5\n";
+    assert_eq!(o.stdout, want.as_bytes());
+    assert_eq!((o.err().as_str(), o.exit), ("done 4\n", 3));
+    let none = process_same("no_arguments", ECHO_ARGUMENTS, &[], b"", &dir.0);
+    assert_eq!((none.stdout.as_slice(), none.exit), (&b"0\n"[..], 3));
+}
+
+#[test]
+fn standard_input_and_files_match_the_vm() {
+    // Bytes that are not ASCII pass through unchanged.
+    let data: &[u8] = b"\x00\xff\xc3\xa9 data\n";
+    let dir = Dir::new("files", &[("data.bin", data)]);
+    let big = "x".repeat(70_000) + "\n";
+    let o = process_same("files", COPY_FILES, &[], big.as_bytes(), &dir.0);
+    let mut want = format!("{big}70001\n").into_bytes();
+    want.extend_from_slice(data);
+    want.extend_from_slice(b"10\nNOT_FOUND__FILE_ERROR\nOTHER__FILE_ERROR\nAbend\n");
+    assert_eq!(o.stdout, want);
+    assert_eq!((o.err().as_str(), o.exit), ("c", 0));
+}
+
+#[test]
+fn process_errors_match_the_vm() {
+    let dir = Dir::new("process_errors", &[]);
+    let missing = "procedure main(void) {
+    constant WORD__BYTE_CHUNK := argument(2);
+    print(WORD__BYTE_CHUNK.size__count_i);
+    return;
+}
+";
+    let o = process_same("missing_argument", missing, &["a"], b"", &dir.0);
+    assert_eq!((o.error_at(), o.exit), (("L1001".to_string(), 2), 1));
+    assert!(o
+        .err()
+        .contains("argument 2 doesn't exist: the program has 1 argument(s)"));
+    let status = "procedure main(void) {
+    variable s__count_i range ? := 255;
+    set_exit_status(s__count_i);
+    s__count_i++;
+    set_exit_status(s__count_i);
+    return;
+}
+";
+    let o = process_same("bad_status", status, &[], b"", &dir.0);
+    assert_eq!((o.error_at(), o.exit), (("L1021".to_string(), 5), 1));
+    assert!(o.err().contains("exit status 256 is outside 0..255"));
+}

@@ -58,8 +58,13 @@ impl Linux {
     /// tools do; other failures are ignored, as on Windows. With the
     /// default `SIGPIPE` action, writing to a closed pipe ends the program
     /// at once, as it ends `yes | head`.
+    ///
+    /// Like `WriteFile` under the Windows convention, it keeps rsi and rdi:
+    /// `out` holds its source in rsi across a flush.
     pub fn emit_write(&self, a: &mut Asm) {
         let (top, done, failed) = (a.new_label(), a.new_label(), a.new_label());
+        a.push(Rsi);
+        a.push(Rdi);
         a.mov_rr(W64, Rdi, Rcx);
         a.mov_rr(W64, Rsi, Rdx);
         a.mov_rr(W64, Rdx, R8);
@@ -81,6 +86,8 @@ impl Linux {
         a.mov_ri(W32, Rcx, 1);
         self.emit_exit(a);
         a.bind(done);
+        a.pop(Rdi);
+        a.pop(Rsi);
         a.ret();
     }
 

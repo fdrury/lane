@@ -895,6 +895,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       value where it enters the program (from a file or `parse_integer()`, R100).",
     ),
     (
+        "L1021",
+        "Exit status outside 0..255 (run time)",
+        "`set_exit_status(status)` (provisional, design notes 13.10) sets the status the \
+      program exits with when it ends normally. Operating systems keep 8 bits of it, so the \
+      status must be in 0..255. A run-time error always exits with 1.",
+    ),
+    (
+        "L1022",
+        "Standard output can't be written (run time)",
+        "`write_output` (provisional, design notes 13.10) failed: usually the reader of a pipe \
+      has stopped reading (`lane run yes.lane | head -3`). `lane run` stops the program here. \
+      A native Linux program ends at once from the `SIGPIPE` signal, as GNU tools do, or \
+      exits with status 1 if that signal is ignored.",
+    ),
+    (
         "L1012",
         "Decimal numbers not supported yet",
         "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \

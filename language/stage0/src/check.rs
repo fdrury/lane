@@ -826,6 +826,17 @@ impl Checker {
                     unit: Some(o),
                 }
             }
+            // A built-in that gives a type of the language's recipe
+            // (provisional, 13.10).
+            ExprKind::Call { callee, .. } if builtins::typed_result(&callee.norm).is_some() => {
+                let t = builtins::typed_result(&callee.norm).unwrap_or_default();
+                Ty {
+                    kind: self.type_kind(t).unwrap_or(Kind::Unknown),
+                    nullable: false,
+                    dims: Some(0),
+                    unit: Some(t.to_string()),
+                }
+            }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.lookup(&callee.norm) {
                     Some(sym)
@@ -4192,6 +4203,19 @@ impl Checker {
                     format!("a function cannot call procedure `{}`", callee.text),
                 )
                 .with_help("functions are free of side effects; only procedures call procedures"),
+            );
+        }
+        if builtins::EFFECT_FUNCTIONS.contains(&callee.norm.as_str()) && self.in_function {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0622",
+                    span,
+                    format!(
+                        "a function cannot call `{}`: it changes the world outside the program",
+                        callee.text
+                    ),
+                )
+                .with_help("functions are free of side effects; open and read files in a procedure and pass what was read to the function"),
             );
         }
         if as_statement && !sym.is_procedure {

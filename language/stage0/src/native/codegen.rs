@@ -30,9 +30,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod coll;
+mod io;
 
 use coll::{Source, CAPACITY, COUNT};
 
+use super::io_runtime::IoRuntime;
 use super::pe::Image;
 use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::target::Target;
@@ -551,6 +553,8 @@ struct Cg<'p> {
     img: Image,
     rt: Runtime,
     target: Target,
+    /// The process built-ins' routines (`io.rs`), emitted only if used.
+    io: IoRuntime,
     /// (path, text) of each source file, numbered as spans number them,
     /// for error reports.
     files: Vec<(String, String)>,
@@ -628,11 +632,13 @@ pub fn build_files_for(
     let mut a = Asm::new();
     let mut img = Image::new();
     let rt = Runtime::emit(&mut a, &mut img, target);
+    let io = IoRuntime::new(&mut a);
     let mut cg = Cg {
         a,
         img,
         rt,
         target,
+        io,
         files,
         funcs: Vec::new(),
         fn_index: HashMap::new(),
@@ -729,6 +735,7 @@ pub fn build_files_for(
     };
     let entry_stack = cg.funcs[entry_index].stack;
     cg.emit_routines();
+    cg.io.emit(&mut cg.a, &mut cg.img, &cg.rt, target);
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     let start = cg
@@ -1497,6 +1504,9 @@ impl<'p> Cg<'p> {
                 };
                 if callee.norm == "print" {
                     return self.print(&args[0]);
+                }
+                if io::is_statement(&callee.norm) {
+                    return self.io_statement(callee, args, e.span);
                 }
                 match self.fn_index.get(&callee.norm) {
                     Some(_) => {
@@ -3197,6 +3207,12 @@ impl<'p> Cg<'p> {
                 }
             }
             ExprKind::Call { callee, .. } if callee.norm == "read_file" => Shape::Array,
+            ExprKind::Call { callee, .. }
+                if crate::builtins::typed_result(&callee.norm).is_some() =>
+            {
+                let ty = crate::builtins::typed_result(&callee.norm).unwrap_or_default();
+                Shape::Obj(self.io_type(ty, e.span)?)
+            }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.fn_index.get(&callee.norm) {
                     Some(&idx) => {
@@ -4196,6 +4212,11 @@ impl<'p> Cg<'p> {
             ),
             _ => return Err(unsupported(e.span, "expected a call")),
         };
+        if let ExprKind::Call { args, .. } = &e.kind {
+            if crate::builtins::typed_result(&callee.norm).is_some() {
+                return self.io_obj_call(callee, args, e.span, dest).map(Some);
+            }
+        }
         let idx = *self.fn_index.get(&callee.norm).ok_or_else(|| {
             unsupported(
                 e.span,
@@ -4965,6 +4986,9 @@ impl<'p> Cg<'p> {
         }
         if matches!(name, "read_file" | "print") {
             return Err(unsupported(span, format!("`{name}` can't be used here")));
+        }
+        if let Some(v) = self.io_scalar(name) {
+            return Ok(v);
         }
         let vals = self.builtin_args(args)?;
         let expected = |what: &str, a: &Arg| {

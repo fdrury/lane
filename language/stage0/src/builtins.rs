@@ -11,6 +11,20 @@ pub struct Builtin {
     pub summary: &'static str,
 }
 
+/// The built-in functions with an effect on the world outside the program
+/// (opening a file, reading on from where the last read stopped). They give
+/// a value, so they are functions, but only procedures may call them, so
+/// functions stay free of side effects (R37). Provisional (13.10).
+pub const EFFECT_FUNCTIONS: &[&str] = &["open_file", "read_chunk"];
+
+/// The built-ins whose result is a type the language provides in its own
+/// recipe (`process::RECIPE`): (built-in, type, lowercased).
+pub const TYPED_RESULTS: &[(&str, &str)] = &[
+    ("argument", "byte_chunk"),
+    ("open_file", "open_result"),
+    ("read_chunk", "read_result"),
+];
+
 pub const ALL: &[Builtin] = &[
     Builtin {
         name: "print",
@@ -92,10 +106,78 @@ pub const ALL: &[Builtin] = &[
         arity: 1,
         summary: "absolute_value(a)",
     },
+    // The process interface (provisional, design notes 13.10).
+    Builtin {
+        name: "argument_count",
+        is_procedure: false,
+        arity: 0,
+        summary: "argument_count(): how many arguments the program was given (after its name)",
+    },
+    Builtin {
+        name: "argument",
+        is_procedure: false,
+        arity: 1,
+        summary: "argument(position): an argument's bytes, as a Byte_Chunk (positions count \
+                  from 0, the first argument after the program's name)",
+    },
+    Builtin {
+        name: "write_output",
+        is_procedure: true,
+        arity: 1,
+        summary: "write_output(value): write bytes, text (every character, padding too), a \
+                  character, or a number to standard output, with no newline",
+    },
+    Builtin {
+        name: "write_error",
+        is_procedure: true,
+        arity: 1,
+        summary: "write_error(value): write_output, to standard error",
+    },
+    Builtin {
+        name: "set_exit_status",
+        is_procedure: true,
+        arity: 1,
+        summary: "set_exit_status(status): the exit status (0..255) when the program ends \
+                  normally; a run-time error still exits with 1",
+    },
+    Builtin {
+        name: "standard_input",
+        is_procedure: false,
+        arity: 0,
+        summary: "standard_input(): the file number of standard input, for read_chunk",
+    },
+    Builtin {
+        name: "open_file",
+        is_procedure: false,
+        arity: 1,
+        summary: "open_file(path): an Open_Result, the file's number or why it can't be \
+                  opened (path relative to the current folder; procedures only)",
+    },
+    Builtin {
+        name: "read_chunk",
+        is_procedure: false,
+        arity: 1,
+        summary: "read_chunk(file): a Read_Result, the next bytes of a file (up to a \
+                  Byte_Chunk), its end, or why it can't be read (procedures only)",
+    },
+    Builtin {
+        name: "close_file",
+        is_procedure: true,
+        arity: 1,
+        summary: "close_file(file): close a file that open_file opened",
+    },
 ];
 
 pub fn find(norm: &str) -> Option<&'static Builtin> {
     ALL.iter().find(|b| b.name == norm)
+}
+
+/// The language-provided type a built-in gives, if any (lowercased).
+pub fn typed_result(norm: &str) -> Option<&'static str> {
+    TYPED_RESULTS
+        .iter()
+        .find(|(b, _)| *b == norm)
+        .map(|(_, t)| *t)
 }
 
 /// Language-provided methods (R85 call style): the collection methods

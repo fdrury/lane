@@ -1,0 +1,307 @@
+//! The process built-ins (provisional, design notes 13.10): arguments,
+//! standard input and output as bytes, files opened by name, and the exit
+//! status. The semantics are those of `crate::process`, which the VM and
+//! the tree-walker share; the routines are in `native/io_runtime.rs`.
+//!
+//! `argument`, `open_file`, and `read_chunk` give a record of the
+//! language's recipe (`Byte_Chunk`, and the outcomes `Open_Result` and
+//! `Read_Result`, lowered to records): it is zeroed, then filled in place,
+//! so its bytes are canonical (a null payload is zero bytes).
+
+use super::*;
+use crate::process::CHUNK;
+
+/// The process built-ins used as statements.
+pub(super) fn is_statement(norm: &str) -> bool {
+    matches!(
+        norm,
+        "write_output" | "write_error" | "set_exit_status" | "close_file"
+    )
+}
+
+impl<'p> Cg<'p> {
+    /// The routines are emitted only for programs that call them.
+    fn io_routine(&mut self, pick: fn(&IoRuntime) -> Label) -> Label {
+        self.io.used = true;
+        pick(&self.io)
+    }
+
+    /// The language's record type `norm` (lowercased), laid out.
+    pub(super) fn io_type(&mut self, norm: &str, span: Span) -> CR<Sc> {
+        self.record_type(norm, span)?
+            .ok_or_else(|| unsupported(span, format!("`{norm}` is not a record")))
+    }
+
+    /// The offset of field `norm` of record `sc`.
+    fn io_field(&self, sc: Sc, norm: &str) -> i32 {
+        self.fields(sc)
+            .into_iter()
+            .find(|f| f.norm == norm)
+            .map(|f| f.offset as i32)
+            .unwrap_or_else(|| panic!("the language's recipe declares `{norm}`"))
+    }
+
+    /// `argument_count()` and `standard_input()`: a whole number in rax.
+    pub(super) fn io_scalar(&mut self, name: &str) -> Option<Val> {
+        let routine = match name {
+            "argument_count" => self.io_routine(|io| io.arg_count),
+            "standard_input" => self.io_routine(|io| io.stdin),
+            _ => return None,
+        };
+        self.a.call(routine);
+        Some(Val::of(Sc::Int))
+    }
+
+    /// A process built-in as a statement.
+    pub(super) fn io_statement(&mut self, callee: &Name, args: &'p [Expr], span: Span) -> CR<()> {
+        let arg = &args[0];
+        match callee.norm.as_str() {
+            "write_output" | "write_error" => self.io_write(callee.norm == "write_error", arg),
+            "set_exit_status" => {
+                let v = self.expr(arg)?;
+                if v.sc != Sc::Int {
+                    return Err(unsupported(arg.span, "an exit status is a whole number"));
+                }
+                let msg = format!("exit status {} is outside 0..255", ph('d', 0));
+                let stub = self.fail_stub("L1021", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+                self.a.cmp_ri(W64, Rax, 255);
+                self.a.jcc(Cond::A, stub);
+                self.a.store(W64, Mem::Symbol(self.rt.exit_status, 0), Rax);
+                Ok(())
+            }
+            "close_file" => {
+                let v = self.expr(arg)?;
+                if v.sc != Sc::Int {
+                    return Err(unsupported(arg.span, "a file is a whole number"));
+                }
+                self.a.mov_rr(W64, Rcx, Rax);
+                let close = self.io_routine(|io| io.close);
+                self.a.call(close);
+                Ok(())
+            }
+            _ => Err(unsupported(span, "not a process built-in")),
+        }
+    }
+
+    /// `write_output(value)` or `write_error(value)`: bytes or text (every
+    /// item, as it is), a character or a byte, or a number in decimal.
+    fn io_write(&mut self, error: bool, arg: &'p Expr) -> CR<()> {
+        if self.shape(arg)? == Shape::Array {
+            let (p, n) = self.bytes_arg(arg)?;
+            self.a.load(W64, Rcx, p.mem(0));
+            self.a.load(W64, Rdx, n.mem(0));
+            let routine = if error {
+                self.io_routine(|io| io.err_out)
+            } else {
+                self.rt.out
+            };
+            self.a.call(routine);
+            return Ok(());
+        }
+        let v = self.expr(arg)?;
+        match v.sc {
+            Sc::Int => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                let routine = if error {
+                    self.io_routine(|io| io.err_i64)
+                } else {
+                    self.rt.out_i64
+                };
+                self.a.call(routine);
+            }
+            Sc::Char | Sc::Bits(0) | Sc::Bits(8) => {
+                if error {
+                    let byte = self.temp();
+                    self.a.store(W64, byte.mem(0), Rax);
+                    self.a.lea(Rcx, byte.mem(0));
+                    self.a.mov_ri(W32, Rdx, 1);
+                    let err_out = self.io_routine(|io| io.err_out);
+                    self.a.call(err_out);
+                } else {
+                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.call(self.rt.out_byte);
+                }
+            }
+            other => {
+                return Err(unsupported(
+                    arg.span,
+                    format!(
+                        "`write_output` takes bytes, text, a character, or a number, not {}",
+                        other.describe()
+                    ),
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    /// Bytes or text as (slot holding its address, slot holding its
+    /// length): every item of a one-dimensional `bits8` or character array
+    /// or view (padding too), or a single character.
+    fn bytes_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
+        let (p, n) = (self.temp(), self.temp());
+        if self.shape(e)? == Shape::Array {
+            let r = self.arr(e)?;
+            if !matches!(r.elem, Sc::Char | Sc::Bits(8)) || r.dims.len() != 1 {
+                return Err(unsupported(
+                    e.span,
+                    "bytes (`bits8`) or text are needed here",
+                ));
+            }
+            self.addr_of(Rcx, r.base);
+            self.a.store(W64, p.mem(0), Rcx);
+            self.dim(Rdx, r.dims[0]);
+            self.a.store(W64, n.mem(0), Rdx);
+        } else {
+            let v = self.expr(e)?;
+            if v.sc != Sc::Char {
+                return Err(unsupported(
+                    e.span,
+                    "bytes (`bits8`) or text are needed here",
+                ));
+            }
+            let byte = self.temp();
+            self.a.store(W64, byte.mem(0), Rax);
+            self.a.lea(Rax, byte.mem(0));
+            self.a.store(W64, p.mem(0), Rax);
+            self.a.store_imm(W64, n.mem(0), 1);
+        }
+        Ok((p, n))
+    }
+
+    /// `argument(k)`, `open_file(path)`, or `read_chunk(file)`, built in
+    /// `dest` (or a temporary).
+    pub(super) fn io_obj_call(
+        &mut self,
+        callee: &Name,
+        args: &'p [Expr],
+        span: Span,
+        dest: Option<ABase>,
+    ) -> CR<Called> {
+        let norm = callee.norm.as_str();
+        let ty = crate::builtins::typed_result(norm).expect("a typed built-in");
+        let sc = self.io_type(ty, span)?;
+        // The argument first, as the VM evaluates it.
+        let t = self.temp();
+        let path = if norm == "open_file" {
+            Some(self.bytes_arg(&args[0])?)
+        } else {
+            let v = self.expr(&args[0])?;
+            if v.sc != Sc::Int {
+                return Err(unsupported(args[0].span, "a whole number is needed here"));
+            }
+            self.a.store(W64, t.mem(0), Rax);
+            None
+        };
+        let dst = match dest {
+            Some(d) => d,
+            None => ABase::At(self.temp_obj(sc, span)?),
+        };
+        match norm {
+            "argument" => self.io_argument(sc, t, dst, span)?,
+            "open_file" => {
+                let (p, n) = path.expect("a path");
+                self.zero(dst, sc.size() as u64);
+                self.a.load(W64, Rcx, p.mem(0));
+                self.a.load(W64, Rdx, n.mem(0));
+                let open = self.io_routine(|io| io.open);
+                self.a.call(open);
+                let file = self.io_field(sc, "file__count_i");
+                let error = self.io_field(sc, "open_error__file_error");
+                self.io_opened(dst, file, error);
+            }
+            _ => {
+                let chunk = self.io_field(sc, "chunk__byte_chunk");
+                let chunk_sc = self.io_type("byte_chunk", span)?;
+                let bytes = chunk + self.io_field(chunk_sc, "bytes__bits8");
+                let size = chunk + self.io_field(chunk_sc, "size__count_i");
+                let error = self.io_field(sc, "read_error__file_error");
+                self.zero(dst, sc.size() as u64);
+                self.a.load(W64, Rcx, t.mem(0));
+                self.addr_of(Rdx, dst);
+                self.a.alu_ri(Alu::Add, W64, Rdx, bytes);
+                self.a.mov_ri(W32, R8, CHUNK as i32);
+                let read = self.io_routine(|io| io.read);
+                self.a.call(read);
+                // DATA (0) with the size; at the end (0 bytes), ENDED (1);
+                // FAILED (2) with its error.
+                let (failed, ended, done) =
+                    (self.a.new_label(), self.a.new_label(), self.a.new_label());
+                self.a.test_rr(W64, Rax, Rax);
+                self.a.jcc(Cond::S, failed);
+                self.a.jcc(Cond::E, ended);
+                self.addr_of(Rcx, dst);
+                self.a.store(W64, Mem::Base(Rcx, size), Rax);
+                self.a.jmp(done);
+                self.a.bind(ended);
+                self.addr_of(Rcx, dst);
+                self.a.store_imm(W32, Mem::Base(Rcx, 0), 1);
+                self.a.jmp(done);
+                self.a.bind(failed);
+                self.addr_of(Rcx, dst);
+                self.a.store_imm(W32, Mem::Base(Rcx, 0), 2);
+                self.a.store(W32, Mem::Base(Rcx, error), Rdx);
+                self.a.bind(done);
+            }
+        }
+        Ok(Called::Obj(ObjRef { base: dst, sc }))
+    }
+
+    /// After `open`: OPENED (member 0) with the file in rax at offset
+    /// `file`, or FAILED (member 1) with the error in rdx (a choice, 4
+    /// bytes) at offset `error`.
+    fn io_opened(&mut self, dst: ABase, file: i32, error: i32) {
+        let (failed, done) = (self.a.new_label(), self.a.new_label());
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::S, failed);
+        self.addr_of(Rcx, dst);
+        self.a.store(W64, Mem::Base(Rcx, file), Rax);
+        self.a.jmp(done);
+        self.a.bind(failed);
+        self.addr_of(Rcx, dst);
+        self.a.store_imm(W32, Mem::Base(Rcx, 0), 1);
+        self.a.store(W32, Mem::Base(Rcx, error), Rdx);
+        self.a.bind(done);
+    }
+
+    /// `argument(k)` into the `Byte_Chunk` at `dst`; `k` is in `t`.
+    fn io_argument(&mut self, sc: Sc, t: Loc, dst: ABase, span: Span) -> CR<()> {
+        let bytes = self.io_field(sc, "bytes__bits8");
+        let size = self.io_field(sc, "size__count_i");
+        // The position must name an argument (the VM's message).
+        let msg = format!(
+            "argument {} doesn't exist: the program has {} argument(s)",
+            ph('d', 0),
+            ph('d', 1)
+        );
+        let d = Diagnostic::error("L1001", span, msg)
+            .with_help("argument positions count from 0; check `argument_count()` first");
+        let fail = self.rt.fail;
+        // r8 holds the count when the stub is reached.
+        let missing = self.stub(&d, fail, vec![Pre::Load(Rdx, t)]);
+        let count = self.io_routine(|io| io.arg_count);
+        self.a.call(count);
+        self.a.mov_rr(W64, R8, Rax);
+        self.a.load(W64, Rax, t.mem(0));
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::S, missing);
+        self.a.cmp_rr(W64, Rax, R8);
+        self.a.jcc(Cond::Ge, missing);
+        self.zero(dst, sc.size() as u64);
+        self.a.load(W64, Rcx, t.mem(0));
+        self.addr_of(Rdx, dst);
+        self.a.alu_ri(Alu::Add, W64, Rdx, bytes);
+        let copy = self.io_routine(|io| io.arg_copy);
+        self.a.call(copy);
+        let msg = format!(
+            "argument {} is longer than a Byte_Chunk ({CHUNK} bytes)",
+            ph('d', 0)
+        );
+        let long = self.fail_stub("L1011", span, &msg, vec![Pre::Load(Rdx, t)]);
+        self.a.cmp_ri(W64, Rax, -1);
+        self.a.jcc(Cond::E, long);
+        self.addr_of(Rcx, dst);
+        self.a.store(W64, Mem::Base(Rcx, size), Rax);
+        Ok(())
+    }
+}

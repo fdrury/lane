@@ -24,6 +24,7 @@ use crate::interp::{
     RecordInfo, RecordValue, Step, Value, R,
 };
 use crate::names;
+use crate::process::{self, Process};
 use crate::span::Span;
 
 mod probes;
@@ -48,6 +49,8 @@ enum Builtin {
     ToBits(u8),
     ToCount,
     AbsoluteValue,
+    /// A process built-in: its position in `process::NAMES`.
+    Process(u8),
 }
 
 impl Builtin {
@@ -66,7 +69,7 @@ impl Builtin {
             "to_bits64" => Builtin::ToBits(64),
             "to_count" => Builtin::ToCount,
             "absolute_value" => Builtin::AbsoluteValue,
-            _ => return None,
+            _ => Builtin::Process(process::NAMES.iter().position(|n| *n == name)? as u8),
         })
     }
 }
@@ -1288,6 +1291,8 @@ pub struct Vm<'a> {
     out: &'a mut dyn Write,
     /// Coverage counts, for a program compiled with `compile_covered`.
     cov: Option<Box<crate::taster::Hits>>,
+    /// Arguments, standard input and error, and the exit status.
+    pub process: Process<'a>,
 }
 
 impl<'a> Vm<'a> {
@@ -1301,6 +1306,7 @@ impl<'a> Vm<'a> {
             base_dir,
             out,
             cov: None,
+            process: Process::real(Vec::new()),
         }
     }
 
@@ -1958,6 +1964,19 @@ impl<'a> Vm<'a> {
         let a1 = if argc > 1 { Some(next()) } else { None };
         self.stack.truncate(start);
         let mut args = a0.into_iter().chain(a1);
+        if let Builtin::Process(k) = b {
+            let ir = self.ir;
+            let find = |name: &str| {
+                ir.records
+                    .iter()
+                    .find(|r| r.name.eq_ignore_ascii_case(name))
+                    .cloned()
+            };
+            let name = process::NAMES[k as usize];
+            return self
+                .process
+                .call(name, args.collect(), self.out, &find, span);
+        }
         let mut next = || args.next().expect("checked argument count");
         match b {
             Builtin::Print => {
@@ -2041,6 +2060,7 @@ impl<'a> Vm<'a> {
                     .map(|v| Some(Value::Int(v)))
                     .ok_or_else(|| rt("L1009", span, "overflow"))
             }
+            Builtin::Process(_) => unreachable!("run above"),
         }
     }
 }

@@ -426,6 +426,8 @@ pub struct Interp<'a> {
     out: &'a mut dyn Write,
     /// Active contexts and how many times each has restarted (R77).
     restart_counts: Vec<(String, i128)>,
+    /// Arguments, standard input and error, and the exit status.
+    pub process: crate::process::Process<'a>,
 }
 
 pub(crate) fn rt(code: &'static str, span: Span, msg: impl Into<String>) -> Diagnostic {
@@ -446,6 +448,7 @@ impl<'a> Interp<'a> {
             base_dir,
             out,
             restart_counts: Vec::new(),
+            process: crate::process::Process::real(Vec::new()),
         };
         for item in &program.items {
             match item {
@@ -1244,6 +1247,15 @@ impl<'a> Interp<'a> {
 
     fn call_builtin(&mut self, name: &str, args: &[Expr], span: Span) -> R<Option<Value>> {
         let int_arg = |it: &mut Self, i: usize| -> R<i128> { it.int(&args[i]) };
+        if crate::process::NAMES.contains(&name) {
+            let mut values = Vec::new();
+            for a in args {
+                values.push(self.arg_value(a)?);
+            }
+            let records = &self.records;
+            let find = |n: &str| records.get(&n.to_ascii_lowercase()).cloned();
+            return self.process.call(name, values, self.out, &find, span);
+        }
         match name {
             "print" => {
                 let v = self.arg_value(&args[0])?;

@@ -13,6 +13,7 @@ pub mod codegen;
 #[cfg(all(test, windows))]
 mod differential;
 pub mod elf;
+pub mod io_runtime;
 pub mod linux;
 // Parts of the encoder and writer API are only used by tests so far.
 #[allow(dead_code)]

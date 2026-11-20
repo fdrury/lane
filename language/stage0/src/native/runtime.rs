@@ -134,16 +134,19 @@ pub struct Runtime {
     /// optional sign (`-` or `+`) and the digits that follow it.
     pub parse_integer: Label,
     flush: Label,
-    write: Label,
-    fmt_i64: Label,
+    /// `write(rcx = handle, rdx = pointer, r8 = length)`, unbuffered.
+    pub(super) write: Label,
+    /// `fmt_i64(rcx = value, rdx = end of buffer) -> rax = first digit`.
+    pub(super) fmt_i64: Label,
     fmt_hex: Label,
     /// The line of the call being made, for "called from line N" in
     /// contract failures. Written before calling a function with contracts.
     pub call_line: Symbol,
     stdout: Symbol,
-    stderr: Symbol,
+    /// The standard error handle.
+    pub(super) stderr: Symbol,
     /// The status the program exits with when it ends normally (0).
-    exit_status: Symbol,
+    pub(super) exit_status: Symbol,
     os: Os,
 }
 
@@ -172,6 +175,15 @@ impl Os {
 }
 
 impl Runtime {
+    /// On Linux, where the argument count and the argument pointers are
+    /// kept (`linux.rs`).
+    pub(super) fn linux(&self) -> Option<&Linux> {
+        match &self.os {
+            Os::Linux(l) => Some(l),
+            Os::Windows(_) => None,
+        }
+    }
+
     /// Emit every runtime routine into `a`, and their data into `img`.
     pub fn emit(a: &mut Asm, img: &mut Image, target: Target) -> Runtime {
         let os = match target {

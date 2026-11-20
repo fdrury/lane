@@ -2130,6 +2130,11 @@ impl<'p, 'g> Fa<'p, 'g> {
             "maximum" => Some(arg(0)?.max(arg(1)?)),
             "absolute_value" => Some(arg(0)?.abs()),
             "file_length" => Some(Iv::new(0, i64::MAX as i128)),
+            // The process built-ins (provisional, 13.10). Linux allows at
+            // most 2^31 - 1 argument strings, the program's name included.
+            "argument_count" => Some(Iv::new(0, i32::MAX as i128 - 1)),
+            // A file number on Linux, a handle on Windows.
+            "standard_input" => Some(Iv::new(0, i64::MAX as i128)),
             "to_count" => {
                 if let Some(v) = arg(0) {
                     return Some(v);

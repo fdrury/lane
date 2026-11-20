@@ -2,8 +2,8 @@
 //!
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json]
-//!   lane run <file.lane> --start <procedure> [--engine vm|tree]
-//!   lane build <file.lane> --start <procedure> [-o out.exe]
+//!   lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]
+//!   lane build <file.lane> --start <procedure> [--target <target>] [-o out]
 //!   lane units <file.lane>
 //!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
 //!   lane explain <CODE>
@@ -22,6 +22,7 @@ mod names;
 mod native;
 mod outcomes;
 mod parser;
+mod process;
 mod project;
 mod ranges;
 mod span;
@@ -170,7 +171,13 @@ pub fn check_parsed(
     } = parsed;
     let mut diags = Vec::new();
     let mut items = Vec::new();
-    for r in recipes {
+    // The language's own recipe comes first: the types its built-ins give
+    // (provisional, design notes 13.10).
+    let language = Recipe {
+        file: process::RECIPE_FILE.to_string(),
+        source: process::RECIPE.to_string(),
+    };
+    for r in std::iter::once(&language).chain(recipes) {
         let mut rdiags = Vec::new();
         let tokens = lexer::lex(&r.source, &mut rdiags, &mut Vec::new());
         let mut p = parser::Parser::new(&tokens);
@@ -312,14 +319,30 @@ pub fn run_checked(
     base_dir: std::path::PathBuf,
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    let process = process::Process::real(Vec::new());
+    run_process(engine, program, diags, entry, base_dir, out, process).map(|(d, _)| d)
+}
+
+/// `run_checked` in `process` (its arguments, standard input and error):
+/// Ok holds the warnings and the exit status the program set.
+pub fn run_process(
+    engine: Engine,
+    program: ast::Program,
+    diags: Vec<Diagnostic>,
+    entry: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+    process: process::Process,
+) -> Result<(Vec<Diagnostic>, u8), Vec<Diagnostic>> {
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
     if engine == Engine::Vm {
         let ir = vm::compile(&program);
         let mut machine = vm::Vm::new(&ir, base_dir, out);
+        machine.process = process;
         return match machine.run_entry(entry) {
-            Ok(()) => Ok(diags),
+            Ok(()) => Ok((diags, machine.process.exit_status)),
             Err(e) => Err(vec![e]),
         };
     }
@@ -327,15 +350,21 @@ pub fn run_checked(
         Ok(it) => it,
         Err(e) => return Err(vec![e]),
     };
+    it.process = process;
     match it.run_entry(entry) {
-        Ok(()) => Ok(diags),
+        Ok(()) => Ok((diags, it.process.exit_status)),
         Err(e) => Err(vec![e]),
     }
 }
 
+/// The program's arguments as the bytes the system gave.
+fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
+    arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane build <file.lane> --start <procedure> [-o out.exe]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -372,6 +401,11 @@ fn main() -> ExitCode {
             };
             let mut entry = None;
             let mut engine = Engine::Vm;
+            // Everything after `--` is the program's own arguments.
+            let (args, arguments) = match args.iter().position(|a| a == "--") {
+                Some(at) => (&args[..at], &args[at + 1..]),
+                None => (&args[..], &[][..]),
+            };
             let mut k = 2;
             while k < args.len() {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
@@ -406,10 +440,19 @@ fn main() -> ExitCode {
             };
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
-            let result = run_checked(engine, loaded.program, loaded.diags, &entry, base, &mut out);
+            let process = process::Process::real(arguments_bytes(arguments));
+            let result = run_process(
+                engine,
+                loaded.program,
+                loaded.diags,
+                &entry,
+                base,
+                &mut out,
+                process,
+            );
             drop(out);
             let (diags, code) = match result {
-                Ok(w) => (w, ExitCode::SUCCESS),
+                Ok((w, status)) => (w, ExitCode::from(status)),
                 Err(e) => (e, ExitCode::from(1)),
             };
             for d in &diags {
