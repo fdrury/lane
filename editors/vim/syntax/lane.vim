@@ -23,8 +23,8 @@ syn keyword laneDeclaration constant variable function procedure void record cho
 syn keyword laneDeclaration use local lib outcome gives
 syn keyword laneDeclaration range to
 syn keyword laneDeclaration order ascending descending
-" Contextual keywords: words only in a reading scale (R101), not reserved.
-syn keyword laneDeclaration point of offset
+" A reading scale (R101): `unit celsius is reading of kelvin offset 27_315/100;`.
+syn keyword laneDeclaration reading of offset
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is
 syn keyword laneContract    requires ensures

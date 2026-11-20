@@ -14,9 +14,8 @@
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
 //! unit      := "unit" NAME ("is" expr | "equals" expr expr
-//!                          | "is" "point" "of" NAME ("offset" expr)?)? ";"
-//!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101),
-//!              -- where `point`, `of`, and `offset` are contextual words
+//!                          | "is" "reading" "of" NAME ("offset" expr)?)? ";"
+//!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101)
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* range? order? ":=" init ";"
 //!                                          -- a size, or a choice's name (R102)
@@ -135,6 +134,11 @@ impl<'a> Parser<'a> {
 
     fn span(&self) -> Span {
         self.toks[self.pos].span
+    }
+
+    fn peek_at_span(&self, n: usize) -> Span {
+        let i = (self.pos + n).min(self.toks.len() - 1);
+        self.toks[i].span
     }
 
     fn prev_span(&self) -> Span {
@@ -479,26 +483,50 @@ impl<'a> Parser<'a> {
     /// or `unit feet equals 381/1250 metres;` (R25). The definition and the
     /// factor are ordinary expressions, so `*`, `/`, and parentheses follow
     /// R14; the checker allows only units in a definition and an exact
-    /// positive number in a factor. `unit celsius is point of kelvin offset
-    /// 27_315/100;` declares a reading scale (R101); `point`, `of`, and
-    /// `offset` mean something only there, so they aren't reserved (a
-    /// record may still be called `Point`).
+    /// positive number in a factor. `unit celsius is reading of kelvin
+    /// offset 27_315/100;` declares a reading scale (R101); `reading`, `of`,
+    /// and `offset` are keywords, reserved everywhere (R93).
     fn unit_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `unit`
         let name = self.name("a unit name, such as `metres`")?;
         let mut factor = None;
-        let (mut point_of, mut offset) = (None, None);
-        let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case(w));
-        let definition = if self.at_kw(Kw::Is)
-            && word(self.peek_at(1), "point")
-            && word(self.peek_at(2), "of")
-        {
+        let (mut reading_of, mut offset) = (None, None);
+        let old_point = matches!(self.peek_at(1), Tok::Ident(s) if s.eq_ignore_ascii_case("point"))
+            && matches!(self.peek_at(2), Tok::Keyword(Kw::Of));
+        if self.at_kw(Kw::Is) && old_point {
+            // The reading scale's keyword was `point` before R101 settled
+            // on `reading`; say what to write.
+            let span = self.peek_at_span(1);
+            self.diags.push(
+                Diagnostic::error(
+                    "L0850",
+                    span,
+                    "a reading scale is declared with `reading`, not `point`",
+                )
+                .with_help(format!(
+                    "write `unit {} is reading of ...;` (R101)",
+                    name.text
+                )),
+            );
             self.bump();
             self.bump();
             self.bump();
-            point_of = Some(self.name("the difference unit of the reading, such as `kelvin`")?);
-            if word(self.peek(), "offset") {
-                self.bump();
+            reading_of = Some(self.name("the difference unit of the reading, such as `kelvin`")?);
+            if self.eat_kw(Kw::Offset) {
+                offset = Some(self.expr()?);
+            }
+        }
+        let definition = if reading_of.is_some() {
+            None
+        } else if self.at_kw(Kw::Is) && matches!(self.peek_at(1), Tok::Keyword(Kw::Reading)) {
+            self.bump();
+            self.bump();
+            self.expect_kw(
+                Kw::Of,
+                "`of` and the difference unit (a reading scale is `unit celsius is reading of kelvin offset 27_315/100;`)",
+            )?;
+            reading_of = Some(self.name("the difference unit of the reading, such as `kelvin`")?);
+            if self.eat_kw(Kw::Offset) {
                 offset = Some(self.expr()?);
             }
             None
@@ -517,13 +545,13 @@ impl<'a> Parser<'a> {
         };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 metres;`, or `unit celsius is point of kelvin offset 27_315/100;`)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 metres;`, or `unit celsius is reading of kelvin offset 27_315/100;`)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
             definition,
             factor,
-            point_of,
+            reading_of,
             offset,
             file: None,
             span: start.to(end),
@@ -1159,6 +1187,7 @@ impl<'a> Parser<'a> {
                     close: end,
                 },
                 span: start.to(end),
+                result_dims: None,
             });
         }
         let body = self.block()?;
@@ -1170,10 +1199,10 @@ impl<'a> Parser<'a> {
             result_range,
             result_order,
             requires,
-
             ensures,
             body,
             span,
+            result_dims: None,
         })
     }
 
@@ -2110,7 +2139,7 @@ impl<'a> Parser<'a> {
                                 "`first` is a position, so it can't be a view's length",
                             )
                             .with_help(
-                                "use it in the view's start; the length is a count: `x[first + 6 for 7]`",
+                                "use it in the view's start; the length is a count: `x[first + at__count_i for WIDTH__COUNT_I]`",
                             ),
                         );
                         Err(())

@@ -595,6 +595,11 @@ pub struct Function {
     pub ensures: Vec<Expr>,
     pub body: Block,
     pub span: Span,
+    /// The sizes of an array result known when compiling, worked out from
+    /// its `return`s (`sizes.rs`, R109), so a constant takes its size from
+    /// a call. `None` for a single value or a size known only when the
+    /// program runs. Imported functions carry theirs from their module.
+    pub result_dims: Option<Vec<Expr>>,
 }
 
 /// A field of a record: a value name, with constant array sizes.
@@ -643,7 +648,7 @@ pub struct TextTypeDecl {
 /// `unit metres;` (a base unit, its own dimension),
 /// `unit metres_per_second is metres / seconds;` (a compound unit),
 /// `unit feet equals 381/1250 metres;` (a scaled unit, R25), or
-/// `unit celsius is point of kelvin offset 27_315/100;` (a reading scale,
+/// `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale,
 /// R101), declared in a recipe (R96).
 #[derive(Debug, Clone)]
 pub struct UnitDecl {
@@ -653,8 +658,8 @@ pub struct UnitDecl {
     /// For a scaled unit (`equals`): the exact factor before the units
     /// (`381/1250`, `1000`, `0.3048`).
     pub factor: Option<Expr>,
-    /// For a reading scale (`is point of kelvin`): its difference unit.
-    pub point_of: Option<Name>,
+    /// For a reading scale (`is reading of kelvin`): its difference unit.
+    pub reading_of: Option<Name>,
     /// A reading scale's offset (`offset 27_315/100`): where the reading's
     /// zero is, in its difference unit. Absent is 0.
     pub offset: Option<Expr>,

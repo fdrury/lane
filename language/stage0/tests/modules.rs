@@ -66,8 +66,9 @@ outcome Parsed_Point {
 const SPEC: (&str, &str) = (
     "common/parsing.liner",
     "constant DIGIT_LIMIT__COUNT_I := 10;
+constant ZERO_CODE__COUNT_I := 48;
 function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
-requires character_code(symbol__character) >= 48;
+requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 procedure greet(void);
 function point_of__parsed_point(line__text[]);
 ",
@@ -75,15 +76,13 @@ function point_of__parsed_point(line__text[]);
 
 const BODY: (&str, &str) = (
     "common/parsing.lane",
-    "constant BASE__COUNT_I := 48;
-
-// Private: the program has its own `helper__count_i`.
+    "// Private: the program has its own `helper__count_i`.
 function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
-    return x__count_i - BASE__COUNT_I;
+    return x__count_i - ZERO_CODE__COUNT_I;
 }
 
 function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
-requires character_code(symbol__character) >= 48;
+requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 {
     return helper__count_i(character_code(symbol__character));
 }
@@ -107,8 +106,10 @@ function point_of__parsed_point(line__text[]) {
 
 const MAIN: &str = "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
 
+constant PROGRAM_OFFSET__COUNT_I := 1000;
+
 function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
-    return x__count_i + 1000;
+    return x__count_i + PROGRAM_OFFSET__COUNT_I;
 }
 
 procedure show(line__text[]) {
@@ -162,7 +163,7 @@ fn a_program_with_a_module_runs_on_every_engine() {
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
     assert_eq!(vm.2, 1);
     assert!(vm.1.contains("[L1013]"), "{}", vm.1);
-    let module = format!("common{}parsing.lane:9:10", std::path::MAIN_SEPARATOR);
+    let module = format!("common{}parsing.lane:7:10", std::path::MAIN_SEPARATOR);
     assert!(vm.1.contains(&module), "{}", vm.1);
     if cfg!(windows) {
         let built = p.lane(
@@ -185,7 +186,7 @@ fn a_program_with_a_module_runs_on_every_engine() {
 #[test]
 fn a_problem_in_a_module_names_the_module() {
     let body = BODY.1.replace(
-        "return x__count_i - BASE__COUNT_I;",
+        "return x__count_i - ZERO_CODE__COUNT_I;",
         "return x__count_i - missing__count_i;",
     );
     let p = Project::new(
@@ -200,7 +201,7 @@ fn a_problem_in_a_module_names_the_module() {
     );
     let err = p.check("app");
     assert!(err.contains("[L0605]"), "{err}");
-    assert!(err.contains("parsing.lane:5:"), "{err}");
+    assert!(err.contains("parsing.lane:3:"), "{err}");
 }
 
 #[test]
@@ -318,7 +319,9 @@ fn the_body_matches_its_spec() {
     );
     let err = p.check("app");
     assert!(err.contains("[L0848]") && err.contains("wave"), "{err}");
-    let spec = SPEC.1.replace(">= 48;", ">= 49;");
+    let spec = SPEC
+        .1
+        .replace(">= ZERO_CODE__COUNT_I;", ">= DIGIT_LIMIT__COUNT_I;");
     let p = Project::new(
         "spec_differs",
         &[
@@ -378,10 +381,12 @@ fn types_crossing_a_boundary_are_seen_by_both_sides() {
 
 #[test]
 fn recipes_apply_to_the_folders_below() {
-    let main = "procedure main(void) {
+    let main = "constant HEIGHT__COUNT_I := 2;
+
+procedure main(void) {
     variable p__point := Point {
         x__count_i := 1,
-        y__count_i := 2,
+        y__count_i := HEIGHT__COUNT_I,
     };
     print(p__point.y__count_i);
     return;
@@ -406,10 +411,13 @@ fn set_orders_cross_a_module_boundary() {
 ";
     let main = "use local common.sets { show_largest };
 
+constant SMALL__COUNT_I := 3;
+constant LARGE__COUNT_I := 7;
+
 procedure main(void) {
     variable values__count_i_set[4] range 0 to 9 order (descending) := {
-        3,
-        7,
+        SMALL__COUNT_I,
+        LARGE__COUNT_I,
     };
     show_largest(values__count_i_set);
     return;

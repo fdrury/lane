@@ -178,7 +178,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A lone `=` is not an operator",
         "Lane uses `:=` for assignment and `==` for equality (R19). A single `=` is always \
       an error, so C's `if (a = b)` bug cannot happen.\n\
-      Fix: write `x := 5;` to assign or `x == 5` to compare.",
+      Fix: write `x := y;` to assign or `x == y` to compare.",
     ),
     (
         "L0105",
@@ -326,7 +326,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Array parameters say so (R75): `name[]` takes an array of any length (its length \
       travels with it, available as `name.length`), and `name[32]` takes exactly 32 \
       elements. A parameter without brackets takes a single value. One exception, as \
-      when storing (R21): a single character (`\"Y\"`, `line__text[first + 3]`) passed to a text \
+      when storing (R21): a single character (`\"Y\"`, `line__text[first + at__count_i]`) passed to a text \
       parameter (`name__text[]`, `name__character[]`, or a named text type) is a text of one.",
     ),
     (
@@ -554,9 +554,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0609",
         "Wrong number of indices",
-        "Index an array with one index per dimension, e.g. `grid__each_i[first + 2][first + 3]`. A row \
-      (fewer indices, `grid__each_i[first + 2]`) is a whole array: it can be assigned \
-      (`grid__each_i[first + 2] := row__each_i;`, same length; text is padded) and read where an \
+        "Index an array with one index per dimension, e.g. `grid__each_i[first + y__count_i][first + x__count_i]`. A row \
+      (fewer indices, `grid__each_i[first + y__count_i]`) is a whole array: it can be assigned \
+      (`grid__each_i[first + y__count_i] := row__each_i;`, same length; text is padded) and read where an \
       array is read (a `name[]` parameter, `print`, `for`, the right of `:=`, `==`, a \
       text method, a view).",
     ),
@@ -664,7 +664,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
       `unit metres_per_second is metres / seconds;` (a compound unit), or \
       `unit feet equals 381/1250 metres;` (a scaled unit, R25), or \
-      `unit celsius is point of kelvin offset 27_315/100;` (a reading scale, R101). A compound unit \
+      `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale, R101). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
       `unit metres_per_second_squared is metres / (seconds * seconds);`. A unit can't be \
@@ -676,10 +676,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `0.3048`, read exactly) followed by the units it applies to, which may be compound \
       (`unit knots equals 1852/3600 metres_per_second;`); a factor of 1 would be a second \
       spelling. A factor of zero or below, and an offset after `equals`, are errors: a \
-      scale with an offset measures readings. A reading scale is a point of its \
+      scale with an offset measures readings. A reading scale is a reading of its \
       difference unit, which is declared and is not a reading or `count`; its offset, \
       where its 0 is in the difference unit, is an exact number of either sign, and \
-      absent is 0 (`unit timestamp_seconds is point of seconds;`). A reading can't be \
+      absent is 0 (`unit timestamp_seconds is reading of seconds;`). A reading can't be \
       part of another unit: build units from its difference unit.",
     ),
     (
@@ -748,8 +748,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0716",
         "Readings and differences",
         "A reading is a point on a scale whose 0 is a choice: a temperature in celsius, a \
-      time stamp (R101). A recipe declares a reading scale as a point of its difference \
-      unit: `unit celsius is point of kelvin offset 27_315/100;`. Reading minus reading \
+      time stamp (R101). A recipe declares a reading scale as a reading of its difference \
+      unit: `unit celsius is reading of kelvin offset 27_315/100;`. Reading minus reading \
       (the same unit) is a difference (kelvin); reading plus or minus a difference is a \
       reading, and so is a difference plus a reading. Adding two readings, subtracting a \
       reading from a difference, multiplying, dividing, negating, or taking the absolute \
@@ -892,7 +892,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Index out of bounds (run time)",
         "An array index was outside the array (\"index 3 is outside 0..2\", or \"index 0 \
       is outside an empty array\" for an array or view with no elements), or a view \
-      (`line__text[first + 6 for 7]`, R84) reached past its end: a view needs `first` <= \
+      (`line__text[first + at__count_i for WIDTH__COUNT_I]`, R84) reached past its end: a view needs `first` <= \
       start and start + length <= the array's length. The prover will rule this out at \
       compile time; stage 0 checks it while running.",
     ),
@@ -1211,8 +1211,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0823",
         "View misuse",
-        "A view (R84) is a read-only window into an array: `line__text[first + 6 for 7]` is the 7 \
-      elements from 6 after `first`, and `line__text[first + 6 for all]` runs to the end. It is read \
+        "A view (R84) is a read-only window into an array: `line__text[first + at__count_i for WIDTH__COUNT_I]` is the \
+      `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i for all]` runs to the end. It is read \
       where it is written: passed to a `name[]` parameter or a text method, looped over \
       with `for`, compared with `==` / `!=` (equal lengths), or copied into an array on \
       the right of `:=` (text is padded). It can't be stored, returned, assigned to, or \
@@ -1254,7 +1254,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`first` or `last` outside an index",
         "`first` and `last` are the first and last positions of what is indexed (R99): \
       `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[first + y][last]` (each \
-      dimension its own), and a view's start, `line__text[last - 3 for 4]`. `last` is the \
+      dimension its own), and a view's start, `line__text[last - (WIDTH__COUNT_I - 1) for WIDTH__COUNT_I]`. `last` is the \
       length minus one, so on padded text it is the last slot, as `.length` is the \
       capacity; `.size()` is the used part. They are written only inside the brackets \
       they belong to: they are positions, so neither is a view's length (`x[first + i for \
@@ -1285,7 +1285,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `x[first + (w - 1)]`, never `x[first + ((first + w) - 1)]` (L0826). A bare number \
       or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.length - 1]` is `x[last]`. A view's \
-      start is anchored too, `line__text[first + 6 for 7]`, but its length is a count. \
+      start is anchored too, `line__text[first + at__count_i for WIDTH__COUNT_I]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
       a key, so neither has an anchor. Positions that `find` and `index_of` give count \
       from `first`: `line__text[first + COMMA__COUNT_I + 1 for all]`.",
@@ -1463,6 +1463,50 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       recipe in a folder above both (the project root, say). A type a module uses only inside \
       itself may come from the module's own recipes, but may not share a name with one of the \
       program's types.",
+    ),
+    (
+        "L0850",
+        "A reading scale is declared with `reading`",
+        "A recipe declares a reading scale with the keyword `reading` (R101): `unit celsius is \
+      reading of kelvin offset 27_315/100;`, or `unit timestamp_seconds is reading of seconds;`. \
+      The earlier spelling `is point of` is no longer accepted; `point` is not a keyword, so \
+      a record may be called `Point`. `reading`, `of`, and `offset` are keywords, reserved \
+      everywhere and in any case (R93), so a record, unit, or value can't be named `Reading` \
+      or `of`: choose a fuller name (`Compound_Reading`).",
+    ),
+    (
+        "L0851",
+        "A number in an expression",
+        "Numbers are named (R108). A number literal may be written only where a number is \
+      named or sized: a constant's initializer (`constant LETTERS__COUNT_I := 26;`, list \
+      items and record fields included), a range's bounds (`range 0 to 255`), the size or \
+      capacity of an array, text, or collection (`[1000]`, in declarations, parameters, and \
+      record fields), and recipes (unit factors and offsets). Anywhere else in an expression \
+      only `0` and `1` are written, so `-1` too. That includes `requires` and `ensures` (a \
+      bound there restates a limit, so it names it), an index's offset (`x[first + 2]`), a \
+      view's start and length (`line__text[first + 6 for 7]`), a loop's bound \
+      (`context_x.restarts() < 10`), and bit-pattern literals other than 0 and 1 (`0xFF` is a \
+      mask: name what it selects, `LOW_BYTE__BITS32`). Characters and text are not numbers \
+      and are written anywhere.\n\
+      Fix: declare a constant named for what the number means, with the unit its place needs \
+      (`STEP__METRES_I` beside `x__metres_i`; a `count` scales any unit in `*` and `/`), at \
+      the top of the file or of the block (R97), and use its name. Name it for its meaning, \
+      never its value (`LETTERS__COUNT_I`, not `TWENTY_SIX__COUNT_I`); one meaning, one \
+      constant.",
+    ),
+    (
+        "L0852",
+        "A constant's size isn't known when compiling",
+        "A constant written without a size takes its size from its value (R109): \
+      `constant HASH__TEXT := md5_hex__text(input__text);` is `HASH__TEXT[32]` when every \
+      `return` of `md5_hex__text` gives a 32-character array. A value's size is known when \
+      compiling for a text literal, a `{ ... }` list, an array declared with a size (or a \
+      row of one), a record field, a view whose length is a constant, and a call to a function \
+      whose `return`s all give arrays of one size known when compiling. It is known only when \
+      the program runs for a parameter written `[]`, `read_file` and other built-ins that \
+      give text, a view `for all`, and a function returning one of those; the message says \
+      which. Fix: write the size, `constant HASH__TEXT[32] := ...;` (the most it holds), or \
+      return an array declared with a size from the function.",
     ),
     (
         "L0818",

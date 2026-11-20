@@ -36,18 +36,27 @@ pub(crate) fn outcome_types() -> Vec<Recipe> {
 /// Builds every member, passes outcomes through functions, records, and
 /// arrays, and handles each with `on`.
 pub(crate) const OUTCOMES_PROGRAM: &str = "constant NONE__PARSED := NOTHING__PARSED;
+constant NUMBER_SCALE__COUNT_I := 10;
+constant WORD_CODE__COUNT_I := 2;
+constant SPOT_CODE__COUNT_I := 3;
+constant LENGTH_CODE__COUNT_I := 4;
+constant ABSENT_CODE__COUNT_I := 5;
+constant BEST_CODE__COUNT_I := 6;
+constant CORNER__POINT := Point {
+    x__count_i := 3,
+    y__count_i := 4,
+};
+constant TOP_SCORE__COUNT_I := 9;
+constant LINE_NUMBER__COUNT_I := 7;
 
 function parsed_of__parsed(code__count_i range -1_000_000_000 to 1_000_000_000) {
     constant SIX__METRES_I := 6;
-    return NUMBER__PARSED(code__count_i * 10) if code__count_i == 1;
-    return WORD__PARSED(\"ab\") if code__count_i == 2;
-    return SPOT__PARSED(Point {
-        x__count_i := 3,
-        y__count_i := 4,
-    }) if code__count_i == 3;
-    return LENGTH__PARSED(SIX__METRES_I) if code__count_i == 4;
-    return MAYBE__PARSED(null) if code__count_i == 5;
-    return MAYBE__PARSED(9) if code__count_i == 6;
+    return NUMBER__PARSED(code__count_i * NUMBER_SCALE__COUNT_I) if code__count_i == 1;
+    return WORD__PARSED(\"ab\") if code__count_i == WORD_CODE__COUNT_I;
+    return SPOT__PARSED(CORNER__POINT) if code__count_i == SPOT_CODE__COUNT_I;
+    return LENGTH__PARSED(SIX__METRES_I) if code__count_i == LENGTH_CODE__COUNT_I;
+    return MAYBE__PARSED(null) if code__count_i == ABSENT_CODE__COUNT_I;
+    return MAYBE__PARSED(TOP_SCORE__COUNT_I) if code__count_i == BEST_CODE__COUNT_I;
     return NONE__PARSED;
 }
 
@@ -94,7 +103,7 @@ procedure show(item__parsed) {
 procedure main(void) {
     variable all__parsed[8] := { all NOTHING__PARSED };
     variable line__line := Line {
-        number__count_i := 7,
+        number__count_i := LINE_NUMBER__COUNT_I,
         result__parsed := parsed_of__parsed(1),
     };
     variable retries__parsed := parsed_of__parsed(1);
@@ -120,7 +129,7 @@ procedure main(void) {
     // `restart` evaluates the value again.
     start context_retry on retries__parsed {
         NUMBER__PARSED {
-            retries__parsed := parsed_of__parsed(2);
+            retries__parsed := parsed_of__parsed(WORD_CODE__COUNT_I);
             restart context_retry;
         }
         WORD__PARSED {
@@ -201,11 +210,11 @@ fn outcomes_are_built_with_their_payload() {
         ["L0830"]
     );
     assert_eq!(
-        codes(&main_with("    p__parsed := NOTHING__PARSED(2);\n")),
+        codes(&main_with("    p__parsed := NOTHING__PARSED(1);\n")),
         ["L0830"]
     );
     assert_eq!(
-        codes(&main_with("    p__parsed := NUMBER__PARSED(1, 2);\n")),
+        codes(&main_with("    p__parsed := NUMBER__PARSED(1, 1);\n")),
         ["L0830"]
     );
     assert_eq!(
@@ -213,14 +222,14 @@ fn outcomes_are_built_with_their_payload() {
         ["L0813"]
     );
     assert_eq!(
-        codes(&main_with("    p__parsed := SPOT__PARSED(3);\n")),
+        codes(&main_with("    p__parsed := SPOT__PARSED(1);\n")),
         ["L0818"]
     );
     assert!(codes(&main_with(
         "    variable n__count_i range ? := NOTHING__PARSED;\n"
     ))
     .contains(&"L0818"));
-    assert!(codes(&main_with("    NUMBER__PARSED(2);\n")).contains(&"L0832"));
+    assert!(codes(&main_with("    NUMBER__PARSED(1);\n")).contains(&"L0832"));
 }
 
 #[test]
@@ -261,7 +270,7 @@ fn payloads_are_readable_only_in_their_branch() {
     // A payload is read-only, and only a member's own payload exists.
     let write = "    start context_p on p__parsed {
         NUMBER__PARSED {
-            p__parsed.value__count_i := 3;
+            p__parsed.value__count_i := 1;
             print(p__parsed.missing__count_i);
             leave context_p;
         }
@@ -284,7 +293,7 @@ fn outcomes_are_handled_only_with_on() {
 ";
     assert_eq!(codes(&main_with(missing)), ["L0811"]);
     // `on` needs a variable or field.
-    let call = "    start context_p on NUMBER__PARSED(3) {
+    let call = "    start context_p on NUMBER__PARSED(1) {
         NUMBER__PARSED, WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
             leave context_p;
         }

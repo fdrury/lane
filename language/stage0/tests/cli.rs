@@ -47,17 +47,17 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "function twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (
             "warning",
-            "procedure main(void) {\n    variable Total__count_i range ? := 3;\n    print(Total__count_i);\n    return;\n}\n",
+            "procedure main(void) {\n    variable Total__count_i range ? := 1;\n    print(Total__count_i);\n    return;\n}\n",
             "L0902",
         ),
         (
             "run_error",
-            "procedure main(void) {\n    variable a__count_i[2] range ? := { all 0 };\n    variable k__count_i range ? := 2;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
+            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
             "L1001",
         ),
     ];

@@ -48,6 +48,14 @@ fn main_with(body: &str) -> String {
 /// text helpers on them near the padding, the `\r` and `\t` escapes
 /// (finding 21), and a context that acts as a guard (finding 19).
 pub(crate) const VIEWS_ESCAPES_AND_GUARDS: &str = r#"constant CAPACITY__COUNT_I := 20_000;
+constant RETURN_AT__COUNT_I := 2;
+constant B_AT__COUNT_I := 2;
+constant PADDING_AT__COUNT_I := 3;
+constant SECOND_LINE_AT__COUNT_I := 4;
+constant LAST_RETURN_AT__COUNT_I := 12;
+constant TEXT_END__COUNT_I := 14;
+constant APPLES__COUNT_I := 2;
+constant PEARS__COUNT_I := 3;
 
 // The length of the line at the start of `text`, without its line break
 // or a carriage return before it.
@@ -103,21 +111,21 @@ procedure main(void) {
     print(letters__count_i);
     print(character_code("\r"));
     print(character_code("\t"));
-    print(character_code(input__text[first + 2]));
+    print(character_code(input__text[first + RETURN_AT__COUNT_I]));
     // Trailing spaces are padding, so they never match.
     print(spaced__text.find(" ") is null);
-    print(spaced__text[first + 2 for all].find(" ") is null);
-    print(spaced__text[first + 3 for all].find(" ") is null);
+    print(spaced__text[first + B_AT__COUNT_I for all].find(" ") is null);
+    print(spaced__text[first + PADDING_AT__COUNT_I for all].find(" ") is null);
     print(spaced__text[first + 1 for all].starts_with(" "));
-    print(spaced__text[first + 3 for all].starts_with(" "));
-    print(spaced__text[first + 2 for all].find_last("b") is null);
-    print(input__text[first + 4 for all].find("fgh") is null);
-    print(input__text[first + 12 for all].find("\n") is null);
-    print(input__text[first + 14 for all].find("\n") is null);
+    print(spaced__text[first + PADDING_AT__COUNT_I for all].starts_with(" "));
+    print(spaced__text[first + B_AT__COUNT_I for all].find_last("b") is null);
+    print(input__text[first + SECOND_LINE_AT__COUNT_I for all].find("fgh") is null);
+    print(input__text[first + LAST_RETURN_AT__COUNT_I for all].find("\n") is null);
+    print(input__text[first + TEXT_END__COUNT_I for all].find("\n") is null);
     print("12 apples"[first + 1 for all].parse_integer() is null);
-    print(sum_or_none__count_i(2, 3));
-    print(sum_or_none__count_i(null, 3));
-    print(sum_or_none__count_i(2, null));
+    print(sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I));
+    print(sum_or_none__count_i(null, PEARS__COUNT_I));
+    print(sum_or_none__count_i(APPLES__COUNT_I, null));
     return;
 }
 "#;
@@ -128,7 +136,14 @@ pub(crate) const VIEWS_ESCAPES_AND_GUARDS_OUTPUT: &str = "ab\ncde\n\tfgh\n3\n9\n
 /// values (numbers and a named text type), through `add`, `first()`,
 /// `last()`, `without_first()`, `contains`, `index_of`, iteration,
 /// printing, a parameter, and a function's result.
-pub(crate) const SET_ORDERS: &str = r#"function counted__letter_count(count__count_i range 0 to 100, letter__character) {
+pub(crate) const SET_ORDERS: &str = r#"constant TOP__COUNT_I := 2;
+constant FREQUENT__COUNT_I := 3;
+constant OCCASIONAL__COUNT_I := 2;
+constant SEEN_LOW__COUNT_I := 5;
+constant SEEN_MIDDLE__COUNT_I := 7;
+constant SEEN_HIGH__COUNT_I := 50;
+
+function counted__letter_count(count__count_i range 0 to 100, letter__character) {
     return Letter_Count {
         count__count_i := count__count_i,
         letter__character := letter__character,
@@ -139,7 +154,7 @@ pub(crate) const SET_ORDERS: &str = r#"function counted__letter_count(count__cou
 function top__letter_count_set(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) order (count__count_i descending, letter__character ascending) {
     variable best__letter_count_set[4] order (count__count_i descending, letter__character ascending) := {};
     start context_take for tally__letter_count in tallies__letter_count_set {
-        leave context_take if best__letter_count_set.size() == 2;
+        leave context_take if best__letter_count_set.size() == TOP__COUNT_I;
         best__letter_count_set := best__letter_count_set.add(tally__letter_count);
         restart context_take;
     } end context_take
@@ -149,7 +164,7 @@ function top__letter_count_set(tallies__letter_count_set order (count__count_i d
 procedure ends(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) {
     constant FIRST__LETTER_COUNT_N := tallies__letter_count_set.first();
     constant LAST__LETTER_COUNT_N := tallies__letter_count_set.last();
-    constant AT__COUNT_NI := tallies__letter_count_set.index_of(counted__letter_count(2, "c"));
+    constant AT__COUNT_NI := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
     return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_NI is null);
     print(FIRST__LETTER_COUNT_N.letter__character);
     print(LAST__LETTER_COUNT_N.letter__character);
@@ -162,24 +177,24 @@ procedure main(void) {
     variable copy__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
     variable plain__letter_count_set[26] := {};
     variable seen__count_i_set[10] range 0 to 100 order (descending) := {
-        5,
-        50,
+        SEEN_LOW__COUNT_I,
+        SEEN_HIGH__COUNT_I,
     };
     variable tags__tag_set[4] order (descending) := {};
     variable kept__count_i range 0 to 26 := 0;
     common__letter_count_set := common__letter_count_set.add(counted__letter_count(1, "z"));
-    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "b"));
-    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "a"));
-    common__letter_count_set := common__letter_count_set.add(counted__letter_count(2, "c"));
-    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "a"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "b"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "a"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "a"));
     plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(1, "z"));
-    plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(3, "b"));
+    plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "b"));
     print(common__letter_count_set);
     print(plain__letter_count_set);
     ends(common__letter_count_set);
     print(common__letter_count_set.size());
-    print(common__letter_count_set.contains(counted__letter_count(2, "c")));
-    print(common__letter_count_set.contains(counted__letter_count(2, "d")));
+    print(common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "c")));
+    print(common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "d")));
     print(top__letter_count_set(common__letter_count_set));
     copy__letter_count_set := common__letter_count_set;
     common__letter_count_set := common__letter_count_set.without_first();
@@ -195,8 +210,8 @@ procedure main(void) {
         restart context_drain;
     } end context_drain
     print(kept__count_i);
-    seen__count_i_set := seen__count_i_set.add(7);
-    seen__count_i_set := seen__count_i_set.add(50);
+    seen__count_i_set := seen__count_i_set.add(SEEN_MIDDLE__COUNT_I);
+    seen__count_i_set := seen__count_i_set.add(SEEN_HIGH__COUNT_I);
     print(seen__count_i_set);
     start context_each for seen__count_i in seen__count_i_set {
         print(seen__count_i);
@@ -415,7 +430,7 @@ fn a_value_named_like_a_member_is_one_error() {
         "{src_fixed}{main}",
         src_fixed = src.replace("length__measured_length", "result__measured_length"),
         main = main_with(
-            "    show(LENGTH__MEASURED_LENGTH(4));\n    show(MALFORMED__MEASURED_LENGTH);\n"
+            "    constant MEASURED__COUNT_I := 4;\n    show(LENGTH__MEASURED_LENGTH(MEASURED__COUNT_I));\n    show(MALFORMED__MEASURED_LENGTH);\n"
         )
     );
     assert_eq!(run(&elsewhere).unwrap(), "4\n");

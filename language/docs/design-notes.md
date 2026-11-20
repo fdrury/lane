@@ -164,7 +164,7 @@ meaning.
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
-| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < 10 {` runs exactly 10 times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
+| R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
@@ -180,7 +180,7 @@ meaning.
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; implemented in stage 0, natively too (`x := x.add(...)` runs in place) |
-| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; `point`, `of`, `offset` to become fully reserved (LN-096) |
+| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
@@ -188,15 +188,15 @@ meaning.
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
-| R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
+| R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 | R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
 | R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`), and a fraction's digits by threes from the point (`0.000_25`); hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`); four or fewer digits have no `_` (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
 | R106 | `and` and `or` evaluate left to right and stop as soon as the result is known, so a safety or null test can guard the comparison after it: `(x is not null) and (x > LIMIT)`. Coverage uses masking MC/DC (certification D1). | Decided; implemented |
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
-| R108 | Number literals appear only in constant declarations, ranges, and sizes; inside other expressions only `0` and `1` are allowed (so `-1` too). Every other number is a named constant. Character and text literals are allowed anywhere. | Decided; being built |
-| R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; being built |
+| R108 | Number literals appear only in constant declarations, ranges, and sizes; inside other expressions only `0` and `1` are allowed (so `-1` too). Every other number is a named constant. Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0851), with the edge cases decided there; the Advent of Code, coreutils, and example programs named their 565 literals with about 344 constants (+560 lines, 3.4%), and the test programs theirs (LN-188) |
+| R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
 
@@ -262,9 +262,9 @@ A recipe declares:
   compound unit is a product and quotient of declared units
   (`unit metres_per_second is metres / seconds;`), a scaled unit has
   an exact rational conversion factor (`unit feet equals 381/1250
-  metres;`, R25), and a reading scale is a point of a difference unit
-  with an exact offset (`unit celsius is point of kelvin offset
-  27_315/100;`, R101). Later: a complete LaTeX rendering for display.
+  metres;`, R25), and a reading scale is declared with `reading` on a
+  difference unit, with an exact offset (`unit celsius is reading of
+  kelvin offset 27_315/100;`, R101). Later: a complete LaTeX rendering for display.
   Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
@@ -273,7 +273,7 @@ A recipe declares:
 - **Records and choices** (section 8).
 
 Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
-`unit ... is point of ...;` lines are implemented; renderings,
+`unit ... is reading of ...;` lines are implemented; renderings,
 quantities, types, and operations are provisional):
 ```
 unit metres;
@@ -282,8 +282,8 @@ unit metres_per_second is metres / seconds;
 unit feet equals 381/1250 metres;
 unit knots equals 1852/3600 metres_per_second;
 unit kelvin;
-unit celsius is point of kelvin offset 27_315/100;
-unit timestamp_seconds is point of seconds;
+unit celsius is reading of kelvin offset 27_315/100;
+unit timestamp_seconds is reading of seconds;
 
 unit feet {
     render "\mathrm{ft}";
@@ -322,13 +322,18 @@ with the recipe's file name.
   factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
   exactly), then the units it applies to, which may be compound
   (`unit knots equals 1852/3600 metres_per_second;`). `unit celsius is
-  point of kelvin offset 27_315/100;` declares a reading scale (R101):
+  reading of kelvin offset 27_315/100;` declares a reading scale (R101):
   its readings are points on the scale of its difference unit, the unit
   after `of`, and the offset is where its 0 is, in that unit (an exact
   number of either sign, as for factors; absent is 0, as in `unit
-  timestamp_seconds is point of seconds;`). `point`, `of`, and `offset`
-  are contextual keywords: words only there, not reserved, so a record
-  may still be called `Point`. Every recipe in the folder shares the
+  timestamp_seconds is reading of seconds;`). `reading`, `of`, and
+  `offset` are keywords, reserved everywhere like every keyword (R93),
+  so no record, unit, or value is named `Reading` or `of`; the earlier
+  spelling `is point of` is L0850, which names `reading`, and `point` is
+  an ordinary name. Compared: Ada and SPARK, Rust, and C reserve all
+  their keywords everywhere (C# and Kotlin have contextual ones, which
+  read as names in one place and keywords in another); Lane follows the
+  first group, so a word has one meaning in every file. Every recipe in the folder shares the
   units, and order doesn't matter. L0711 rejects a unit declared twice
   (names ignore case), a component that isn't a declared unit, a unit
   defined as one other unit (a second spelling, R74; also with a factor
@@ -628,6 +633,43 @@ and Ada between any two digits, but none requires it or a grouping, so
 `1_0000_0000` and `100000000` are both accepted; C++ uses `'`. Lane
 requires the grouping, so every number has one spelling and a misgrouped
 one is caught. Messages print numbers grouped too.
+
+**Named numbers (R108, implemented in stage 0).** A number literal is
+written only where a number is named or sized: a constant's initializer
+(list items and record fields included), a range's bounds, the size or
+capacity of an array, text, or collection (in declarations, parameters,
+and record fields), and recipes (unit factors and offsets). In every
+other expression only `0` and `1` are written, so `-1` and `-0` too (a
+minus before an allowed literal). Any other number is L0851,
+"`26` is a number in an expression: name it", whose help suggests
+`constant MEANING__COUNT_I := 26;` with the unit of the value beside it
+(`__METRES_I` beside `d__metres_i`). Characters and text are not numbers
+and are written anywhere. Compared: MISRA C (2012) restricts how
+literals are written (suffixes, octal) but not where; JSF AV C++ rule
+151 forbids numeric values in code except to initialise symbolic
+constants, and its rule 151.1 adds nothing for 0 and 1; Ada, SPARK, and
+Rust allow literals anywhere, with linters (Clippy, GNATcheck) flagging
+some. Lane takes JSF's rule into the compiler, with JSF's usual exemption
+of 0 and 1, so every other number in an expression has a name a reader
+and a reviewer can check. The edge cases, decided:
+- **Contracts** (`requires`, `ensures`) follow the rule: a bound in a
+  contract restates a limit the program declares elsewhere, and a name
+  keeps the two in step. In a module the `.liner`'s contracts are
+  checked too.
+- **Views** follow the rule in their start and their length: a view's
+  length is a count read when the program runs, not a size the compiler
+  allocates (`line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]`).
+- **Loop bounds** (`context_x.restarts() < ROUNDS__COUNT_I`) follow the
+  rule: they are the classic unnamed number.
+- **Bit patterns** (`0xFF`) follow the rule, apart from the patterns 0
+  and 1: a mask's meaning is which bits it selects, which a name says
+  (`LOW_BYTE__BITS32 := 0xFF`); hex shows the bits but not why.
+- **`parse_integer`** takes no base (it reads decimal), so there is no
+  base argument to exempt.
+- **Constant initializers** may hold literals even when they also read
+  values known only when the program runs
+  (`constant NEXT__COUNT_I := x__count_i + 2;`), as the rule's first
+  case says; whether those should name their numbers too is LN-210.
 
 Why runtime fractions with unbounded denominators aren't used:
 denominators grow with every operation, reducing them costs a GCD whose
@@ -972,7 +1014,7 @@ start context_each for symbol__character in line__text {
     restart context_each;
 } end context_each
 
-start context_count if context_count.restarts() < 10 {
+start context_count if context_count.restarts() < ROUNDS__COUNT_I {
     ...
     restart context_count;
 } end context_count
@@ -982,7 +1024,8 @@ start context_count if context_count.restarts() < 10 {
   so there's no off-by-one.
 - `context_x.restarts()` is how many times the context has restarted,
   starting at 0: the index in a for-each, the pass number in any loop.
-  `if context_x.restarts() < 10` runs exactly 10 passes. `<=` gets a
+  `if context_x.restarts() < ROUNDS__COUNT_I` runs exactly
+  `ROUNDS__COUNT_I` passes. `<=` gets a
   warning, since it runs one extra pass (L0905).
 - A for-each's bound is the array's length, which gives its termination
   proof and WCET bound for free.
@@ -1375,12 +1418,13 @@ Algorithms over different record types are written per type.
 ### 10.1 Arrays (R42, R56, R99)
 
 ```
-variable samples__volts_q[3] := {
+constant SAMPLES__VOLTS_Q[3] := {
     1,
     2,
     3,
 };
 variable history__volts_q[64] := { all 0 };
+constant LABEL__TEXT := "volts";
 ```
 - Explicit size, plus a complete initializer or the fill form `{ all v }`
   with any value. A size (or a collection's capacity) is constant
@@ -1390,6 +1434,29 @@ variable history__volts_q[64] := { all 0 };
   or `constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;`. A step that
   divides by zero or leaves the 64-bit range is a compile error (L0625). The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
+- **A constant takes its size from its value (R109, implemented in
+  stage 0, on every engine and natively).** A constant written without
+  a size gets the size of its initializer when that is known when
+  compiling: a text literal (`LABEL__TEXT` above is `[5]`), a `{ ... }`
+  list (a list of text: the longest item), an array declared with a
+  size or a row of one, a record field, a view whose length is a
+  constant, or a call to a function whose `return`s all give arrays of
+  one size known when compiling (`constant HASH__TEXT :=
+  keyed_digest_hex__text(...);` is `[32]`, through a module boundary
+  too: each function carries its result's size to its importers). The
+  size is written into the declaration before checking, so the checker,
+  the engines, and native code see a sized constant. When the value's
+  size is known only when the program runs (a parameter `x[]`,
+  `read_file`, a view `for all`, a function returning one of those, or
+  `return`s of different sizes), L0852 says where the size is lost and
+  asks for it to be written. Variables still write their sizes: a
+  variable is a place, sized for what it will hold, not for its first
+  value. Compared: C sizes `char s[] = "abc";` from its initializer but
+  not from a call; Rust's `const` needs its type written, though `let`
+  infers an array's length; Ada's constants take their bounds from the
+  initializer (`X : constant String := F (Y);`), call or not; Zig
+  infers both. Lane follows Ada for constants, since a constant is its
+  value.
 - **Anchored positions (R99).** Every index and every view's start is
   written from an anchor, then optionally `+ term` or `- term`:
   - `first`, the first position: `x[first]`, `x[first + i]`,
@@ -1412,7 +1479,8 @@ variable history__volts_q[64] := { all 0 };
   (`car.history__count_i[last]`), and a call's result
   (`digits__count_i()[last]`). On padded text `last` is the last slot, as
   `.length` is the capacity; `.size()` is the used part. A view's start
-  is a position, `line__text[first + 6 for 7]`, and its length a count.
+  is a position, `line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]`,
+  and its length a count.
   An array's size (`variable x[10]`) is a capacity, and a map's key
   (`m["ab"]`) a key: neither has an anchor. `first` and `last` are
   written only inside the brackets they belong to (L0826), and only as
@@ -1520,9 +1588,10 @@ variable history__volts_q[64] := { all 0 };
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
-`line__text[first + 6 for 7]` is a read-only window of 7 elements
-starting 6 after the first position; `line__text[first + 6 for all]`
-runs to the end. The start is a position, written from an anchor (R99);
+`line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]` is a
+read-only window of `DATE_LENGTH__COUNT_I` elements starting
+`DATE__COUNT_I` after the first position; `line__text[first +
+DATE__COUNT_I for all]` runs to the end (R108 names both numbers). The start is a position, written from an anchor (R99);
 the length is a count. A row of a multi-dimensional array can be viewed
 too: `grid__count_i[first + 1][first for 3]`.
 - A view is read where it is written: as an argument (a `name[]`
@@ -1778,7 +1847,7 @@ finish before the other half fills.
 Built from recipes:
 - seconds, milliseconds, ..., hertz;
 - instant vs. duration: readings and differences (R101), e.g.
-  `unit timestamp_seconds is point of seconds;`;
+  `unit timestamp_seconds is reading of seconds;`;
 - distinct time scales (monotonic, UTC, TAI, GPS) with declared
   conversions, including leap seconds;
 - wrapping hardware counters as `bits` types.
@@ -2078,7 +2147,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   the provisional process built-ins (13.10).
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
-  `unit feet equals 381/1250 metres;`, `unit celsius is point of kelvin
+  `unit feet equals 381/1250 metres;`, `unit celsius is reading of kelvin
   offset 27_315/100;`) and checked as dimensions, scales, and readings
   versus differences when compiling (L0710-L0716); a value stored where
   a unit of the same dimension and another scale (or zero) is wanted

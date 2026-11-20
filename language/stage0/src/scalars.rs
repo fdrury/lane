@@ -460,7 +460,7 @@ mod tests {
             ("    print(\"a\" + 1);\n", 2),
             ("    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n", 3),
             ("    variable f__flag := true;\n    print(-f__flag);\n", 3),
-            ("    variable b__bits8 := 0x1ff;\n", 2),
+            ("    constant TOO_WIDE__BITS8 := 0x1ff;\n", 2),
             ("    variable c__character := \"a\";\n    print(c__character < 1);\n", 3),
             (
                 "    variable n__count_i range ? := 1;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
@@ -477,11 +477,11 @@ mod tests {
     fn uncertain_types_are_left_alone() {
         for body in [
             // A name without a unit may change type in stage 0.
-            "    variable x := 5;\n    x := \"a\";\n    print(x == \"a\");\n",
-            "    variable a__bits8 := 0x0f;\n    print(a__bits8 +% 0x01);\n    print(a__bits8 == 0x0f);\n",
-            "    variable n__count_i range ? := 3;\n    print((n__count_i < 4) and (n__count_i > 1));\n",
+            "    variable x := 1;\n    x := \"a\";\n    print(x == \"a\");\n",
+            "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    print(a__bits8 +% 0x01);\n    print(a__bits8 == LOW_NIBBLE__BITS8);\n",
+            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    print((n__count_i < LIMIT__COUNT_I) and (n__count_i > 1));\n",
             "    variable t__text[4] := \"ab\";\n    print(t__text[first] == \"a\");\n",
-            "    print(to_count(to_bits8(7)) + 1);\n",
+            "    constant SAMPLE__COUNT_I := 7;\n    print(to_count(to_bits8(SAMPLE__COUNT_I)) + 1);\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);

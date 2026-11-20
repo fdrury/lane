@@ -265,22 +265,26 @@ function turned__heading(facing__heading) {
 }
 
 procedure main(void) {
+    constant WALK_STEPS__COUNT_I := 5;
+    constant COUNTED__COUNT_I := 3;
+    constant LARGER_SIDE__COUNT_I := 3;
+    constant SMALLER_SIDE__COUNT_I := 2;
     variable steps__count_i[Heading] range ? := { all 0 };
     variable facing__heading := NORTH__HEADING;
     variable total__count_i range 0 to 10 := 0;
-    start context_walk if total__count_i < 5 {
+    start context_walk if total__count_i < WALK_STEPS__COUNT_I {
         facing__heading := turned__heading(facing__heading);
         steps__count_i[facing__heading]++;
         total__count_i++;
         restart context_walk;
     } end context_walk
-    start context_count if context_count.restarts() < 3 {
+    start context_count if context_count.restarts() < COUNTED__COUNT_I {
         print(context_count.restarts());
         restart context_count;
     } end context_count
     print(steps__count_i);
-    print(squares__count_i(3)[last]);
-    print(squares__count_i(2)[first]);
+    print(squares__count_i(LARGER_SIDE__COUNT_I)[last]);
+    print(squares__count_i(SMALLER_SIDE__COUNT_I)[first]);
     return;
 }
 ";
@@ -289,10 +293,10 @@ procedure main(void) {
 const LINE_FIRST: u32 = 3;
 const LINE_LAST: u32 = 4;
 const LINE_ON: u32 = 9;
-const LINE_WALK: u32 = 26;
-const LINE_STEP: u32 = 28;
-const LINE_COUNT: u32 = 32;
-const LINE_CALL_LAST: u32 = 37;
+const LINE_WALK: u32 = 30;
+const LINE_STEP: u32 = 32;
+const LINE_COUNT: u32 = 36;
+const LINE_CALL_LAST: u32 = 41;
 
 /// Scan the listing of `DEAD_CODE` for each pattern R100 removes, so it
 /// doesn't come back.

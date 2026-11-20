@@ -825,7 +825,7 @@ Undoing steps reads
 ---
 
 #### LN-188: Magic numbers: may expressions contain number literals?
-- Status: decided (R108): number literals only in constant declarations, ranges and sizes, plus `0` and `1` in expressions; being built
+- Status: fixed (COMMIT): R108, number literals only in constant declarations, ranges and sizes, plus `0` and `1` in expressions (L0851)
 - Source: owner question, 2026-11-20
 - Rules: R14, R98
 
@@ -1010,6 +1010,28 @@ Arrays and collections can be empty and can hold nullable elements, but
 are never null as a whole, so `_n` on an array or collection always means
 its elements. Text, once its own type (LN-195), is a single value and may
 be nullable as a whole.
+#### LN-210: A constant computed when the program runs may hold literals
+- Status: decision needed
+- Source: R108 build (AoC and coreutils rewrites)
+- Rules: R108
+
+R108 allows literals in every constant initializer, so
+`constant BASE__COUNT_I := context_pack.restarts() * 4;` names the result
+but not the `4`. The rewrites named such numbers by hand where they found
+them. Open: should L0851 apply inside an initializer that reads a value
+known only when the program runs, keeping literals for constants whose
+value is known when compiling?
+
+#### LN-211: Text has no escapes for alert, backspace, escape, form feed, vertical tab
+- Status: open
+- Source: R108 build (coreutils echo, paste, tr, fold)
+- Rules: R21, R108
+
+Text literals have only the escapes `\\`, `\"`, `\n`, `\t` and `\r`, so
+a byte such as 7 or 27 can't be written as a character and needs a named
+code constant (`ALERT_CODE__COUNT_I`). C and GNU tools write `\a`, `\b`,
+`\e`, `\f` and `\v`; Rust writes `\x1b`. Proposed: `\x` escapes, or the
+five names.
 
 ## Compiler and checker
 
@@ -1129,7 +1151,7 @@ because `first` is 0. Fix: suggest `first + (width__count_i - 1)`, and
 make `first` inside the term L0826.
 
 #### LN-092: A text constant from a call needs its size written
-- Status: decided (R109): a constant takes its size from its value; being built
+- Status: fixed (COMMIT): R109, a constant takes its size from its value (L0852 when it is known only when the program runs)
 - Source: AoC 2016 finding 43
 - Rules: R42; L0609
 
@@ -1159,7 +1181,7 @@ and sections 4.5 and 13.7 still use `round_down`, `round_up` and
 `round_nearest`.
 
 #### LN-096: `point`, `of` and `offset` aren't reserved yet
-- Status: decided (R101): the keyword is `reading`, reserved everywhere; being built
+- Status: fixed (COMMIT): R101's keyword is `reading`; `reading`, `of` and `offset` are reserved everywhere, and `is point of` is L0850
 - Source: notes R93 status
 - Rules: R93
 

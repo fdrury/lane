@@ -6,8 +6,8 @@
 unit kelvin;
 unit rankine equals 5/9 kelvin;
 unit centikelvin equals 1/100 kelvin;
-unit celsius is point of kelvin offset 27_315/100;
-unit fahrenheit is point of rankine offset 45_967/100;
-unit absolute_centikelvin is point of centikelvin;
+unit celsius is reading of kelvin offset 27_315/100;
+unit fahrenheit is reading of rankine offset 45_967/100;
+unit absolute_centikelvin is reading of centikelvin;
 // `seconds` is declared in units.recipe.
-unit timestamp_seconds is point of seconds;
+unit timestamp_seconds is reading of seconds;

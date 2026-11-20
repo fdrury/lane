@@ -73,7 +73,7 @@ COMMANDS
       units that the programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
       `unit feet equals 381/1250 metres;` one that converts, and
-      `unit celsius is point of kelvin offset 27_315/100;` a scale of
+      `unit celsius is reading of kelvin offset 27_315/100;` a scale of
       readings (points such as temperatures or time stamps), whose
       differences are kelvin. A value's unit is in its name
       (`speed__metres_per_second_i`), and the checker makes sure the
@@ -156,10 +156,11 @@ COMMANDS
       Full explanation of an error code, with how to fix it.
 
   keywords [--json]
-      Lists every keyword with its kind, marked current, contextual, or
-      planned (contextual ones mean something in one construct only, and
-      neither they nor planned ones are reserved). Editor syntax colouring
-      in editors/ is checked against this list.
+      Lists every keyword with its kind, marked current or planned.
+      Current keywords are reserved everywhere, in any case (R93), so
+      `reading` or `Of` can't be a name; planned ones are not reserved
+      yet. Editor syntax colouring in editors/ is checked against this
+      list.
 
   preheat
       Checks your installation and explains anything that is wrong.
@@ -191,7 +192,23 @@ RANGES OF WHOLE NUMBERS
   hex and binary), so a missing digit shows: 4_294_967_295, 0xFFFF_FFFF.
   Five digits or more must be grouped this way, four or fewer never are
   (L0107). Division says how it rounds unless it is exact (L0717):
-      variable half__count_i range ? := (total__count_i / 2).round_toward_zero();
+      variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
+
+NUMBERS HAVE NAMES
+  A number is written only where it gets a name or a size: a constant's
+  initializer, a range, the size of an array, text, or collection, and
+  recipes. In every other expression only `0` and `1` appear (and so
+  `-1`); any other number is a constant named for what it means (L0851):
+      constant LETTERS__COUNT_I := 26;
+      start context_letters if context_letters.restarts() < LETTERS__COUNT_I {
+  That holds in contracts, indices (`x[first + HEADER__COUNT_I]`), view
+  lengths, loop bounds, and masks (`LOW_BYTE__BITS32 := 0xFF`).
+  Characters and text are not numbers, and are written anywhere.
+
+  A constant takes its size from its value when that is known while
+  compiling, so it needs no size of its own (L0852 says when it isn't):
+      constant GREETING__TEXT := "hello";               // [5]
+      constant HASH__TEXT := md5_hex__text(input__text); // [32]
 
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)
@@ -269,12 +286,13 @@ POSITIONS: ANCHORED INDICES
       x[last]             the last position; `x[last - 1]` before it
       line__text[line__text.size()]      just after the used text
       x[context_walk.restarts()]         the pass number of a context
-      line__text[first + 6 for 7]        a view: 7 elements from there
+      line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]
+                                         a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
   has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
   dimension has its own anchor: `grid[first + y][first + x]`. A bare
   number or name, `x[0]` or `x[i]`, is an error (L0827) that says what
-  to write. An array's size (`x[10]`) and a view's length (`for 7`) are
+  to write. An array's size (`x[10]`) and a view's length (`for N`) are
   counts, not positions, and a map's key (`m["ab"]`) is a key. On text
   `last` is the last slot (as `.length` is the capacity). Positions
   that `find` and `index_of` give count from `first`:

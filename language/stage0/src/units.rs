@@ -7,7 +7,7 @@
 //! a base unit, its own dimension, `unit metres_per_second is metres /
 //! seconds;` a compound unit, a product and quotient of declared units,
 //! `unit feet equals 381/1250 metres;` a scaled unit (R25), and
-//! `unit celsius is point of kelvin offset 27_315/100;` a reading scale
+//! `unit celsius is reading of kelvin offset 27_315/100;` a reading scale
 //! (R101). `count` is built in and dimensionless. Each unit is a dimension
 //! (each base unit's power) and an exact rational scale relative to the
 //! base units, so `metres / seconds` is `metres_per_second`, and
@@ -456,7 +456,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                         format!(" offset {}", p.offset.show_decimal())
                     };
                     let what = format!(
-                        "a reading: point of {}{offset}, so 0 {} is {} {}",
+                        "a reading: reading of {}{offset}, so 0 {} is {} {}",
                         p.of,
                         d.name,
                         p.zero.show_decimal(),
@@ -870,7 +870,7 @@ impl UnitChecker {
             done.insert(name.to_string(), None);
             return None;
         }
-        if let Some(of) = &u.point_of {
+        if let Some(of) = &u.reading_of {
             let start = self.diags.len();
             path.push(name.to_string());
             let dim = self.point(u, of, defs, done, path);
@@ -993,8 +993,8 @@ impl UnitChecker {
     ) -> Option<(Dim, Ratio)> {
         match &e.kind {
             ExprKind::Name(n) if n.norm == "count" => Some((Dim::new(), Ratio::ONE)),
-            ExprKind::Name(n) if defs.get(&n.norm).is_some_and(|d| d.point_of.is_some()) => {
-                let of = &defs[&n.norm].point_of.as_ref().expect("checked").norm;
+            ExprKind::Name(n) if defs.get(&n.norm).is_some_and(|d| d.reading_of.is_some()) => {
+                let of = &defs[&n.norm].reading_of.as_ref().expect("checked").norm;
                 self.err(
                     "L0711",
                     n.span,
@@ -1051,7 +1051,7 @@ impl UnitChecker {
         }
     }
 
-    /// A reading scale (R101), `unit celsius is point of kelvin offset
+    /// A reading scale (R101), `unit celsius is reading of kelvin offset
     /// 27_315/100;`: the difference unit's dimension and scale, with the
     /// reading's zero recorded. `None` (reported) if it is broken.
     fn point(
@@ -1062,7 +1062,7 @@ impl UnitChecker {
         done: &mut HashMap<String, Option<(Dim, Ratio)>>,
         path: &mut Vec<String>,
     ) -> Option<(Dim, Ratio)> {
-        let example = "e.g. `unit celsius is point of kelvin offset 27_315/100;` or `unit timestamp_seconds is point of seconds;`";
+        let example = "e.g. `unit celsius is reading of kelvin offset 27_315/100;` or `unit timestamp_seconds is reading of seconds;`";
         let problem = if of.norm == "count" {
             Some(format!(
                 "a reading is a point on a measured scale, and `count` has no unit; declare one: `unit {};`",
@@ -1074,10 +1074,10 @@ impl UnitChecker {
                     "`{}` is not a declared unit; declare its difference unit first: `unit {};`",
                     of.text, of.norm
                 )),
-                Some(d) if d.point_of.is_some() => Some(format!(
-                    "`{}` is a reading itself; a reading is a point of a difference unit, such as `{}`",
+                Some(d) if d.reading_of.is_some() => Some(format!(
+                    "`{}` is a reading itself; a reading scale is a reading of a difference unit, such as `{}`",
                     of.text,
-                    d.point_of.as_ref().expect("checked").norm
+                    d.reading_of.as_ref().expect("checked").norm
                 )),
                 Some(_) => None,
             }
@@ -1218,7 +1218,7 @@ impl UnitChecker {
                 name.text
             ),
             format!(
-                "a scale with an offset measures readings (R101): declare it as a point of its difference unit, e.g. `unit {} is point of kelvin offset 27_315/100;`",
+                "a scale with an offset measures readings (R101): declare it as a reading of its difference unit, e.g. `unit {} is reading of kelvin offset 27_315/100;`",
                 name.norm
             ),
         );

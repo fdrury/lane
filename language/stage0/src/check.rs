@@ -3848,10 +3848,17 @@ impl Checker {
                 format!("`{}` is not an array", name.text),
             );
             if names::unit(&name.norm) == Some("text") {
-                d = d.with_help(format!(
-                    "text is indexed as an array of characters, so it needs a size: declare it as `{}[N] := \"...\";`",
-                    name.text
-                ));
+                d = d.with_help(if sym.kind == SymKind::Constant {
+                    format!(
+                        "text is indexed as an array of characters, so it needs a size: a constant takes it from its value when that has one known when compiling (R109); otherwise write it, `{}[N]`",
+                        name.text
+                    )
+                } else {
+                    format!(
+                        "text is indexed as an array of characters, so it needs a size: declare it as `{}[N]`",
+                        name.text
+                    )
+                });
             }
             self.diags.push(d);
         } else {
@@ -3877,7 +3884,7 @@ impl Checker {
                 "L0810",
                 i.span,
                 format!("a view's length is a whole number, and this is a {desc}"),
-                "the length counts elements: `line__text[first + 6 for 7]`",
+                "the length counts elements: `line__text[first + at__count_i for WIDTH__COUNT_I]`",
             );
         }
     }
@@ -3946,7 +3953,7 @@ impl Checker {
                     "a view is a window into an array, and {} is a {desc}",
                     self.show(base)
                 ),
-                "view an array or text: `line__text[first + 6 for 7]`",
+                "view an array or text: `line__text[first + at__count_i for WIDTH__COUNT_I]`",
             );
         }
         // A view's start is a position (R99); its length is a count.
@@ -4578,7 +4585,7 @@ impl Checker {
                     "L0823",
                     e.span,
                     "a view is read where it is written, so it can't be used here",
-                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[0 for 4];`",
+                    "pass it to a `name[]` parameter or a text method, loop over it with `for`, compare it with `==`, or copy it into an array: `variable word__text[8] := line__text[first for WIDTH__COUNT_I];`",
                 );
             }
             ExprKind::Index { base, indices } => {

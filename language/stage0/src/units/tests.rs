@@ -116,7 +116,7 @@ fn bad_unit_declarations() {
 
 #[test]
 fn undeclared_units_are_reported_once_with_the_line_to_add() {
-    let src = "variable a__teaspoons_i range -1_000_000_000 to 1_000_000_000 := 1;\nvariable b__teaspoons_i range -1_000_000_000 to 1_000_000_000 := 2;\nfunction f__points_i(x__points_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__points_i;\n}\n";
+    let src = "constant SERVING__TEASPOONS_I := 2;\nvariable a__teaspoons_i range -1_000_000_000 to 1_000_000_000 := 1;\nvariable b__teaspoons_i range -1_000_000_000 to 1_000_000_000 := SERVING__TEASPOONS_I;\nfunction f__points_i(x__points_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__points_i;\n}\n";
     let d = diags(src);
     let got: Vec<&str> = d.iter().map(|d| d.code).collect();
     assert_eq!(got, vec!["L0710", "L0710"], "{d:#?}");
@@ -168,7 +168,7 @@ fn undeclared_units_are_reported_once_with_the_line_to_add() {
 
 #[test]
 fn same_unit_for_addition_comparison_and_their_friends() {
-    let decls = "    variable d__metres_i range ? := 1;\n    variable e__metres_i range ? := 2;\n    variable t__seconds_i range ? := 3;\n    variable n__count_i range ? := 4;\n    variable f__flag := false;\n";
+    let decls = "    constant GAP__METRES_I := 2;\n    constant WAIT__SECONDS_I := 3;\n    constant LAPS__COUNT_I := 4;\n    variable d__metres_i range ? := 1;\n    variable e__metres_i range ? := GAP__METRES_I;\n    variable t__seconds_i range ? := WAIT__SECONDS_I;\n    variable n__count_i range ? := LAPS__COUNT_I;\n    variable f__flag := false;\n";
     let ok = |line: &str| {
         let got = body_codes(&format!("{decls}{line}"));
         assert!(got.is_empty(), "{line}: {got:?}");
@@ -178,8 +178,8 @@ fn same_unit_for_addition_comparison_and_their_friends() {
         assert_eq!(got, vec!["L0712"], "{line}");
     };
     ok("    d__metres_i := d__metres_i + e__metres_i;\n");
-    ok("    d__metres_i := (d__metres_i - e__metres_i) + 5;\n");
-    ok("    f__flag := d__metres_i < 5;\n");
+    ok("    d__metres_i := (d__metres_i - e__metres_i) + 1;\n");
+    ok("    f__flag := d__metres_i < 1;\n");
     ok("    d__metres_i += e__metres_i;\n");
     ok("    d__metres_i++;\n");
     ok("    d__metres_i := minimum(d__metres_i, e__metres_i);\n");
@@ -200,7 +200,7 @@ fn same_unit_for_addition_comparison_and_their_friends() {
     // is `count`.
     ok("    d__metres_i := d__metres_i rem e__metres_i;\n");
     ok("    d__metres_i := d__metres_i mod n__count_i;\n");
-    ok("    d__metres_i := d__metres_i mod 7;\n");
+    ok("    d__metres_i := d__metres_i mod 1;\n");
     bad("    d__metres_i := d__metres_i mod t__seconds_i;\n");
     bad("    n__count_i := n__count_i rem d__metres_i;\n");
     // `last` is a position, so it is a count (R99).
@@ -223,7 +223,7 @@ fn same_unit_for_addition_comparison_and_their_friends() {
 
 #[test]
 fn multiplication_and_division_combine_dimensions() {
-    let decls = "    variable speed__kilometres_per_second_i range ? := 3;\n    variable flown__seconds_i range ? := 4;\n    variable distance__kilometres_i range ? := 0;\n    variable side__feet_i range ? := 2;\n    variable n__count_i range ? := 5;\n";
+    let decls = "    constant CRUISE__KILOMETRES_PER_SECOND_I := 3;\n    constant FLIGHT__SECONDS_I := 4;\n    constant EDGE__FEET_I := 2;\n    constant PASSES__COUNT_I := 5;\n    constant LEGS__COUNT_I := 2;\n    variable speed__kilometres_per_second_i range ? := CRUISE__KILOMETRES_PER_SECOND_I;\n    variable flown__seconds_i range ? := FLIGHT__SECONDS_I;\n    variable distance__kilometres_i range ? := 0;\n    variable side__feet_i range ? := EDGE__FEET_I;\n    variable n__count_i range ? := PASSES__COUNT_I;\n";
     let ok = |line: &str| {
         let got = body_codes(&format!("{decls}{line}"));
         assert!(got.is_empty(), "{line}: {got:?}");
@@ -233,7 +233,7 @@ fn multiplication_and_division_combine_dimensions() {
     ok("    variable area__square_feet_i range ? := side__feet_i * side__feet_i;\n");
     ok("    variable rate__hertz_i range ? := (n__count_i / flown__seconds_i).round_toward_zero();\n");
     ok("    variable per__hertz_i range ? := (1 / flown__seconds_i).round_toward_zero();\n");
-    ok("    distance__kilometres_i := ((n__count_i * distance__kilometres_i) / 2).round_toward_zero();\n");
+    ok("    distance__kilometres_i := ((n__count_i * distance__kilometres_i) / LEGS__COUNT_I).round_toward_zero();\n");
     ok("    n__count_i := (distance__kilometres_i / distance__kilometres_i).round_toward_zero();\n");
     ok("    variable a__metres_per_second_squared_i range ? := 0;\n    variable v__metres_per_second_i range ? := a__metres_per_second_squared_i * flown__seconds_i;\n");
     // The owner's example: kilometres per second times seconds is
@@ -267,14 +267,17 @@ fn multiplication_and_division_combine_dimensions() {
 
 #[test]
 fn stores_need_the_destination_unit() {
-    let fns = "function stretch__metres_i(by__metres_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return by__metres_i * 2;\n}\n";
+    let fns = "function stretch__metres_i(by__metres_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return by__metres_i * STRETCH__COUNT_I;\n}\nconstant STRETCH__COUNT_I := 2;\nconstant REACH__METRES_I := 5;\n";
     let errors = |body: &str| {
         codes(&format!(
             "{fns}{}",
             crate::tests::main_with(&format!("    variable t__seconds_i range ? := 1;\n{body}"))
         ))
     };
-    assert!(errors("    variable d__metres_i range ? := stretch__metres_i(5);\n").is_empty());
+    assert!(
+        errors("    variable d__metres_i range ? := stretch__metres_i(REACH__METRES_I);\n")
+            .is_empty()
+    );
     for body in [
         "    variable d__metres_i range ? := t__seconds_i;\n",
         "    variable d__metres_i range ? := 0;\n    d__metres_i := t__seconds_i;\n",
@@ -331,22 +334,22 @@ fn record_fields_take_their_names_units() {
     });
     let src = |length: &str| {
         crate::tests::main_with(&format!(
-            "    variable t__seconds_i range ? := 2;\n    variable Trip__Leg := Leg {{\n        length__metres_i := {length},\n        time__seconds_i := t__seconds_i,\n    }};\n    variable s__metres_per_second_i range ? := (Trip__Leg.length__metres_i / Trip__Leg.time__seconds_i).round_toward_zero();\n    print(s__metres_per_second_i);\n"
+            "    constant LEG_TIME__SECONDS_I := 2;\n    variable t__seconds_i range ? := LEG_TIME__SECONDS_I;\n    variable Trip__Leg := Leg {{\n        length__metres_i := {length},\n        time__seconds_i := t__seconds_i,\n    }};\n    variable s__metres_per_second_i range ? := (Trip__Leg.length__metres_i / Trip__Leg.time__seconds_i).round_toward_zero();\n    print(s__metres_per_second_i);\n"
         ))
     };
     let codes = |s: &str| -> Vec<&str> { diags_with(&r, s).iter().map(|d| d.code).collect() };
-    assert!(codes(&src("3")).is_empty(), "{:?}", codes(&src("3")));
+    assert!(codes(&src("1")).is_empty(), "{:?}", codes(&src("1")));
     assert_eq!(codes(&src("t__seconds_i")), vec!["L0713"]);
 }
 
 #[test]
 fn indices_and_sizes_are_counts() {
-    let decls = "    variable d__metres_i range ? := 1;\n    variable a__count_i[4] range ? := { all 0 };\n    variable line__text[8] := \"abcdefgh\";\n";
+    let decls = "    constant SLOT__COUNT_I := 2;\n    constant TAIL__COUNT_I := 3;\n    constant SPAN__COUNT_I := 2;\n    variable d__metres_i range ? := 1;\n    variable a__count_i[4] range ? := { all 0 };\n    variable line__text[8] := \"abcdefgh\";\n";
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
-        "    a__count_i[first + 2] := a__count_i[first + to_count(d__metres_i)];\n",
+        "    a__count_i[first + SLOT__COUNT_I] := a__count_i[first + to_count(d__metres_i)];\n",
         "    a__count_i[last - 1] := a__count_i[last];\n",
-        "    print(line__text[last - 3 for 2]);\n",
+        "    print(line__text[last - TAIL__COUNT_I for SPAN__COUNT_I]);\n",
     ] {
         assert!(check(fine).is_empty(), "{fine}: {:?}", check(fine));
     }
@@ -354,7 +357,7 @@ fn indices_and_sizes_are_counts() {
     for bad in [
         "    a__count_i[first + d__metres_i] := 1;\n",
         "    print(line__text[last - d__metres_i]);\n",
-        "    print(line__text[first + d__metres_i for 2]);\n",
+        "    print(line__text[first + d__metres_i for SPAN__COUNT_I]);\n",
     ] {
         assert_eq!(check(bad), vec!["L0712"], "{bad}");
     }
@@ -377,7 +380,7 @@ fn indices_and_sizes_are_counts() {
 
 #[test]
 fn built_ins_have_units() {
-    let decls = "    variable d__metres_i range ? := 1;\n    variable n__count_i range ? := 2;\n    variable c__character := \"a\";\n";
+    let decls = "    constant DIGITS__COUNT_I := 2;\n    variable d__metres_i range ? := 1;\n    variable n__count_i range ? := DIGITS__COUNT_I;\n    variable c__character := \"a\";\n";
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    n__count_i := character_code(c__character) - character_code(\"0\");\n",
@@ -402,12 +405,16 @@ fn built_ins_have_units() {
 
 #[test]
 fn to_count_is_listed_and_runs_on_both_engines() {
-    let src = "procedure main(void) {
-    variable d__metres_i range ? := 7;
-    variable t__seconds_i range ? := 2;
+    let src = "constant RUN__METRES_I := 7;
+constant PACE__SECONDS_I := 2;
+constant MARKER__BITS8 := 0x10;
+
+procedure main(void) {
+    variable d__metres_i range ? := RUN__METRES_I;
+    variable t__seconds_i range ? := PACE__SECONDS_I;
     print(to_count(d__metres_i) + 1);
     print(to_count((d__metres_i / t__seconds_i).round_toward_zero()));
-    print(to_count(0x10));
+    print(to_count(MARKER__BITS8));
     return;
 }
 ";
@@ -425,7 +432,7 @@ fn to_count_is_listed_and_runs_on_both_engines() {
         "{listing}"
     );
     assert!(
-        listing.contains("main.lane:4:11  to_count(d__metres_i)  strips metres (to count)"),
+        listing.contains("main.lane:8:11  to_count(d__metres_i)  strips metres (to count)"),
         "{listing}"
     );
     assert!(
@@ -483,9 +490,26 @@ fn conversion_codes(body: &str) -> Vec<&'static str> {
 pub(crate) fn conversion_program() -> (String, &'static str) {
     let src = "constant MILE__FEET_I := 5280;
 constant MILE__METRES_I := MILE__FEET_I.round_nearest_even();
+constant DOUBLING__COUNT_I := 2;
+constant TRAIL__KILOMETRES_I := 3;
+constant DESCENT__FEET_I := -1000;
+constant RULER__INCHES_I := 1000;
+constant CRUISE__KILOMETRES_PER_HOUR_I := 90;
+constant BREEZE__KNOTS_I := 20;
+constant HALF_HOUR__SECONDS_I := 1800;
+constant TIES__HALF_METRES_I := {
+    1,
+    3,
+    5,
+    -1,
+    -3,
+    -5,
+};
+constant SURVEY__METRES_I := 100;
+constant LEG_TIME__SECONDS_I := 60;
 
 function doubled__metres_i(d__metres_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
-    return d__metres_i * 2;
+    return d__metres_i * DOUBLING__COUNT_I;
 }
 
 function in_feet__feet_i(d__metres_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
@@ -493,23 +517,16 @@ function in_feet__feet_i(d__metres_i range -1_000_000_000 to 1_000_000_000) rang
 }
 
 procedure main(void) {
-    variable k__kilometres_i range ? := 3;
+    variable k__kilometres_i range ? := TRAIL__KILOMETRES_I;
     variable m__metres_i range ? := k__kilometres_i;
-    variable f__feet_i range ? := -1000;
-    variable i__inches_i range ? := 1000;
-    variable speed__kilometres_per_hour_i range ? := 90;
+    variable f__feet_i range ? := DESCENT__FEET_I;
+    variable i__inches_i range ? := RULER__INCHES_I;
+    variable speed__kilometres_per_hour_i range ? := CRUISE__KILOMETRES_PER_HOUR_I;
     variable v__metres_per_second_i range ? := speed__kilometres_per_hour_i.round_nearest_even();
-    variable wind__knots_i range ? := 20;
-    variable flown__seconds_i range ? := 1800;
+    variable wind__knots_i range ? := BREEZE__KNOTS_I;
+    variable flown__seconds_i range ? := HALF_HOUR__SECONDS_I;
     variable far__kilometres_i range ? := (speed__kilometres_per_hour_i * flown__seconds_i).round_nearest_even();
-    variable halves__half_metres_i[6] range ? := {
-        1,
-        3,
-        5,
-        -1,
-        -3,
-        -5,
-    };
+    variable halves__half_metres_i[6] range ? := TIES__HALF_METRES_I;
     variable row__metres_i[2] range ? := { all k__kilometres_i };
     variable n__metres_ni range ? := k__kilometres_i;
     variable q__metres_i_queue[2] range ? := {
@@ -519,12 +536,12 @@ procedure main(void) {
     variable map__count_i_to_metres_i_map[2] range ? := {};
     variable Trip__Leg := Leg {
         length__metres_i := k__kilometres_i,
-        time__seconds_i := 60,
+        time__seconds_i := LEG_TIME__SECONDS_I,
     };
     print(MILE__METRES_I);
     print(m__metres_i);
     print(doubled__metres_i(k__kilometres_i));
-    print(in_feet__feet_i(100) + 1);
+    print(in_feet__feet_i(SURVEY__METRES_I) + 1);
     m__metres_i := f__feet_i.round_nearest_even();
     print(m__metres_i);
     m__metres_i := i__inches_i.round_nearest_even();
@@ -647,7 +664,7 @@ fn conversions_run_on_both_engines() {
         Ok(out.to_string())
     );
     // The result must fit (the VM's whole numbers are 128-bit).
-    let big = "    variable big__kilometres_i range -1_000_000_000 to 1_000_000_000 := 1_000_000_000_000_000_000_000_000_000_000_000_000;\n    variable m__metres_i range ? := 0;\n    m__metres_i := big__kilometres_i;\n    print(m__metres_i);\n";
+    let big = "    constant VAST__KILOMETRES_I := 1_000_000_000_000_000_000_000_000_000_000_000_000;\n    variable big__kilometres_i range -1_000_000_000 to 1_000_000_000 := VAST__KILOMETRES_I;\n    variable m__metres_i range ? := 0;\n    m__metres_i := big__kilometres_i;\n    print(m__metres_i);\n";
     assert_eq!(
         crate::tests::run_in(
             &conversions(),
@@ -667,8 +684,8 @@ fn every_implicit_conversion_is_listed() {
     let listing = super::listing(&program, "main.lane");
     for line in [
         "main.lane:2:28  `MILE__FEET_I` into `MILE__METRES_I`: feet -> metres, × 381/1250 (rounds to nearest, ties to even)",
-        "main.lane:9:12  `d__metres_i` into the result of `in_feet__feet_i`: metres -> feet, × 1250/381 (rounds to nearest, ties to even)",
-        "main.lane:14:37  `k__kilometres_i` into `m__metres_i`: kilometres -> metres, × 1000 (exact)",
+        "main.lane:26:12  `d__metres_i` into the result of `in_feet__feet_i`: metres -> feet, × 1250/381 (rounds to nearest, ties to even)",
+        "main.lane:31:37  `k__kilometres_i` into `m__metres_i`: kilometres -> metres, × 1000 (exact)",
         "`k__kilometres_i` into parameter `d__metres_i` of `doubled__metres_i`: kilometres -> metres, × 1000 (exact)",
         "`speed__kilometres_per_hour_i` into `v__metres_per_second_i`: kilometres_per_hour -> metres_per_second, × 5/18 (rounds to nearest, ties to even)",
         "`wind__knots_i` into `v__metres_per_second_i`: knots -> metres_per_second, × 463/900 (rounds to nearest, ties to even)",
@@ -689,7 +706,7 @@ fn every_implicit_conversion_is_listed() {
 
 #[test]
 fn conversions_only_where_a_value_is_stored() {
-    let decls = "    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := 2;\n    variable fs__feet_i[2] range ? := { all 3 };\n    variable on__flag := false;\n";
+    let decls = "    constant WIDTH__METRES_I := 2;\n    constant STRIDE__FEET_I := 3;\n    constant SCALE_NUMERATOR__COUNT_I := 1250;\n    constant SCALE_DENOMINATOR__COUNT_I := 381;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable fs__feet_i[2] range ? := { all STRIDE__FEET_I };\n    variable on__flag := false;\n";
     let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
     // Operations need the same scale: the message says how to convert.
     for line in [
@@ -724,7 +741,7 @@ fn conversions_only_where_a_value_is_stored() {
     for line in [
         "    variable n__count_i range ? := ((a__feet_i * b__metres_i) / (b__metres_i * a__feet_i)).round_toward_zero();\n",
         // The division rounds first (R104), then the conversion.
-        "    b__metres_i := ((a__feet_i * 1250) / 381).round_toward_zero().round_toward_negative();\n",
+        "    b__metres_i := ((a__feet_i * SCALE_NUMERATOR__COUNT_I) / SCALE_DENOMINATOR__COUNT_I).round_toward_zero().round_toward_negative();\n",
     ] {
         assert!(check(line).is_empty(), "{line}: {:?}", check(line));
     }
@@ -758,7 +775,7 @@ fn conversions_only_where_a_value_is_stored() {
 
 #[test]
 fn rounding_is_written_where_a_conversion_can_round() {
-    let decls = "    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := 2;\n    variable k__kilometres_i range ? := 3;\n    variable fs__feet_i[2] range ? := { all 3 };\n";
+    let decls = "    constant WIDTH__METRES_I := 2;\n    constant TRAIL__KILOMETRES_I := 3;\n    constant STRIDE__FEET_I := 3;\n    constant DOUBLING__COUNT_I := 2;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable k__kilometres_i range ? := TRAIL__KILOMETRES_I;\n    variable fs__feet_i[2] range ? := { all STRIDE__FEET_I };\n";
     let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
     // Exact conversions are implicit; one that can round says how.
     for line in [
@@ -783,11 +800,11 @@ fn rounding_is_written_where_a_conversion_can_round() {
     );
     // An operation is parenthesized in the suggestion.
     let d = conversion_diags(&crate::tests::main_with(&format!(
-        "{decls}    b__metres_i := a__feet_i * 2;\n"
+        "{decls}    b__metres_i := a__feet_i * DOUBLING__COUNT_I;\n"
     )));
     assert!(
         d[0].message
-            .contains("say how: `(a__feet_i * 2).round_toward_negative()`"),
+            .contains("say how: `(a__feet_i * DOUBLING__COUNT_I).round_toward_negative()`"),
         "{}",
         d[0].message
     );
@@ -835,7 +852,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
     );
     // The rounding methods take nothing, and can't be redeclared.
     assert_eq!(
-        check("    b__metres_i := a__feet_i.round_toward_negative(2);\n"),
+        check("    b__metres_i := a__feet_i.round_toward_negative(1);\n"),
         vec!["L0808"]
     );
     assert!(
@@ -856,15 +873,15 @@ pub(crate) const READINGS: &str = "// Readings and differences (R101).
 unit kelvin;
 unit rankine equals 5/9 kelvin;
 unit centikelvin equals 1/100 kelvin;
-unit celsius is point of kelvin offset 27_315/100;
-unit fahrenheit is point of rankine offset 45_967/100;
-unit absolute_kelvin is point of kelvin;
-unit absolute_centikelvin is point of centikelvin;
+unit celsius is reading of kelvin offset 27_315/100;
+unit fahrenheit is reading of rankine offset 45_967/100;
+unit absolute_kelvin is reading of kelvin;
+unit absolute_centikelvin is reading of centikelvin;
 unit seconds;
 unit minutes equals 60 seconds;
-unit timestamp_seconds is point of seconds;
-unit clock_minutes is point of minutes offset 1/2;
-unit early_seconds is point of seconds offset -5;
+unit timestamp_seconds is reading of seconds;
+unit clock_minutes is reading of minutes offset 1/2;
+unit early_seconds is reading of seconds offset -5;
 ";
 
 pub(crate) fn readings() -> Vec<Recipe> {
@@ -883,7 +900,29 @@ fn reading_diags(src: &str) -> Vec<Diagnostic> {
 /// stamps, and ties on a clock whose 0 is half a minute in. Shared with
 /// the native differential tests.
 pub(crate) fn reading_program() -> (String, &'static str) {
-    let src = "function warming__kelvin_i(from__celsius_i range -1_000_000_000 to 1_000_000_000, to__celsius_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
+    let src = "constant TEMPERATURES__CELSIUS_I := {
+    -40,
+    -3,
+    0,
+    37,
+    100,
+};
+constant SAMPLE_STAMPS__TIMESTAMP_SECONDS_I := {
+    -60,
+    0,
+    60,
+    120,
+};
+constant DEPARTURE__TIMESTAMP_SECONDS_I := 36_000;
+constant DURATION__SECONDS_I := 9000;
+constant MORNING__CELSIUS_I := -3;
+constant AFTERNOON__CELSIUS_I := 12;
+constant DRIFT__RANKINE_I := -7;
+constant ROOM__CELSIUS_I := 20;
+constant CAP__CELSIUS_I := 30;
+constant BOILING__CELSIUS_I := 100;
+
+function warming__kelvin_i(from__celsius_i range -1_000_000_000 to 1_000_000_000, to__celsius_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     return to__celsius_i - from__celsius_i;
 }
 
@@ -893,19 +932,8 @@ function absolute__absolute_kelvin_i(t__celsius_i range -1_000_000_000 to 1_000_
 }
 
 procedure main(void) {
-    variable temps__celsius_i[5] range ? := {
-        -40,
-        -3,
-        0,
-        37,
-        100,
-    };
-    variable stamps__timestamp_seconds_i[4] range ? := {
-        -60,
-        0,
-        60,
-        120,
-    };
+    variable temps__celsius_i[5] range ? := TEMPERATURES__CELSIUS_I;
+    variable stamps__timestamp_seconds_i[4] range ? := SAMPLE_STAMPS__TIMESTAMP_SECONDS_I;
     variable f__fahrenheit_i range -1_000_000_000 to 1_000_000_000 := 0;
     variable c__celsius_i range -1_000_000_000 to 1_000_000_000 := 0;
     variable k__absolute_centikelvin_i range ? := 0;
@@ -913,8 +941,8 @@ procedure main(void) {
     variable r__rankine_i range ? := 0;
     variable m__clock_minutes_i range ? := 0;
     variable e__early_seconds_i range ? := 0;
-    variable takeoff__timestamp_seconds_i range ? := 36_000;
-    variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + 9000;
+    variable takeoff__timestamp_seconds_i range ? := DEPARTURE__TIMESTAMP_SECONDS_I;
+    variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + DURATION__SECONDS_I;
     variable flight__seconds_i range ? := landing__timestamp_seconds_i - takeoff__timestamp_seconds_i;
     start context_each for t__celsius_i in temps__celsius_i {
         f__fahrenheit_i := t__celsius_i.round_toward_negative();
@@ -934,21 +962,21 @@ procedure main(void) {
         print(absolute__absolute_kelvin_i(t__celsius_i));
         restart context_each;
     } end context_each
-    d__kelvin_i := warming__kelvin_i(-3, 12);
+    d__kelvin_i := warming__kelvin_i(MORNING__CELSIUS_I, AFTERNOON__CELSIUS_I);
     r__rankine_i := d__kelvin_i.round_nearest_even();
     print(r__rankine_i);
-    r__rankine_i := -7;
+    r__rankine_i := DRIFT__RANKINE_I;
     d__kelvin_i := r__rankine_i.round_toward_negative();
     print(d__kelvin_i);
     d__kelvin_i := r__rankine_i.round_toward_positive();
     print(d__kelvin_i);
     d__kelvin_i := r__rankine_i.round_nearest_even();
     print(d__kelvin_i);
-    c__celsius_i := 20;
+    c__celsius_i := ROOM__CELSIUS_I;
     c__celsius_i := c__celsius_i - d__kelvin_i;
     print(c__celsius_i);
-    print(minimum(c__celsius_i, 30));
-    print(100 - c__celsius_i);
+    print(minimum(c__celsius_i, CAP__CELSIUS_I));
+    print(BOILING__CELSIUS_I - c__celsius_i);
     start context_stamps for s__timestamp_seconds_i in stamps__timestamp_seconds_i {
         m__clock_minutes_i := s__timestamp_seconds_i.round_nearest_even();
         print(m__clock_minutes_i);
@@ -991,21 +1019,21 @@ fn reading_scales_are_declared_as_points() {
     assert!(d.is_empty(), "{d:#?}");
     let listing = super::listing(&program, "main.lane");
     for line in [
-        "celsius               a reading: point of kelvin offset 273.15, so 0 celsius is 273.15 kelvin  (readings.recipe)",
-        "fahrenheit            a reading: point of rankine offset 459.67, so 0 fahrenheit is 45967/180 kelvin",
-        "timestamp_seconds     a reading: point of seconds, so 0 timestamp_seconds is 0 seconds",
-        "clock_minutes         a reading: point of minutes offset 0.5, so 0 clock_minutes is 30 seconds",
-        "early_seconds         a reading: point of seconds offset -5, so 0 early_seconds is -5 seconds",
+        "celsius               a reading: reading of kelvin offset 273.15, so 0 celsius is 273.15 kelvin  (readings.recipe)",
+        "fahrenheit            a reading: reading of rankine offset 459.67, so 0 fahrenheit is 45967/180 kelvin",
+        "timestamp_seconds     a reading: reading of seconds, so 0 timestamp_seconds is 0 seconds",
+        "clock_minutes         a reading: reading of minutes offset 0.5, so 0 clock_minutes is 30 seconds",
+        "early_seconds         a reading: reading of seconds offset -5, so 0 early_seconds is -5 seconds",
     ] {
         assert!(listing.contains(line), "{line}\n{listing}");
     }
-    // `point`, `of`, and `offset` are words only in a unit declaration: a
-    // record may still be called `Point`.
+    // `point` is no longer a keyword (R101 uses `reading`), so a record may
+    // be called `Point`.
     let src = "procedure main(void) {\n    variable p__point := Point {\n        x__count_i := 1,\n    };\n    print(p__point.x__count_i);\n    return;\n}\n";
     let mut r = readings();
     r.push(Recipe {
         file: "point.recipe".into(),
-        source: "record Point {\n    x__count_i range -1_000_000_000 to 1_000_000_000;\n}\nunit point_units;\nunit offset_units is point of point_units offset 2;\n".into(),
+        source: "record Point {\n    x__count_i range -1_000_000_000 to 1_000_000_000;\n}\nunit point_units;\nunit offset_units is reading of point_units offset 2;\n".into(),
     });
     let d = diags_with(&r, src);
     assert!(d.is_empty(), "{d:#?}");
@@ -1014,16 +1042,16 @@ fn reading_scales_are_declared_as_points() {
 #[test]
 fn bad_reading_scales() {
     for (recipe, says) in [
-        ("unit gauge is point of count;\n", "`count` has no unit"),
-        ("unit gauge is point of pascals;\n", "not a declared unit"),
-        ("unit gauge is point of celsius;\n", "is a reading itself"),
+        ("unit gauge is reading of count;\n", "`count` has no unit"),
+        ("unit gauge is reading of pascals;\n", "not a declared unit"),
+        ("unit gauge is reading of celsius;\n", "is a reading itself"),
         (
-            "unit gauge is point of kelvin offset hot;\n",
+            "unit gauge is reading of kelvin offset hot;\n",
             "not an exact number",
         ),
         (
             "unit gauge equals 1 kelvin + 273;\n",
-            "point of kelvin offset",
+            "reading of kelvin offset",
         ),
         ("unit per_degree is count / celsius;\n", "is a reading"),
         ("unit warm equals 2 celsius;\n", "is a reading"),
@@ -1071,7 +1099,7 @@ fn readings_run_on_both_engines() {
 
 #[test]
 fn readings_and_differences_follow_their_rules() {
-    let decls = "    variable a__celsius_i range -1_000_000_000 to 1_000_000_000 := 1;\n    variable b__celsius_i range -1_000_000_000 to 1_000_000_000 := 2;\n    variable f__fahrenheit_i range -1_000_000_000 to 1_000_000_000 := 3;\n    variable d__kelvin_i range -1_000_000_000 to 1_000_000_000 := 3;\n    variable r__rankine_i range -1_000_000_000 to 1_000_000_000 := 3;\n    variable s__seconds_i range -1_000_000_000 to 1_000_000_000 := 3;\n    variable t__timestamp_seconds_i range -1_000_000_000 to 1_000_000_000 := 3;\n    variable on__flag := false;\n";
+    let decls = "    constant WARMER__CELSIUS_I := 2;\n    constant MILD__FAHRENHEIT_I := 3;\n    constant WARMING__KELVIN_I := 3;\n    constant DRIFT__RANKINE_I := 3;\n    constant PAUSE__SECONDS_I := 3;\n    constant STAMP__TIMESTAMP_SECONDS_I := 3;\n    constant GAIN__COUNT_I := 2;\n    variable a__celsius_i range -1_000_000_000 to 1_000_000_000 := 1;\n    variable b__celsius_i range -1_000_000_000 to 1_000_000_000 := WARMER__CELSIUS_I;\n    variable f__fahrenheit_i range -1_000_000_000 to 1_000_000_000 := MILD__FAHRENHEIT_I;\n    variable d__kelvin_i range -1_000_000_000 to 1_000_000_000 := WARMING__KELVIN_I;\n    variable r__rankine_i range -1_000_000_000 to 1_000_000_000 := DRIFT__RANKINE_I;\n    variable s__seconds_i range -1_000_000_000 to 1_000_000_000 := PAUSE__SECONDS_I;\n    variable t__timestamp_seconds_i range -1_000_000_000 to 1_000_000_000 := STAMP__TIMESTAMP_SECONDS_I;\n    variable on__flag := false;\n";
     let check = |line: &str| -> Vec<&'static str> {
         reading_diags(&crate::tests::main_with(&format!("{decls}{line}")))
             .iter()
@@ -1084,16 +1112,16 @@ fn readings_and_differences_follow_their_rules() {
         "    a__celsius_i := d__kelvin_i + a__celsius_i;\n",
         "    a__celsius_i := a__celsius_i - d__kelvin_i;\n",
         "    a__celsius_i += d__kelvin_i;\n",
-        "    a__celsius_i -= 5;\n",
+        "    a__celsius_i -= 1;\n",
         "    a__celsius_i++;\n",
-        "    a__celsius_i := a__celsius_i + 5;\n",
-        "    d__kelvin_i := 100 - a__celsius_i;\n",
+        "    a__celsius_i := a__celsius_i + 1;\n",
+        "    d__kelvin_i := 1 - a__celsius_i;\n",
         "    on__flag := a__celsius_i < b__celsius_i;\n",
         "    on__flag := a__celsius_i == 0;\n",
         "    a__celsius_i := minimum(a__celsius_i, b__celsius_i);\n",
-        "    a__celsius_i := maximum(a__celsius_i, 40);\n",
+        "    a__celsius_i := maximum(a__celsius_i, 1);\n",
         "    s__seconds_i := t__timestamp_seconds_i - t__timestamp_seconds_i;\n",
-        "    d__kelvin_i := -d__kelvin_i * 2;\n",
+        "    d__kelvin_i := -d__kelvin_i * GAIN__COUNT_I;\n",
         "    variable n__count_i range ? := to_count(a__celsius_i);\n",
     ] {
         assert!(check(line).is_empty(), "{line}: {:?}", check(line));
@@ -1104,11 +1132,11 @@ fn readings_and_differences_follow_their_rules() {
             "L0716",
             "`a__celsius_i + b__celsius_i` adds two readings; subtract them for a difference (kelvin), or add a difference to a reading",
         ),
-        ("    a__celsius_i := a__celsius_i * 2;\n", "L0716", "`a__celsius_i * 2` multiplies a reading (celsius); only a difference (kelvin) can be multiplied"),
-        ("    a__celsius_i := 2 * a__celsius_i;\n", "L0716", "multiplies a reading"),
-        ("    a__celsius_i := (a__celsius_i / 2).round_toward_zero();\n", "L0716", "divides a reading"),
+        ("    a__celsius_i := a__celsius_i * GAIN__COUNT_I;\n", "L0716", "`a__celsius_i * GAIN__COUNT_I` multiplies a reading (celsius); only a difference (kelvin) can be multiplied"),
+        ("    a__celsius_i := GAIN__COUNT_I * a__celsius_i;\n", "L0716", "multiplies a reading"),
+        ("    a__celsius_i := (a__celsius_i / GAIN__COUNT_I).round_toward_zero();\n", "L0716", "divides a reading"),
         ("    variable x__count_i range ? := to_count((a__celsius_i / s__seconds_i).round_toward_zero());\n", "L0716", "divides a reading"),
-        ("    a__celsius_i := a__celsius_i rem 2;\n", "L0716", "remainder of a reading"),
+        ("    a__celsius_i := a__celsius_i rem GAIN__COUNT_I;\n", "L0716", "remainder of a reading"),
         ("    a__celsius_i := -a__celsius_i;\n", "L0716", "`-a__celsius_i` negates a reading (celsius)"),
         ("    d__kelvin_i := absolute_value(a__celsius_i);\n", "L0716", "absolute value of a reading"),
         ("    d__kelvin_i := d__kelvin_i - a__celsius_i;\n", "L0716", "subtracts a reading (celsius) from a difference (kelvin)"),

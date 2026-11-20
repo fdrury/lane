@@ -47,6 +47,11 @@ pub enum Kw {
     // Units in recipes (R96), and their conversions (R25).
     Unit,
     Equals,
+    // A reading scale (R101): `unit celsius is reading of kelvin offset
+    // 27_315/100;`.
+    Reading,
+    Of,
+    Offset,
     Queue,
     Set,
     Map,
@@ -105,24 +110,19 @@ impl KeywordKind {
 }
 
 /// One entry of the shared keyword list. `token` is the lexer's keyword for
-/// a current keyword, and `None` for a planned or contextual one. Planned
-/// keywords are not reserved yet, so they still lex as names. Contextual
-/// ones are in use, but mean something only in one construct, which the
-/// parser recognizes (`point`, `of`, and `offset` in a reading scale,
-/// R101), so they aren't reserved either: a record may be called `Point`.
+/// a current keyword, and `None` for a planned one. Planned keywords are not
+/// reserved yet, so they still lex as names. There are no contextual
+/// keywords: every current keyword is reserved everywhere (R93).
 pub struct KeywordEntry {
     pub word: &'static str,
     pub kind: KeywordKind,
     pub token: Option<Kw>,
-    pub contextual: bool,
 }
 
 impl KeywordEntry {
     pub fn status(&self) -> &'static str {
         if self.token.is_some() {
             "current"
-        } else if self.contextual {
-            "contextual"
         } else {
             "planned"
         }
@@ -134,7 +134,6 @@ const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEnt
         word,
         kind,
         token: Some(token),
-        contextual: false,
     }
 }
 
@@ -145,16 +144,6 @@ const fn planned(word: &'static str, kind: KeywordKind) -> KeywordEntry {
         word,
         kind,
         token: None,
-        contextual: false,
-    }
-}
-
-const fn contextual(word: &'static str, kind: KeywordKind) -> KeywordEntry {
-    KeywordEntry {
-        word,
-        kind,
-        token: None,
-        contextual: true,
     }
 }
 
@@ -211,11 +200,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("unit", KeywordKind::Declaration, Kw::Unit),
     // A unit's conversion (R25): `unit feet equals 381/1250 metres;`.
     current("equals", KeywordKind::Declaration, Kw::Equals),
-    // A reading scale (R101): `unit celsius is point of kelvin offset
-    // 27_315/100;`. Words only there, so not reserved.
-    contextual("point", KeywordKind::Declaration),
-    contextual("of", KeywordKind::Declaration),
-    contextual("offset", KeywordKind::Declaration),
+    // A reading scale (R101): `unit celsius is reading of kelvin offset
+    // 27_315/100;`. Reserved everywhere, like every keyword (R93).
+    current("reading", KeywordKind::Declaration, Kw::Reading),
+    current("of", KeywordKind::Declaration, Kw::Of),
+    current("offset", KeywordKind::Declaration, Kw::Offset),
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
@@ -916,7 +905,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 50] = [
+    const ALL_KW: [Kw; 53] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -967,6 +956,9 @@ mod tests {
         Kw::Order,
         Kw::Ascending,
         Kw::Descending,
+        Kw::Reading,
+        Kw::Of,
+        Kw::Offset,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1021,6 +1013,9 @@ mod tests {
             Kw::Order => 47,
             Kw::Ascending => 48,
             Kw::Descending => 49,
+            Kw::Reading => 50,
+            Kw::Of => 51,
+            Kw::Offset => 52,
         }
     }
 

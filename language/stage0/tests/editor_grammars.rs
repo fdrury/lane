@@ -50,7 +50,7 @@ fn shared_keywords() -> Vec<Keyword> {
             let field = |name| item.get(name).and_then(Json::as_str).unwrap().to_string();
             let status = field("status");
             assert!(
-                status == "current" || status == "planned" || status == "contextual",
+                status == "current" || status == "planned",
                 "bad status {status}"
             );
             Keyword {
@@ -66,8 +66,12 @@ fn shared_keywords() -> Vec<Keyword> {
     assert!(!keywords.iter().any(|k| k.word == "otherwise"));
     assert!(keywords.iter().any(|k| k.word == "outcome" && !k.planned));
     assert!(keywords.iter().any(|k| k.word == "use" && !k.planned));
-    // A reading scale's words (R101) are in use but not reserved.
-    assert!(keywords.iter().any(|k| k.word == "point" && !k.planned));
+    // A reading scale's words (R101) are reserved everywhere (R93); `point`
+    // is no longer a keyword.
+    for word in ["reading", "of", "offset"] {
+        assert!(keywords.iter().any(|k| k.word == word && !k.planned));
+    }
+    assert!(!keywords.iter().any(|k| k.word == "point"));
     keywords
 }
 

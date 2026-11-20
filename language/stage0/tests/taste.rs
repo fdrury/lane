@@ -104,28 +104,30 @@ fn taste_runs_every_aoc_day_exactly_like_run() {
 }
 
 const PROGRAM: &str = "constant LIMIT__COUNT_I := 160;
+constant FAST__COUNT_I := 170;
+constant SLOW__COUNT_I := 100;
 
 function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
 }
 
 procedure t1(void) {
-    print(warn__flag(170, true, false));
+    print(warn__flag(FAST__COUNT_I, true, false));
     return;
 }
 
 procedure t2(void) {
-    print(warn__flag(100, true, true));
+    print(warn__flag(SLOW__COUNT_I, true, true));
     return;
 }
 
 procedure t3(void) {
-    print(warn__flag(170, false, false));
+    print(warn__flag(FAST__COUNT_I, false, false));
     return;
 }
 
 procedure t4(void) {
-    print(warn__flag(170, false, true));
+    print(warn__flag(FAST__COUNT_I, false, true));
     return;
 }
 ";
@@ -205,7 +207,7 @@ fn coverage_accumulates_across_runs() {
     let (_, report, code) = lane(d, &["taste", "main.lane", "--load", "t1.taste", "--gaps"]);
     assert_eq!(code, 0);
     assert!(
-        report.contains("#####      print(warn__flag(100, true, true));"),
+        report.contains("#####      print(warn__flag(SLOW__COUNT_I, true, true));"),
         "{report}"
     );
     assert!(!report.contains("LIMIT__COUNT_I := 160"), "{report}");
@@ -225,9 +227,11 @@ fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
     let d = dir.0.as_path();
     std::fs::write(
         d.join("main.lane"),
-        "procedure main(void) {
+        "constant PAST_END__COUNT_I := 2;
+
+procedure main(void) {
     variable a__count_i[2] range 0 to 9 := { all 0 };
-    variable k__count_i range 0 to 9 := 2;
+    variable k__count_i range 0 to 9 := PAST_END__COUNT_I;
     print(a__count_i[first + k__count_i]);
     return;
 }
@@ -242,6 +246,6 @@ fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
     assert_eq!(run, taste);
     assert_eq!(run.2, 1);
     let report = std::fs::read_to_string(d.join("r.txt")).unwrap();
-    assert!(report.contains("failed: main.lane:4:"), "{report}");
+    assert!(report.contains("failed: main.lane:6:"), "{report}");
     assert!(report.contains("#####      return;"), "{report}");
 }

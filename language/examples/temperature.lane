@@ -21,6 +21,10 @@ function warming__kelvin_i(morning__celsius_i range -90 to 60, noon__celsius_i r
 procedure main(void) {
     constant MORNING__CELSIUS_I := -3;
     constant NOON__CELSIUS_I := 12;
+    // A ten o'clock takeoff, as seconds after midnight, and a flight of
+    // two and a half hours.
+    constant TEN_OCLOCK__TIMESTAMP_SECONDS_I := 36_000;
+    constant FLIGHT_TIME__SECONDS_I := 9000;
     variable rise__kelvin_i range ? := warming__kelvin_i(MORNING__CELSIUS_I, NOON__CELSIUS_I);
     // A difference converts by the scale only: 15 kelvin is 27 rankine.
     variable rise__rankine_i range ? := rise__kelvin_i.round_nearest_even();
@@ -36,8 +40,8 @@ procedure main(void) {
     // A reading minus a difference is a reading again.
     variable evening__celsius_i range ? := NOON__CELSIUS_I - rise__kelvin_i;
     // Time stamps are readings too: their difference is a duration.
-    variable takeoff__timestamp_seconds_i range ? := 36_000;
-    variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + 9000;
+    variable takeoff__timestamp_seconds_i range ? := TEN_OCLOCK__TIMESTAMP_SECONDS_I;
+    variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + FLIGHT_TIME__SECONDS_I;
     variable flight__seconds_i range ? := landing__timestamp_seconds_i - takeoff__timestamp_seconds_i;
     print(rise__kelvin_i);
     print(rise__rankine_i);

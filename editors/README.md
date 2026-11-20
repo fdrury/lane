@@ -37,8 +37,8 @@ context_walk               context_ | walk
 | Context prefix and name | `context_` + `walk` | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
 
 Also coloured: keywords (by kind: declarations, control, word operators,
-contracts, `true`/`false`, collections), contextual keywords (`point`,
-`of`, `offset`, coloured like the others), planned keywords (VS Code adds
+contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
+reading scale among the declarations), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
 escapes (`\\ \" \n \t`; a bad escape such as `\q` shows as an error),
 numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`:
@@ -167,15 +167,16 @@ table, so the compiler and the list cannot differ. Print it with:
 
 ```
 cd language/stage0
-cargo run -- keywords          # word, kind, current, contextual, or planned
+cargo run -- keywords          # word, kind, current or planned
 cargo run -- keywords --json   # the same, for scripts
 ```
 
 Planned keywords are listed (and coloured) but not reserved yet, so they
-still work as names in programs today. Contextual keywords (`point`, `of`,
-and `offset` in a reading scale, `unit celsius is point of kelvin offset
-27315/100;`) mean something only there, so they are not reserved either: a
-record may still be called `Point`.
+still work as names in programs today. Every current keyword is reserved
+everywhere, in any case (R93): there are no contextual keywords, so
+`reading`, `of`, and `offset` (a reading scale, `unit celsius is reading
+of kelvin offset 27_315/100;`) can't be names, while `point` is no
+longer a keyword and a record may be called `Point`.
 
 The editor files are written by hand, not generated. `cargo test` checks
 them against the list (`language/stage0/tests/editor_grammars.rs`): every

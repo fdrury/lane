@@ -137,28 +137,30 @@ fn and_needs_three_vectors() {
 }
 
 const WARN: &str = "constant LIMIT__COUNT_I := 160;
+constant FAST__COUNT_I := 170;
+constant SLOW__COUNT_I := 100;
 
 function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
     return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
 }
 
 procedure t1(void) {
-    variable x__flag := warn__flag(170, true, false);
+    variable x__flag := warn__flag(FAST__COUNT_I, true, false);
     return;
 }
 
 procedure t2(void) {
-    variable x__flag := warn__flag(100, true, true);
+    variable x__flag := warn__flag(SLOW__COUNT_I, true, true);
     return;
 }
 
 procedure t3(void) {
-    variable x__flag := warn__flag(170, false, false);
+    variable x__flag := warn__flag(FAST__COUNT_I, false, false);
     return;
 }
 
 procedure t4(void) {
-    variable x__flag := warn__flag(170, false, true);
+    variable x__flag := warn__flag(FAST__COUNT_I, false, true);
     return;
 }
 ";
@@ -247,28 +249,35 @@ fn masking_allows_a_masked_condition_to_differ() {
     assert_eq!(r[1], Independence::NotShown(Suggestion::Impossible));
 }
 
-const BAND: &str = "function band__count_i(speed__count_i range 0 to 400) range 0 to 2 {
-    start context_band if speed__count_i < 100 {
+const BAND: &str = "constant SLOW_LIMIT__COUNT_I := 100;
+constant FAST_LIMIT__COUNT_I := 160;
+constant FAST_BAND__COUNT_I := 2;
+constant CRAWL__COUNT_I := 50;
+constant CRUISE__COUNT_I := 120;
+constant RACE__COUNT_I := 170;
+
+function band__count_i(speed__count_i range 0 to 400) range 0 to 2 {
+    start context_band if speed__count_i < SLOW_LIMIT__COUNT_I {
         return 0;
-    } else if speed__count_i < 160 {
+    } else if speed__count_i < FAST_LIMIT__COUNT_I {
         return 1;
     } else {
-        return 2;
+        return FAST_BAND__COUNT_I;
     } end context_band
 }
 
 procedure slow(void) {
-    print(band__count_i(50));
+    print(band__count_i(CRAWL__COUNT_I));
     return;
 }
 
 procedure middle(void) {
-    print(band__count_i(120));
+    print(band__count_i(CRUISE__COUNT_I));
     return;
 }
 
 procedure fast(void) {
-    print(band__count_i(170));
+    print(band__count_i(RACE__COUNT_I));
     return;
 }
 ";
@@ -283,7 +292,7 @@ fn else_if_chain() {
         DecisionKind::Arm { index: 1, .. }
     ));
     let t = totals(&model, &hits, &files);
-    // Arm 2 never false; `return 2` never run (statement and exit).
+    // Arm 2 never false; `return FAST_BAND__COUNT_I` never run (statement and exit).
     // Outcomes: arm 1 (2), arm 2 (1 of 2), entries 3 of 4, exits 4 of 6.
     assert_eq!(t.decisions, tally(10, 14));
     assert_eq!(t.statements, tally(7, 10));
@@ -292,7 +301,10 @@ fn else_if_chain() {
         text.contains("else-if arm 2 of context_band: true 1, false 0"),
         "{text}"
     );
-    assert!(text.contains("#####          return 2;"), "{text}");
+    assert!(
+        text.contains("#####          return FAST_BAND__COUNT_I;"),
+        "{text}"
+    );
 
     let (model, hits, files) = taste(BAND, &["slow", "middle", "fast"]);
     let t = totals(&model, &hits, &files);
@@ -301,8 +313,9 @@ fn else_if_chain() {
     assert_eq!(t.mcdc, tally(2, 2));
 }
 
-const GUARD: &str =
-    "function scan__count_i(values__count_i[] range 0 to 100, done__flag) range 0 to 1000 {
+const GUARD: &str = "constant SAMPLE__COUNT_I := 5;
+
+function scan__count_i(values__count_i[] range 0 to 100, done__flag) range 0 to 1000 {
     variable total__count_i range 0 to 1000 := 0;
     start context_scan for value__count_i in values__count_i {
         leave context_scan if (value__count_i == 0) or done__flag;
@@ -323,7 +336,7 @@ procedure zero(void) {
 
 procedure stays(void) {
     variable values__count_i[1] range 0 to 100 := {
-        5,
+        SAMPLE__COUNT_I,
     };
     print(scan__count_i(values__count_i, false));
     return;
@@ -331,7 +344,7 @@ procedure stays(void) {
 
 procedure done(void) {
     variable values__count_i[1] range 0 to 100 := {
-        5,
+        SAMPLE__COUNT_I,
     };
     print(scan__count_i(values__count_i, true));
     return;
@@ -444,7 +457,12 @@ fn on_branches_and_members() {
 
 #[test]
 fn values_contracts_bits_and_flag_equality() {
-    let src = "function f__flag(a__count_i range 0 to 9, b__count_i range 0 to 9)
+    let src = "constant RAW__COUNT_I := 200;
+constant LOW_NIBBLE__BITS8 := 0x0F;
+constant OTHER__COUNT_I := 2;
+constant SAME__COUNT_I := 3;
+
+function f__flag(a__count_i range 0 to 9, b__count_i range 0 to 9)
 requires (a__count_i > 0) and (b__count_i > 0);
 {
     return a__count_i == b__count_i;
@@ -455,8 +473,8 @@ function same__flag(a__flag, b__flag) {
 }
 
 procedure main(void) {
-    variable low__bits8 := to_bits8(200) and 0x0F;
-    variable gate__flag := f__flag(1, 2) or f__flag(3, 3);
+    variable low__bits8 := to_bits8(RAW__COUNT_I) and LOW_NIBBLE__BITS8;
+    variable gate__flag := f__flag(1, OTHER__COUNT_I) or f__flag(SAME__COUNT_I, SAME__COUNT_I);
     variable k__flag := same__flag(true, false);
     start context_x if gate__flag {
         print(low__bits8);
@@ -482,7 +500,7 @@ procedure main(void) {
     let a = Analysis::new(&model, &hits, &files);
     let text = a.text("main.lane", false, false);
     assert!(
-        text.contains("stored flag used as a condition at line(s) 15 (D6)"),
+        text.contains("stored flag used as a condition at line(s) 20 (D6)"),
         "{text}"
     );
     // `a == b` with (T, F) -> F only: neither shown.

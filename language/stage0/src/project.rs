@@ -552,6 +552,8 @@ impl Loader {
         self.stack.push(module.to_string());
         let mut parsed = parse_file(&body_text, body_id);
         let spec = parse_spec(&spec_text, spec_id, &mut self.diags);
+        // R108 holds in a module's contracts too.
+        self.diags.extend(crate::literals::check(&spec));
         let dir = canonical_dir(&dir)?;
         let recipes = self.recipes_for(&shown_dir, &dir)?;
         let uses = parsed.program.uses.clone();
