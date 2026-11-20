@@ -497,6 +497,30 @@ pub struct UnitDecl {
     pub span: Span,
 }
 
+/// One member of an outcome: `WIRE__PARSED_LINE gives instruction__instruction,`
+/// carries one payload value; `MALFORMED__PARSED_LINE,` carries none (R38).
+#[derive(Debug, Clone)]
+pub struct OutcomeMember {
+    pub name: Name,
+    /// The payload's name, read as a field of the outcome value inside the
+    /// member's `on` branch (`line__parsed_line.instruction__instruction`).
+    pub payload: Option<Name>,
+}
+
+/// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+/// MALFORMED__PARSED_LINE, }`, declared in a recipe (R38): a choice whose
+/// members may carry a value. It is handled only with `on`, and a payload
+/// is readable only inside its member's branch. After checking, it is
+/// lowered to a record and a choice (`outcomes.rs`), so the engines and the
+/// native back end never see it.
+#[derive(Debug, Clone)]
+pub struct OutcomeDecl {
+    pub name: Name,
+    pub members: Vec<OutcomeMember>,
+    pub file: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub enum Item {
     Decl(Decl),
@@ -505,9 +529,57 @@ pub enum Item {
     Choice(ChoiceDecl),
     TextType(TextTypeDecl),
     Unit(UnitDecl),
+    Outcome(OutcomeDecl),
+}
+
+/// Where an import comes from: `local` (a module of this project, under the
+/// folder holding `lane.bakery`) or `lib` (a library the bakery pins; not
+/// supported yet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UseKind {
+    Local,
+    Lib,
+}
+
+/// `use local common.parsing { line_length__count_i, digit_value__count_i };`
+/// (R26): every imported item is listed. `use` lines come first in a file.
+#[derive(Debug, Clone)]
+pub struct Use {
+    pub kind: UseKind,
+    /// The module's path from the project root: `common.parsing` is
+    /// `common/parsing.lane` and `common/parsing.liner`.
+    pub path: Vec<Name>,
+    pub items: Vec<Name>,
+    pub span: Span,
+}
+
+impl Use {
+    /// `common.parsing`.
+    pub fn module(&self) -> String {
+        self.path
+            .iter()
+            .map(|n| n.norm.as_str())
+            .collect::<Vec<_>>()
+            .join(".")
+    }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    /// The file's `use` lines (R26).
+    pub uses: Vec<Use>,
     pub items: Vec<Item>,
+    /// The public functions, procedures, and constants this program imports
+    /// from its modules, already checked there (R43). The checker and the
+    /// unit checker read their signatures and never check them again; the
+    /// loader then merges every module's items into `items` to run them.
+    pub imported: Vec<Imported>,
+}
+
+/// An item imported from a module, with the module's path for messages.
+#[derive(Debug, Clone)]
+pub struct Imported {
+    /// `common.parsing`.
+    pub module: String,
+    pub item: Item,
 }

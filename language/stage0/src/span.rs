@@ -1,11 +1,15 @@
 /// A source location range. Lines and columns are 1-based, and `end_col` is
-/// exclusive.
+/// exclusive. `file` says which source file of a program the span is in:
+/// 0 is the program's own file, and each module's body and `.liner` get
+/// their own number when the program is loaded (`project.rs`), so every
+/// diagnostic, at compile time or at run time, names the right file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
     pub line: u32,
     pub col: u32,
     pub end_line: u32,
     pub end_col: u32,
+    pub file: u16,
 }
 
 impl Span {
@@ -15,6 +19,7 @@ impl Span {
             col: self.col,
             end_line: other.end_line,
             end_col: other.end_col,
+            file: self.file,
         }
     }
 }

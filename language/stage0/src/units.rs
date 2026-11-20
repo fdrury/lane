@@ -384,7 +384,10 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         pending: Vec::new(),
     };
     c.find_arrays(program);
-    for item in &program.items {
+    // Imported functions and constants (R26) are checked in their module;
+    // here only their signatures count.
+    let imported = program.imported.iter().map(|i| &i.item);
+    for item in program.items.iter().chain(imported) {
         match item {
             Item::Record(r) => {
                 c.types.insert(r.name.norm.clone());
@@ -2144,7 +2147,13 @@ impl UnitChecker {
     /// Find the module-level arrays, the record fields that are arrays, and
     /// the functions that return arrays (whose `return` gives an array).
     fn find_arrays(&mut self, program: &Program) {
-        for item in &program.items {
+        let all = || {
+            program
+                .items
+                .iter()
+                .chain(program.imported.iter().map(|i| &i.item))
+        };
+        for item in all() {
             match item {
                 Item::Decl(d)
                     if !d.dims.is_empty() && names::collection_of(&d.name.norm).is_none() =>
@@ -2164,7 +2173,7 @@ impl UnitChecker {
         // array too, so repeat until nothing changes.
         loop {
             let before = self.array_fns.len();
-            for item in &program.items {
+            for item in all() {
                 let Item::Function(f) = item else { continue };
                 if f.result.is_none() || self.array_fns.contains(&f.name.norm) {
                     continue;

@@ -1,5 +1,6 @@
 //! Semantic checks for stage 0: names, scopes, control flow, arrays, calls,
-//! records, choices, and nullable values. Units are checked in `units.rs`;
+//! records, choices, outcomes, nullable values, and imported signatures.
+//! Units are checked in `units.rs`;
 //! proofs are not checked yet.
 //!
 //! Types come from names (R1, R3): a value whose unit (after `__`) is a
@@ -53,6 +54,8 @@ enum Kind {
     Plain,
     Record(String),
     Choice(String),
+    /// An outcome (R38): handled only with `on`.
+    Outcome(String),
     /// A queue, set, or map (R92), by its full unit (`point_queue`).
     Collection(String),
     /// The `null` literal.
@@ -180,6 +183,14 @@ struct ChoiceTy {
     members: Vec<Name>,
 }
 
+/// An outcome (R38): its members, and each member's payload, if any.
+#[derive(Debug, Clone)]
+struct OutcomeTy {
+    text: String,
+    members: Vec<Name>,
+    payloads: Vec<Option<FieldTy>>,
+}
+
 pub struct Checker {
     globals: HashMap<String, Sym>,
     scopes: Vec<HashMap<String, Sym>>,
@@ -193,6 +204,12 @@ pub struct Checker {
     comment_lines: Vec<u32>,
     records: HashMap<String, RecordTy>,
     choices: HashMap<String, ChoiceTy>,
+    outcomes: HashMap<String, OutcomeTy>,
+    /// Each outcome member: its outcome and its position.
+    outcome_members: HashMap<String, (String, usize)>,
+    /// Names imported from modules, with the module each comes from
+    /// (R26), for the message when a local name clashes with one.
+    imported: HashMap<String, String>,
     /// Nullable paths known to be present here (`x`, `route.best__cost_ni`).
     proven: Vec<String>,
     /// Paths whose proof ended at an assignment earlier in the branch
@@ -225,6 +242,9 @@ impl Checker {
             comment_lines,
             records: HashMap::new(),
             choices: HashMap::new(),
+            outcomes: HashMap::new(),
+            outcome_members: HashMap::new(),
+            imported: HashMap::new(),
             proven: Vec::new(),
             killed: Vec::new(),
             texts: HashMap::new(),
@@ -270,6 +290,8 @@ impl Checker {
             Some(Kind::Record(unit.to_string()))
         } else if self.choices.contains_key(unit) {
             Some(Kind::Choice(unit.to_string()))
+        } else if self.outcomes.contains_key(unit) {
+            Some(Kind::Outcome(unit.to_string()))
         } else {
             None
         }
@@ -278,7 +300,39 @@ impl Checker {
     fn is_type(&self, unit: &str) -> bool {
         self.records.contains_key(unit)
             || self.choices.contains_key(unit)
+            || self.outcomes.contains_key(unit)
             || self.texts.contains_key(unit)
+    }
+
+    /// Does a value of this kind hold an outcome, itself or in a record
+    /// field (at any depth)? Such a value is never compared, printed, or
+    /// kept in a collection: an outcome is read only with `on` (R38).
+    fn holds_outcome(&self, kind: &Kind) -> bool {
+        let mut seen = Vec::new();
+        self.holds_outcome_in(kind, &mut seen)
+    }
+
+    fn holds_outcome_in(&self, kind: &Kind, seen: &mut Vec<String>) -> bool {
+        match kind {
+            Kind::Outcome(_) => true,
+            Kind::Record(r) => {
+                if seen.contains(r) {
+                    return false;
+                }
+                seen.push(r.clone());
+                self.records.get(r).is_some_and(|t| {
+                    t.fields
+                        .iter()
+                        .any(|f| self.holds_outcome_in(&f.kind, seen))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// The outcome member a name is, with its outcome and position.
+    fn outcome_member(&self, norm: &str) -> Option<(String, usize)> {
+        self.outcome_members.get(norm).cloned()
     }
 
     /// The size of the named text type a value name holds
@@ -379,6 +433,10 @@ impl Checker {
                 "`{}` choice",
                 self.choices.get(c).map_or(c.as_str(), |t| t.text.as_str())
             ),
+            Kind::Outcome(o) => format!(
+                "`{}` outcome",
+                self.outcomes.get(o).map_or(o.as_str(), |t| t.text.as_str())
+            ),
             Kind::Null => return "`null`".into(),
             Kind::Collection(unit) => match (names::collection(unit), self.coll_parts(unit)) {
                 (Some((CollKind::Map, inner)), _) => match names::map_parts(inner) {
@@ -477,6 +535,23 @@ impl Checker {
                             None => Ty::unknown(),
                         }
                     }
+                    // A payload (R38), read inside its member's branch.
+                    (Kind::Outcome(o), Some(0) | None) => {
+                        match self.outcomes.get(o).and_then(|t| {
+                            t.payloads
+                                .iter()
+                                .flatten()
+                                .find(|f| f.name.norm == field.norm)
+                        }) {
+                            Some(f) => Ty {
+                                kind: f.kind.clone(),
+                                nullable: f.nullable && !proven(e),
+                                dims: Some(f.dims),
+                                unit: f.unit.clone(),
+                            },
+                            None => Ty::unknown(),
+                        }
+                    }
                     _ => Ty::unknown(),
                 }
             }
@@ -500,6 +575,16 @@ impl Checker {
                 nullable: false,
                 ..self.ty_of(base, proofs)
             },
+            // `WIRE__PARSED_LINE(next__instruction)`: an outcome (R38).
+            ExprKind::Call { callee, .. } if self.outcome_member(&callee.norm).is_some() => {
+                let (o, _) = self.outcome_member(&callee.norm).expect("checked");
+                Ty {
+                    kind: Kind::Outcome(o.clone()),
+                    nullable: false,
+                    dims: Some(0),
+                    unit: Some(o),
+                }
+            }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.lookup(&callee.norm) {
                     Some(sym)
@@ -589,7 +674,16 @@ impl Checker {
                 ),
             );
         }
-        let record = matches!(self.name_ty(&name.norm).0, Kind::Record(_));
+        let (kind, nullable, _) = self.name_ty(&name.norm);
+        if nullable && matches!(kind, Kind::Outcome(_)) {
+            self.err_help(
+                "L0832",
+                name.span,
+                format!("`{}` would be a nullable outcome", name.text),
+                "an outcome is never null: give it a member for the missing case instead, and drop the `_n`",
+            );
+        }
+        let record = matches!(kind, Kind::Record(_));
         names::check_case(&name.text, is_constant, record, name.span, &mut self.diags);
         // A malformed name (L0403) has no unit to read a representation
         // letter from, so L0409 would only guess (`__lights__flag_i`).
@@ -652,6 +746,12 @@ impl Checker {
         if names::collection(unit).is_some() {
             return Some("a collection can't hold collections".into());
         }
+        if self.type_kind(unit).is_some_and(|k| self.holds_outcome(&k)) {
+            return Some(
+                "a collection can't hold an outcome, or a record holding one: an outcome is read only with `on` (R38)"
+                    .into(),
+            );
+        }
         if unit == "text" {
             return Some(
                 "text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
@@ -693,6 +793,19 @@ impl Checker {
         if sym.kind != SymKind::Function && self.function_name_clash(name) {
             return;
         }
+        if let Some(module) = self.imported.get(&name.norm) {
+            let module = module.clone();
+            self.err_help(
+                "L0846",
+                name.span,
+                format!(
+                    "`{}` clashes with `{}`, imported from `{module}` (names ignore case)",
+                    name.text, name.norm
+                ),
+                "rename the local item, or leave the clashing item out of the `use` line",
+            );
+            return;
+        }
         if self.globals.contains_key(&name.norm) {
             self.err(
                 "L0604",
@@ -702,6 +815,53 @@ impl Checker {
             return;
         }
         self.globals.insert(name.norm.clone(), sym);
+    }
+
+    /// Declare an item imported from `module` (R26): its signature or
+    /// constant, checked in its module already.
+    fn declare_imported(&mut self, module: &str, item: &Item) {
+        match item {
+            Item::Function(f) => {
+                let mut sym = Sym::callable(f.result.is_none(), f.params.len());
+                sym.params = f
+                    .params
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.name.text.clone(),
+                            self.name_full_ty(
+                                &p.name.norm,
+                                self.value_dims(&p.name.norm, p.dims.len()),
+                            ),
+                        )
+                    })
+                    .collect();
+                if f.result.is_some() {
+                    sym = sym.typed(self.name_ty(&f.name.norm));
+                }
+                self.declare_global(&f.name, sym);
+                self.imported
+                    .insert(f.name.norm.clone(), module.to_string());
+            }
+            Item::Decl(d) => {
+                let diags = self.diags.len();
+                let const_value = self.const_int(&d.init, d.is_const);
+                // A value the importer can't fold is only not a size here.
+                self.diags.truncate(diags);
+                let sym = Sym::value(
+                    SymKind::Constant,
+                    self.value_dims(&d.name.norm, d.dims.len()),
+                    true,
+                    const_value,
+                )
+                .typed(self.name_ty(&d.name.norm))
+                .indexed_by(self.dim_choices(&d.dims));
+                self.declare_global(&d.name, sym);
+                self.imported
+                    .insert(d.name.norm.clone(), module.to_string());
+            }
+            _ => {}
+        }
     }
 
     /// R73: a value may not share a name with a function, even though the
@@ -1194,6 +1354,19 @@ impl Checker {
                     }
                     self.tag(start, &c.file);
                 }
+                Item::Outcome(o) => {
+                    if self.check_type_name(&o.name) {
+                        self.outcomes.insert(
+                            o.name.norm.clone(),
+                            OutcomeTy {
+                                text: o.name.text.clone(),
+                                members: o.members.iter().map(|m| m.name.clone()).collect(),
+                                payloads: Vec::new(),
+                            },
+                        );
+                    }
+                    self.tag(start, &o.file);
+                }
                 _ => {}
             }
         }
@@ -1208,28 +1381,37 @@ impl Checker {
                     self.check_choice(c);
                     self.tag(start, &c.file);
                 }
+                Item::Outcome(o) => {
+                    self.check_outcome(o);
+                    self.tag(start, &o.file);
+                }
                 _ => {}
             }
         }
-        // A record may not contain itself (its size would be infinite).
+        // A record or outcome may not contain itself (its size would be
+        // infinite).
         for item in &program.items {
-            let Item::Record(r) = item else { continue };
-            let mut seen = vec![r.name.norm.clone()];
+            let (name, file, what) = match item {
+                Item::Record(r) => (&r.name, &r.file, "record"),
+                Item::Outcome(o) => (&o.name, &o.file, "outcome"),
+                _ => continue,
+            };
+            let mut seen = vec![name.norm.clone()];
             let mut path = Vec::new();
-            if self.contains_record(&r.name.norm, &r.name.norm, &mut seen, &mut path) {
+            if self.contains_record(&name.norm, &name.norm, &mut seen, &mut path) {
                 let start = self.diags.len();
                 self.err_help(
                     "L0803",
-                    r.name.span,
+                    name.span,
                     format!(
-                        "record `{}` contains itself ({} -> {})",
-                        r.name.text,
-                        r.name.text,
+                        "{what} `{}` contains itself ({} -> {})",
+                        name.text,
+                        name.text,
                         path.join(" -> ")
                     ),
                     "all memory is static (R5): keep the inner value in an array of a fixed size instead",
                 );
-                self.tag(start, &r.file);
+                self.tag(start, file);
             }
         }
     }
@@ -1241,11 +1423,13 @@ impl Checker {
         seen: &mut Vec<String>,
         path: &mut Vec<String>,
     ) -> bool {
-        let Some(rec) = self.records.get(at) else {
-            return false;
+        let fields: Vec<FieldTy> = match (self.records.get(at), self.outcomes.get(at)) {
+            (Some(rec), _) => rec.fields.clone(),
+            (None, Some(o)) => o.payloads.iter().flatten().cloned().collect(),
+            (None, None) => return false,
         };
-        for f in &rec.fields {
-            if let Kind::Record(inner) = &f.kind {
+        for f in &fields {
+            if let Kind::Record(inner) | Kind::Outcome(inner) = &f.kind {
                 path.push(f.name.text.clone());
                 if inner == target {
                     return true;
@@ -1379,11 +1563,127 @@ impl Checker {
         }
     }
 
+    /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+    /// MALFORMED__PARSED_LINE, }` (R38): members named like a choice's, each
+    /// with at most one payload, which is a single value of any type a
+    /// record field may hold (a record if more is needed).
+    fn check_outcome(&mut self, o: &OutcomeDecl) {
+        if o.members.is_empty() {
+            self.err(
+                "L0803",
+                o.name.span,
+                format!("outcome `{}` has no members", o.name.text),
+            );
+        }
+        let mut payloads: Vec<Option<FieldTy>> = Vec::new();
+        for m in &o.members {
+            let payload = m
+                .payload
+                .as_ref()
+                .and_then(|p| self.check_payload(o, p, &payloads));
+            payloads.push(payload);
+            if !names::check_shape(&m.name.text, m.name.span, &mut self.diags) {
+                continue;
+            }
+            if names::unit(&m.name.norm) != Some(o.name.norm.as_str()) {
+                let stem = m.name.text.split("__").next().unwrap_or(&m.name.text);
+                self.err_help(
+                    "L0804",
+                    m.name.span,
+                    format!(
+                        "member `{}` must end with `__{}`, the outcome's name",
+                        m.name.text,
+                        o.name.text.to_ascii_uppercase()
+                    ),
+                    format!(
+                        "write `{}__{}`",
+                        stem.to_ascii_uppercase(),
+                        o.name.text.to_ascii_uppercase()
+                    ),
+                );
+                continue;
+            }
+            names::check_case(&m.name.text, true, false, m.name.span, &mut self.diags);
+            let sym = Sym::value(SymKind::Constant, 0, true, None).typed((
+                Kind::Outcome(o.name.norm.clone()),
+                false,
+                Some(o.name.norm.clone()),
+            ));
+            let before = self.globals.contains_key(&m.name.norm);
+            self.declare_global(&m.name, sym);
+            if !before && self.globals.contains_key(&m.name.norm) {
+                self.outcome_members.insert(
+                    m.name.norm.clone(),
+                    (o.name.norm.clone(), payloads.len() - 1),
+                );
+            }
+        }
+        if let Some(t) = self.outcomes.get_mut(&o.name.norm) {
+            if t.text == o.name.text && t.payloads.is_empty() {
+                t.payloads = payloads;
+            }
+        }
+    }
+
+    /// A member's payload: one value, named like a record field.
+    fn check_payload(
+        &mut self,
+        o: &OutcomeDecl,
+        p: &Name,
+        before: &[Option<FieldTy>],
+    ) -> Option<FieldTy> {
+        self.check_value_name(p, false);
+        let unit = names::unit(&p.norm).unwrap_or("");
+        let problem = if names::collection(unit).is_some() {
+            Some("a payload can't be a collection".to_string())
+        } else if unit == "text" {
+            Some(
+                "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                    .to_string(),
+            )
+        } else if before.iter().flatten().any(|f| f.name.norm == p.norm) {
+            Some(format!(
+                "another member of `{}` already gives `{}`: each payload has its own name",
+                o.name.text, p.text
+            ))
+        } else {
+            None
+        };
+        if let Some(msg) = problem {
+            self.err_help(
+                "L0829",
+                p.span,
+                msg,
+                "a member gives one value, `NAME__OUTCOME gives value__unit,` (a record if it needs more)",
+            );
+            return None;
+        }
+        let (kind, nullable, unit) = self.name_ty(&p.norm);
+        let mut sizes = Vec::new();
+        if let Some(n) = self.text_size(&p.norm) {
+            sizes.push(n);
+        }
+        Some(FieldTy {
+            name: p.clone(),
+            dims: sizes.len(),
+            sizes,
+            choices: Vec::new(),
+            kind,
+            nullable,
+            unit,
+        })
+    }
+
     // ----- program --------------------------------------------------------
 
     pub fn check_program(&mut self, program: &Program) {
-        // Pass 0: records and choices from recipes.
+        // Pass 0: records, choices, and outcomes from recipes.
         self.check_types(program);
+        // Imported items come first, so a local name that clashes with one
+        // says so (L0846).
+        for imp in &program.imported {
+            self.declare_imported(&imp.module, &imp.item);
+        }
         // Pass 1: declare all globals so functions can be used before their
         // definition.
         for item in &program.items {
@@ -1467,7 +1767,11 @@ impl Checker {
                     }
                     self.declare_global(&f.name, sym);
                 }
-                Item::Record(_) | Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
+                Item::Record(_)
+                | Item::Choice(_)
+                | Item::TextType(_)
+                | Item::Unit(_)
+                | Item::Outcome(_) => {}
             }
         }
         // Pass 2: check bodies and initializers.
@@ -1480,7 +1784,11 @@ impl Checker {
                     self.check_decl_body(d);
                 }
                 Item::Function(f) => self.check_function(f),
-                Item::Record(_) | Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
+                Item::Record(_)
+                | Item::Choice(_)
+                | Item::TextType(_)
+                | Item::Unit(_)
+                | Item::Outcome(_) => {}
             }
         }
         self.check_recursion(program);
@@ -2387,6 +2695,30 @@ impl Checker {
                     method: callee,
                     args,
                     ..
+                } if matches!(self.ty_of(e, false).kind, Kind::Outcome(_)) => {
+                    match &e.kind {
+                        ExprKind::MethodCall { receiver, .. } => {
+                            self.method_call(receiver, callee, args, e.span, false)
+                        }
+                        _ => self.call(callee, args, e.span, false, false),
+                    }
+                    let t = self.ty_of(e, false);
+                    self.err_help(
+                        "L0832",
+                        e.span,
+                        format!(
+                            "the result of `{}` is a {}, which can't be discarded",
+                            callee.text,
+                            self.describe(&t)
+                        ),
+                        "an outcome says whether something worked: handle every member with `on`",
+                    );
+                }
+                ExprKind::Call { callee, args }
+                | ExprKind::MethodCall {
+                    method: callee,
+                    args,
+                    ..
                 } => {
                     let procedure = self
                         .lookup(&callee.norm)
@@ -2501,7 +2833,13 @@ impl Checker {
                     let item_dims = element.dims.unwrap_or(0);
                     let item_ty = self.name_ty(&fe.item.norm);
                     let special = |k: &Kind| {
-                        matches!(k, Kind::Record(_) | Kind::Choice(_) | Kind::Collection(_))
+                        matches!(
+                            k,
+                            Kind::Record(_)
+                                | Kind::Choice(_)
+                                | Kind::Outcome(_)
+                                | Kind::Collection(_)
+                        )
                     };
                     let kinds_differ = item_ty.0 != element.kind
                         && (special(&item_ty.0) || special(&element.kind))
@@ -2584,13 +2922,28 @@ impl Checker {
                 self.expr(value);
                 self.check_on_cases(name, value, branches);
                 let path = path_of(value);
+                let outcome = match self.ty_of(value, false).kind {
+                    Kind::Outcome(o) => self.outcomes.get(&o).cloned(),
+                    _ => None,
+                };
                 self.contexts.push(name.norm.clone());
                 for b in branches {
                     let present = matches!(b.labels.as_slice(), [OnLabel::NotNull(_)]);
-                    let known: Vec<String> = match (&path, present) {
+                    let mut known: Vec<String> = match (&path, present) {
                         (Some(p), true) => vec![p.clone()],
                         _ => Vec::new(),
                     };
+                    // R38: a payload is readable only in its member's own
+                    // branch, as a field of the value `on` acts on.
+                    if let (Some(p), Some(o), [OnLabel::Member(m)]) =
+                        (&path, &outcome, b.labels.as_slice())
+                    {
+                        let k = o.members.iter().position(|x| x.norm == m.norm);
+                        if let Some(f) = k.and_then(|k| o.payloads.get(k)).and_then(|f| f.as_ref())
+                        {
+                            known.push(format!("{p}.{}", f.name.norm));
+                        }
+                    }
                     let marks = self.enter_region(&known);
                     self.check_arm_body(name, &b.body);
                     self.leave_region(marks);
@@ -2668,6 +3021,21 @@ impl Checker {
             }
             return;
         }
+        if let Kind::Outcome(o) = &ty.kind {
+            if path_of(value).is_none() {
+                self.err_help(
+                    "L0812",
+                    value.span,
+                    "`on` an outcome needs a variable or field, so each branch can read its payload",
+                    "store the outcome first: `constant LINE__PARSED_LINE := parse_line__parsed_line(...);`",
+                );
+            }
+            let Some(t) = self.outcomes.get(o).cloned() else {
+                return;
+            };
+            self.check_members_once(name, value, &t.text, "outcome", &t.members, &labels);
+            return;
+        }
         let Kind::Choice(c) = &ty.kind else {
             if !matches!(ty.kind, Kind::Unknown) || path_of(value).is_none() {
                 self.err_help(
@@ -2696,21 +3064,41 @@ impl Checker {
         let Some(choice) = self.choices.get(c).cloned() else {
             return;
         };
+        self.check_members_once(
+            name,
+            value,
+            &choice.text,
+            "choice",
+            &choice.members,
+            &labels,
+        );
+    }
+
+    /// Every member of a choice or outcome appears exactly once among the
+    /// labels of an `on` (R81).
+    fn check_members_once(
+        &mut self,
+        name: &Name,
+        value: &Expr,
+        type_text: &str,
+        what: &str,
+        members: &[Name],
+        labels: &[&OnLabel],
+    ) {
         let mut count: HashMap<String, usize> = HashMap::new();
-        for l in &labels {
+        for l in labels {
             match l {
                 OnLabel::Member(m) => {
-                    if choice.members.iter().any(|x| x.norm == m.norm) {
+                    if members.iter().any(|x| x.norm == m.norm) {
                         *count.entry(m.norm.clone()).or_default() += 1;
                     } else {
                         self.err_help(
                             "L0811",
                             m.span,
-                            format!("`{}` is not a member of `{}`", m.text, choice.text),
+                            format!("`{}` is not a member of `{}`", m.text, type_text),
                             format!(
                                 "the members are {}",
-                                choice
-                                    .members
+                                members
                                     .iter()
                                     .map(|x| format!("`{}`", x.text))
                                     .collect::<Vec<_>>()
@@ -2726,18 +3114,16 @@ impl Checker {
                         "{} is never null, so `null` and `not null` don't apply",
                         self.show(value)
                     ),
-                    "list the choice's members",
+                    format!("list the {what}'s members"),
                 ),
             }
         }
-        let missing: Vec<String> = choice
-            .members
+        let missing: Vec<String> = members
             .iter()
             .filter(|m| !count.contains_key(&m.norm))
             .map(|m| format!("`{}`", m.text))
             .collect();
-        let twice: Vec<String> = choice
-            .members
+        let twice: Vec<String> = members
             .iter()
             .filter(|m| count.get(&m.norm).is_some_and(|&n| n > 1))
             .map(|m| format!("`{}`", m.text))
@@ -2756,7 +3142,7 @@ impl Checker {
                 format!(
                     "`on {}` must handle every member of `{}` exactly once: {}",
                     expr_text(value),
-                    choice.text,
+                    type_text,
                     problems.join("; ")
                 ),
                 "there is no `else`: list each member in one branch (several may share a branch: `A__X, B__X { ... }`)",
@@ -2855,6 +3241,17 @@ impl Checker {
                     target.span,
                     "a view is read-only, so it can't be assigned to",
                     "assign to the array's elements, or build the new text in a variable",
+                );
+                return;
+            }
+            ExprKind::Field { base, field }
+                if matches!(self.ty_of(base, true).kind, Kind::Outcome(_)) =>
+            {
+                self.err_help(
+                    "L0831",
+                    field.span,
+                    format!("the payload `{}` is read-only", field.text),
+                    "build a new outcome instead: `x := MEMBER__OUTCOME(value);`",
                 );
                 return;
             }
@@ -3371,6 +3768,10 @@ impl Checker {
     /// `method`: the first argument is a method receiver whose type was
     /// already compared with the parameter.
     fn call(&mut self, callee: &Name, args: &[Expr], span: Span, as_statement: bool, method: bool) {
+        if let Some((o, k)) = self.outcome_member(&callee.norm) {
+            self.construct(callee, &o, k, args, span, as_statement);
+            return;
+        }
         let Some(sym) = self.lookup(&callee.norm).cloned() else {
             for a in args {
                 self.arg(a);
@@ -3413,6 +3814,16 @@ impl Checker {
             if let Some(b) = builtin {
                 self.need_value(a);
                 let t = self.ty_of(a, true);
+                if self.holds_outcome(&t.kind) {
+                    let desc = self.describe(&t);
+                    self.err_help(
+                        "L0832",
+                        a.span,
+                        format!("built-in `{}` doesn't take a {desc}", b.name),
+                        "an outcome is read only with `on`: print what each member means in its branch",
+                    );
+                    continue;
+                }
                 let special = matches!(
                     t.kind,
                     Kind::Record(_) | Kind::Choice(_) | Kind::Collection(_)
@@ -3501,6 +3912,59 @@ impl Checker {
         }
     }
 
+    /// `WIRE__PARSED_LINE(next__instruction)`: an outcome member with its
+    /// payload (R38). A member without one is written without `( )`.
+    fn construct(
+        &mut self,
+        callee: &Name,
+        outcome: &str,
+        k: usize,
+        args: &[Expr],
+        span: Span,
+        as_statement: bool,
+    ) {
+        for a in args {
+            self.read(a);
+        }
+        let Some(t) = self.outcomes.get(outcome).cloned() else {
+            return;
+        };
+        match (t.payloads.get(k).cloned().flatten(), args) {
+            (Some(p), [a]) => {
+                let want = Ty {
+                    kind: p.kind.clone(),
+                    nullable: p.nullable,
+                    dims: Some(p.dims),
+                    unit: p.unit.clone(),
+                };
+                self.check_store(&want, a, &p.name.text, true);
+            }
+            (Some(p), _) => self.err_help(
+                "L0830",
+                span,
+                format!(
+                    "`{}` gives `{}`, so it takes exactly that one value",
+                    callee.text, p.name.text
+                ),
+                format!("write `{}(value)`", callee.text),
+            ),
+            (None, _) => self.err_help(
+                "L0830",
+                span,
+                format!("`{}` gives nothing, so it takes no `( )`", callee.text),
+                format!("write `{}` alone", callee.text),
+            ),
+        }
+        if as_statement {
+            self.err_help(
+                "L0832",
+                span,
+                format!("the outcome `{}` is built and then discarded", callee.text),
+                "store it, return it, or pass it on",
+            );
+        }
+    }
+
     /// A by-value argument: any expression, a whole array by name, or a
     /// whole row of one (`grid__character[1]`).
     fn arg(&mut self, a: &Expr) {
@@ -3547,6 +4011,25 @@ impl Checker {
             | ExprKind::Decimal(_)
             | ExprKind::Str(_)
             | ExprKind::Null => {}
+            ExprKind::Name(n)
+                if self.outcome_member(&n.norm).is_some_and(|(o, k)| {
+                    self.outcomes
+                        .get(&o)
+                        .is_some_and(|t| t.payloads.get(k).is_some_and(|p| p.is_some()))
+                }) =>
+            {
+                let (o, k) = self.outcome_member(&n.norm).expect("checked");
+                let payload = self.outcomes[&o].payloads[k]
+                    .as_ref()
+                    .map(|p| p.name.text.clone())
+                    .unwrap_or_default();
+                self.err_help(
+                    "L0830",
+                    n.span,
+                    format!("`{}` gives `{payload}`, so it needs that value", n.text),
+                    format!("write `{}(value)`", n.text),
+                );
+            }
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                 None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
                 // A value named like a function was already reported (L0410).
@@ -3617,6 +4100,53 @@ impl Checker {
                     return;
                 }
                 match &b.kind {
+                    Kind::Outcome(o) => {
+                        let Some(t) = self.outcomes.get(o).cloned() else {
+                            return;
+                        };
+                        let Some(k) = t
+                            .payloads
+                            .iter()
+                            .position(|p| p.as_ref().is_some_and(|f| f.name.norm == field.norm))
+                        else {
+                            let given: Vec<String> = t
+                                .payloads
+                                .iter()
+                                .flatten()
+                                .map(|f| format!("`{}`", f.name.text))
+                                .collect();
+                            self.err_help(
+                                "L0807",
+                                field.span,
+                                format!("no member of `{}` gives `{}`", t.text, field.text),
+                                if given.is_empty() {
+                                    format!("no member of `{}` carries a value", t.text)
+                                } else {
+                                    format!("its payloads are {}", given.join(", "))
+                                },
+                            );
+                            return;
+                        };
+                        let proven = path_of(e).is_some_and(|p| self.proven.contains(&p));
+                        if !proven {
+                            self.err_help(
+                                "L0831",
+                                field.span,
+                                format!(
+                                    "the payload `{}` is readable only inside the `{}` branch of an `on` over {}",
+                                    field.text,
+                                    t.members[k].text,
+                                    self.show(base)
+                                ),
+                                format!(
+                                    "write `start context_x on {0} {{ {1} {{ ... {0}.{2} ... }} ... }} end context_x`",
+                                    expr_text(base),
+                                    t.members[k].text,
+                                    field.text
+                                ),
+                            );
+                        }
+                    }
                     Kind::Record(r) => {
                         if b.dims.is_some_and(|d| d > 0) {
                             self.err_help(
@@ -3751,7 +4281,7 @@ impl Checker {
             ExprKind::Unary { operand, op } => {
                 self.value(operand);
                 let t = self.ty_of(operand, true);
-                if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+                if matches!(t.kind, Kind::Record(_) | Kind::Choice(_) | Kind::Outcome(_)) {
                     let desc = self.describe(&t);
                     let sym = match op {
                         UnOp::Neg => "-",
@@ -3837,6 +4367,21 @@ impl Checker {
                     );
                     return;
                 }
+                if self.holds_outcome(&lt.kind) || self.holds_outcome(&rt.kind) {
+                    let t = if self.holds_outcome(&lt.kind) {
+                        &lt
+                    } else {
+                        &rt
+                    };
+                    let desc = self.describe(t);
+                    self.err_help(
+                        "L0832",
+                        e.span,
+                        format!("`{}` is not defined for a {desc}", op.symbol()),
+                        "an outcome is never compared: handle each member with `on` (R38)",
+                    );
+                    return;
+                }
                 let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
                 if special(&lt.kind) || special(&rt.kind) {
                     if !equality {
@@ -3865,7 +4410,20 @@ impl Checker {
             ExprKind::IsNull { value, negated } => {
                 self.expr(value);
                 let t = self.ty_of(value, false);
-                if t.kind == Kind::Null || (!t.nullable && t.kind != Kind::Unknown) {
+                if matches!(t.kind, Kind::Outcome(_)) && !t.nullable {
+                    self.err_help(
+                        "L0832",
+                        e.span,
+                        format!(
+                            "{} is an outcome, so it is never null",
+                            self.show(value)
+                        ),
+                        format!(
+                            "handle each member with `start context_x on {} {{ ... }} end context_x`",
+                            expr_text(value)
+                        ),
+                    );
+                } else if t.kind == Kind::Null || (!t.nullable && t.kind != Kind::Unknown) {
                     let test = if *negated { "is not null" } else { "is null" };
                     self.err_help(
                         "L0816",
@@ -3945,7 +4503,13 @@ impl Checker {
             self.err("L0603", close, "the closing `}` goes on its own line");
         }
         let Some(rec) = self.records.get(&ty.norm).cloned() else {
-            let help = if self.choices.contains_key(&ty.norm) {
+            let help = if let Some(o) = self.outcomes.get(&ty.norm) {
+                format!(
+                    "`{}` is an outcome: write one of its members, such as `{}`",
+                    ty.text,
+                    o.members.first().map_or(String::new(), |m| m.text.clone())
+                )
+            } else if self.choices.contains_key(&ty.norm) {
                 format!(
                     "`{}` is a choice: write one of its members, such as `{}`",
                     ty.text,
@@ -4463,7 +5027,7 @@ pub fn lower_choice_arrays(program: &mut Program) {
                     f.dims.iter_mut().for_each(|d| lower.dim(d));
                 }
             }
-            Item::Choice(_) | Item::TextType(_) | Item::Unit(_) => {}
+            Item::Choice(_) | Item::TextType(_) | Item::Unit(_) | Item::Outcome(_) => {}
         }
     }
 }

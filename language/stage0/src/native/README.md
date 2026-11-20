@@ -11,10 +11,11 @@ the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
 line), and exit code 1 on error, 0 on success. `differential.rs` checks
 this on every stage 0 test program (including those for records,
-choices, nullable values, `on`, methods, named text types, collections,
-views, and the text helpers) and on the ten Advent of Code 2015 days;
-days 6, 7, and 9 also run in their earlier versions (`testdata/`), as
-extra coverage.
+choices, outcomes, nullable values, `on`, methods, named text types,
+collections, views, and the text helpers) and on the ten Advent of Code
+2015 days, read from disk with their project (recipes and the shared
+`common.parsing` module); days 6, 7, and 9 also run in their earlier
+versions (`testdata/`), as extra coverage.
 
 | File | Role |
 |------|------|
@@ -105,6 +106,25 @@ register:
 - **Paths** (`a[i].b.c[j]`): each part's address is computed in turn;
   an assignment evaluates the value first, then the path, then stores,
   as the VM does.
+
+## Outcomes and modules
+
+- **Outcomes (R38)** never reach the back end: after checking, each one
+  is lowered (`outcomes.rs`) to a choice of its members and a record
+  whose first field holds the member, followed by one field per payload.
+  A member is built as a record literal naming the member and its own
+  payload; the other payload fields stay zero bytes, as in any record
+  literal, and the checker allows a payload to be read only in its own
+  member's `on` branch. So an outcome is laid out as a record: the tag
+  (a choice, 4 bytes) plus every payload, not yet the planned tag plus
+  the largest payload with the payloads overlapping.
+- **Modules (R26, R43)** are linked into one executable: `project.rs`
+  merges the program and every module it imports into one program
+  before code generation (modules first, private module items renamed
+  `module:name`, which no Lane name can spell). Each span carries the
+  number of its source file, and `build_files` takes every file's path
+  and text, so a run-time error in a module is reported in the module's
+  file, as `lane run` reports it.
 
 ## Named text types, views, collections, and text helpers
 

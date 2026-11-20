@@ -3,8 +3,13 @@
 //! Grammar (provisional, see docs/design-notes.md):
 //!
 //! ```text
-//! program   := item*
-//! recipe    := (record | choice | texttype | unit)*  -- `.recipe` files
+//! program   := use* item*
+//! use       := "use" ("local" | "lib") NAME ("." NAME)* "{" NAME ("," NAME)* "}" ";"
+//!              -- every item listed (R26); `lib` is not supported yet
+//! spec      := (decl | signature)*                   -- `.liner` files (R43)
+//! signature := ("function" | "procedure") NAME "(" params ")" (";" | contract+)
+//! recipe    := (record | choice | outcome | texttype | unit)*  -- `.recipe` files
+//! outcome   := "outcome" TYPE "{" (NAME ("gives" NAME)? ",")+ "}"  -- R38
 //! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
@@ -177,6 +182,7 @@ impl<'a> Parser<'a> {
                 col: prev.end_col,
                 end_line: prev.end_line,
                 end_col: prev.end_col + 1,
+                file: prev.file,
             };
             self.diags.push(
                 Diagnostic::error("L0213", at, "missing `;` at the end of this line")
@@ -320,6 +326,8 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Choice)
                 | Tok::Keyword(Kw::Type)
                 | Tok::Keyword(Kw::Unit)
+                | Tok::Keyword(Kw::Outcome)
+                | Tok::Keyword(Kw::Use)
                     if self.span().col == 1 =>
                 {
                     return
@@ -335,6 +343,19 @@ impl<'a> Parser<'a> {
     pub fn parse_program(&mut self) -> Program {
         let mut program = Program::default();
         let mut prev_end_line = 0u32;
+        // `use` lines come first (R26).
+        while self.at_kw(Kw::Use) {
+            match self.use_line() {
+                Ok(u) => {
+                    prev_end_line = u.span.end_line;
+                    program.uses.push(u);
+                }
+                Err(()) => {
+                    self.bump();
+                    self.sync_item();
+                }
+            }
+        }
         while *self.peek() != Tok::Eof {
             let start = self.span();
             if start.line == prev_end_line {
@@ -354,14 +375,15 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Record)
                 | Tok::Keyword(Kw::Choice)
                 | Tok::Keyword(Kw::Type)
-                | Tok::Keyword(Kw::Unit) => {
+                | Tok::Keyword(Kw::Unit)
+                | Tok::Keyword(Kw::Outcome) => {
                     // Parsed anyway, so uses of the type don't cascade.
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0802",
                             span,
-                            "records, choices, named text types, and units are declared in a `.recipe` file",
+                            "records, choices, outcomes, named text types, and units are declared in a `.recipe` file",
                         )
                         .with_help(
                             "move this declaration to a `.recipe` file in the program's folder",
@@ -371,11 +393,18 @@ impl<'a> Parser<'a> {
                         self.text_type_decl()
                     } else if self.at_kw(Kw::Unit) {
                         self.unit_decl()
+                    } else if self.at_kw(Kw::Outcome) {
+                        self.outcome_decl()
                     } else {
                         self.type_decl()
                     }
                 }
-                Tok::Keyword(Kw::Use) | Tok::Keyword(Kw::Compare) => {
+                Tok::Keyword(Kw::Use) => {
+                    let span = self.span();
+                    self.diags.push(misplaced_use(span));
+                    Err(())
+                }
+                Tok::Keyword(Kw::Compare) => {
                     let span = self.span();
                     self.diags.push(Diagnostic::error(
                         "L0202",
@@ -415,13 +444,14 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 Tok::Keyword(Kw::Unit) => self.unit_decl(),
+                Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0801",
                             span,
-                            "a recipe holds only `record`, `choice`, `type`, and `unit` declarations",
+                            "a recipe holds only `record`, `choice`, `outcome`, `type`, and `unit` declarations",
                         )
                         .with_help("constants, variables, and functions go in `.lane` files"),
                     );
@@ -603,6 +633,182 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    /// `use local common.parsing { line_length__count_i, digit_value__count_i };`
+    /// (R26). Every item is listed: there are no wildcards.
+    fn use_line(&mut self) -> PResult<Use> {
+        let start = self.bump().span; // `use`
+        let kind = if self.eat_kw(Kw::Local) {
+            UseKind::Local
+        } else if self.eat_kw(Kw::Lib) {
+            UseKind::Lib
+        } else {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0840",
+                    span,
+                    "`use` is followed by `local` (a module of this project) or `lib` (a library)",
+                )
+                .with_help("e.g. `use local common.parsing { line_length__count_i };`"),
+            );
+            return Err(());
+        };
+        let mut path = vec![self.name("a module path, such as `common.parsing`")?];
+        while self.eat(&Tok::Dot) {
+            path.push(self.name("the next part of the module path")?);
+        }
+        if *self.peek() != Tok::LBrace {
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0840",
+                    span,
+                    "a `use` line lists every item it imports, in braces",
+                )
+                .with_help(
+                    "there are no wildcards: write `use local common.parsing { line_length__count_i, digit_value__count_i };`",
+                ),
+            );
+            return Err(());
+        }
+        self.bump();
+        let mut items = Vec::new();
+        loop {
+            if let Tok::Star = self.peek() {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0840",
+                        span,
+                        "every imported item is listed: there are no wildcards",
+                    )
+                    .with_help("name each function, procedure, or constant you use"),
+                );
+                return Err(());
+            }
+            items.push(self.name("the name of an imported function, procedure, or constant")?);
+            if self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBrace {
+                    let span = self.prev_span();
+                    self.diags.push(
+                        Diagnostic::error("L0840", span, "a `use` list has no trailing comma")
+                            .with_help("separate the items with commas: `{ a__count_i, b__flag }`"),
+                    );
+                    self.bump();
+                    break;
+                }
+                continue;
+            }
+            self.expect(Tok::RBrace, "`,` or `}`")?;
+            break;
+        }
+        let end = self.expect(Tok::Semi, "`;`")?;
+        Ok(Use {
+            kind,
+            path,
+            items,
+            span: start.to(end),
+        })
+    }
+
+    /// A `.liner` file, a module's spec (R43): its public constants (with
+    /// their values) and the signatures of its public functions and
+    /// procedures, each with its contracts. A signature without contracts
+    /// ends with `;`; with contracts, the last contract's `;` ends it.
+    pub fn parse_spec(&mut self) -> Vec<Item> {
+        let mut items = Vec::new();
+        while *self.peek() != Tok::Eof {
+            let item = match self.peek() {
+                Tok::Keyword(Kw::Constant) => self.decl().map(Item::Decl),
+                Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
+                    self.function_with(true).map(Item::Function)
+                }
+                _ => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0848",
+                            span,
+                            "a `.liner` holds only public constants and the signatures of public functions and procedures",
+                        )
+                        .with_help(
+                            "e.g. `constant LIMIT__COUNT_I := 64;` or `function digit_value__count_i(symbol__character);`; types go in recipes, and bodies in the `.lane` file",
+                        ),
+                    );
+                    Err(())
+                }
+            };
+            match item {
+                Ok(item) => items.push(item),
+                Err(()) => {
+                    self.bump();
+                    self.sync_item();
+                }
+            }
+        }
+        items
+    }
+
+    /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
+    /// MALFORMED__PARSED_LINE, }` (R38): one member per line, each with zero
+    /// or one payload value, and a trailing comma.
+    fn outcome_decl(&mut self) -> PResult<Item> {
+        let start = self.bump().span; // `outcome`
+        let name = self.name("an outcome name, such as `Parsed_Line`")?;
+        let open = self.expect(Tok::LBrace, "`{`")?;
+        let mut prev_line = open.line;
+        let mut members = Vec::new();
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let member = self.name("an outcome member, such as `MALFORMED__PARSED_LINE`")?;
+            if member.span.line == prev_line {
+                self.diags.push(Diagnostic::error(
+                    "L0603",
+                    member.span,
+                    "each member goes on its own line",
+                ));
+            }
+            prev_line = member.span.end_line;
+            let payload = if self.eat_kw(Kw::Gives) {
+                let p = self.name("the payload's name, such as `instruction__instruction`")?;
+                prev_line = p.span.end_line;
+                Some(p)
+            } else {
+                None
+            };
+            if !self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBrace {
+                    self.diags.push(
+                        Diagnostic::error("L0602", member.span, "missing trailing comma")
+                            .with_help("every member ends with `,`, including the last"),
+                    );
+                } else {
+                    self.error_expected(
+                        "`,` or `gives` (a member carries at most one value: `NAME__OUTCOME gives value__unit,`)",
+                    );
+                    return Err(());
+                }
+            }
+            members.push(OutcomeMember {
+                name: member,
+                payload,
+            });
+        }
+        let close = self.expect(Tok::RBrace, "`}`")?;
+        if close.line == prev_line && !members.is_empty() {
+            self.diags.push(Diagnostic::error(
+                "L0603",
+                close,
+                "the closing `}` goes on its own line",
+            ));
+        }
+        Ok(Item::Outcome(OutcomeDecl {
+            name,
+            members,
+            file: None,
+            span: start.to(close),
+        }))
+    }
+
     fn decl(&mut self) -> PResult<Decl> {
         let start = self.span();
         let is_const = self.at_kw(Kw::Constant);
@@ -693,6 +899,11 @@ impl<'a> Parser<'a> {
     }
 
     fn function(&mut self) -> PResult<Function> {
+        self.function_with(false)
+    }
+
+    /// A function or procedure; in a `.liner` (`spec`), its signature only.
+    fn function_with(&mut self, spec: bool) -> PResult<Function> {
         let is_procedure = self.at_kw(Kw::Procedure);
         let start = self.bump().span; // `function` or `procedure`
         let result = if is_procedure {
@@ -793,16 +1004,53 @@ impl<'a> Parser<'a> {
         }
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
-        loop {
-            if self.eat_kw(Kw::Requires) {
-                requires.push(self.expr()?);
-                self.expect(Tok::Semi, "`;`")?;
-            } else if self.eat_kw(Kw::Ensures) {
-                ensures.push(self.expr()?);
-                self.expect(Tok::Semi, "`;`")?;
-            } else {
-                break;
+        let no_contracts = spec && *self.peek() == Tok::Semi;
+        if no_contracts {
+            self.bump();
+        }
+        if !no_contracts {
+            loop {
+                if self.eat_kw(Kw::Requires) {
+                    requires.push(self.expr()?);
+                    self.expect(Tok::Semi, "`;`")?;
+                } else if self.eat_kw(Kw::Ensures) {
+                    ensures.push(self.expr()?);
+                    self.expect(Tok::Semi, "`;`")?;
+                } else {
+                    break;
+                }
             }
+        }
+        if spec {
+            if *self.peek() == Tok::LBrace {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error("L0848", span, "a `.liner` holds signatures, not bodies")
+                        .with_help("put the body in the module's `.lane` file, and end the signature with `;` (or with its last contract)"),
+                );
+                self.skip_braced();
+                return Err(());
+            }
+            if requires.is_empty() && ensures.is_empty() && !no_contracts {
+                self.error_expected(
+                    "`;` after the signature, or its `requires` and `ensures` lines",
+                );
+                return Err(());
+            }
+            let end = self.prev_span();
+            return Ok(Function {
+                result,
+                name,
+                params,
+                requires,
+                ensures,
+                body: Block {
+                    stmts: Vec::new(),
+                    open: end,
+                    close: end,
+                },
+                span: start.to(end),
+            });
         }
         let body = self.block()?;
         let span = start.to(body.close);
@@ -986,7 +1234,11 @@ impl<'a> Parser<'a> {
                     span: start.to(end),
                 })
             }
-            Tok::Keyword(Kw::Compare) | Tok::Keyword(Kw::Use) => {
+            Tok::Keyword(Kw::Use) => {
+                self.diags.push(misplaced_use(start));
+                Err(())
+            }
+            Tok::Keyword(Kw::Compare) => {
                 self.diags.push(Diagnostic::error(
                     "L0202",
                     start,
@@ -1886,4 +2138,14 @@ impl<'a> Parser<'a> {
     fn lookahead_is(&self, n: usize, t: &Tok) -> bool {
         self.peek_at(n) == t
     }
+}
+
+/// `use` anywhere but the top of a file (R26).
+fn misplaced_use(span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "L0840",
+        span,
+        "`use` lines come first in a file, before everything else",
+    )
+    .with_help("move this line to the top of the file; there are no conditional imports")
 }

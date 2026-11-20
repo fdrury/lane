@@ -19,10 +19,15 @@ mod interp;
 mod lexer;
 mod names;
 mod native;
+mod outcomes;
 mod parser;
+mod project;
 mod span;
+#[cfg(test)]
+mod tests_outcomes;
 mod units;
 mod vm;
+mod walk;
 
 use std::process::ExitCode;
 
@@ -68,6 +73,7 @@ pub fn load_recipes(program_path: &std::path::Path) -> Result<Vec<Recipe>, Strin
 }
 
 /// Render a diagnostic of a program (in `file`) or of one of its recipes.
+#[cfg(test)]
 pub fn render(d: &Diagnostic, file: &str, source: &str, recipes: &[Recipe]) -> String {
     match &d.file {
         Some(f) => {
@@ -86,9 +92,75 @@ pub fn front_end(source: &str) -> (ast::Program, Vec<Diagnostic>) {
     front_end_with(source, &[])
 }
 
+/// One parsed source file: its syntax tree, the lines holding comments
+/// (for L0210), and its syntax errors.
+pub struct Parsed {
+    pub program: ast::Program,
+    pub comment_lines: Vec<u32>,
+    pub diags: Vec<Diagnostic>,
+}
+
+/// Lex and parse a `.lane` file. `file` numbers it among the program's
+/// files (0 for the program itself), so every span says where it is.
+pub fn parse_file(source: &str, file: u16) -> Parsed {
+    let mut diags = Vec::new();
+    let mut comment_lines = Vec::new();
+    let tokens = lex_file(source, file, &mut diags, &mut comment_lines);
+    let mut p = parser::Parser::new(&tokens).with_source(source);
+    let program = p.parse_program();
+    diags.extend(p.diags);
+    Parsed {
+        program,
+        comment_lines,
+        diags,
+    }
+}
+
+/// Lex `source` as file number `file`.
+pub fn lex_file(
+    source: &str,
+    file: u16,
+    diags: &mut Vec<Diagnostic>,
+    comment_lines: &mut Vec<u32>,
+) -> Vec<lexer::Token> {
+    let start = diags.len();
+    let mut tokens = lexer::lex(source, diags, comment_lines);
+    if file != 0 {
+        for t in &mut tokens {
+            t.span.file = file;
+        }
+        for d in &mut diags[start..] {
+            d.span.file = file;
+        }
+    }
+    tokens
+}
+
 /// Run the full front end on one source text and the recipes of its
-/// folder. Recipe declarations come first in the program's items.
+/// folder. Recipe declarations come first in the program's items. A
+/// program read this way has no project, so a `use` line is an error
+/// (`project::load` reads programs that import).
 pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Diagnostic>) {
+    let mut parsed = parse_file(source, 0);
+    for u in &parsed.program.uses {
+        parsed.diags.push(project::no_root(u.span));
+    }
+    check_parsed(parsed, recipes, Vec::new())
+}
+
+/// Check a parsed file with its recipes and the items it imports (already
+/// checked in their modules), then lower it for the engines: arrays
+/// indexed by a choice, outcomes, and unit conversions.
+pub fn check_parsed(
+    parsed: Parsed,
+    recipes: &[Recipe],
+    imported: Vec<ast::Imported>,
+) -> (ast::Program, Vec<Diagnostic>) {
+    let Parsed {
+        program: mut parsed_program,
+        comment_lines,
+        diags: parse_diags,
+    } = parsed;
     let mut diags = Vec::new();
     let mut items = Vec::new();
     for r in recipes {
@@ -101,6 +173,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
                 ast::Item::Choice(d) => d.file = Some(r.file.clone()),
                 ast::Item::TextType(d) => d.file = Some(r.file.clone()),
                 ast::Item::Unit(d) => d.file = Some(r.file.clone()),
+                ast::Item::Outcome(d) => d.file = Some(r.file.clone()),
                 _ => {}
             }
             items.push(item);
@@ -111,18 +184,18 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
         }
         diags.extend(rdiags);
     }
-    let mut comment_lines = Vec::new();
-    let tokens = lexer::lex(source, &mut diags, &mut comment_lines);
-    let mut p = parser::Parser::new(&tokens).with_source(source);
-    let mut program = p.parse_program();
-    diags.extend(p.diags);
+    diags.extend(parse_diags);
+    let mut program = std::mem::take(&mut parsed_program);
     items.append(&mut program.items);
     program.items = items;
+    program.imported = imported;
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
     // R102: arrays indexed by a choice become plain arrays for the unit
     // checker and the engines (member counts, lists in member order).
     check::lower_choice_arrays(&mut program);
+    // R38: outcomes become records and choices the engines already run.
+    outcomes::lower(&mut program);
     // Units (R96) are checked at compile time; the only thing that reaches
     // the engines is a conversion (R25), wrapped around the value it
     // converts, below.
@@ -153,7 +226,7 @@ pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Di
                 .iter()
                 .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
     }));
-    diags.sort_by_key(|d| (d.file.clone(), d.span.line, d.span.col));
+    diags.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
     // A place read and written by one statement (`x[i] += 2;`) is checked
     // twice; report each problem once.
     diags.dedup_by(|a, b| {
@@ -208,6 +281,19 @@ pub fn run_program(
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     let (program, diags) = front_end_with(source, recipes);
+    run_checked(engine, program, diags, entry, base_dir, out)
+}
+
+/// Run a checked program (with its diagnostics) on an engine, unless it
+/// has errors.
+pub fn run_checked(
+    engine: Engine,
+    program: ast::Program,
+    diags: Vec<Diagnostic>,
+    entry: &str,
+    base_dir: std::path::PathBuf,
+    out: &mut dyn std::io::Write,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
@@ -293,8 +379,8 @@ fn main() -> ExitCode {
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_default();
-            let recipes = match load_recipes(std::path::Path::new(file)) {
-                Ok(r) => r,
+            let loaded = match project::load(std::path::Path::new(file), &source) {
+                Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
                     return ExitCode::from(2);
@@ -302,14 +388,14 @@ fn main() -> ExitCode {
             };
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
-            let result = run_program(engine, &source, &recipes, &entry, base, &mut out);
+            let result = run_checked(engine, loaded.program, loaded.diags, &entry, base, &mut out);
             drop(out);
             let (diags, code) = match result {
                 Ok(w) => (w, ExitCode::SUCCESS),
                 Err(e) => (e, ExitCode::from(1)),
             };
             for d in &diags {
-                eprint!("{}", render(d, file, &source, &recipes));
+                eprint!("{}", loaded.sources.render(d));
             }
             code
         }
@@ -344,21 +430,22 @@ fn main() -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
-                let recipes = match load_recipes(std::path::Path::new(f)) {
-                    Ok(r) => r,
+                let loaded = match project::load(std::path::Path::new(f), &source) {
+                    Ok(l) => l,
                     Err(e) => {
                         eprintln!("{e}");
                         return ExitCode::from(2);
                     }
                 };
-                for d in front_end_with(&source, &recipes).1 {
+                for d in loaded.diags {
                     if d.severity == Severity::Error {
                         failed = true;
                     }
                     if !json {
-                        eprint!("{}", render(&d, f, &source, &recipes));
+                        eprint!("{}", loaded.sources.render(&d));
                     }
-                    all.push((d.file.clone().unwrap_or_else(|| f.clone()), d));
+                    let shown = loaded.sources.file_of(&d).0.to_string();
+                    all.push((shown, d));
                 }
             }
             if json {
@@ -396,21 +483,21 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let recipes = match load_recipes(std::path::Path::new(file)) {
-                Ok(r) => r,
+            let loaded = match project::load(std::path::Path::new(file), &source) {
+                Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
                     return ExitCode::from(2);
                 }
             };
-            let (program, diags) = front_end_with(&source, &recipes);
-            print!("{}", units::listing(&program, file));
-            let errors: Vec<&Diagnostic> = diags
+            print!("{}", units::listing(&loaded.program, file));
+            let errors: Vec<&Diagnostic> = loaded
+                .diags
                 .iter()
                 .filter(|d| d.severity == Severity::Error)
                 .collect();
             for d in &errors {
-                eprint!("{}", render(d, file, &source, &recipes));
+                eprint!("{}", loaded.sources.render(d));
             }
             if errors.is_empty() {
                 ExitCode::SUCCESS
@@ -2153,10 +2240,6 @@ variable Count__Count_I := 0;
 
     #[test]
     fn aoc_days_6_7_and_9_use_records_collections_and_views() {
-        let recipes = vec![super::Recipe {
-            file: "aoc2015.recipe".into(),
-            source: include_str!("../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
-        }];
         let dir = std::env::temp_dir().join(format!("lane-aoc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2170,18 +2253,10 @@ variable Count__Count_I := 0;
         // tree-walker half a minute in a debug build. The constructs it uses
         // (views, `starts_with`, `find`, `parse_integer`, `on` over a
         // choice) are run on both engines by the tests above.
-        let day06 = include_str!("../../../projects/advent-of-code/2015/day06.lane");
-        let mut out = Vec::new();
-        let result = super::run_program(
-            super::Engine::Vm,
-            day06,
-            &recipes,
-            "solve",
-            dir.clone(),
-            &mut out,
+        assert_eq!(
+            run_day("06", "solve", dir.clone(), &[super::Engine::Vm]).unwrap(),
+            "[AoC example removed]\n[AoC example removed]\n"
         );
-        assert!(result.is_ok(), "{result:?}");
-        assert_eq!(String::from_utf8(out).unwrap(), "[AoC example removed]\n[AoC example removed]\n");
         std::fs::write(
             dir.join("input_day07.txt"),
             "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
@@ -2193,12 +2268,11 @@ variable Count__Count_I := 0;
             "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
         )
         .unwrap();
-        let day07 = include_str!("../../../projects/advent-of-code/2015/day07.lane");
-        let day09 = include_str!("../../../projects/advent-of-code/2015/day09.lane");
+        let both = [super::Engine::Vm, super::Engine::Tree];
         let results = (
-            run_in(&recipes, day07, "example", dir.clone()),
-            run_in(&recipes, day07, "solve", dir.clone()),
-            run_in(&recipes, day09, "solve", dir.clone()),
+            run_day("07", "example", dir.clone(), &both),
+            run_day("07", "solve", dir.clone(), &both),
+            run_day("09", "solve", dir.clone(), &both),
         );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -2209,6 +2283,45 @@ variable Count__Count_I := 0;
         // default).
         assert_eq!(results.1.unwrap(), "");
         assert_eq!(results.2.unwrap(), "[AoC example removed]\n");
+    }
+
+    /// Run day `day` of AoC 2015 as it is on disk, with its project (its
+    /// recipes and the shared `common.parsing` module), reading its input
+    /// from `dir`, on each of `engines`; they must agree exactly.
+    fn run_day(
+        day: &str,
+        entry: &str,
+        dir: std::path::PathBuf,
+        engines: &[super::Engine],
+    ) -> Result<String, Vec<&'static str>> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../projects/advent-of-code/2015")
+            .join(format!("day{day}.lane"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let loaded = super::project::load(&path, &source).unwrap();
+        let mut results = Vec::new();
+        for &engine in engines {
+            let mut out = Vec::new();
+            let r = super::run_checked(
+                engine,
+                loaded.program.clone(),
+                loaded.diags.clone(),
+                entry,
+                dir.clone(),
+                &mut out,
+            );
+            results.push((
+                String::from_utf8(out).unwrap(),
+                r.map(|_| ())
+                    .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>()),
+            ));
+        }
+        assert!(
+            results.windows(2).all(|w| w[0] == w[1]),
+            "the engines disagree: {results:?}"
+        );
+        let (out, r) = results.swap_remove(0);
+        r.map(|()| out)
     }
 
     #[test]

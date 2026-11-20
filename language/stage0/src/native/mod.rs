@@ -201,27 +201,29 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // By default the executable goes next to the source, where the files
     // it reads are (paths are relative to the executable's folder).
     let output = output.unwrap_or_else(|| std::path::Path::new(file).with_extension("exe"));
-    let recipes = match crate::load_recipes(std::path::Path::new(file)) {
-        Ok(r) => r,
+    // The program and every module it imports, merged into one program
+    // and so into one executable.
+    let loaded = match crate::project::load(std::path::Path::new(file), &source) {
+        Ok(l) => l,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    let (program, diags) = crate::front_end_with(&source, &recipes);
-    for d in &diags {
-        eprint!("{}", crate::render(d, file, &source, &recipes));
+    for d in &loaded.diags {
+        eprint!("{}", loaded.sources.render(d));
     }
-    if diags
+    if loaded
+        .diags
         .iter()
         .any(|d| d.severity == crate::diag::Severity::Error)
     {
         return ExitCode::from(1);
     }
-    let built = match codegen::build(&program, &entry, file, &source) {
+    let built = match codegen::build_files(&loaded.program, &entry, loaded.sources.file_table()) {
         Ok(b) => b,
         Err(d) => {
-            eprint!("{}", crate::diag::render_human(&d, file, &source));
+            eprint!("{}", loaded.sources.render(&d));
             return ExitCode::from(1);
         }
     };

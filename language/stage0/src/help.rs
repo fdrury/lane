@@ -46,9 +46,12 @@ COMMANDS
       numbers are 64-bit in a native program (the VM uses 128 bits).
 
   RECIPES: check, run, and build first read every `.recipe` file in the
-      program's folder. A recipe declares the records (grouped values),
-      choices (named alternatives), and units that the programs in its
-      folder share. Lane ships no units: `unit metres;` declares one,
+      program's folder and in each folder above it, up to the project
+      root (the folder holding `lane.bakery`; without one, only the
+      program's folder): a recipe applies to its folder and every folder
+      below it. A recipe declares the records (grouped values), choices
+      (named alternatives), outcomes (results that may have failed), and
+      units that the programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
       `unit feet equals 381/1250 metres;` one that converts, and
       `unit celsius is point of kelvin offset 27315/100;` a scale of
@@ -65,6 +68,21 @@ COMMANDS
       or `.round_up()`, or `.round_nearest()` (ties to even). Down is
       toward negative infinity, so -2.5 becomes -3. `+`, `-`, and
       comparisons never convert, so store one side first.
+
+  MODULES: a program uses code from another file with a `use` line at
+      the top:
+          use local common.parsing { line_length__count_i, digit_value__count_i };
+      Lane looks for the project root, the nearest folder at or above the
+      program that holds a file named `lane.bakery` (for now it may be
+      empty or hold comments; create one if `use` asks for it), then reads
+      `common/parsing.lane` (the module's body) and `common/parsing.liner`
+      (its spec) from there. The spec lists what is public: constants
+      with their values, and the signatures of functions and procedures
+      with their `requires` and `ensures` lines, exactly as the body
+      writes them. Everything else in the body is private. List every item
+      you use, and nothing you don't (an unused import is an error). check,
+      run, and build read every module, and build puts them all in one
+      .exe. Errors name the file they are in.
 
   units <file.lane>
       Lists the units the program's recipes declare (readings with their
@@ -126,6 +144,31 @@ VALUES THAT MAY BE MISSING
       leave context_lines if COMMA__COUNT_NI is null;
       return null if COMMA__COUNT_NI is null;   (in a function)
 
+RESULTS THAT MAY HAVE FAILED: OUTCOMES
+  Absence is a nullable value; a failure is an outcome. An outcome,
+  declared in a recipe, lists what can happen, and each member may carry
+  one value:
+      outcome Parsed_Line {
+          WIRE__PARSED_LINE gives instruction__instruction,
+          MALFORMED__PARSED_LINE,
+      }
+  A function builds one with `WIRE__PARSED_LINE(next__instruction)` or
+  `MALFORMED__PARSED_LINE`, and the caller must handle every member with
+  `on`. The value a member carries is readable only in that member's
+  branch:
+      start context_line on line__parsed_line {
+          WIRE__PARSED_LINE {
+              circuit := circuit.add(line__parsed_line.instruction__instruction);
+              leave context_line;
+          }
+          MALFORMED__PARSED_LINE {
+              ...
+              leave context_line;
+          }
+      } end context_line
+  An outcome can't be compared, printed, tested with `is null`, or
+  ignored: what happened is always handled.
+
 POSITIONS: ANCHORED INDICES
   Every index, and every view's start, is written from an anchor, so
   there is no 0-or-1 question:
@@ -180,7 +223,8 @@ WHERE YOUR PROGRAM RUNS: TARGETS
 LEARN MORE
   - The design notes describe every rule and why it exists:
     language/docs/design-notes.md
-  - Example programs: projects/advent-of-code/2015/
+  - Example programs: projects/advent-of-code/ (2015/, 2016/, and the
+    shared module common/parsing.lane)
 "#;
 
 /// Run the installation checks, explaining each result.

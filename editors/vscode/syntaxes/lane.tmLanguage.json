@@ -54,13 +54,12 @@
     "keywords": {
       "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope; contextual ones (`point`, `of`, `offset`) are coloured like current ones.",
       "patterns": [
-        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|point|of|offset)\\b" },
-        { "name": "storage.type.declaration.planned.lane", "match": "\\b(outcome)\\b" },
+        { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|point|of|offset|use|local|lib|outcome|gives)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
         { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
-        { "name": "keyword.other.lane", "match": "\\b(out|all|first|last|use)\\b" },
+        { "name": "keyword.other.lane", "match": "\\b(out|all|first|last)\\b" },
         { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" }
       ]
     },

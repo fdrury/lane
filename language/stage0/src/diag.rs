@@ -825,19 +825,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0801",
         "Only type and unit declarations in a recipe",
-        "Before checking a program, stage 0 reads every `*.recipe` file in the program's \
-      folder: a recipe applies to its folder. For now a recipe holds only `record`, \
-      `choice`, named text type (`type wire_name is text[2];`), and `unit` declarations; \
-      constants, variables, functions, and procedures go in `.lane` files. (Numeric types \
-      and conversions come later, and the build file, the bakery, will control which \
-      recipes apply.)",
+        "Before checking a file, stage 0 reads every `*.recipe` file in the file's folder and \
+      in each folder above it up to the project root (the folder holding `lane.bakery`; \
+      without one, only the file's own folder): a recipe applies to its folder and every \
+      folder below it. For now a recipe holds only `record`, `choice`, `outcome`, named text \
+      type (`type wire_name is text[2];`), and `unit` declarations; constants, variables, \
+      functions, and procedures go in `.lane` files. (Numeric types come later.)",
     ),
     (
         "L0802",
         "Types and units belong in a recipe",
         "Types and units are declared in `.recipe` files (R79, R80, R95, R96), so every \
-      program in a folder shares them. Move the `record`, `choice`, `type`, or `unit` \
-      declaration to a file such as `types.recipe` in the program's folder.",
+      program in a folder shares them. Move the `record`, `choice`, `outcome`, `type`, or \
+      `unit` declaration to a file such as `types.recipe` in the program's folder.",
     ),
     (
         "L0803",
@@ -1113,6 +1113,125 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       is indexed by position, so a choice can't index it, and its list doesn't name \
       members. A for-each visits the elements in the choice's member order. A collection's \
       capacity is a number, not a choice.",
+    ),
+    (
+        "L0829",
+        "Outcome payloads",
+        "An outcome (R38) is declared in a recipe: `outcome Parsed_Line { WIRE__PARSED_LINE \
+      gives instruction__instruction, MALFORMED__PARSED_LINE, }`, one member per line with a \
+      trailing comma, members named like a choice's (`NAME__OUTCOME`, L0804). A member gives \
+      at most one value, named like a record field; use a record when it needs more. A \
+      payload can't be a collection or plain `text` (declare a named text type, `type \
+      wire_name is text[2];`), and each member's payload has its own name, since the payload \
+      is read by that name.",
+    ),
+    (
+        "L0830",
+        "Building an outcome",
+        "A member with a payload is built with that one value: `WIRE__PARSED_LINE(next__instruction)`. \
+      A member without one is written alone, without `( )`: `MALFORMED__PARSED_LINE`. The \
+      value goes where the payload's name says, like a record field, converting units as a \
+      stored value does (R25).",
+    ),
+    (
+        "L0831",
+        "Payload outside its branch",
+        "A payload is readable only inside its member's own branch of an `on` over the outcome \
+      (R38), as a field of the value `on` acts on: \
+      `start context_line on line__parsed_line { WIRE__PARSED_LINE { x := \
+      line__parsed_line.instruction__instruction; ... } MALFORMED__PARSED_LINE { ... } } end \
+      context_line`. Reading it anywhere else, in a branch shared by several members, or \
+      after the outcome may have been assigned again in that branch, is this error. A payload \
+      is read-only: build a new outcome instead of changing one.",
+    ),
+    (
+        "L0832",
+        "Outcomes are handled with `on`",
+        "An outcome says whether something worked, so it is read only with `on`, which handles \
+      every member exactly once (R38, R81). It can't be compared with `==` or `!=` (nor can a \
+      record holding one), tested with `is null` (it is never null, and no outcome name is \
+      nullable), printed, kept in a collection, or discarded: a function's outcome must be \
+      used (`null :=` doesn't apply), and a built outcome must be stored, returned, or passed \
+      on. Failures are outcomes; ordinary absence (a `find` with no match) is a nullable value \
+      (R82).",
+    ),
+    (
+        "L0840",
+        "`use` lines",
+        "Imports are written `use local common.parsing { line_length__count_i, \
+      digit_value__count_i };` (R26): `local` for a module of this project (`lib` for a \
+      library), the module's path from the project root, and every imported item in braces, \
+      separated by commas with no trailing comma. There are no wildcards. `use` lines come \
+      first in a file, before everything else, so there are no conditional imports.",
+    ),
+    (
+        "L0841",
+        "Project root",
+        "`use` reads modules from the project root: the nearest folder at or above the program's \
+      that holds a `lane.bakery` file (R34, R48). For now the bakery only marks the root, so it \
+      may be empty or hold comments, nothing else. Create one in the project's top folder. \
+      Recipes apply to their folder and every folder below it, up to the root.",
+    ),
+    (
+        "L0842",
+        "Module not found",
+        "`use local common.parsing` reads `common/parsing.lane` (the module's body) and \
+      `common/parsing.liner` (its spec, R43) from the project root. Both files must exist.",
+    ),
+    (
+        "L0843",
+        "Not public, or imported twice",
+        "Only what a module's `.liner` lists is public: its constants and the signatures of its \
+      functions and procedures. Everything else in the body is private to the module. Each \
+      item is imported once.",
+    ),
+    (
+        "L0844",
+        "Import cycle",
+        "Modules may not import each other in a circle (`a.b -> c.d -> a.b`), directly or \
+      through other modules. Move what both need into a third module that imports neither.",
+    ),
+    (
+        "L0845",
+        "Unused import",
+        "Every imported item must be used in the file that imports it (R26). Remove the ones it \
+      doesn't use, and a `use` line that lists nothing used.",
+    ),
+    (
+        "L0846",
+        "Imported name clashes",
+        "An imported name may not be the name of an item declared in the importing file, or of \
+      an item imported from another module. Names ignore case (R28), so `LIMIT__COUNT_I` and \
+      `limit__count_i` clash. Rename the local item, or leave the clashing item out of the \
+      `use` line.",
+    ),
+    (
+        "L0847",
+        "Libraries",
+        "`use lib aerolib.atmosphere { ... }` imports a library, which the bakery will pin by \
+      version and content hash (R26, 13.3). Pinned libraries are not supported yet; put shared \
+      code in the project and import it with `use local`.",
+    ),
+    (
+        "L0848",
+        "Module spec and body",
+        "A module's `.liner` (R43) holds its public constants, with their values, and the \
+      signatures of its public functions and procedures, each with its `requires` and \
+      `ensures` lines: `function digit_value__count_i(symbol__character);` (a signature \
+      without contracts ends with `;`; with contracts, its last contract ends it). Types go \
+      in recipes and bodies in the `.lane` file. The body defines every function and \
+      procedure the `.liner` lists, with the same parameters and contracts; its constants are \
+      declared in the `.liner` only, and the body uses them.",
+    ),
+    (
+        "L0849",
+        "Types across a module boundary",
+        "A record, choice, outcome, named text type, or unit that an imported signature names \
+      must be declared in a recipe the importing file reads too, so both sides mean the same \
+      type. Recipes apply to their folder and every folder below it, so declare it in a \
+      recipe in a folder above both (the project root, say). A type a module uses only inside \
+      itself may come from the module's own recipes, but may not share a name with one of the \
+      program's types.",
     ),
     (
         "L0818",

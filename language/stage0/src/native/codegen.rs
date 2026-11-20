@@ -559,8 +559,9 @@ struct Cg<'p> {
     a: Asm,
     img: Image,
     rt: Runtime,
-    file: String,
-    source: String,
+    /// (path, text) of each source file, numbered as spans number them,
+    /// for error reports.
+    files: Vec<(String, String)>,
     funcs: Vec<FnEntry<'p>>,
     fn_index: HashMap<String, usize>,
     globals: HashMap<String, VarInfo>,
@@ -602,11 +603,22 @@ pub struct Output {
 /// Compile `program` into a Windows x86-64 executable that starts at the
 /// procedure `entry`. `file` and `source` are used for error messages,
 /// which the executable prints exactly as `lane run` would.
+#[cfg(test)]
 pub fn build(
     program: &Program,
     entry: &str,
     file: &str,
     source: &str,
+) -> Result<Output, Diagnostic> {
+    build_files(program, entry, vec![(file.to_string(), source.to_string())])
+}
+
+/// `build`, for a program loaded from several files (modules, R43):
+/// `files[n]` is the (path, text) of the file whose spans have `file` n.
+pub fn build_files(
+    program: &Program,
+    entry: &str,
+    files: Vec<(String, String)>,
 ) -> Result<Output, Diagnostic> {
     let mut a = Asm::new();
     let mut img = Image::new();
@@ -615,8 +627,7 @@ pub fn build(
         a,
         img,
         rt,
-        file: file.to_string(),
-        source: source.to_string(),
+        files,
         funcs: Vec::new(),
         fn_index: HashMap::new(),
         globals: HashMap::new(),
@@ -1140,7 +1151,12 @@ impl<'p> Cg<'p> {
     }
 
     fn record(&mut self, d: &Diagnostic) -> Symbol {
-        let text = render_human(d, &self.file, &self.source);
+        let (file, source) = self
+            .files
+            .get(d.span.file as usize)
+            .or(self.files.first())
+            .map_or(("", ""), |(f, s)| (f.as_str(), s.as_str()));
+        let text = render_human(d, file, source);
         let bytes = encode_record(&text);
         if let Some(&s) = self.records.get(&bytes) {
             return s;

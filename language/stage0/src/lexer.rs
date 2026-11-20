@@ -50,9 +50,15 @@ pub enum Kw {
     Queue,
     Set,
     Map,
+    // Imports (R26).
+    Use,
+    Local,
+    Lib,
+    // Outcomes (R38).
+    Outcome,
+    Gives,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
-    Use,
 }
 
 impl Kw {
@@ -124,6 +130,8 @@ const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEnt
     }
 }
 
+// No keyword is planned at the moment; the next one starts here.
+#[allow(dead_code)]
 const fn planned(word: &'static str, kind: KeywordKind) -> KeywordEntry {
     KeywordEntry {
         word,
@@ -203,11 +211,17 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),
-    // Reserved, but the constructs are not implemented in stage 0 yet.
+    // Imports (R26): `use local common.parsing { line_length__count_i };`.
+    // `lib` names a library pinned by the bakery (not supported yet).
+    current("use", KeywordKind::Declaration, Kw::Use),
+    current("local", KeywordKind::Declaration, Kw::Local),
+    current("lib", KeywordKind::Declaration, Kw::Lib),
+    // Outcomes (R38), declared in recipes: `outcome Parsed_Line {
+    // WIRE__PARSED_LINE gives instruction__instruction, ... }`.
+    current("outcome", KeywordKind::Declaration, Kw::Outcome),
+    current("gives", KeywordKind::Declaration, Kw::Gives),
+    // Reserved, but the construct is not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
-    current("use", KeywordKind::Other, Kw::Use),
-    // Planned (R38). Not reserved yet.
-    planned("outcome", KeywordKind::Declaration),
 ];
 
 /// `lane keywords [--json]`: print the shared keyword list.
@@ -395,6 +409,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     col,
                     end_line: lineno as u32 + 1,
                     end_col: col + 1,
+                    file: 0,
                 };
                 diags.push(
                     Diagnostic::error("L0101", span, format!("invalid character {ch:?}"))
@@ -434,6 +449,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     col,
                     end_line: line,
                     end_col: col,
+                    file: 0,
                 },
             });
             return out;
@@ -446,6 +462,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 col,
                 end_line: c.line,
                 end_col: c.col,
+                file: 0,
             },
         };
 
@@ -578,6 +595,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                                 col: esc_col,
                                 end_line: esc_line,
                                 end_col: esc_col + 2,
+                                file: 0,
                             };
                             let shown = other.map(|o| (o as char).to_string()).unwrap_or_default();
                             diags.push(Diagnostic::error(
@@ -783,7 +801,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 41] = [
+    const ALL_KW: [Kw; 45] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -825,6 +843,10 @@ mod tests {
         Kw::Compare,
         Kw::Use,
         Kw::First,
+        Kw::Local,
+        Kw::Lib,
+        Kw::Outcome,
+        Kw::Gives,
     ];
 
     fn position(k: Kw) -> usize {
@@ -870,6 +892,10 @@ mod tests {
             Kw::Compare => 38,
             Kw::Use => 39,
             Kw::First => 40,
+            Kw::Local => 41,
+            Kw::Lib => 42,
+            Kw::Outcome => 43,
+            Kw::Gives => 44,
         }
     }
 

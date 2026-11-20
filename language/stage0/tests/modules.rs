@@ -1,0 +1,370 @@
+//! Imports and modules (R26, R43), through the real `lane` binary: a
+//! project on disk with a bakery, a module (`.lane` body and `.liner`
+//! spec), recipes in folders above, and each import rule's error.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+/// A fresh project folder holding `files` (path, text), removed when
+/// dropped.
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, files: &[(&str, &str)]) -> Project {
+        let dir = std::env::temp_dir().join(format!("lane-mod-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        Project(dir)
+    }
+
+    /// `lane <args>` in `folder`: (stdout, stderr, exit code).
+    fn lane(&self, folder: &str, args: &[&str]) -> (String, String, i32) {
+        let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+            .args(args)
+            .current_dir(self.0.join(folder))
+            .output()
+            .expect("run lane");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+            out.status.code().unwrap_or(-1),
+        )
+    }
+
+    /// The errors `lane check` reports for `folder/main.lane`.
+    fn check(&self, folder: &str) -> String {
+        self.lane(folder, &["check", "main.lane"]).1
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const BAKERY: (&str, &str) = ("lane.bakery", "// The project root.\n");
+
+const TYPES: (&str, &str) = (
+    "types.recipe",
+    "record Point {
+    x__count_i;
+    y__count_i;
+}
+outcome Parsed_Point {
+    POINT__PARSED_POINT gives point__point,
+    EMPTY__PARSED_POINT,
+    BAD__PARSED_POINT gives column__count_i,
+}
+",
+);
+
+const SPEC: (&str, &str) = (
+    "common/parsing.liner",
+    "constant DIGIT_LIMIT__COUNT_I := 10;
+function digit_value__count_i(symbol__character)
+requires character_code(symbol__character) >= 48;
+procedure greet(void);
+function point_of__parsed_point(line__text[]);
+",
+);
+
+const BODY: (&str, &str) = (
+    "common/parsing.lane",
+    "constant BASE__COUNT_I := 48;
+
+// Private: the program has its own `helper__count_i`.
+function helper__count_i(x__count_i) {
+    return x__count_i - BASE__COUNT_I;
+}
+
+function digit_value__count_i(symbol__character)
+requires character_code(symbol__character) >= 48;
+{
+    return helper__count_i(character_code(symbol__character));
+}
+
+procedure greet(void) {
+    print(DIGIT_LIMIT__COUNT_I);
+    return;
+}
+
+function point_of__parsed_point(line__text[]) {
+    constant COMMA__COUNT_NI := line__text.find(\",\");
+    return EMPTY__PARSED_POINT if line__text.size() == 0;
+    return BAD__PARSED_POINT(0) if COMMA__COUNT_NI is null;
+    return POINT__PARSED_POINT(Point {
+        x__count_i := digit_value__count_i(line__text[first]),
+        y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_NI + 1]),
+    });
+}
+",
+);
+
+const MAIN: &str = "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
+
+function helper__count_i(x__count_i) {
+    return x__count_i + 1000;
+}
+
+procedure show(line__text[]) {
+    constant LINE__PARSED_POINT := point_of__parsed_point(line__text);
+    start context_show on LINE__PARSED_POINT {
+        POINT__PARSED_POINT {
+            print(LINE__PARSED_POINT.point__point.x__count_i + LINE__PARSED_POINT.point__point.y__count_i);
+            leave context_show;
+        }
+        EMPTY__PARSED_POINT {
+            print(\"empty\");
+            leave context_show;
+        }
+        BAD__PARSED_POINT {
+            print(LINE__PARSED_POINT.column__count_i);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure main(void) {
+    variable limit__count_i[DIGIT_LIMIT__COUNT_I] := { all 0 };
+    greet();
+    print(digit_value__count_i(\"7\"));
+    print(helper__count_i(1));
+    print(limit__count_i.length);
+    show(\"3,4\");
+    show(\"\");
+    show(\"34\");
+    print(digit_value__count_i(\" \"));
+    return;
+}
+";
+
+fn project(name: &str, main: &str) -> Project {
+    Project::new(name, &[BAKERY, TYPES, SPEC, BODY, ("app/main.lane", main)])
+}
+
+/// The same output, the same error (in the module's file), and the same
+/// exit code on the VM, the tree-walker, and natively.
+#[test]
+fn a_program_with_a_module_runs_on_every_engine() {
+    let p = project("engines", MAIN);
+    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    let tree = p.lane(
+        "app",
+        &["run", "main.lane", "--start", "main", "--engine", "tree"],
+    );
+    assert_eq!(vm, tree);
+    assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
+    assert_eq!(vm.2, 1);
+    assert!(vm.1.contains("[L1013]"), "{}", vm.1);
+    let module = format!("common{}parsing.lane:9:10", std::path::MAIN_SEPARATOR);
+    assert!(vm.1.contains(&module), "{}", vm.1);
+    if cfg!(windows) {
+        let built = p.lane(
+            "app",
+            &["build", "main.lane", "--start", "main", "-o", "main.exe"],
+        );
+        assert_eq!(built.2, 0, "{}", built.1);
+        let out = Command::new(p.0.join("app").join("main.exe"))
+            .output()
+            .unwrap();
+        let native = (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+            out.status.code().unwrap_or(-1),
+        );
+        assert_eq!(native, vm);
+    }
+}
+
+#[test]
+fn a_problem_in_a_module_names_the_module() {
+    let body = BODY.1.replace(
+        "return x__count_i - BASE__COUNT_I;",
+        "return x__count_i - missing__count_i;",
+    );
+    let p = Project::new(
+        "module_error",
+        &[
+            BAKERY,
+            TYPES,
+            SPEC,
+            ("common/parsing.lane", &body),
+            ("app/main.lane", MAIN),
+        ],
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0605]"), "{err}");
+    assert!(err.contains("parsing.lane:5:"), "{err}");
+}
+
+#[test]
+fn use_needs_a_bakery() {
+    let p = Project::new("no_bakery", &[TYPES, SPEC, BODY, ("app/main.lane", MAIN)]);
+    assert!(p.check("app").contains("[L0841]"));
+    // A bakery holds only comments for now.
+    let p = Project::new(
+        "bad_bakery",
+        &[
+            ("lane.bakery", "target windows;\n"),
+            TYPES,
+            SPEC,
+            BODY,
+            ("app/main.lane", MAIN),
+        ],
+    );
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0841]") && err.contains("lane.bakery"),
+        "{err}"
+    );
+}
+
+#[test]
+fn use_lines_are_written_one_way() {
+    let wildcard = MAIN.replace(
+        "{ digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point }",
+        "{ * }",
+    );
+    assert!(project("wildcard", &wildcard)
+        .check("app")
+        .contains("[L0840]"));
+    let late = format!("constant X__COUNT_I := 1;\n{MAIN}");
+    assert!(project("late", &late).check("app").contains("[L0840]"));
+    let lib = MAIN.replace("use local", "use lib");
+    let err = project("lib", &lib).check("app");
+    assert!(err.contains("[L0847]") && err.contains("pinned"), "{err}");
+}
+
+#[test]
+fn modules_must_exist_and_items_must_be_public() {
+    let missing = MAIN.replace("common.parsing", "common.missing");
+    assert!(project("missing", &missing)
+        .check("app")
+        .contains("[L0842]"));
+    let private = MAIN.replace("greet,", "greet, helper__count_i,");
+    let err = project("private", &private).check("app");
+    assert!(err.contains("[L0843]") && err.contains("private"), "{err}");
+    let twice = MAIN.replace("greet,", "greet, greet,");
+    assert!(project("twice", &twice).check("app").contains("[L0843]"));
+}
+
+#[test]
+fn unused_imports_and_clashes_are_errors() {
+    let unused = MAIN.replace("print(digit_value__count_i(\"7\"));", "");
+    let unused = unused.replace("print(digit_value__count_i(\" \"));", "");
+    let err = project("unused", &unused).check("app");
+    assert!(
+        err.contains("[L0845]") && err.contains("digit_value__count_i"),
+        "{err}"
+    );
+    let clash = MAIN.replace(
+        "function helper__count_i(x__count_i) {",
+        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i) {",
+    );
+    assert!(project("clash", &clash).check("app").contains("[L0846]"));
+}
+
+#[test]
+fn import_cycles_are_named() {
+    let a = (
+        "a/one.lane",
+        "use local a.two { two__count_i };\nfunction one__count_i(void) {\n    return two__count_i();\n}\n",
+    );
+    let a_spec = ("a/one.liner", "function one__count_i(void);\n");
+    let b = (
+        "a/two.lane",
+        "use local a.one { one__count_i };\nfunction two__count_i(void) {\n    return one__count_i();\n}\n",
+    );
+    let b_spec = ("a/two.liner", "function two__count_i(void);\n");
+    let main = (
+        "main.lane",
+        "use local a.one { one__count_i };\nprocedure main(void) {\n    print(one__count_i());\n    return;\n}\n",
+    );
+    let p = Project::new("cycle", &[BAKERY, a, a_spec, b, b_spec, main]);
+    let err = p.check("");
+    assert!(
+        err.contains("[L0844]") && err.contains("a.one -> a.two -> a.one"),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_body_matches_its_spec() {
+    let spec = SPEC.1.replace(
+        "procedure greet(void);",
+        "procedure greet(void);\nprocedure wave(void);",
+    );
+    let p = Project::new(
+        "spec_missing",
+        &[
+            BAKERY,
+            TYPES,
+            ("common/parsing.liner", &spec),
+            BODY,
+            ("app/main.lane", MAIN),
+        ],
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0848]") && err.contains("wave"), "{err}");
+    let spec = SPEC.1.replace(">= 48;", ">= 49;");
+    let p = Project::new(
+        "spec_differs",
+        &[
+            BAKERY,
+            TYPES,
+            ("common/parsing.liner", &spec),
+            BODY,
+            ("app/main.lane", MAIN),
+        ],
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0848]") && err.contains("requires"), "{err}");
+    // Checking the body on its own reads its spec too.
+    let (_, err, code) = p.lane("common", &["check", "parsing.lane"]);
+    assert!(code == 1 && err.contains("[L0848]"), "{err}");
+    let p = project("body_alone", MAIN);
+    let (_, err, code) = p.lane("common", &["check", "parsing.lane"]);
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn types_crossing_a_boundary_are_seen_by_both_sides() {
+    // The recipe sits in the module's folder, so the program doesn't read it.
+    let p = Project::new(
+        "boundary",
+        &[
+            BAKERY,
+            ("common/types.recipe", TYPES.1),
+            SPEC,
+            BODY,
+            ("app/main.lane", MAIN),
+        ],
+    );
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0849]") && err.contains("parsed_point"),
+        "{err}"
+    );
+}
+
+#[test]
+fn recipes_apply_to_the_folders_below() {
+    let main = "procedure main(void) {
+    variable p__point := Point {
+        x__count_i := 1,
+        y__count_i := 2,
+    };
+    print(p__point.y__count_i);
+    return;
+}
+";
+    let p = Project::new("below", &[BAKERY, TYPES, ("deep/er/main.lane", main)]);
+    let (out, err, code) = p.lane("deep/er", &["run", "main.lane", "--start", "main"]);
+    assert_eq!((out.as_str(), code), ("2\n", 0), "{err}");
+}

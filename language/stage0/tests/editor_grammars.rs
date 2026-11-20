@@ -64,7 +64,8 @@ fn shared_keywords() -> Vec<Keyword> {
     assert!(keywords.iter().any(|k| k.word == "last" && !k.planned));
     // There is no null default (R91).
     assert!(!keywords.iter().any(|k| k.word == "otherwise"));
-    assert!(keywords.iter().any(|k| k.word == "outcome" && k.planned));
+    assert!(keywords.iter().any(|k| k.word == "outcome" && !k.planned));
+    assert!(keywords.iter().any(|k| k.word == "use" && !k.planned));
     // A reading scale's words (R101) are in use but not reserved.
     assert!(keywords.iter().any(|k| k.word == "point" && !k.planned));
     keywords

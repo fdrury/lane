@@ -1635,6 +1635,19 @@ fn aoc_2016_fixes_match_the_vm() {
     }
 }
 
+/// Outcomes (R38) natively: every member built and handled with `on`,
+/// through functions, records, arrays, and `restart`, laid out as the
+/// record and choice they are lowered to.
+#[test]
+fn outcomes_match_the_vm() {
+    recipes_ok(
+        "outcomes",
+        crate::tests_outcomes::OUTCOMES_PROGRAM,
+        &crate::tests_outcomes::outcome_types(),
+        crate::tests_outcomes::OUTCOMES_OUTPUT,
+    );
+}
+
 /// Arrays indexed by a choice (R102) natively, and a choice index out of
 /// a member's range never arises: the size is the number of members.
 #[test]
@@ -1699,14 +1712,66 @@ fn builds_are_deterministic() {
 
 // ----- Advent of Code 2015, with the public examples from the puzzle pages.
 
-macro_rules! day {
-    ($n:literal) => {
-        include_str!(concat!(
-            "../../../../projects/advent-of-code/2015/day",
-            $n,
-            ".lane"
-        ))
+/// Run day `day` of 2015 as it is on disk, loaded with its project (its
+/// folder's recipes, the shared `common.parsing` module), on the VM and natively, with `input`
+/// as its input file; both must print `stdout` and exit with 0.
+fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../projects/advent-of-code/2015")
+        .join(format!("day{day}.lane"));
+    let source = std::fs::read_to_string(&path).unwrap();
+    let loaded = crate::project::load(&path, &source).unwrap();
+    let errors: Vec<String> = loaded
+        .diags
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| loaded.sources.render(d))
+        .collect();
+    assert!(errors.is_empty(), "day {day}: {}", errors.concat());
+    let name = format!("day{day}_{entry}_disk");
+    let file = format!("input_day{day}.txt");
+    let dir = Dir::new(&name, &[(file.as_str(), input.as_bytes())]);
+    let mut out = Vec::new();
+    let result = crate::run_checked(
+        crate::Engine::Vm,
+        loaded.program.clone(),
+        Vec::new(),
+        entry,
+        dir.0.clone(),
+        &mut out,
+    );
+    let (stderr, exit) = match result {
+        Ok(_) => (String::new(), 0),
+        Err(diags) => (diags.iter().map(|d| loaded.sources.render(d)).collect(), 1),
     };
+    let vm = Outcome {
+        stdout: String::from_utf8(out).unwrap(),
+        stderr,
+        exit,
+    };
+    let exe = super::codegen::build_files(&loaded.program, entry, loaded.sources.file_table())
+        .unwrap_or_else(|d| {
+            panic!(
+                "{name}: build failed:
+{}",
+                loaded.sources.render(&d)
+            )
+        });
+    let exe_path = dir.0.join(format!("{name}.exe"));
+    std::fs::write(&exe_path, exe.exe).unwrap();
+    let o = std::process::Command::new(&exe_path).output().unwrap();
+    let native = Outcome {
+        stdout: String::from_utf8(o.stdout).unwrap(),
+        stderr: String::from_utf8(o.stderr).unwrap(),
+        exit: o.status.code().unwrap_or(-1),
+    };
+    assert_eq!(native, vm, "{name}: native and VM disagree");
+    assert_eq!(
+        (vm.stdout.as_str(), vm.exit),
+        (stdout, 0),
+        "{name}:\n{}",
+        vm.stderr
+    );
 }
 
 fn aoc(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
@@ -1722,56 +1787,23 @@ fn aoc(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
 
 #[test]
 fn aoc_days_1_to_5() {
-    aoc("01", day!("01"), "solve", "[AoC example removed]", "2\n5\n");
-    aoc_real("02", day!("02"), "solve", "[AoC example removed]\n[AoC example removed]\n", "[AoC example removed]");
-    aoc("03", day!("03"), "solve", "[AoC example removed]", "[AoC example removed]");
-    aoc("04", day!("04"), "check_md5", "", "[AoC example removed]\n");
+    aoc_day("01", "solve", "[AoC example removed]", "2\n5\n");
+    aoc_day("02", "solve", "[AoC example removed]\n[AoC example removed]\n", "[AoC example removed]");
+    aoc_day("03", "solve", "[AoC example removed]", "[AoC example removed]");
+    aoc_day("04", "check_md5", "", "[AoC example removed]\n");
     let strings = "[AoC example removed]\naaa\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc("05", day!("05"), "solve", strings, "2\n2\n");
+    aoc_day("05", "solve", strings, "2\n2\n");
 }
 
 #[test]
 fn aoc_day_6() {
     let input =
         "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc_real("06", day!("06"), "solve", input, "[AoC example removed]\n[AoC example removed]\n");
+    aoc_day("06", "solve", input, "[AoC example removed]\n[AoC example removed]\n");
     // Its version from before records and views, as extra coverage.
     let day06 = include_str!("testdata/aoc2015_day06_flat.lane");
     aoc("06", day06, "solve", input, "[AoC example removed]\n[AoC example removed]\n");
-}
-
-/// A day as it is in `projects/`, with that folder's recipes (named text
-/// types, records, choices).
-fn aoc_real(day: &str, src: &str, entry: &str, input: &str, stdout: &str) {
-    let recipes = [
-        Recipe {
-            file: "aoc2015.recipe".into(),
-            source: include_str!("../../../../projects/advent-of-code/2015/aoc2015.recipe").into(),
-        },
-        Recipe {
-            file: "aoc2015_days11_14.recipe".into(),
-            source: include_str!(
-                "../../../../projects/advent-of-code/2015/aoc2015_days11_14.recipe"
-            )
-            .into(),
-        },
-    ];
-    let file = format!("input_day{day}.txt");
-    let name = format!("day{day}_{entry}_real");
-    let o = same_with(
-        &name,
-        src,
-        &recipes,
-        entry,
-        &[(file.as_str(), input.as_bytes())],
-    );
-    assert_eq!(
-        (o.stdout.as_str(), o.exit),
-        (stdout, 0),
-        "{name}:\n{}",
-        o.stderr
-    );
 }
 
 /// A day that uses the records and choices in `aoc2015.recipe`.
@@ -1802,10 +1834,17 @@ fn aoc_days_7_to_10() {
     // Days 7 and 9 as they are (collections, views, named text types),
     // then their versions with records but no collections, and from
     // before records, as extra coverage.
-    aoc_real("07", day!("07"), "example", circuit, wires);
+    aoc_day("07", "example", circuit, wires);
     // The example has no wire a, so there is no answer (R91: no default).
-    aoc_real("07", day!("07"), "solve", circuit, "");
-    aoc_real("07", day!("07"), "solve", &circuit_with_a, "[AoC example removed]");
+    aoc_day("07", "solve", circuit, "");
+    aoc_day("07", "solve", &circuit_with_a, "[AoC example removed]");
+    // A malformed line is reported through an outcome (R38), not skipped.
+    aoc_day(
+        "07",
+        "solve",
+        "[AoC example removed]\n[AoC example removed]\n",
+        "malformed line\n2\n",
+    );
     aoc_typed(
         "07",
         include_str!("testdata/aoc2015_day07_records.lane"),
@@ -1834,9 +1873,9 @@ fn aoc_days_7_to_10() {
     aoc("07", day07, "example", circuit, wires);
     aoc("07", day07, "solve", circuit, "0\n0\n");
     let strings = "[AoC example removed]";
-    aoc("08", day!("08"), "solve", strings, "[AoC example removed]");
+    aoc_day("08", "solve", strings, "[AoC example removed]");
     let routes = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
-    aoc_real("09", day!("09"), "solve", routes, "[AoC example removed]\n");
+    aoc_day("09", "solve", routes, "[AoC example removed]\n");
     aoc_typed(
         "09",
         include_str!("testdata/aoc2015_day09_records.lane"),
@@ -1846,11 +1885,5 @@ fn aoc_days_7_to_10() {
     );
     let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
     aoc("09", day09, "solve", routes, "[AoC example removed]\n");
-    aoc(
-        "10",
-        day!("10"),
-        "example",
-        "1",
-        "[AoC example removed]\n6\n6\n",
-    );
+    aoc_day("10", "example", "1", "[AoC example removed]\n6\n6\n");
 }

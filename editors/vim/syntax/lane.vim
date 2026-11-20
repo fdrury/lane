@@ -19,16 +19,16 @@ syn case match
 
 " --- Keywords --------------------------------------------------------------
 syn keyword laneDeclaration constant variable function procedure void record choice type unit equals
+" Imports (R26) and outcomes (R38).
+syn keyword laneDeclaration use local lib outcome gives
 " Contextual keywords: words only in a reading scale (R101), not reserved.
 syn keyword laneDeclaration point of offset
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is
 syn keyword laneContract    requires ensures
 syn keyword laneLiteral     true false null
-syn keyword laneOther       out all first last use
+syn keyword laneOther       out all first last
 syn keyword laneCollection  queue set map
-" Planned keywords (not reserved by the compiler yet).
-syn keyword laneDeclaration outcome
 
 " --- Names -----------------------------------------------------------------
 " A name is description__unit_rep: description words, the `__` separator,
