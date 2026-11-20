@@ -111,7 +111,7 @@ meaning.
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_down()`, `.round_up()`, or `.round_nearest()` (ties to even). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle; syntax open |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -123,12 +123,12 @@ meaning.
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
 | R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** returns exactly one value (possibly an array or record) and has no side effects: it can't call procedures. A **procedure** returns nothing and exists for effects such as I/O. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. | Decided in principle; syntax open |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
-| R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided |
+| R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec and body implemented in stage 0 (13.3); substitution not yet |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
@@ -157,7 +157,7 @@ meaning.
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 | R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). | Decided; implemented |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
-| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; waits on the import system |
+| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
@@ -166,7 +166,7 @@ meaning.
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
-| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices and nullables; outcomes wait on R38) |
+| R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block. | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[first + 6 for 7]` (7 elements from 6 after `first`) and `line__text[first + 6 for all]` (to the end; `all` is already a keyword). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too |
@@ -292,13 +292,15 @@ type airspeed is speed {
 operation distance / duration gives speed;
 ```
 
-**Stage 0** implements a first slice. Before checking a program it reads
-every `*.recipe` file in the program's own folder (not parent folders
-yet), in file-name order, and those recipes hold only `record`,
-`choice`, named text type, and `unit` declarations (anything else is
-L0801; one of these in a `.lane` file is L0802). Problems in a recipe
-are reported with the recipe's file name. The bakery will later say
-which recipes apply.
+**Stage 0** implements a first slice. Before checking a file (a program
+or a module) it reads every `*.recipe` file in the file's folder and in
+each folder above it up to the project root, the folder holding
+`lane.bakery` (13.2; without one, only the file's own folder), each
+folder's in file-name order: a recipe applies to its folder and every
+folder below it. Those recipes hold only `record`, `choice`, `outcome`,
+named text type, and `unit` declarations (anything else is L0801; one of
+these in a `.lane` file is L0802). Problems in a recipe are reported
+with the recipe's file name.
 
 **Units (R96, implemented in stage 0, compile time only):**
 - **Declarations.** `unit metres;` declares a base unit, its own
@@ -933,8 +935,10 @@ calls (L0626), the same on both engines and natively.
   (absence of runtime errors is proven). Hardware and environment faults
   go to a declared system-level safe-state handler.
 - Status and value are tied together in **outcome types** (section 8),
-  and a value is readable only in the arm that checked its status.
-  Precedent: ARINC 429's Sign/Status Matrix.
+  and a value is readable only in the branch that checked its status.
+  Precedent: ARINC 429's Sign/Status Matrix. The rule for choosing:
+  a failure is an outcome, and ordinary absence is a nullable value
+  (`find` with no match, an empty queue's `first()`).
 - Errors don't propagate implicitly. Each caller handles or forwards
   them, explicitly.
 
@@ -948,9 +952,9 @@ and interrupt handlers. Stage 0: `lane run file.lane --start solve`.
 
 ## 8. Data types (proposed unless noted)
 
-Choices, records, nullable values, `on`, and methods are implemented in
-stage 0's checker, tree-walker, and VM, and in the native back end
-(except nullable text and bit patterns, L0701; layouts in
+Choices, records, outcomes, nullable values, `on`, and methods are
+implemented in stage 0's checker, tree-walker, and VM, and in the native
+back end (except nullable text and bit patterns, L0701; layouts in
 `language/stage0/src/native/README.md`).
 
 One family, each a generalization of the last:
@@ -973,16 +977,59 @@ One family, each a generalization of the last:
 2. **Flag:** the standard choice `{ false, true }`. Comparisons produce
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
-3. **Outcome:** a choice whose values may carry data. Size is the tag
-   plus the largest payload, so it is static. Names follow choices
-   (R79, R80); the syntax is open (R38).
+3. **Outcome** (R38, implemented): a choice whose members may carry a
+   value, for a result that may have failed.
    ```
+   // in a .recipe file
    outcome Airspeed_Reading {
        VALID__AIRSPEED_READING gives airspeed__knots_q,
        STALE__AIRSPEED_READING gives age__milliseconds_q,
        FAILED__AIRSPEED_READING,
    }
    ```
+   - Members are named like a choice's (`NAME__OUTCOME`, L0804), one per
+     line with a trailing comma. Each gives zero or one payload value,
+     named like a record field (a record if it needs more); a payload
+     can't be a collection or plain `text`, and each member's payload has
+     its own name (L0829). A variable names the outcome as its unit:
+     `reading__airspeed_reading`.
+   - **Building:** `VALID__AIRSPEED_READING(speed__knots_q)` for a member
+     with a payload (stored as a field is, converting units, R25), and
+     `FAILED__AIRSPEED_READING` alone for one without (L0830).
+   - **Handling** is only with `on`, every member exactly once (R81,
+     L0811), over a variable or field (L0812). A payload is readable only
+     inside its member's own branch, as a field of that value, until the
+     value may be assigned again (the rule for nullable proofs below); in
+     a branch shared by several members, or anywhere else, it is L0831,
+     and it is read-only:
+     ```
+     start context_reading on reading__airspeed_reading {
+         VALID__AIRSPEED_READING {
+             speed__knots_q := reading__airspeed_reading.airspeed__knots_q;
+             leave context_reading;
+         }
+         STALE__AIRSPEED_READING, FAILED__AIRSPEED_READING {
+             leave context_reading;
+         }
+     } end context_reading
+     ```
+   - An outcome can't be compared with `==` or `!=` (nor can a record
+     holding one), tested with `is null`, made nullable, printed, kept in
+     a collection, or discarded: a function's outcome result must be used
+     (L0612; `null :=` doesn't apply), and a built outcome must be stored,
+     returned, or passed on (L0832). Functions return outcomes, records
+     and arrays hold them.
+   - Size is the tag plus the largest payload, so it is static. Stage 0
+     lowers an outcome after checking to a record (the member, then every
+     payload) and a choice of its members, which every engine and the
+     native back end already run, so it doesn't overlap the payloads yet.
+   - `parse_integer` stays nullable (10.6): "no digits here" is absence,
+     like `find` with no match, which callers test to classify text (a
+     wire name or a number, AoC 2015 day 7); whether that is a failure is
+     the caller's to say with its own outcome. A built-in outcome would
+     also need a language-defined type and a payload name, which would fix
+     the parsed number's unit, which is now taken from where it goes
+     (4.3).
 4. **Nullable** (R82, R91, R94, implemented): a two-valued outcome
    (present or `null`). Non-nullable is the default. The name says so:
    `n` before a number's representation letter (`best__position_ni`;
@@ -1380,8 +1427,8 @@ a function's result whose name says it is text (`__text`,
   (`_ni`), or null: `line__text[first for BRACKET__COUNT_I].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
-  whole number (null if there are no digits). Combined with views it
-  parses inside a line:
+  whole number (null if there are no digits: absence, not a failure,
+  section 8). Combined with views it parses inside a line:
   `line__text[first + COMMA__COUNT_I + 1 for all].parse_integer()`.
 
 A position that `find`, `find_last`, or `index_of` (10.5) gives counts
@@ -1580,7 +1627,10 @@ interference need abstract cache models or measurement.
 
 - A project is a folder with a bakery (manifest) at its root, plus its
   `.recipe` files. `lane build` derives the module graph from explicit
-  imports.
+  imports. **Stage 0:** the bakery is a file named `lane.bakery`, found
+  by searching upward from the program's folder; for now its presence
+  only marks the project root, and it holds nothing but comments (L0841).
+  Pinned libraries, targets, and variants come later.
 - No build scripts and no code execution at build time. Builds are
   reproducible bit for bit, and input hashes feed the DO-178C
   configuration index.
@@ -1598,15 +1648,62 @@ interference need abstract cache models or measurement.
 use lib aerolib.atmosphere { density_at, sea_level_pressure };
 use local flight.control.pid { update };
 ```
-- The bakery pins every library by version and content hash.
-- `lib` and `local` are distinct namespaces. Paths are root-relative.
-- Every imported item is listed: no wildcards.
-- No cycles, no conditional imports. Unused imports are errors.
+- `use` lines come first in a file, before everything else (L0840), so
+  there are no conditional imports.
+- `lib` and `local` are distinct namespaces. Paths are root-relative:
+  `use local flight.control.pid` reads `<root>/flight/control/pid.lane`
+  (the body) and `pid.liner` (the spec) from the project root, the
+  folder holding the bakery (13.2; none found is L0841, a missing file
+  L0842).
+- The bakery pins every library by version and content hash. Stage 0
+  recognizes `use lib` and stops with L0847 until libraries can be
+  pinned.
+- Every imported item is listed: no wildcards (L0840). Each listed item
+  must be public, and is imported once (L0843).
+- No cycles (L0844 names the cycle, `a.b -> c.d -> a.b`). Unused imports
+  are errors (L0845). An imported name may not clash with a name the
+  file declares or imports from another module, in any case (L0846).
 - Proposed: criticality-aware imports, i.e. no lower-assurance code in
   higher-criticality modules without a justification.
-- Each module has a `.liner` spec (public types, signatures, contracts)
-  and a `.lane` body. The compiler checks they match, and dependents
-  compile and prove against the spec only.
+- Each module has a `.liner` spec and a `.lane` body. The spec lists the
+  public items: constants with their values (declared only there; the
+  body uses them) and the signatures of functions and procedures with
+  their `requires` and `ensures` lines, exactly as the body writes them.
+  A signature without contracts ends with `;`, otherwise its last
+  contract's `;` ends it:
+  ```
+  constant LINE_CAPACITY__COUNT_I := 96;
+  function digit_value__count_i(symbol__character)
+  requires (symbol__character >= "0") and (symbol__character <= "9");
+  function line_length__count_i(text__text[]);
+  ```
+  The compiler checks that the body defines every listed function and
+  procedure with the same parameters and contracts (L0848). Everything
+  else in the body is private. Dependents compile and prove against the
+  spec only: stage 0 checks each module once, on its own, and an
+  importer sees only the signatures.
+- **Types across the boundary.** Recipes apply to their folder and the
+  folders below it (4.3), so a module reads its own folder's recipes and
+  those above it. A record, choice, outcome, named text type, or unit
+  that an imported signature names must come from a recipe the importer
+  reads too, so both mean the same type (L0849); a type a module uses
+  only inside itself may come from its own recipes, but may not share a
+  name with one of the program's.
+- **Units** come from recipes as everywhere; an imported function keeps
+  its units, which are in its names (R66).
+- **Running (stage 0).** The program and every module it imports are
+  merged into one program: modules first, a module before its importers;
+  items the program imports keep their names, and every other module item
+  is renamed `module:name` (`common.parsing:helper__count_i`), which no
+  Lane name can spell. The VM, the tree-walker, and the native back end
+  then run one ordinary program, and `lane build` links everything into
+  one executable. Every span records its source file, so diagnostics at
+  compile time and at run time name the right file.
+- In practice (AoC, `projects/advent-of-code/`): one `lane.bakery` at the
+  top, the shared parsing helpers in `common/parsing.lane` and
+  `common/parsing.liner`, and MD5 in `common/md5.lane`, imported by each
+  day that uses them (29 helper copies and a second MD5 removed; 2015
+  README, finding 40).
 
 ### 13.4 Interoperability with C (R35, R54)
 
@@ -1731,13 +1828,22 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
   and the VM, with the semantics shared in `collections.rs`, and in the
   native back end (`native/README.md`).
+- **Outcomes** (R38, section 8): checked in the checker (L0829-L0832),
+  lowered to a record and a choice, and run on every engine and
+  natively.
+- **Imports and modules** (R26, R43, section 13.3): `lane.bakery` marks
+  the project root, recipes apply to their folder and below, `use local`
+  reads a module's `.liner` and `.lane`, each module is checked once on
+  its own, and the program and its modules are merged into one program
+  for the engines and the native back end (`project.rs`; L0840-L0849).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
   Arrays, records, and collections are shared when copied (`Rc`, copied
   on the first change while shared), so arguments and loads cost a
   reference count (R37, 7.2).
 - **Not yet:** quantity kinds and domain types in
-  recipes, fixed point, outcomes, `compare`, imports, and the prover.
+  recipes, fixed point, `compare`, pinned libraries (`use lib`), and the
+  prover.
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
@@ -1844,7 +1950,8 @@ functions, and there are no built-in one-off forms such as
 design", to be addressed together):
 - copying of large arrays, records, and collections through calls (the
   stage 0 VM copies each argument);
-- shared parsing helpers (imports / standard library);
+- shared parsing helpers in a standard library (imports exist, R26, and
+  the AoC days share theirs in `common/parsing.lane`);
 - case-insensitive collisions (better error);
 - `return … if`;
 - `read_file` treated as pure.
@@ -1859,23 +1966,11 @@ design", to be addressed together):
 
 **Syntax and naming**
 
-0. **Imports as namespaces (owner idea):** instead of C-style prefixes on
-   every function, qualify by module: `use lib numerics as num;` then
-   `num.mean__metres_q(samples__metres_q)`. Proposal: imported names are
-   *always* qualified, so the origin of every call is visible and
-   collisions are impossible. Interacts with R26 (explicit item lists may
-   become unnecessary) and with `.` for records and `.length`.
 0a. **Bounded recursion syntax (proposal):** a contract-style line, e.g.
     `recursion at most 64;` between the signature and the body (beside
     `requires`/`ensures`). The prover must show each recursive call
     makes progress (a decreasing measure), and stack use is depth ×
     frame size. Mutually recursive functions all declare it.
-0c. **Qualified names:** imported names are always qualified
-    (`num.mean__metres_q(...)`), so they can't collide with local names,
-    which are unqualified. A `here.` prefix for local calls would add
-    noise without preventing any extra collision (Rust has an optional
-    `self::`). Open: whether built-ins move under a standard-library
-    namespace.
 0d. **Bounded recursion:** part of the formal-methods contracts. Its
     syntax is to be settled together with `requires`/`ensures`.
 1. **Bounded fractions (`_r`, R70).** Fixed point and bounded fractions
@@ -1902,8 +1997,8 @@ design", to be addressed together):
    individual declarations (which the reviewers also recommend).
 4. **Prefixed units:** whether units with SI prefixes need explicit
    renderings (unit names themselves are plural, R74).
-6. Syntax for outcomes, `compare` labels, array operations, variants,
-   and test doubles.
+6. Syntax for `compare` labels, array operations, variants, and test
+   doubles.
 7. The **dispatch-header** alternative to arms on the start line.
 8. Exempting comparisons inside `and`/`or` from mandatory parentheses.
 
