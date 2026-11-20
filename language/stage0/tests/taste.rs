@@ -1,0 +1,243 @@
+//! `lane taste` (Taster, structural coverage) through the real binary:
+//! instrumented runs behave exactly as `lane run`, and coverage from
+//! several runs combines through `.taste` files.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `lane <args>` in `dir`: (stdout, stderr, exit code).
+fn lane(dir: &Path, args: &[&str]) -> (String, String, i32) {
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run lane");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.code().unwrap_or(-1),
+    )
+}
+
+/// A fresh folder, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("lane-taste-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Every AoC day (2015 except day 4 and 2016 except day 5, whose MD5
+/// loops are too slow for a debug build), with each of its `example` and
+/// `solve` procedures: `lane taste` prints exactly what `lane run` prints,
+/// on both streams, and exits with the same code. A day whose input is
+/// missing (inputs are personal and not in the repository) fails the same
+/// way under both.
+#[test]
+fn taste_runs_every_aoc_day_exactly_like_run() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/advent-of-code");
+    let reports = Folder::new("aoc");
+    let mut jobs: Vec<(PathBuf, String, &str)> = Vec::new();
+    for (year, skip) in [("2015", "day04.lane"), ("2016", "day05.lane")] {
+        let dir = root.join(year);
+        let mut days: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                let name = p.file_name().unwrap().to_string_lossy();
+                name.starts_with("day") && name.ends_with(".lane") && name != skip
+            })
+            .collect();
+        days.sort();
+        for day in days {
+            let source = std::fs::read_to_string(&day).unwrap();
+            for entry in ["example", "solve"] {
+                if source.contains(&format!("procedure {entry}(void)")) {
+                    jobs.push((day.clone(), year.to_string(), entry));
+                }
+            }
+        }
+    }
+    assert!(jobs.len() >= 50, "found only {} runs", jobs.len());
+    let failures = std::sync::Mutex::new(Vec::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| loop {
+                let k = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some((day, year, entry)) = jobs.get(k) else {
+                    break;
+                };
+                let dir = day.parent().unwrap();
+                let file = day.file_name().unwrap().to_str().unwrap();
+                let name = format!("{year}-{file}-{entry}");
+                let report = reports.0.join(format!("{name}.txt"));
+                let report = report.to_str().unwrap();
+                let run = lane(dir, &["run", file, "--start", entry]);
+                let taste = lane(dir, &["taste", file, "--start", entry, "--output", report]);
+                let text = std::fs::read_to_string(report).unwrap_or_default();
+                let mut f = failures.lock().unwrap();
+                if run != taste {
+                    f.push(format!("{name}: lane run {run:?}\nlane taste {taste:?}"));
+                } else if !text.contains("\nSummary\n") || !text.contains(file) {
+                    f.push(format!("{name}: no report:\n{text}"));
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+const PROGRAM: &str = "constant LIMIT__COUNT_I := 160;
+
+function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
+    return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
+}
+
+procedure t1(void) {
+    print(warn__flag(170, true, false));
+    return;
+}
+
+procedure t2(void) {
+    print(warn__flag(100, true, true));
+    return;
+}
+
+procedure t3(void) {
+    print(warn__flag(170, false, false));
+    return;
+}
+
+procedure t4(void) {
+    print(warn__flag(170, false, true));
+    return;
+}
+";
+
+#[test]
+fn coverage_accumulates_across_runs() {
+    let dir = Folder::new("runs");
+    let d = dir.0.as_path();
+    std::fs::write(d.join("main.lane"), PROGRAM).unwrap();
+    for (t, out) in [("t1", "true"), ("t2", "false"), ("t3", "false")] {
+        let save = format!("{t}.taste");
+        let (stdout, _, code) = lane(
+            d,
+            &[
+                "taste",
+                "main.lane",
+                "--start",
+                t,
+                "--save",
+                &save,
+                "--report",
+                "none",
+            ],
+        );
+        assert_eq!((stdout.trim(), code), (out, 0));
+    }
+    // Three runs: C not shown yet, and the report says what would show it.
+    let (_, report, code) = lane(
+        d,
+        &[
+            "taste",
+            "merge",
+            "t1.taste",
+            "t2.taste",
+            "t3.taste",
+            "--save",
+            "all.taste",
+        ],
+    );
+    assert_eq!(code, 0, "{report}");
+    assert!(report.contains("program main.lane, 3 runs"), "{report}");
+    assert!(report.contains("MC/DC 2 of 3"), "{report}");
+    let c = report
+        .lines()
+        .find(|l| l.contains("C  slats__flag"))
+        .unwrap_or_default();
+    assert!(
+        c.starts_with("                  !!")
+            && c.ends_with("NOT SHOWN: add T F T -> T  (pairs with #3)"),
+        "{report}"
+    );
+    // A fourth run added to the merged file, reported as JSON.
+    let (stdout, _, code) = lane(
+        d,
+        &[
+            "taste",
+            "main.lane",
+            "--start",
+            "t4",
+            "--load",
+            "all.taste",
+            "--report",
+            "json",
+            "--output",
+            "r.json",
+        ],
+    );
+    assert_eq!((stdout.trim(), code), ("true", 0));
+    let json = std::fs::read_to_string(d.join("r.json")).unwrap();
+    assert!(json.starts_with("{\"tool\":\"lane taste\""), "{json}");
+    assert!(json.contains("\"runs\":4"), "{json}");
+    assert!(
+        json.contains("\"summary\":{\"statements\":{\"covered\":9,\"total\":9},\"decisions\":{\"covered\":12,\"total\":12},\"mcdc\":{\"covered\":3,\"total\":3}}"),
+        "{json}"
+    );
+    // Report only, from saved runs, listing only the gaps.
+    let (_, report, code) = lane(d, &["taste", "main.lane", "--load", "t1.taste", "--gaps"]);
+    assert_eq!(code, 0);
+    assert!(
+        report.contains("#####      print(warn__flag(100, true, true));"),
+        "{report}"
+    );
+    assert!(!report.contains("LIMIT__COUNT_I := 160"), "{report}");
+    // A changed program can't take old coverage.
+    std::fs::write(d.join("main.lane"), format!("{PROGRAM}\n")).unwrap();
+    let (_, err, code) = lane(d, &["taste", "merge", "t1.taste", "t2.taste"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("`main.lane` has changed"), "{err}");
+    // Stage 0 programs take no arguments.
+    let (_, _, code) = lane(d, &["taste", "main.lane", "--start", "t1", "--", "x"]);
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
+    let dir = Folder::new("fail");
+    let d = dir.0.as_path();
+    std::fs::write(
+        d.join("main.lane"),
+        "procedure main(void) {
+    variable a__count_i[2] range 0 to 9 := { all 0 };
+    variable k__count_i range 0 to 9 := 2;
+    print(a__count_i[first + k__count_i]);
+    return;
+}
+",
+    )
+    .unwrap();
+    let run = lane(d, &["run", "main.lane", "--start", "main"]);
+    let taste = lane(
+        d,
+        &["taste", "main.lane", "--start", "main", "--output", "r.txt"],
+    );
+    assert_eq!(run, taste);
+    assert_eq!(run.2, 1);
+    let report = std::fs::read_to_string(d.join("r.txt")).unwrap();
+    assert!(report.contains("failed: main.lane:4:"), "{report}");
+    assert!(report.contains("#####      return;"), "{report}");
+}

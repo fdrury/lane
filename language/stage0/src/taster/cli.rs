@@ -1,0 +1,259 @@
+//! `lane taste`: run a program with coverage, combine runs, report.
+
+use std::process::ExitCode;
+
+use super::report::{Analysis, Source};
+use super::{store, Hits, Model};
+use crate::diag::Severity;
+use crate::project;
+
+const USAGE: &str = "usage:
+  lane taste <file.lane> --start <procedure> [--report text|json|none] [--output <file>]
+             [--save <file.taste>] [--load <file.taste>]... [--gaps] [--checks]
+  lane taste <file.lane> --load <file.taste>... [options]     (report only, no run)
+  lane taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
+(`lane help` explains each option)";
+
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Text,
+    Json,
+    None,
+}
+
+struct Options {
+    start: Option<String>,
+    format: Format,
+    output: Option<String>,
+    save: Option<String>,
+    load: Vec<String>,
+    gaps: bool,
+    checks: bool,
+    /// Files named without an option (the program, or for `merge` the
+    /// `.taste` files).
+    files: Vec<String>,
+    args: Vec<String>,
+}
+
+fn parse(args: &[String]) -> Option<Options> {
+    let mut o = Options {
+        start: None,
+        format: Format::Text,
+        output: None,
+        save: None,
+        load: Vec::new(),
+        gaps: false,
+        checks: false,
+        files: Vec::new(),
+        args: Vec::new(),
+    };
+    let mut k = 0;
+    while k < args.len() {
+        let value = args.get(k + 1).cloned();
+        match args[k].as_str() {
+            "--" => {
+                o.args = args[k + 1..].to_vec();
+                break;
+            }
+            "--start" => o.start = Some(value?),
+            "--report" => {
+                o.format = match value?.as_str() {
+                    "text" => Format::Text,
+                    "json" => Format::Json,
+                    "none" => Format::None,
+                    _ => return None,
+                }
+            }
+            "--output" => o.output = Some(value?),
+            "--save" => o.save = Some(value?),
+            "--load" => o.load.push(value?),
+            "--gaps" => {
+                o.gaps = true;
+                k += 1;
+                continue;
+            }
+            "--checks" => {
+                o.checks = true;
+                k += 1;
+                continue;
+            }
+            f if f.starts_with("--") => return None,
+            f => {
+                o.files.push(f.to_string());
+                k += 1;
+                continue;
+            }
+        }
+        k += 2;
+    }
+    Some(o)
+}
+
+/// `lane taste ...` (the arguments after `taste`).
+pub fn command(args: &[String]) -> ExitCode {
+    let merging = args.first().is_some_and(|a| a == "merge");
+    let Some(mut o) = parse(if merging { &args[1..] } else { args }) else {
+        return usage();
+    };
+    if !o.args.is_empty() {
+        eprintln!(
+            "stage 0 programs read no command-line arguments (`lane run` passes none either)"
+        );
+        return ExitCode::from(2);
+    }
+    let program = if merging {
+        if o.files.is_empty() || o.start.is_some() {
+            return usage();
+        }
+        let first = match std::fs::read_to_string(&o.files[0]) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cannot read `{}`: {e}", o.files[0]);
+                return ExitCode::from(2);
+            }
+        };
+        let (shown, at) = match store::program_of(&first) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{}: {e}", o.files[0]);
+                return ExitCode::from(2);
+            }
+        };
+        let mut load = std::mem::take(&mut o.files);
+        load.append(&mut o.load);
+        o.load = load;
+        if std::path::Path::new(&shown).is_file() {
+            shown
+        } else {
+            at
+        }
+    } else {
+        match o.files.as_slice() {
+            [f] => f.clone(),
+            _ => return usage(),
+        }
+    };
+    if o.start.is_none() && o.load.is_empty() {
+        eprintln!("lane taste needs `--start <procedure>` to run the program, or `--load <file.taste>` to report on earlier runs");
+        return ExitCode::from(2);
+    }
+    let source = match std::fs::read_to_string(&program) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot read `{program}`: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let loaded = match project::load(std::path::Path::new(&program), &source) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if loaded.diags.iter().any(|d| d.severity == Severity::Error) {
+        // As `lane run`: the program doesn't run.
+        for d in &loaded.diags {
+            eprint!("{}", loaded.sources.render(d));
+        }
+        return ExitCode::from(1);
+    }
+    let files: Vec<Source> = loaded
+        .sources
+        .files
+        .iter()
+        .map(|f| Source {
+            path: f.path.clone(),
+            text: f.source.clone(),
+        })
+        .collect();
+    let (ir, model) = crate::vm::compile_covered(&loaded.program);
+    let mut hits = Hits::new(&model);
+    for f in &o.load {
+        match load(f, &model, &files) {
+            Ok(h) => hits.merge(&h),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let mut code = ExitCode::SUCCESS;
+    if let Some(entry) = &o.start {
+        // Exactly as `lane run` runs it (main.rs), with the probes counting.
+        let base = std::path::Path::new(&program)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        let stdout = std::io::stdout();
+        let mut out = std::io::BufWriter::new(stdout.lock());
+        let mut machine = crate::vm::Vm::new(&ir, base, &mut out);
+        machine.set_coverage(Hits::new(&model));
+        let result = machine.run_entry_covered(entry);
+        let run = machine.take_coverage().expect("coverage");
+        drop(machine);
+        drop(out);
+        hits.merge(&run);
+        let diags = match result {
+            Ok(()) => loaded.diags.clone(),
+            Err(e) => {
+                code = ExitCode::from(1);
+                vec![e]
+            }
+        };
+        for d in &diags {
+            eprint!("{}", loaded.sources.render(d));
+        }
+    }
+    if let Some(path) = &o.save {
+        let at = std::fs::canonicalize(&program)
+            .map(|p| {
+                let p = p.display().to_string();
+                // Windows' verbatim prefix, which no one types.
+                p.strip_prefix(r"\\?\").map_or(p.clone(), str::to_string)
+            })
+            .unwrap_or_else(|_| program.clone());
+        let text = store::save(&model, &hits, &files, &program, &at);
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("cannot write `{path}`: {e}");
+            return ExitCode::from(2);
+        }
+    }
+    if let Err(e) = report(&o, &program, &model, &hits, &files) {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
+    code
+}
+
+fn load(path: &str, model: &Model, files: &[Source]) -> Result<Hits, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read `{path}`: {e}"))?;
+    store::load(&text, model, files).map_err(|e| format!("{path}: {e}"))
+}
+
+fn report(
+    o: &Options,
+    program: &str,
+    model: &Model,
+    hits: &Hits,
+    files: &[Source],
+) -> Result<(), String> {
+    let analysis = Analysis::new(model, hits, files);
+    let text = match o.format {
+        Format::None => return Ok(()),
+        Format::Text => analysis.text(program, o.gaps, o.checks),
+        Format::Json => analysis.json(program),
+    };
+    match &o.output {
+        Some(path) => std::fs::write(path, text).map_err(|e| format!("cannot write `{path}`: {e}")),
+        None => {
+            eprint!("{text}");
+            Ok(())
+        }
+    }
+}

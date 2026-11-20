@@ -26,6 +26,8 @@ use crate::interp::{
 use crate::names;
 use crate::span::Span;
 
+mod probes;
+
 const MAX_INDICES: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +196,23 @@ enum Op {
     /// Pop a value; push it back after checking it against the range
     /// `ranges[id]` (R22, L1020).
     RangeCheck(u32),
+    // Coverage probes (`probes.rs`, `lane taste`): each counts, or reads
+    // the flag on top of the stack, and changes nothing else.
+    /// Statement `n` runs.
+    CovStmt(u32),
+    /// Function entry `n`.
+    CovEntry(u32),
+    /// Condition `n` (numbered across all decisions) has the value on top.
+    CovCond(u32),
+    /// Decision `n` has the outcome on top.
+    CovDecide(u32),
+    /// For-each branch point `n`: "next item?" on top.
+    CovForEach(u32),
+    /// Pop the value of an `on`; count which label of label set `set`
+    /// matched, for `on` probe `n`: (n, set).
+    CovOn(u32, u32),
+    /// The next instruction is inserted check `n`.
+    CovSite(u32),
 }
 
 struct Failure {
@@ -277,9 +296,22 @@ struct Compiler {
     members: HashMap<String, Value>,
     /// Named text types and their sizes (R95).
     texts: HashMap<String, usize>,
+    /// Coverage model and state, when compiling for `lane taste`.
+    cov: Option<probes::Cover>,
 }
 
 pub fn compile(program: &Program) -> Ir {
+    compile_with(program, None).0
+}
+
+/// Compile with coverage probes, for `lane taste`; also gives the
+/// coverage model, whose items the probes number.
+pub fn compile_covered(program: &Program) -> (Ir, crate::taster::Model) {
+    let (ir, cov) = compile_with(program, Some(probes::Cover::default()));
+    (ir, cov.expect("coverage").model)
+}
+
+fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<probes::Cover>) {
     let types = program_types(program);
     let record_infos = types.records;
     let mut c = Compiler {
@@ -311,6 +343,7 @@ pub fn compile(program: &Program) -> Ir {
         record_decls: HashMap::new(),
         members: types.members,
         texts: types.texts,
+        cov,
     };
     for item in &program.items {
         if let Item::Record(r) = item {
@@ -341,6 +374,7 @@ pub fn compile(program: &Program) -> Ir {
         if let Item::Decl(d) = item {
             let slot = c.ir.globals;
             c.ir.globals += 1;
+            c.cov_global(d);
             c.decl(d, Slot::Global(slot));
             c.global_slots.insert(d.name.norm.clone(), slot);
         }
@@ -352,14 +386,15 @@ pub fn compile(program: &Program) -> Ir {
             c.function(f);
         }
     }
-    c.ir
+    (c.ir, c.cov)
 }
 
 impl Compiler {
     fn emit(&mut self, op: Op, span: Span) -> usize {
-        self.ir.code.push(op);
-        self.ir.spans.push(span);
-        self.ir.code.len() - 1
+        if self.cov.is_some() {
+            self.cov_site(&op, span);
+        }
+        self.emit_plain(op, span)
     }
 
     fn here(&self) -> u32 {
@@ -413,6 +448,7 @@ impl Compiler {
     fn function(&mut self, f: &Function) {
         let index = self.ir.func_index[&f.name.norm] as usize;
         self.ir.funcs[index].entry = self.here();
+        self.cov_entry(f);
         self.scopes = vec![HashMap::new()];
         self.next_local = 0;
         for p in &f.params {
@@ -440,12 +476,14 @@ impl Compiler {
             }
         }
         // Preconditions, checked on entry (stage 0; proven later).
+        self.cov_quiet(true);
         for c in &f.requires {
             self.expr(c);
             let msg = format!("precondition of `{}` failed at the call", f.name.text);
             let id = self.failure("L1013", msg, true);
             self.emit(Op::Check(id), c.span);
         }
+        self.cov_quiet(false);
         // Postconditions see the result under its own name.
         self.ensures = if f.ensures.is_empty() {
             None
@@ -484,11 +522,13 @@ impl Compiler {
             scope.insert(name, slot);
         }
         self.scopes.push(scope);
+        self.cov_quiet(true);
         for c in &ensures {
             self.expr(c);
             let id = self.failure("L1014", format!("postcondition of `{fname}` failed"), true);
             self.emit(Op::Check(id), c.span);
         }
+        self.cov_quiet(false);
         self.scopes.pop();
         if let (true, Some(slot)) = (has_value, slot) {
             self.emit(Op::Load(Slot::Local(slot)), span);
@@ -688,6 +728,7 @@ impl Compiler {
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        self.cov_statement(s);
         match &s.kind {
             StmtKind::Decl(d) => {
                 // The initializer is compiled before the name exists.
@@ -772,7 +813,7 @@ impl Compiler {
                 let restart = self.here();
                 self.emit(Op::Load(Slot::Local(counter)), s.span);
                 self.constant(Value::Int(1), s.span);
-                self.emit(Op::Binary(BinOp::Add), s.span);
+                self.emit_plain(Op::Binary(BinOp::Add), s.span);
                 self.emit(Op::Set(Slot::Local(counter)), s.span);
                 let top = self.here();
                 self.patch(to_top, top);
@@ -784,13 +825,15 @@ impl Compiler {
                 });
                 self.expr(value);
                 self.emit(Op::Set(Slot::Local(temp)), value.span);
+                let bp = self.cov_on(s, name, branches);
                 let mut to_end = Vec::new();
-                for b in branches {
+                for (k, b) in branches.iter().enumerate() {
                     self.ir.label_sets.push(b.labels.clone());
                     let set = (self.ir.label_sets.len() - 1) as u32;
                     self.emit(Op::Load(Slot::Local(temp)), value.span);
                     self.emit(Op::Match(set), value.span);
                     let skip = self.emit(Op::JumpIfFalse(0), value.span);
+                    self.cov_on_branch(bp, k, set, temp, value.span);
                     self.block(&b.body);
                     to_end.push(self.emit(Op::Jump(0), b.body.close));
                     let next = self.here();
@@ -812,7 +855,10 @@ impl Compiler {
             StmtKind::Return { value: v, cond } => {
                 // `return ... if cond;` returns only when the condition holds.
                 let skip = cond.as_ref().map(|c| {
-                    self.expr(c);
+                    self.cov_condition(c, || crate::taster::DecisionKind::Guard {
+                        verb: "return",
+                        context: None,
+                    });
                     self.emit(Op::JumpIfFalse(0), s.span)
                 });
                 match v {
@@ -834,7 +880,10 @@ impl Compiler {
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
                 let is_leave = matches!(s.kind, StmtKind::Leave { .. });
                 if let Some(c) = cond {
-                    self.expr(c);
+                    self.cov_condition(c, || crate::taster::DecisionKind::Guard {
+                        verb: if is_leave { "leave" } else { "restart" },
+                        context: Some(target.text.clone()),
+                    });
                 }
                 let at = match cond {
                     Some(_) => self.emit(Op::JumpIfTrue(0), s.span),
@@ -882,7 +931,7 @@ impl Compiler {
                 let restart = self.here();
                 self.emit(Op::Load(Slot::Local(counter)), s.span);
                 self.constant(Value::Int(1), s.span);
-                self.emit(Op::Binary(BinOp::Add), s.span);
+                self.emit_plain(Op::Binary(BinOp::Add), s.span);
                 self.emit(Op::Set(Slot::Local(counter)), s.span);
                 let top = self.here();
                 self.patch(to_top, top);
@@ -899,9 +948,10 @@ impl Compiler {
                     self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
                     self.emit(Op::LengthOf(arr, 0, false), fe.item.span);
                     self.emit(Op::Binary(BinOp::Lt), fe.item.span);
+                    self.cov_for_each(name, s.span);
                     to_end.push(self.emit(Op::JumpIfFalse(0), fe.item.span));
                     self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
-                    self.emit(Op::LoadIndex(arr, 1), fe.item.span);
+                    self.emit_plain(Op::LoadIndex(arr, 1), fe.item.span);
                     let item = self.next_local;
                     self.next_local += 1;
                     self.emit(Op::Set(Slot::Local(item)), fe.item.span);
@@ -914,8 +964,11 @@ impl Compiler {
                     }
                     self.scopes.pop();
                 } else {
-                    for arm in arms {
-                        self.expr(&arm.cond);
+                    for (k, arm) in arms.iter().enumerate() {
+                        self.cov_condition(&arm.cond, || crate::taster::DecisionKind::Arm {
+                            context: name.text.clone(),
+                            index: k,
+                        });
                         let skip = self.emit(Op::JumpIfFalse(0), arm.cond.span);
                         self.block(&arm.body);
                         to_end.push(self.emit(Op::Jump(0), arm.body.close));
@@ -984,6 +1037,9 @@ impl Compiler {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if self.cov.is_some() && self.cov_value(e) {
+            return;
+        }
         match &e.kind {
             ExprKind::Convert {
                 value,
@@ -1138,7 +1194,7 @@ impl Compiler {
             ExprKind::Last { length } => {
                 self.expr(length);
                 self.constant(Value::Int(1), e.span);
-                self.emit(Op::Binary(BinOp::Sub), e.span);
+                self.emit_plain(Op::Binary(BinOp::Sub), e.span);
             }
             ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
                 // `m[key]`: the value, or null (R92).
@@ -1226,6 +1282,8 @@ pub struct Vm<'a> {
     frames: Vec<Frame>,
     base_dir: PathBuf,
     out: &'a mut dyn Write,
+    /// Coverage counts, for a program compiled with `compile_covered`.
+    cov: Option<Box<crate::taster::Hits>>,
 }
 
 impl<'a> Vm<'a> {
@@ -1238,6 +1296,7 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             base_dir,
             out,
+            cov: None,
         }
     }
 
@@ -1747,6 +1806,13 @@ impl<'a> Vm<'a> {
                     let v = Interp::range_check(v, *low, *high, dest, span)?;
                     self.stack.push(v);
                 }
+                Op::CovStmt(_)
+                | Op::CovEntry(_)
+                | Op::CovCond(_)
+                | Op::CovDecide(_)
+                | Op::CovForEach(_)
+                | Op::CovOn(..)
+                | Op::CovSite(_) => self.probe(op),
             }
         }
     }

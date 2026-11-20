@@ -97,6 +97,40 @@ COMMANDS
       implies, the ones that couldn't be calculated and why, and every
       run-time range check, kept or omitted because it is proved.
 
+  taste <file.lane> --start <procedure> [--report text|json|none]
+        [--output <file>] [--save <file.taste>] [--load <file.taste>]...
+        [--gaps] [--checks]
+  taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
+      Taster: structural coverage, the evidence DO-178C asks for when
+      testing safety-critical software. Runs the program exactly as
+      `lane run` does (same output, same errors, same exit code) on the
+      VM, counting what each line did, then reports:
+        - statements: each one run at least once;
+        - decisions: each condition that steers the program (a context's
+          arms, `else if`, the `if` of `leave`, `restart` and `return`,
+          and any flag worked out with `and`/`or`) seen both true and
+          false; each branch of `on`; each for-each both entered and run
+          out; every function called and every `return` used;
+        - MC/DC: for a decision with several conditions, each condition
+          shown to change the outcome on its own, by a pair of runs
+          (masking, with `and`/`or` stopping early). For one not shown yet,
+          it lists the condition values (T, F, - for not evaluated) that
+          would show it, and the earlier vector they pair with.
+      The report goes to the error stream (or `--output <file>`): each
+      source file as written (modules too), with a count per line,
+      ##### where a statement never ran, !! where something is missing,
+      then a summary table (statement %, decision %, MC/DC %) and the
+      checks the compiler inserted (index, overflow, range, ...): how
+      often they ran and failed, for information. `--gaps` lists only the
+      lines with something missing; `--checks` also lists each line's
+      inserted checks; `--report json` is for tools.
+      Coverage adds up over runs, the way requirements-based testing
+      works: `--save run1.taste` keeps a run's counts, `--load` adds
+      earlier ones (without `--start`, it only reports), and
+      `taste merge a.taste b.taste` combines files. A .taste file is
+      refused if the program has changed since. The rules it measures
+      are in language/docs/certification.md (sections 1 and 7).
+
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 

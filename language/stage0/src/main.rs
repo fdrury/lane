@@ -5,6 +5,7 @@
 //!   lane run <file.lane> --start <procedure> [--engine vm|tree]
 //!   lane build <file.lane> --start <procedure> [-o out.exe]
 //!   lane units <file.lane>
+//!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
 //!   lane explain <CODE>
 //!   lane preheat
 //!   lane help
@@ -24,6 +25,7 @@ mod parser;
 mod project;
 mod ranges;
 mod span;
+mod taster;
 #[cfg(test)]
 mod tests_outcomes;
 #[cfg(test)]
@@ -331,7 +333,7 @@ pub fn run_checked(
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane build <file.lane> --start <procedure> [-o out.exe]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree]\n  lane build <file.lane> --start <procedure> [-o out.exe]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -482,6 +484,7 @@ fn main() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
         "keywords" => lexer::keywords_command(&args[1..]),
         "units" => {
