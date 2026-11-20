@@ -1,0 +1,914 @@
+# Lane and DO-178C: certification support design
+
+Status: **Proposed** (2026-11-20), for the owner's decision. Rule
+numbers (R1-R103) and diagnostic codes refer to
+[design-notes.md](design-notes.md) and stage 0. DO-178C is cited by
+section or table number only; nothing here reproduces its text, and
+where it is described, the words are ours.
+
+This document gives Lane's answers to the questions that DO-178C asks
+of any language and toolchain used for airborne software:
+
+1. what a statement, a condition and a decision are in Lane, and so
+   what structural coverage and MC/DC mean (section 1, the
+   specification a coverage tool, Taster, would implement);
+2. how the language supports the source code review (section 2);
+3. what a project's code standard can delegate to the compiler
+   (section 3);
+4. what object code the compiler adds with no direct source
+   counterpart, and how each piece is made traceable (section 4, the
+   design for `lane build --listing`);
+5. which Lane tools need qualification, and how the compiler avoids it
+   (section 5);
+6. the decisions this needs from the owner (section 6).
+
+The definitions in section 1 belong in the normative specification
+(open question 27) once it exists; DO-178C leaves the meaning of
+"statement" to the language (Annex B, statement coverage).
+
+---
+
+## 1. Coverage definitions
+
+### 1.1 Facts the definitions rely on
+
+Checked against stage 0 at commit `6ae66ae` (VM, tree-walker and
+native back end agree):
+
+- **`and` and `or` on flags stop early.** The right operand is
+  evaluated only when the left one doesn't decide the result: `and`
+  stops on false, `or` on true (`vm.rs` `LogicStart`, `interp.rs`,
+  `native/codegen.rs`, each commented "like Ada's `and then` / `or
+  else`"). The checker depends on it: `x is not null and ...` proves `x`
+  present on the right (R82, section 8 of the notes), and so does every
+  bounds-guarded index such as `(i < n) and (a[first + i] > 0)`.
+- **`xor` is not accepted on flags.** Section 5.8 of the notes says
+  `and`, `or`, `xor`, `not` act logically on flags, but stage 0 stops
+  with L1010 ("`xor` needs bit patterns, found a condition") at run time.
+  Decision D2 settles this.
+- **`==` and `!=` between flags are accepted**, including `a__flag ==
+  true`.
+- **Functions have no side effects** (R37). Evaluating or skipping a
+  condition can't change any variable, so early stopping is visible only
+  through run-time checks (today) or proof obligations (later) in the
+  skipped operand.
+- **No precedence** (R14). Every mix of `and`, `or` and `not` is
+  parenthesised, so a decision's structure is exactly what is written.
+- **Every condition belongs to a named context or a guard** (R47, L0209),
+  and every exit is a named `leave`, `restart` or `return` (R7, R8).
+
+### 1.2 Statement
+
+A **statement** is a construct that R13 puts on its own line and that
+compiles to code:
+
+- a declaration whose initializer runs at run time (`variable`, or a
+  `constant` whose value isn't folded when checking);
+- an assignment, `x++;`, `x--;`, `x += term;`, `x -= term;`;
+- a procedure call, and `null := f(...);`;
+- `leave`, `restart`, `return`, each with or without a guard;
+- a context's `start` line (entering the context: its restart count is
+  reset, and a for-each takes its snapshot).
+
+Not statements: `else if`, `else` and `on` branch labels (they are
+outcomes of a decision, 1.4), `end` lines, braces, comments, folded
+constants (data, listed separately), `use` lines, everything in `.liner`
+and `.recipe` files, `requires`/`ensures` (1.6), and ghost code.
+
+Module-level declarations are the statements of the initialization
+routine, which runs once before the entry procedure (notes 7.3).
+
+**Statement coverage**: every statement executed at least once. With R13
+it reads as line coverage.
+
+A guarded line (`leave context_x if c;`) counts as executed when it is
+reached and its condition evaluated, whether or not it jumps; the jump
+is an outcome of its decision.
+
+### 1.3 Entry and exit points
+
+- **Entries**: each function and procedure (one entry each, no other
+  way in), the program's entry procedure, and the module initialization
+  routine.
+- **Exits**: each `return` statement, guarded or not. `leave` and
+  `restart` move within the function and are not exits.
+
+Decision coverage and MC/DC include "every entry and every exit used at
+least once". Because R7 makes every exit an explicit `return`, Taster
+can list them all from the source.
+
+### 1.4 Condition and decision
+
+A **condition** is a flag-valued expression containing no Boolean
+operator (`not` is allowed inside it):
+
+- a comparison: `speed__knots_i > LIMIT__KNOTS_I`,
+  `kind__gate == AND__GATE`, `(x__bits8 and MASK__BITS8) != 0x0` (the
+  `and` here acts on bits, 5.8, and is not a Boolean operator);
+- a null test: `x is null`, `x is not null` (R94);
+- a flag name, field or element: `done__flag`, `Front__Wheel_State.locked__flag`,
+  `seen__flag[first + i]`;
+- a call that returns a flag, user-written or built-in
+  (`warn__flag(...)`, `s.contains(x)`, `t.starts_with("on")`); the
+  decisions inside the called function are counted in that function,
+  and a built-in's internal branches belong to a catalogued routine
+  (4.2);
+- any of these under `not`;
+- `true` or `false`: a **constant condition**, which can never be shown
+  to change its decision, so Taster reports it (and under R100 it should
+  not survive the prover).
+
+The **Boolean operators** are `and`, `or`, `xor` on flags, and `==` and
+`!=` when both operands are flags (proposed, D2). On bit patterns
+`and`, `or`, `xor`, `not` are arithmetic, not Boolean operators.
+
+A **decision** is:
+
+1. **every flag expression that steers control flow**, even a single
+   condition: a `start` line's arm, an `else if` arm, and the condition
+   of a guard (`leave … if`, `restart … if`, `return … if`,
+   `return value if`);
+2. **every flag expression that contains a Boolean operator, wherever
+   it is written**: an initializer, an assignment, an argument, a
+   returned value, a record field, an element stored in an array.
+
+Each occurrence of a condition in a decision is a separate condition:
+in `(a and b) or (a and c)` there are four conditions, not three.
+
+A decision may sit inside a condition of another decision only through a
+call (`warn__flag(...)` inside an arm); each is counted where it is
+written.
+
+Lane also has **branch points with no flag expression**. They aren't
+decisions in DO-178C's sense, but each outcome must be exercised for
+decision coverage, as a `switch` is in C practice:
+
+| Branch point | Outcomes |
+|---|---|
+| `on` over a choice or outcome (R81, R38) | each branch; with D5, each member listed |
+| `on` over a nullable value | `null`, `not null` (a condition `x is null` in all but name) |
+| for-each (R76) | "take the next item" and "no items left" |
+| `compare` (R20, syntax open) | each of above / overlap / below; with D5, each one listed |
+
+### 1.5 Construct by construct
+
+| Construct | Statement(s) | Decision(s) and conditions | Decision coverage needs | MC/DC needs |
+|---|---|---|---|---|
+| `start context_x { … }` with no arm | the `start` line | none | the line runs | — |
+| `start context_x if c { … }` | the `start` line | `c`, re-evaluated on every entry and after each `restart` (R46) | `c` true once; `c` false once (the context skipped, or a loop that ends by its arm) | each condition of `c` |
+| `if a … else if b … else …` | the `start` line | `a`, then `b` only when `a` is false (R55); `else` is the false outcome of the last arm | each arm taken; each arm's decision false once (implied when a later arm or `else` runs) | each condition of each arm's decision, among the tests that reach that arm |
+| arms with no `else` | as above | as above; "skip the context" is the false outcome of the last arm | the skip happens once | as above |
+| `leave/restart context_x if c;` | the line | `c` | jump taken once, not taken once | each condition of `c` |
+| `return if c;`, `return v if c;` | the line; also an exit | `c` | as a guard; the exit is used when taken | each condition of `c` |
+| `context_x.restarts() < N` arm | the `start` line | the comparison, a single condition | true and false; with a constant `N` both happen in any run that finishes the loop, unless a `leave` always fires first | same as decision |
+| for-each `for x in a` | the `start` line | branch point: next item / none left | body entered once; the loop ends by running out once (an early `leave` doesn't count) | — |
+| `on` over a choice | the `start` line | branch point | each branch | D5: each member |
+| `on` over an outcome | the `start` line | branch point | each branch | D5: each member |
+| `on` over a nullable | the `start` line | branch point (`x is null`) | `null` and `not null` | same |
+| `is null` / `is not null` in an arm or guard | — | a condition | as its decision | as its decision |
+| flag assigned from `and`/`or`/`xor` | the assignment | the expression (rule 2) | true once, false once | each condition |
+| flag returned or passed with an operator | the `return` or call | the expression (rule 2) | true once, false once | each condition |
+| a plain flag copy (`a__flag := b__flag;`) | the assignment | none | — | — |
+| choice-indexed lookup `T[kind]` (R102) | its statement | none | — | D5: each member read |
+| `requires`/`ensures` | none | none (proof obligations, 1.6) | — | — |
+| compiler-inserted check (range, index, division, overflow, conversion, full collection) | none | none at source level (section 4) | — | verified as inserted code |
+
+### 1.6 What Taster does not count at source level
+
+- **Compiler-inserted code** (section 4): checks, conversion
+  arithmetic, built-in and collection routines. Their branches aren't
+  source decisions. DO-178C asks for extra verification of them at
+  Level A (6.4.4.2.b, 4.4.2.b), which section 4 provides; Taster's
+  source report lists them per line so a reviewer sees they exist.
+- **Contracts.** In a certified build `requires` and `ensures` are
+  proof obligations and produce no code (D8). In stage 0 they run as
+  checks (L1013, L1014) and are inserted code.
+- **Ghost code** (notes 12.1, level 3): erased before code generation.
+- **Bit-pattern logic**: arithmetic, covered by statement coverage of
+  its line and by requirements-based tests.
+
+### 1.7 Which MC/DC
+
+DO-178C accepts several ways of showing that a condition changes its
+decision on its own: holding every other condition fixed (often called
+unique-cause), or holding fixed only those others still able to change
+the result, which permits masking and early stopping (Annex B, MC/DC;
+the change from DO-178B is noted in its appendix on differences).
+
+**Lane's MC/DC is masking MC/DC with early stopping.** Reasons:
+
+- `and`/`or` stop early in every engine and natively, and the checker's
+  null proofs need them to (D1). A condition that isn't evaluated can't
+  affect the outcome, so it is a "don't care" in an independence pair.
+- Lane's conditions are often coupled, which unique-cause can't handle:
+  in `(i < n) and (a[first + i] > 0)` the second can't be evaluated when
+  the first is false, and `(x > 0) and (x < 10)` couples two comparisons
+  through `x`.
+- With pure functions (R37), a skipped condition has no effect other
+  than not being evaluated, so masking loses nothing that unique-cause
+  would catch.
+
+Taster reports, per decision: its conditions, the tests that evaluated
+it, the independence pair found for each condition (or why none
+exists), and whether the pair is also unique-cause, so a project whose
+plan asks for unique-cause can see where it holds.
+
+For `xor` (strict, both sides always evaluated) every pair that changes
+one operand changes the outcome, so `n` operands need `n + 1` tests.
+
+### 1.8 Examples
+
+The examples compile and run on stage 0 (except `xor` on flags, D2).
+"–" means not evaluated.
+
+**An arm with `and` and `or`:**
+```
+function warn__flag(speed__knots_i, flaps__flag, slats__flag) {
+    return (speed__knots_i > LIMIT__KNOTS_I) and (flaps__flag or slats__flag);
+}
+```
+The returned expression is a decision (rule 2) with conditions
+A = `speed__knots_i > LIMIT__KNOTS_I`, B = `flaps__flag`,
+C = `slats__flag`. Four tests (`n + 1`) give MC/DC:
+
+| Test | A | B | C | Result |
+|---|---|---|---|---|
+| 1 | T | T | – | T |
+| 2 | F | – | – | F |
+| 3 | T | F | F | F |
+| 4 | T | F | T | T |
+
+A by tests 1 and 2, B by 1 and 3, C by 3 and 4. Tests 1 and 3 differ
+in C as well, but C isn't evaluated in test 1, so the pair is valid
+under masking; for unique-cause, test 1 would need C false (T, T, F).
+
+**An `else if` chain:**
+```
+start context_band if speed__knots_i < 100 {
+    return 0;
+} else if speed__knots_i < LIMIT__KNOTS_I {
+    return 1;
+} else {
+    return 2;
+} end context_band
+```
+Two decisions, one condition each. Speeds 50, 120 and 170 give
+decision coverage and MC/DC: arm 1 true; arm 1 false and arm 2 true;
+both false (the `else`). The three `return` lines are exits and are each
+used. Boundary values (99, 100, 159, 160) come from the requirements,
+not from coverage (6.4.2.1).
+
+**A guard:**
+```
+leave context_scan if (count__count_i == 0) or done__flag;
+```
+A = `count__count_i == 0`, B = `done__flag`. Tests (T, –) leaves;
+(F, F) stays; (F, T) leaves. A by the first two, B by the last two.
+
+**A guarded return, a for-each, and the exit points:**
+```
+function first_big__count_ni(values__count_i[], limit__count_i) {
+    start context_scan for value__count_i in values__count_i {
+        return context_scan.restarts() if value__count_i > limit__count_i;
+        restart context_scan;
+    } end context_scan
+    return null;
+}
+```
+The guard is a decision with one condition. The for-each is a branch
+point. Two exits. Two tests cover everything: one array with an item
+above the limit after an item below it (guard false, then true; the
+guarded exit used) and one with none above it (the loop runs out; the
+final exit used).
+
+**A counted loop that is never completed:**
+```
+start context_count if context_count.restarts() < 3 {
+    leave context_count if values__count_i[first + context_count.restarts()] > 8;
+    restart context_count;
+} end context_count
+```
+If every test leaves before three passes, the arm's false outcome is
+never seen. Taster reports it, and 6.4.4.3 decides what it is: a missing
+test, a missing requirement, or a bound that can never be reached
+(which, under R100, the prover should reject as dead).
+
+**`on` with a shared branch:**
+```
+start context_gear on gear__gear_state {
+    UP__GEAR_STATE, TRANSIT__GEAR_STATE {
+        print(0);
+        leave context_gear;
+    }
+    DOWN__GEAR_STATE {
+        print(1);
+        leave context_gear;
+    }
+} end context_gear
+```
+Decision coverage: two tests (one per branch). With D5 at Level A:
+three tests, one per member, because the first branch means
+`(gear == UP) or (gear == TRANSIT)` and MC/DC would ask for both if it
+were written that way. The same holds for outcomes:
+`STALE__AIRSPEED_READING, FAILED__AIRSPEED_READING { … }` needs a stale
+and a failed reading.
+
+**A nullable value:**
+```
+return if best__count_ni is null;
+print(best__count_ni + 1);
+```
+One decision, one condition: a test with null and one with a value.
+
+**A flag computed once, used later:**
+```
+variable gate__flag := (not warn__flag(170, false, true)) or (band__count_i(120) == 1);
+```
+A decision with two conditions (`not` stays inside the first). Tests:
+first true; first false and second false; first false and second true.
+A later `start context_x if gate__flag` is another decision with one
+condition. Each is counted where it is written (D6).
+
+**`xor` (proposed for flags, D2):**
+`(left__flag xor right__flag)` needs three tests, for example (F, F),
+(T, F), (F, T).
+
+**A choice-indexed table (R102):**
+```
+constant LIGHTS_FOR__COUNT_I[Gear_State] := {
+    UP__GEAR_STATE := 0,
+    TRANSIT__GEAR_STATE := 1,
+    DOWN__GEAR_STATE := 3,
+};
+print(LIGHTS_FOR__COUNT_I[gear__gear_state]);
+```
+No decision: the lookup is one statement, and natively one load. An `on`
+with three branches would have needed three tests; the table needs one
+for statement coverage. With D5, Taster reports which members were read
+and the Lane code standard asks for all of them at Level A, so moving
+logic from `on` into a table doesn't lower the bar.
+
+### 1.9 How Taster measures
+
+- **On the flight executable, without instrumentation where possible.**
+  Stage 0's back end computes every condition into `rax` as 0 or 1 (a
+  compare and a set, or a load), jumps after each operand of `and`/`or`
+  to stop early, and then either jumps on the decision's value (an arm,
+  a guard) or stores it (rule 2). So the listing (4.3) can mark, for
+  each source condition, the one instruction after which its value is in
+  `rax`, and for each decision the jump or store that uses it.
+- On the host, single-stepping the executable reads those values
+  directly, so the flight executable itself is measured. On a target,
+  a jump trace gives every decision that branches; conditions, and
+  decisions that are only stored, need a data trace or a test build
+  with probes, whose difference from the flight build is stated and
+  justified (6.2).
+- This works because there is one fixed template per operation and no
+  optimisation (notes 13.1). The listing checker (4.4) confirms on every
+  build that each source condition has exactly one value point.
+- **Only requirements-based tests count.** Taster refuses coverage from
+  a test with no requirement ID (6.4.4.1.d), which needs F04's ID
+  annotation.
+- **Per configuration.** Coverage from a test variant (test doubles
+  substituted at the `.liner` boundary, R43) counts for the modules that
+  weren't replaced.
+
+---
+
+## 2. How Lane supports the source code review (6.3.4)
+
+DO-178C 6.3.4 lists six things a source code review establishes. For
+each, what the language does by construction, what the toolchain will
+add, and what stays with the project.
+
+### 2.1 The code does what its low-level requirements say (6.3.4.a)
+
+- **Contracts as requirements.** `requires` and `ensures` (notes 12.1)
+  state low-level requirements in checkable form; the `.liner` spec
+  repeats them exactly, and L0848 checks the body agrees. Stage 0 checks
+  them at run time (L1013, L1014); the prover will prove them.
+- **Names carry meaning a reviewer would otherwise check by hand**: the
+  unit and type in every name (R1, R3, R70), the function name standing
+  for its result (R66), a nullable result visible in the name (R82),
+  failure visible as an outcome type (R38).
+- **No hidden behaviour to miss**: no overloading (R57), no defaults
+  (R87, R91), no implicit conversion except an exact one (R25), no
+  inheritance or dispatch (R85, R87), no exceptions (R38).
+- **Nothing undocumented**: functions nobody calls are not compiled
+  natively. With requirement IDs (F04), a report lists every compiled
+  function that traces to no requirement.
+
+### 2.2 The code follows the architecture (6.3.4.b)
+
+- **Control coupling is the static call graph**: no recursion (R5,
+  L0619), no function values (R69), no dispatch (R85), imports listed
+  item by item with no cycles (R26, L0840-L0846).
+- **Data coupling is the parameter lists and results**: parameters by
+  value and read-only (R37, L0606, L0624), functions write nothing
+  outside themselves (L0614, L0622), no program-wide globals (R53).
+  Gap: stage 0 still accepts module-level variables (notes 7.3).
+- **Module boundaries are checked**: an importer sees only the `.liner`
+  spec, and the body must match it (R43, L0848); types crossing the
+  boundary must be the same type on both sides (L0849).
+- A coupling report (F13) can therefore be generated, not reconstructed
+  by hand as in C.
+
+### 2.3 Verifiability (6.3.4.c)
+
+- Structured, reducible control flow with named contexts and exits (R7,
+  R8, R47), no recursion (R5), no conditional compilation (R34).
+- Functions are pure (R37) and state is passed in and returned (R53),
+  so any function can be tested by calling it, and a filter or
+  integrator can be stepped (6.4.2.1.b).
+- Test doubles replace whole bodies at the `.liner` boundary through the
+  bakery (R43), so code is never edited to be tested.
+- Anchored positions (R99, L0827) make each index's proof obligation
+  local and readable: `x[last - 1]` states its own bound.
+- No dead code (R100): once the prover exists, code that can never run
+  is rejected, so every statement left is one a test can reach.
+
+### 2.4 Conformance to standards (6.3.4.d)
+
+- Most of a code standard is grammar, each rule with a stable diagnostic
+  code (section 3). Expression complexity is bounded by R14 (no
+  precedence, L0301, L0302) and R51 (changes only as statements, L0110,
+  L0111, L0114).
+- Nesting and size limits are R41 (proposed, not built). Coupling is
+  bounded by explicit imports.
+- **Deviations**: rules enforced by the compiler have no deviation path
+  by design. Limits a project adds on top (section 3.6) need a
+  justification record (F06).
+
+### 2.5 Traceability (6.3.4.e)
+
+- One statement per line (R13, L0904) makes a line the unit of trace.
+- Contracts sit in the `.liner` spec, next to the signature they
+  constrain (R43).
+- Requirement IDs on contracts, functions and tests (F04, syntax open)
+  and the listing (section 4) close the chain from requirement to source
+  line to object code.
+
+### 2.6 Accuracy and consistency (6.3.4.f)
+
+| Item in 6.3.4.f | Lane |
+|---|---|
+| stack usage | no recursion (R5); exact stack per function from the call graph (native README, Stack); margin above that is asserted (256 KiB for Windows), to be derived (F08) |
+| memory usage | all memory static (R5, notes 9); every size a constant (L0615) |
+| fixed-point overflow and resolution | `_q` designed (R70), not built; overflow ruled out by proof (notes 5.3, 12.1); stage 0 checks at run time (L1009) |
+| floating point | allowed but discouraged (R59); rules open (open question 9) |
+| resource contention | tasks share data only through channels or protected objects (R53; notes 11.1, proposed) |
+| worst-case execution time | fixed templates, no optimisation (notes 13.1); every loop bounded (R7, R76, R77); sorted collection inserts are O(n) and data-dependent (notes 10.5) |
+| exception handling | no exceptions; failures are outcomes handled with `on` (R38, L0829-L0832) |
+| uninitialized variables | a starting value is mandatory (notes 4.7), arrays fully initialized (R42), declarations first (R97, L0627); module-level values initialized in order (L0626) |
+| cache management | DMA buffers do it inside the built-in (R62, proposed) |
+| unused variables | unused imports are errors (L0845), discarded results too (L0612); **no unused-variable diagnostic yet** (F06) |
+| data corruption between tasks | R53; atomicity of wide shared data open (notes 5.2) |
+
+Lane adds items the list doesn't name but a reviewer checks anyway:
+units and dimensions (R3, R96, R101, L0710-L0716), every conversion
+exact or rounded as written (R25, L0715) and listed by `lane units`,
+defined integer division (R65) and shifts (R63), anchored positions
+(R99), and explicit decisions near thresholds (`compare`, R20).
+
+---
+
+## 3. Lane code standard outline (11.8)
+
+DO-178C 11.8 says what a project's code standard covers. This outline
+says, for each part, what Lane enforces itself and what a project still
+writes. The aim is that a project's code standard can be "Lane edition N,
+plus these limits".
+
+### 3.1 Language and subset (11.8.a)
+
+- **Enforced:** the edition pins the language, the standard recipe and
+  the lint rules (notes 14).
+- **Missing:** 11.8.a asks the standard to cite a definition of syntax,
+  control behaviour, data behaviour and side effects with no ambiguity.
+  Lane has only the design notes. A normative specification and formal
+  grammar (open question 27) are a precondition for any project's code
+  standard, and must include section 1 of this document and one integer
+  semantics for every engine (ranges, R22, R86, R98, in progress).
+- **Project adds:** any subset, for example no `_f` floats (R59), no
+  text helpers, no collections, a ceiling on collection capacities.
+
+### 3.2 Presentation and documentation (11.8.b)
+
+- **Enforced:** one statement per line and `;` (R13, L0904, L0213);
+  braces always (R10); `//` comments only (R40, L0108); one item per
+  line with a trailing comma (R42, L0602, L0603); a silent `else`
+  explains itself (R49, L0210); declarations first (R97, L0627).
+- **Planned:** the canonical formatter (R11, "Tin") fixes indentation
+  and line breaks; comments that repeat the code are flagged (R68);
+  controlled English for comments (R90); `///` doc comments.
+- **Project adds:** line length if the formatter's isn't enough;
+  required doc-comment fields (requirement IDs, inputs and outputs are
+  already in the signature and contracts); whether version-control
+  history stands in for in-file revision history (recommended).
+
+### 3.3 Naming (11.8.c)
+
+- **Enforced:** unit and type in every name (R1, R3, R29, R74; checked
+  against recipes, L0710); representation letter (R70, L0409); casing
+  (R31, L0901, L0902; R79, L0906); context names (R39, L0401, L0402,
+  L0404); function names carry their result's unit (R66, L0405, L0407);
+  no value named like a function (R73, L0410); choice and outcome
+  members (R80, L0804); nullable marker (R82); collection kind in the
+  name (R89, R95, L0820, L0821); case-insensitive uniqueness and no
+  shadowing (R28, L0604, L0607, L0846).
+- **Project adds:** a vocabulary for the description part of names, an
+  abbreviation list, and the units and types its recipes declare (R96).
+
+### 3.4 Coupling and expression complexity (11.8.d)
+
+- **Enforced:**
+
+  | Concern | Rules and codes |
+  |---|---|
+  | expression complexity | R14 (L0301, L0302); R51 (L0110, L0111, L0114); R19 (L0104, L0105); R64 (L0116) |
+  | changes visible | R37 (L0606, L0624, L0621); R85, R92 (L0809, L0822) |
+  | side effects | functions can't call procedures or write outside themselves (L0614, L0622) |
+  | coupling | R26 (L0840-L0847); R43 (L0848, L0849); R53 (not yet enforced for module-level variables) |
+  | control structure | R5 (L0619); R7, R8 (L0501-L0504); R47 (L0209); R49 (L0211); unreachable code (L0508) |
+  | exhaustive handling | R81 (L0811, L0812); R38 (L0829-L0832); R82, R91, R94 (L0813-L0817, L0825) |
+  | indexing | R58 (L0215); R99 (L0826, L0827); R102 (L0828); R75 (L0411, L0413) |
+  | units and conversions | R4, R25, R96, R101 (L0710-L0716) |
+  | words from other languages | R27 (L0212) |
+
+- **Planned:** complexity limits (R41): nesting depth, statements and
+  parameters per function, conditions per decision; an unused-variable
+  check (F06).
+- **Project adds:** until R41 exists, its own limits and a review
+  checklist for them; a maximum number of conditions per decision (an
+  MC/DC cost control); limits on imports per module.
+
+### 3.5 Tools (11.8.e)
+
+- **Enforced:** one `lane` binary per toolchain version; no options
+  that change generated code (R34); reproducible builds (R34).
+- **Project adds:**
+  - flight executables come from `lane build`, never from `lane run`
+    (the VM and the tree-walker are development engines);
+  - every warning (L0905, L0907, the casing warnings) is fixed or
+    justified;
+  - the formatter runs before review;
+  - each build's `lane units` report and listing are archived with it.
+
+### 3.6 Gaps found while writing this outline
+
+- `xor` on flags fails at run time (L1010) though the notes allow it
+  (D2).
+- Type errors the native back end can decide from types alone (L1010,
+  L1017) become a call to `fail` in the executable instead of a compile
+  error. They belong in the checker.
+- No unused-variable diagnostic; module-level variables still accepted
+  (R53).
+
+---
+
+## 4. Compiler-inserted code and `lane build --listing`
+
+DO-178C asks, at Level A, for extra verification of object code that
+adds branches or effects not visible in the source, whatever form
+coverage is measured on (6.4.4.2.b and its note), and for a planned way
+to find that code (4.4.2.b). This section lists every kind the stage 0
+native back end inserts, and proposes how each is traced.
+
+### 4.1 Inventory (stage 0 native back end, 2026-11-20)
+
+**Run-time checks**, each a conditional jump to a stub at the end of
+its function that calls `fail` or `fail_bounds`:
+
+| Check | Code | Inserted at |
+|---|---|---|
+| index and view bounds | L1001 | every index, every view; also choice indices (R102) and constant positions such as `x[first]` on a declared array, which can never fail |
+| division by zero | L1002 | `/`, `rem`, `mod` |
+| overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count`, `parse_integer` |
+| length mismatch | L1011 | row copies, text fitted to a named text type |
+| contracts | L1013, L1014 | `requires` at entry, `ensures` at each return; plus a store of the calling line before each call to a function with contracts |
+| negative shift | L1015 | `<<`, `>>`, `<<%`, `>>%` |
+| bit-pattern range | L1017 | `to_bits8/16/32/64` (negative or too wide) |
+| full collection | L1018 | `add`, a new map key, copies into a smaller collection |
+| character code | L1019 | `character_from_code` |
+| file errors | L1008 | `read_file` |
+| no `on` branch matched | L1005 | after every `on` (unreachable: `on` is exhaustive, L0811) |
+| type error decided at compile time | L1010, L1017 | an unconditional `fail`; the rest of the block isn't compiled |
+
+**Arithmetic with hidden branches:**
+- unit conversion (R25): 128-bit multiply, offset add with carry, a
+  check of the high half, unsigned divide, then rounding by remainder
+  and sign (down, up, nearest with ties to even);
+- `rem` and `mod`: a special case for a divisor of -1 (the hardware
+  divide faults on `MIN rem -1`), and `mod`'s sign correction (R64);
+- shifts by the width or more give 0, rotations take the amount mod
+  width (R63);
+- `minimum`, `maximum` (a compare and jump), `absolute_value`.
+
+**Data movement with no statement of its own:**
+- zeroing a record before its fields are written (canonical bytes);
+- byte copies for declarations, assignments, results, arguments;
+- a temporary and a second copy when the destination is also an
+  argument (`grid := step(grid);`, notes 7.2) or module-level;
+- a for-each's snapshot of an array or collection its body may change;
+- padding text with spaces when it is fitted (R21, R95);
+- the presence byte of a nullable value; zeroing a value set to null;
+- `last` on a call's result calls the function a second time for its
+  length (a hidden call, and so hidden control coupling).
+
+**Generated routines, one per key type, emitted after the program:**
+the comparison routine and the binary search routine for set items and
+map keys (R88), field by field for records.
+
+**Collection operations, inlined:** ring-buffer `add`, `without_first`,
+`without_last` for queues; sorted insertion moving the nearer side for
+sets and maps; `first()`, `last()`, `contains`, `index_of`; copies
+between capacities.
+
+**Runtime routines (`runtime.rs`, Windows x64 convention):** buffered
+output (`out`, `out_byte`, `out_i64`, `out_hex`, `out_text`, `flush`,
+`write`, number formatting); `text_size`; the text helpers
+(`text_starts`, `text_find`, `text_find_last`, `parse_integer`);
+`read_file`; `fail` and `fail_bounds`; the process entry point (console
+handles, module initialization, the entry procedure, flush, exit).
+
+**Frame and control glue:** function prologue and epilogue; a restart
+counter per context, zeroed on entry and incremented on `restart`,
+whether or not `.restarts()` is used; the jumps that make contexts and
+`on`; the compare chain of `on`, which tests the last branch too, though
+nothing else can match.
+
+**Data and image:** literals, failure records and member-name tables
+in `.rdata`; module-level values in `.bss`; the import table
+(kernel32); the stack reserve, set to the entry procedure's computed
+need plus 256 KiB.
+
+### 4.2 Classes and how each is traced
+
+Every byte of the executable falls in exactly one class. The listing
+names the class, and an instruction with none is a build error.
+
+| Class | What | Traced to | Verified by |
+|---|---|---|---|
+| **S** source template | the instructions of one source operation (a load, an add, a compare and its jump) | file, line, column; template ID | the template's own tests (once per toolchain release) plus requirements-based tests of the program |
+| **H** hidden-branch template | conversion, `rem`/`mod`, shifts, `minimum`/`maximum`/`absolute_value` | file, line, column; template ID; for a conversion also the recipe line of its factor | the template's tests over its whole parameter space (sign, remainder, ties, extremes); the per-site constants are listed |
+| **C** inserted check | any check in 4.1 | file, line, column; check kind; diagnostic code | in a certified build, none remain (D3); until then, the check template's tests and a justification per site |
+| **M** data movement | copies, zeroing, padding, snapshots, temporaries | the statement that causes it; template ID | template tests; copy sizes listed |
+| **G** generated routine | comparison and search per key type; collection operations | catalogue ID and its type parameter; the declaration that needed it | catalogue entry with requirements, tests and object-level MC/DC, per type shape |
+| **R** runtime routine | `runtime.rs` | catalogue ID and version hash | catalogue entry with requirements, tests and object-level MC/DC |
+| **F** frame and glue | prologue, epilogue, context counters and jumps, `on` dispatch, entry point, module initialization | the function, context or `on` line; template ID | template tests |
+| **D** data | literals, records, tables, `.bss`, imports, headers | the declaration or catalogue entry | the memory map review (6.3.5) |
+
+The point of the classes: a template or routine is verified **once**,
+over every way it can be instantiated, and each build then only has to
+show that its object code consists of verified instances. That is the
+"additional verification" of 6.4.4.2.b done per toolchain release
+instead of per program, which only works because the back end has one
+fixed template per operation and no optimisation (notes 13.1).
+
+### 4.3 Listing format
+
+`lane build file.lane --start solve --listing` writes, beside the
+executable, a human listing (`.lst`) and the same content as JSON. The
+build is unchanged by the flag (R34: no option changes generated code);
+the listing is a report.
+
+```
+lane listing  toolchain 0.4.0 (sha256 9f1c…)  edition 2027
+executable    day01.exe  sha256 41ab…   code 2738 bytes
+sources       day01.lane sha256 …   common/parsing.lane sha256 …   lane.recipe sha256 …
+
+address   bytes             instruction            class  template      source
+00401000  55                push rbp               F      FRAME-ENTER   day01.lane:12 function floor__count_i
+00401001  48 89 e5          mov rbp, rsp           F      FRAME-ENTER   day01.lane:12
+00401004  48 81 ec 40 00..  sub rsp, 0x40          F      FRAME-ENTER   day01.lane:12
+...
+00401031  48 39 c8          cmp rax, rcx           S      CMP-LT-I64    day01.lane:15:30  condition 1 of arm 1, context_walk
+00401034  0f 9c c0          setl al                S      CMP-LT-I64    day01.lane:15:30
+00401037  0f b6 c0          movzx eax, al          S      CMP-LT-I64    day01.lane:15:30  value point: condition 1
+0040103a  85 c0             test eax, eax          S      ARM-JUMP      day01.lane:15:30
+0040103c  0f 84 93 00 00 00 je 004010d5            S      ARM-JUMP      day01.lane:15:30  decision use: true = fall through
+...
+00401060  0f 83 30 01 00 00 jae 00401196           C      CHK-BOUNDS    day01.lane:16:41  L1001 index
+...
+0040120a  e8 41 02 00 00    call 00401450          R      RT-OUT-I64    day01.lane:21 print
+```
+
+The JSON form adds, per build:
+- a **condition table**: for each source condition, the instruction
+  after which its value is in `rax`; for each decision, the jump or
+  store that uses it and which direction means true; and every other
+  conditional jump with its class, for Taster (1.9);
+- a **template table**: each template and routine used, with its
+  catalogue ID and version;
+- a **site table** for classes C and H: every check and hidden-branch
+  site with its constants (a conversion's factor and offset, a copy's
+  size);
+- **class totals**, so a certified build can show zero class C bytes.
+
+Sources are the files as written (D4): `.lane`, `.liner` and `.recipe`,
+by path and hash. Stage 0 merges modules into one program and renames
+private items `module:name`; spans already record their file, so the
+listing reports the original file and line and the original name with
+its module.
+
+### 4.4 The listing checker
+
+A listing written by the compiler can share the compiler's mistakes.
+`lane listing check day01.exe day01.lst` checks it independently:
+
+1. decode the executable with a decoder written from the processor
+   manual, **sharing no code with the encoder** (`x86.rs`);
+2. confirm every byte of code and data belongs to exactly one listing
+   entry, and every entry to a class;
+3. confirm each class S, H, M, F and C entry matches its template's
+   pattern, and each G and R entry the catalogued bytes for its version;
+4. confirm every source condition has exactly one value point, every
+   decision one use, and every conditional jump an entry in the
+   condition table;
+5. report class totals and any instruction it can't account for.
+
+The checker is the qualified piece (section 5); the compiler and the
+listing generator are not.
+
+### 4.5 The catalogue
+
+Each toolchain release publishes:
+
+- every template (S, H, M, C, F) with its requirements, its pattern, and
+  its tests;
+- every generated routine shape (G) and runtime routine (R) with
+  requirements, tests and object-level MC/DC results;
+- which templates and routines changed since the previous release, so a
+  project can bound its re-verification after a toolchain update
+  (4.4.2.c);
+- known problems, each naming the constructs it affects (4.4.1.f).
+
+### 4.6 What R100 already removes or should remove
+
+R100 rules out code that provably never runs. Applied to the compiler's
+own output, these sequences should go now, without waiting for the
+prover, because the compiler already knows they can't run:
+
+- bounds checks on choice indices (a choice always holds a member);
+- bounds checks on constant positions inside a declared array
+  (`x[first]`, `x[last]` when the length is at least one);
+- the L1005 trap after `on`, and the compare on `on`'s last branch
+  (make it the fall-through);
+- traps for type errors decided at compile time (make them compile
+  errors);
+- the restart counter of a context that never uses `.restarts()`;
+- the second call made for `last` of a call's result (compute the
+  length once).
+
+Once the prover discharges range, index, division and overflow
+obligations (notes 12.1, level 0), class C disappears from certified
+builds entirely (D3). What remains (H, M, G, R, F) is small, fixed, and
+verified once per release.
+
+---
+
+## 5. Tool qualification strategy (12.2)
+
+DO-178C 12.2.1 asks for qualification when a tool removes, reduces or
+automates a process and its output isn't verified; 12.2.2 sets the
+level from what a tool error could do (Table 12-1). The detail is in
+DO-330.
+
+| Tool function | Replaces or automates | Output verified? | Criterion | Level at A | Lane's route |
+|---|---|---|---|---|---|
+| `lane build`: code generation, encoder, layout, PE writer, stack sizing | writing object code | **yes**, by the listing check, requirements-based tests on the executable, and Taster | 1 | none needed if verified (TQL-1 if not) | verify the output |
+| `lane listing check` | the Level A object-code review (6.4.4.2.b) | no | 3 | TQL-5 | qualify |
+| checker: rules and diagnostics | parts of the code standard review (6.3.4.d) | no | 3 | TQL-5 | qualify the rules a project relies on |
+| unit checker (R96, R25, R101) | dimensional and conversion review (6.3.4.f) | no | 3 | TQL-5 | qualify |
+| `lane units` | the list of conversions and roundings (derived requirements, 5.0) | reviewed | 3 | none if reviewed, else TQL-5 | review or qualify |
+| prover, used only for what it automates (range, index, division, overflow: 6.3.4.f) | that analysis | no | 3 | TQL-5 | qualify; keep it a gate that never changes generated code |
+| prover, used to reduce testing | robustness tests | no | 2 | TQL-4 | only if a project claims it |
+| Taster | structural coverage analysis (6.4.4.2) | no | 3 | TQL-5 | qualify |
+| trace reports (F04) | trace analysis (6.3.4.e, 6.4.4.1) | no | 3 | TQL-5 | qualify |
+| coupling report (F13) | coupling analysis (6.4.4.2.c) | no | 3 | TQL-5 | qualify |
+| stack and memory report (F08) | stack and memory analysis (6.3.4.f) | no, unless a target test confirms it | 3 | TQL-5 | qualify, or confirm on target |
+| test harness (F11) | running tests and judging pass or fail | no | 3 | TQL-5 | qualify |
+| formatter (R11) | nothing; it writes source that is then reviewed | yes | — | none | — |
+| name renderer (Icing) | nothing if reviews read the raw text | — | 3 if reviews read the rendering | TQL-5 or none | review raw text |
+| reproducibility check (F17) | regenerating the executable at the conformity review (8.3) | no | 3 | TQL-5 | qualify |
+| VM and tree-walker | nothing in a certified process | — | — | none | development only |
+
+Points that shape the plan:
+
+- **The compiler is verified, not qualified.** TQL-1 for a compiler is
+  impractical. Every Level A build gets the listing and its check,
+  requirements-based tests run on the executable itself, and Taster's
+  coverage mapped through the listing. Under 4.4.2 the compiler
+  is then accepted for that one product, and nothing more is claimed.
+- **Self-hosting and diverse double-compiling earn no credit** in this
+  scheme. They are good engineering for Lane, not evidence for a user.
+- **One binary, several functions.** 12.2.1 lets only the functions a
+  project relies on be qualified, provided they are protected from the
+  rest. The qualified functions (listing check, checker rules, Taster,
+  trace, harness) are better built as a separate small executable in the
+  same download, so protection is a property of the build, not an
+  argument.
+- **Almost everything is criterion 3.** Lane's design puts the expensive
+  levels in one place: the compiler, which is handled by verifying its
+  output. The prover moves to criterion 2 only if a project uses proof
+  to drop tests.
+- **The VM is not an independent oracle.** It shares the front end and
+  `Interp::binary` with native code generation, so differential tests
+  are a development aid, not verification of the compiler.
+
+---
+
+## 6. Open decisions for the owner
+
+**D1. Do `and` and `or` stop early?**
+- (a) Yes, as today in every engine: Lane's MC/DC is masking with early
+  stopping (1.7).
+- (b) No, both sides always evaluated: unique-cause MC/DC possible, but
+  `(i < n) and (a[first + i] > 0)` and the null proofs through `and` (R82)
+  stop working.
+- (c) Both, with separate words: two ways to do one thing.
+
+Recommendation: **(a)**, written into the specification. Pure functions
+(R37) make the early stop invisible except for which obligations apply,
+and the checker already relies on it.
+
+**D2. `xor`, `==` and `!=` on flags.**
+- (a) `xor` works on flags as the notes say (both sides evaluated);
+  `==`/`!=` between flags count as Boolean operators for coverage; a
+  comparison with `true` or `false` is an error (write the flag, or
+  `not`).
+- (b) `xor` on flags; `==`/`!=` on flags forbidden.
+- (c) As now: `xor` on flags fails at run time; `==` on flags is an
+  invisible operator to coverage.
+
+Recommendation: **(a)**. It matches the notes, keeps every Boolean
+operator visible to Taster, and removes a run-time type error.
+
+**D3. Must every compiler-inserted check be removable by proof (R100)?**
+- (a) Yes: a certified build emits no run-time checks. Each check is a
+  proof obligation; one the prover can't discharge is a compile error.
+  The VM keeps its checks as a development cross-check.
+- (b) Checks stay in flight code, each routed to a safe-state handler,
+  verified as Level A inserted code with branches no test can take.
+- (c) Proven checks are dropped, unproven ones kept: the generated code
+  then depends on the prover's result (open question 15).
+
+Recommendation: **(a)**. It follows from R100 and notes 12.1 level 0,
+removes class C from every certified build, and keeps the prover a gate.
+Needed for it: the prover (F12); `add` on a full collection either
+provably impossible or an outcome; validation of outside values at
+their entry (open question 18). Until then stage 0 builds are
+development builds, and the sequences in 4.6 go now.
+
+**D4. What is the source for traceability once modules are merged?**
+- (a) The files as written (`.lane`, `.liner`, `.recipe`), through the
+  spans stage 0 already records; the merged program is internal.
+- (b) Write the merged program out as a source artifact and trace to
+  that.
+
+Recommendation: **(a)**. Reviewers and requirements refer to the files;
+(b) would add an unreviewed generated file to the chain. Recipe lines
+are traced as the source of conversion factors, layouts and generated
+routines.
+
+**D5. Coverage of shared `on` branches, `compare` outcomes and
+choice-indexed tables at Level A.**
+- (a) The minimum: each branch once; tables need only statement
+  coverage.
+- (b) Each member once: in a shared branch, in a `compare` outcome list,
+  and among a choice-indexed table's elements.
+
+Recommendation: **(b)**, in the Lane code standard for Level A and as
+Taster's report. Otherwise moving logic from an operator expression
+into a shared branch or a table lowers what testing must show.
+
+**D6. A flag computed with operators and used later.**
+- (a) Counted where it is written (DO-178C's definition of decision),
+  and again, as one condition, where it steers control flow.
+- (b) Traced through the flag to the branch that uses it.
+
+Recommendation: **(a)**, with Taster showing a flag's later uses beside
+its decision so a reviewer sees the whole logic.
+
+**D7. Restart counters.**
+- (a) Keep a counter in every context (today).
+- (b) Emit one only where `.restarts()` is used; in a never-ending
+  context, `.restarts()` needs a declared bound (R77, open question 20).
+
+Recommendation: **(b)**. It removes inserted code with no source
+statement and the counter overflow in never-ending contexts.
+
+**D8. Contracts in certified builds.**
+- (a) Proof obligations only: no code.
+- (b) Also checked at run time, as in stage 0.
+
+Recommendation: **(a)**, for the reasons of D3; stage 0 keeps checking
+them at run time.
+
+**D9. Packaging the qualified tools.**
+- (a) Everything in the one `lane` binary, with a protection argument.
+- (b) The qualified functions (listing check, checker rules, Taster,
+  trace, harness) as a second small executable in the same download.
+
+Recommendation: **(b)**: protection becomes a build fact, and the
+qualified code base stays small. It keeps "one download" (notes 13.8).
