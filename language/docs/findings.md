@@ -53,7 +53,8 @@ Counts by area and status:
 | Certification | 143-162 | 9 | 8 | 2 | 1 | 0 | 20 |
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
-| **Total** | | **81** | **57** | **10** | **36** | **3** | **187** |
+| Language design (later) | 188-189 | 0 | 2 | 0 | 0 | 0 | 2 |
+| **Total** | | **81** | **59** | **10** | **36** | **3** | **189** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
