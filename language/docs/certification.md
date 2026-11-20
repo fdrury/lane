@@ -20,7 +20,9 @@ of any language and toolchain used for airborne software:
    design for `lane build --listing`);
 5. which Lane tools need qualification, and how the compiler avoids it
    (section 5);
-6. the decisions this needs from the owner (section 6).
+6. the decisions this needs from the owner (section 6);
+7. what the first Taster (`lane taste`, stage 0) implements of section
+   1, and its limits (section 7).
 
 The definitions in section 1 belong in the normative specification
 (open question 27) once it exists; DO-178C leaves the meaning of
@@ -349,6 +351,9 @@ and the Lane code standard asks for all of them at Level A, so moving
 logic from `on` into a table doesn't lower the bar.
 
 ### 1.9 How Taster measures
+
+The first Taster measures on the VM, at source level (section 7). The
+target design:
 
 - **On the flight executable, without instrumentation where possible.**
   Stage 0's back end computes every condition into `rax` as 0 or 1 (a
@@ -912,3 +917,152 @@ them at run time.
 
 Recommendation: **(b)**: protection becomes a build fact, and the
 qualified code base stays small. It keeps "one download" (notes 13.8).
+
+---
+
+## 7. Taster in stage 0 (`lane taste`)
+
+Status: **built** (2026-11-20), on the VM only. It follows the
+recommendations of D1 (masking MC/DC with early stopping), D2 (a) for
+`==` and `!=` between flags (`xor` on flags still stops at run time),
+D4 (a), D5 (b) for `on`, and D6 (a). D3, D7, D8 and D9 don't change what
+it measures: contracts and run-time checks are inserted code here (1.6),
+and Taster is part of the one `lane` binary for now.
+
+### 7.1 Use
+
+```
+lane taste day01.lane --start solve [--report text|json|none] [--output report.txt]
+           [--save run1.taste] [--load earlier.taste]... [--gaps] [--checks]
+lane taste day01.lane --load run1.taste --load run2.taste      (report only)
+lane taste merge run1.taste run2.taste [--save all.taste]
+```
+
+The program runs exactly as under `lane run`: same output, same errors,
+same exit code. The report goes to the error stream, or to `--output`.
+Coverage adds up over runs, which is how requirements-based tests are
+measured: each test is a run, saved with `--save`, and the files are
+combined with `--load` or `merge`. `lane help` describes the options.
+
+### 7.2 How it measures
+
+`vm::compile_covered` compiles the program to the same Lane IR as
+`lane run`, builds the coverage model from the syntax tree as it goes,
+and adds probe instructions (`vm/probes.rs`). A probe counts, or reads
+the flag on top of the stack; none changes the stack, a variable or the
+flow of control, so the instructions between probes are exactly those
+`lane run` executes. A test runs every AoC day under both and compares
+output, errors and exit codes. On AoC 2015 day 18 (a 100 by 100 grid,
+100 steps, twice) a run takes about 1.35 times as long under Taster.
+
+### 7.3 What it counts
+
+| Item | As built | Section 1 |
+|---|---|---|
+| statement | every statement of 1.2, each `start` line, and module-level declarations (the initialization routine). A constant whose value is written only as literals (numbers, text, flags, choice members, `null`, lists and fills of them) is data, not a statement | 1.2 |
+| entry | every function and procedure, counted when called | 1.3 |
+| exit | every `return`: used when it runs, or for a guarded one, when its guard is true | 1.3 |
+| decision | rule 1: each arm and `else if` arm, and the `if` of `leave`, `restart` and `return`, even with one condition; rule 2: every flag expression with `and`, `or`, `xor`, or `==`/`!=` between flags (D2), wherever written, except in `requires`/`ensures` (1.6) | 1.4 |
+| condition | each operand that holds no Boolean operator, `not` included; `true` and `false` are reported as constant conditions | 1.4 |
+| branch point | `on`: each branch, and each member, `null` or `not null` label (D5); for-each: "next item" and "no items left" (running out, not an early `leave`) | 1.4 |
+
+Whether an expression is a flag is read from its form and the units in
+names: comparisons, `is null`, `true` and `false`, names, fields and
+elements whose unit is `flag`, functions whose name ends `__flag`
+(R66), `contains` and `starts_with`. So `and` on bit patterns is not a
+decision.
+
+The summary gives three percentages, per file and in total:
+
+- **statements**: statements run at least once;
+- **decisions**: outcomes seen, out of both outcomes of every decision,
+  every branch of each `on`, both outcomes of each for-each, every entry
+  and every exit;
+- **MC/DC**: conditions shown to affect their decision independently
+  (a single condition is shown when its decision went both ways), plus
+  each `on` label matched (D5). Full MC/DC needs 100% here and 100% of
+  decisions.
+
+### 7.4 MC/DC
+
+Each evaluation of a decision records a **vector**: each condition true,
+false or not evaluated (`-`), and the outcome. Distinct vectors are kept
+with their counts and numbered in the order first seen. A pair of
+vectors shows condition C when (1.7):
+
+1. C was evaluated in both, with different values;
+2. the outcomes differ;
+3. C is masked in neither: no `and` above it has a false sibling and no
+   `or` a true one (a sibling not evaluated masks nothing);
+4. every other condition has the same value in both, or is masked or not
+   evaluated in at least one of them.
+
+`xor`, `==` and `!=` never mask, so for them every other condition must
+match. A pair in which every other condition also matches, evaluated or
+not, is marked **unique-cause**, and is preferred when there is one.
+
+For a condition not shown, Taster works out every vector the
+decision's structure can produce (every assignment of its conditions,
+evaluated with early stopping; up to 16 conditions) and reports one that
+would complete a pair with a vector already seen, or else two new ones,
+or that none can (a constant, or a condition masked whenever it is
+evaluated). The suggestion follows the structure only: with coupled
+conditions (`(x > 0) and (x < 10)`) it may ask for a vector no input
+gives, and 6.4.4.3 decides what that gap is. Vectors are recorded for
+decisions of up to 31 conditions.
+
+The spec's first example (1.8) after three tests:
+
+```
+     4         3      return (speed__count_i > LIMIT__COUNT_I) and (flaps__flag or slats__flag);
+                  !! decision, flag value (returned value): true 1, false 2; MC/DC 2 of 3
+                  --   A  (speed__count_i > LIMIT__COUNT_I)  shown by #1 and #2
+                  --   B  flaps__flag                        shown by #1 and #3
+                  !!   C  slats__flag                        NOT SHOWN: add T F T -> T  (pairs with #3)
+                  --   vectors: #1 T T - -> T (x1)   #2 F - - -> F (x1)   #3 T F F -> F (x1)
+```
+
+A flag stored by a rule 2 decision is listed with the lines where it is
+later used as a condition (D6).
+
+### 7.5 Inserted checks
+
+The checks of 4.1 are not source decisions (1.6), so they are reported
+apart, for information: per kind (index and view bounds, division,
+overflow, shift, range, contract, length, bit-pattern range, full
+collection, character code, file), the number of sites, how often they
+ran, and how often one failed, with the location of each failure.
+`--checks` lists them on each line. A failure is counted against the
+check that ran last when the run stopped with that check's error code.
+
+### 7.6 Traceability and the `.taste` file
+
+Every item carries the span of the file as written (D4 (a)): the
+program's `.lane`, each module's `.lane`, and a `.liner` for the
+constants its spec declares. A module's private names are shown as
+`module:name`, the name with its module.
+
+A `.taste` file is plain text, one item per line (`taster/store.rs`
+documents the format): the program's path, a hash of each source file's
+text, the number of runs, and each statement, entry, decision vector,
+branch outcome and check with its file, line, column and counts. It is
+read back only against the same sources: a changed file, or an item at
+another place, is an error, so coverage is never credited to code that
+didn't run.
+
+### 7.7 Limits
+
+- **VM only.** Coverage is of the source as the VM runs it, not of the
+  flight executable. Measuring the native executable through the
+  listing (1.9, 4.3), and object-code coverage of class G and R code
+  (4.2), come later; until then this is development evidence, and the
+  differential tests (VM against native) are what connect it to the
+  executable.
+- No requirement IDs yet (F04), so it can't refuse a test without one
+  (1.9); the harness (F11) will name the runs.
+- Choice-indexed tables (R102, D5 "each member read") are not counted,
+  nor `compare` outcomes (not built).
+- Flags are recognised by form and name (7.3), not from the checker's
+  types.
+- Not qualified (section 5: TQL-5 when relied on); D9 would move it to
+  the separate qualified executable.

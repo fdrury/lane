@@ -1660,7 +1660,12 @@ Only reading the clock is built in. Timing budgets
 - The tool ("Taster") measures statement, decision, and MC/DC coverage
   at source level, and turns each gap into a question about
   requirements. Per DO-178C 6.4.4.3, a gap is a missing requirement,
-  dead code, or deactivated code.
+  dead code, or deactivated code. **Built in stage 0 on the VM**
+  (`lane taste`, certification.md section 7): the definitions of
+  certification.md section 1, masking MC/DC with early stopping, the
+  vectors that would close each gap, coverage combined across runs in
+  `.taste` files, and the inserted checks reported apart. Native and
+  object-code coverage come later.
 - Generated input vectors (from declared ranges, using the solver) serve
   gap analysis and robustness testing. Expected results come from the
   requirements, entered without seeing the code's output.
@@ -1847,7 +1852,7 @@ use local flight.control.pid { update };
 | Prover (idea) | Proofer |
 | Name renderer (idea) | Icing |
 | Linter (idea) | Sifter |
-| Test / MC/DC tool (idea) | Taster |
+| Test / MC/DC tool (coverage built: `lane taste`) | Taster |
 | Kernel (idea) | Oven |
 | Package manager (idea) | Pantry |
 
@@ -1879,6 +1884,16 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   differences:
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
+- **Coverage, Taster** (R48, 12.2; certification.md sections 1 and 7):
+  `lane taste file.lane --start <procedure>` runs on the VM with probes
+  added to the Lane IR (same output, errors, and exit code as
+  `lane run`; about 1.35x the time on 2015 day 18) and reports
+  statement, decision (with `on` branches, for-each outcomes, entries,
+  and exits), and MC/DC coverage (masking, `and`/`or` stopping early,
+  with the vectors that would show each condition not yet shown), per
+  source file as written, plus the inserted checks (executed, failed)
+  for information. `--save`/`--load` and `lane taste merge` combine
+  runs. VM only: native and object-code coverage later.
 - **Ranges** (R22, R98, section 5.2): declared after a whole number's
   name and sizes (`range 0 to 9`) or calculated (`range ?`), required at
   boundaries (L0720-L0722), calculated by interval arithmetic with
