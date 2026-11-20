@@ -20,7 +20,7 @@
 //! stmt      := decl
 //!            | "start" NAME (block | arms | on) "end" NAME
 //!            | ("leave" | "restart") NAME ("if" expr)? ";"
-//!            | "return" expr? ";"
+//!            | "return" expr? ("if" expr)? ";"     -- a guard (R91)
 //!            | place ":=" expr ";"
 //!            | "null" ":=" call ";"                -- discard a result
 //!            | call ";"
@@ -28,12 +28,12 @@
 //! on        := "on" expr "{" (label ("," label)* block)+ "}"
 //! label     := NAME | "null" | "not" "null"
 //! expr      := operand (BINOP operand)*    -- no precedence: see R14
-//!            | operand "otherwise" operand
 //! operand   := unary ("is" "not"? "null")?
 //! unary     := "-" primary | "not" primary | primary
 //! primary   := base ("." NAME ("(" args ")")? | bracket+)*
 //! bracket   := "[" expr "]" | "[" expr "for" (expr | "all") "]"   -- a view (R84)
 //! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
+//!            | "last"                       -- in an index or view start (R99)
 //!            | NAME ("(" args ")" | bracket+)?
 //!            | TYPE "{" (NAME ":=" init ",")+ "}"  -- record literal
 //!
@@ -54,6 +54,10 @@ pub struct Parser<'a> {
     pos: usize,
     /// In a `start` line's condition, where `name {` opens the block.
     no_record: bool,
+    /// What `last` means here (R99), innermost last: inside an index or a
+    /// view's start, the `.length` of what is indexed; inside a view's
+    /// length, `None` (`last` is a position, not a length).
+    last_of: Vec<Option<Expr>>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -66,6 +70,7 @@ impl<'a> Parser<'a> {
             source: None,
             pos: 0,
             no_record: false,
+            last_of: Vec::new(),
             diags: Vec::new(),
         }
     }
@@ -913,14 +918,16 @@ impl<'a> Parser<'a> {
             }
             Tok::Keyword(Kw::Return) => {
                 self.bump();
-                let value = if *self.peek() == Tok::Semi {
+                let value = if matches!(self.peek(), Tok::Semi | Tok::Keyword(Kw::If)) {
                     None
                 } else {
                     Some(self.expr()?)
                 };
+                // `return null if x is null;`: a guard, like `leave ... if`.
+                let cond = self.opt_if()?;
                 let end = self.expect(Tok::Semi, "`;`")?;
                 Ok(Stmt {
-                    kind: StmtKind::Return(value),
+                    kind: StmtKind::Return { value, cond },
                     span: start.to(end),
                 })
             }
@@ -1143,32 +1150,7 @@ impl<'a> Parser<'a> {
     /// associative operator. Anything else needs parentheses.
     pub fn expr(&mut self) -> PResult<Expr> {
         let first = self.operand()?;
-        if self.at_kw(Kw::Otherwise) {
-            // `x otherwise default` (R91). It does not chain or mix with
-            // other operators without parentheses (R14).
-            self.bump();
-            let default = self.operand()?;
-            if self.binop().is_some() || self.at_kw(Kw::Otherwise) {
-                let span = self.span();
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0301",
-                        span,
-                        "`otherwise` is mixed with another operator without parentheses",
-                    )
-                    .with_help("Lane has no operator precedence; add parentheses to group"),
-                );
-                return Err(());
-            }
-            let span = first.span.to(default.span);
-            return Ok(Expr {
-                kind: ExprKind::Otherwise {
-                    value: Box::new(first),
-                    default: Box::new(default),
-                },
-                span,
-            });
-        }
+        self.no_null_default(&first)?;
         let mut operands = vec![first];
         let mut ops: Vec<(BinOp, Span)> = Vec::new();
         if matches!(self.peek(), Tok::PlusPlus | Tok::MinusMinus) {
@@ -1188,20 +1170,8 @@ impl<'a> Parser<'a> {
             ops.push((op, span));
             operands.push(self.operand()?);
         }
-        if self.at_kw(Kw::Otherwise) && !ops.is_empty() {
-            let span = self.span();
-            self.diags.push(
-                Diagnostic::error(
-                    "L0301",
-                    span,
-                    format!(
-                        "`{}` and `otherwise` are mixed without parentheses",
-                        ops[0].0.symbol()
-                    ),
-                )
-                .with_help("Lane has no operator precedence; add parentheses to group"),
-            );
-            return Err(());
+        if let Some(last) = operands.last() {
+            self.no_null_default(last)?;
         }
         if ops.len() > 1 {
             let first_op = ops[0].0;
@@ -1244,6 +1214,44 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(acc)
+    }
+
+    /// There is no null default (R91): `otherwise` is not a word of Lane any
+    /// more, so in `x otherwise 0` it is a name where an operator or `;`
+    /// belongs. Say how to handle the null case instead.
+    fn no_null_default(&mut self, value: &Expr) -> PResult<()> {
+        let Tok::Ident(word) = self.peek() else {
+            return Ok(());
+        };
+        if !word.eq_ignore_ascii_case("otherwise") {
+            return Ok(());
+        }
+        let span = self.span();
+        let shown = self.text_of(value.span);
+        let checked = match &value.kind {
+            ExprKind::Name(_) | ExprKind::Field { .. } if self.source.is_some() => shown.clone(),
+            _ => "x".to_string(),
+        };
+        let mut help = String::new();
+        if checked != shown && self.source.is_some() {
+            help.push_str(&format!(
+                "`{shown}` is not a name: copy it into a constant first (`constant X__COUNT_NI := {shown};`), then handle that\n"
+            ));
+        }
+        help.push_str(&format!(
+            "handle the null case in one of two ways:\n\
+             - act on both cases: `start context_x on {checked} {{ null {{ ... }} not null {{ ... }} }} end context_x`;\n\
+             - or guard it: `leave context_x if {checked} is null;` (or `restart`, or `return ... if` in a function); after it, `{checked}` is known present for the rest of the block"
+        ));
+        self.diags.push(
+            Diagnostic::error(
+                "L0825",
+                span,
+                "there is no null default: `otherwise` was removed (R91)",
+            )
+            .with_help(help),
+        );
+        Err(())
     }
 
     /// A start line's condition, `on` value, or `for` array: `name {`
@@ -1368,10 +1376,21 @@ impl<'a> Parser<'a> {
             if *self.peek() == Tok::LBracket {
                 // An element of an array that is not a plain name, such
                 // as an array field (`cities.names__character[3]`).
-                let mut indices = Vec::new();
+                let mut indices: Vec<Expr> = Vec::new();
                 let mut view = None;
                 while *self.peek() == Tok::LBracket {
-                    let (index, tail) = self.bracket()?;
+                    let of = if indices.is_empty() {
+                        e.clone()
+                    } else {
+                        Expr {
+                            span: e.span.to(self.prev_span()),
+                            kind: ExprKind::Element {
+                                base: Box::new(e.clone()),
+                                indices: indices.clone(),
+                            },
+                        }
+                    };
+                    let (index, tail) = self.bracket(of)?;
                     if tail.is_some() {
                         view = Some((index, tail));
                         break;
@@ -1397,8 +1416,18 @@ impl<'a> Parser<'a> {
                 break;
             }
             self.bump();
-            let member =
-                self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?;
+            let member = if self.at_kw(Kw::Last) {
+                // `q.last()`, a collection's last item (R92): after `.` it
+                // is a method's name, not the position keyword.
+                let span = self.bump().span;
+                Name {
+                    text: "last".to_string(),
+                    norm: "last".to_string(),
+                    span,
+                }
+            } else {
+                self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?
+            };
             let has_parens = *self.peek() == Tok::LParen;
             if member.norm == "restarts" {
                 let ExprKind::Name(ctx) = e.kind.clone() else {
@@ -1477,17 +1506,31 @@ impl<'a> Parser<'a> {
         Ok(e)
     }
 
-    /// One `[...]`: an index, or a view's start and length (R84):
+    /// One `[...]` of `of`: an index, or a view's start and length (R84):
     /// `[6 for 7]` gives `Some(Some(7))`, `[6 for all]` gives `Some(None)`.
+    /// Inside the index or the start, `last` is `of`'s last position (R99).
     #[allow(clippy::type_complexity)]
-    fn bracket(&mut self) -> PResult<(Expr, Option<Option<Expr>>)> {
+    fn bracket(&mut self, of: Expr) -> PResult<(Expr, Option<Option<Expr>>)> {
         self.expect(Tok::LBracket, "`[`")?;
-        let index = self.inner_expr()?;
+        let length = Expr {
+            span: of.span,
+            kind: ExprKind::Length {
+                base: Box::new(of),
+                used: false,
+            },
+        };
+        self.last_of.push(Some(length));
+        let index = self.inner_expr();
+        self.last_of.pop();
+        let index = index?;
         let tail = if self.eat_kw(Kw::For) {
             if self.eat_kw(Kw::All) {
                 Some(None)
             } else {
-                Some(Some(self.inner_expr()?))
+                self.last_of.push(None);
+                let count = self.inner_expr();
+                self.last_of.pop();
+                Some(Some(count?))
             }
         } else {
             None
@@ -1598,6 +1641,43 @@ impl<'a> Parser<'a> {
                     span: start,
                 })
             }
+            Tok::Keyword(Kw::Last) => {
+                self.bump();
+                match self.last_of.last() {
+                    Some(Some(length)) => Ok(Expr {
+                        kind: ExprKind::Last {
+                            length: Box::new(length.clone()),
+                        },
+                        span: start,
+                    }),
+                    Some(None) => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0826",
+                                start,
+                                "`last` is a position, so it can't be a view's length",
+                            )
+                            .with_help(
+                                "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[i for all]`",
+                            ),
+                        );
+                        Err(())
+                    }
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0826",
+                                start,
+                                "`last` is used only inside an index or a view's start",
+                            )
+                            .with_help(
+                                "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.length - 1`",
+                            ),
+                        );
+                        Err(())
+                    }
+                }
+            }
             Tok::Keyword(Kw::True) | Tok::Keyword(Kw::False) => {
                 let value = self.at_kw(Kw::True);
                 self.bump();
@@ -1650,10 +1730,24 @@ impl<'a> Parser<'a> {
                     });
                 }
                 if *self.peek() == Tok::LBracket {
-                    let mut indices = Vec::new();
+                    let mut indices: Vec<Expr> = Vec::new();
                     let mut view = None;
                     while *self.peek() == Tok::LBracket {
-                        let (index, tail) = self.bracket()?;
+                        let of = if indices.is_empty() {
+                            Expr {
+                                span: name.span,
+                                kind: ExprKind::Name(name.clone()),
+                            }
+                        } else {
+                            Expr {
+                                span: start.to(self.prev_span()),
+                                kind: ExprKind::Index {
+                                    base: name.clone(),
+                                    indices: indices.clone(),
+                                },
+                            }
+                        };
+                        let (index, tail) = self.bracket(of)?;
                         if tail.is_some() {
                             view = Some((index, tail));
                             break;

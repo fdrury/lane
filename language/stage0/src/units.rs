@@ -26,7 +26,7 @@
 //! item's (or a map's value's) unit to what is read from it.
 //!
 //! The rules:
-//! - `+`, `-`, comparisons, `minimum`, `maximum`, `otherwise`, `+=`, and
+//! - `+`, `-`, comparisons, `minimum`, `maximum`, `+=`, and
 //!   `-=` need the same unit on both sides (L0712);
 //! - `*` and `/` multiply and divide dimensions; `count` is dimensionless,
 //!   so it only scales; `rem` and `mod` keep the left side's unit, and the
@@ -365,10 +365,15 @@ fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
                 apply_expr(target, at);
                 apply_expr(value, at);
             }
-            StmtKind::Call(e) | StmtKind::Discard(e) | StmtKind::Return(Some(e)) => {
-                apply_expr(e, at)
+            StmtKind::Call(e) | StmtKind::Discard(e) => apply_expr(e, at),
+            StmtKind::Return { value, cond } => {
+                if let Some(e) = value {
+                    apply_expr(e, at);
+                }
+                if let Some(c) = cond {
+                    apply_expr(c, at);
+                }
             }
-            StmtKind::Return(None) => {}
             StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
                 if let Some(c) = cond {
                     apply_expr(c, at);
@@ -426,15 +431,12 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
             args.iter_mut().for_each(|a| apply_expr(a, at));
         }
         ExprKind::Length { base, .. }
+        | ExprKind::Last { length: base }
         | ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
         | ExprKind::IsNull { value: base, .. }
         | ExprKind::Convert { value: base, .. } => apply_expr(base, at),
-        ExprKind::Binary { lhs, rhs, .. }
-        | ExprKind::Otherwise {
-            value: lhs,
-            default: rhs,
-        } => {
+        ExprKind::Binary { lhs, rhs, .. } => {
             apply_expr(lhs, at);
             apply_expr(rhs, at);
         }
@@ -1232,7 +1234,7 @@ impl UnitChecker {
             )),
             Dest::Converts if *wnull && *gnull => Some((
                 format!("{msg}; a value that may be null is never converted"),
-                "convert it where it is known to be present (after `leave ... if x is null`, or with `x otherwise 0`)".into(),
+                "convert it where it is known to be present (inside `on x { ... not null { ... } }`, or after `leave ... if x is null;`)".into(),
             )),
             Dest::Converts if factor.is_none() => Some((
                 format!("{msg}; the factor from {from} to {to} is too large to run"),
@@ -1554,20 +1556,24 @@ impl UnitChecker {
             StmtKind::Call(e) | StmtKind::Discard(e) => {
                 self.expr(e);
             }
-            StmtKind::Return(Some(e)) => {
-                let got = self.expr(e);
-                if let Some((want, name)) = self.result.clone() {
-                    self.store(
-                        &want,
-                        &got,
-                        e,
-                        &format!("the result of `{name}`"),
-                        None,
-                        Dest::Converts,
-                    );
+            StmtKind::Return { value, cond } => {
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+                if let Some(e) = value {
+                    let got = self.expr(e);
+                    if let Some((want, name)) = self.result.clone() {
+                        self.store(
+                            &want,
+                            &got,
+                            e,
+                            &format!("the result of `{name}`"),
+                            None,
+                            Dest::Converts,
+                        );
+                    }
                 }
             }
-            StmtKind::Return(None) => {}
             StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
                 if let Some(c) = cond {
                     self.expr(c);
@@ -1680,6 +1686,9 @@ impl UnitChecker {
                 self.expr(base);
                 count_u()
             }
+            // R99: a position, counted like `.length`. What is indexed is
+            // checked where it is indexed.
+            ExprKind::Last { .. } => count_u(),
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
@@ -1715,11 +1724,6 @@ impl UnitChecker {
             ExprKind::IsNull { value, .. } => {
                 self.expr(value);
                 U::Skip
-            }
-            ExprKind::Otherwise { value, default } => {
-                let l = self.expr(value);
-                let r = self.expr(default);
-                self.same("`otherwise`", e, (value, l), (default, r))
             }
             ExprKind::View {
                 base,
@@ -2054,7 +2058,7 @@ fn collect_arrays_and_returns<'e>(
                     arrays.insert(d.name.norm.clone(), d.dims.len());
                 }
             }
-            StmtKind::Return(Some(e)) => returns.push(e),
+            StmtKind::Return { value: Some(e), .. } => returns.push(e),
             StmtKind::Context { arms, default, .. } => {
                 for arm in arms {
                     collect_arrays_and_returns(&arm.body, arrays, returns);
@@ -2126,7 +2130,7 @@ pub fn show(e: &Expr) -> String {
             {
                 show(x)
             }
-            ExprKind::Binary { .. } | ExprKind::Otherwise { .. } => format!("({})", show(x)),
+            ExprKind::Binary { .. } => format!("({})", show(x)),
             _ => show(x),
         }
     };
@@ -2173,11 +2177,7 @@ pub fn show(e: &Expr) -> String {
             operand(value, None),
             if *negated { "not " } else { "" }
         ),
-        ExprKind::Otherwise { value, default } => format!(
-            "{} otherwise {}",
-            operand(value, None),
-            operand(default, None)
-        ),
+        ExprKind::Last { .. } => "last".into(),
         ExprKind::View {
             base,
             start,

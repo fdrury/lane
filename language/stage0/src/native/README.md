@@ -93,9 +93,9 @@ register:
   as for arrays); a value of another type (a number for a nullable
   parameter, `null`) goes to a temporary first. A record or nullable
   result uses the result slot, like an array.
-- **Nullable values:** `is null` reads the presence byte; `x otherwise
-  d` reads it and evaluates `d` only when it is 0; `on x` branches on
-  it. Anywhere a single value is needed, a nullable value is known
+- **Nullable values:** `is null` reads the presence byte; `on x`
+  branches on it, and a guard (`leave`/`restart`/`return ... if x is
+  null;`) is a conditional jump on it. There is no null default (R91). Anywhere a single value is needed, a nullable value is known
   present (the checker proves it, R82), so its value is read without a
   check. Storing a value sets the presence byte; storing `null` zeroes
   the whole value.
@@ -127,6 +127,10 @@ register:
   bounds are checked when the view is made, with the VM's messages
   (L1001). A view declared into a text array is padded; longer stops
   with L0620, as in the VM.
+- **`last`** (R99) is the `.length` of what is indexed, less one: a
+  constant for a declared array, the length slot of a parameter or view.
+  It is compiled as that `.length` expression, so a call's result is
+  computed again for its length, as in the VM.
 - **Text helpers:** `starts_with`, `find`, `find_last`, and
   `parse_integer` are runtime routines on a pointer and a length;
   trailing spaces are padding and are dropped first (a single character

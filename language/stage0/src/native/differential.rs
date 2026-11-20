@@ -566,6 +566,63 @@ procedure visit(at__point) {
     return;
 }
 
+// These print a nullable value, or the second argument when it is null.
+procedure show_point(p__point_n, if_null__point) {
+    start context_show on p__point_n {
+        null {
+            print(if_null__point);
+            leave context_show;
+        }
+        not null {
+            print(p__point_n);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure show_gate(g__gate_n, if_null__gate) {
+    start context_show on g__gate_n {
+        null {
+            print(if_null__gate);
+            leave context_show;
+        }
+        not null {
+            print(g__gate_n);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
+procedure show_flag(f__flag_n, if_null__flag) {
+    start context_show on f__flag_n {
+        null {
+            print(if_null__flag);
+            leave context_show;
+        }
+        not null {
+            print(f__flag_n);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
 variable home__point := ORIGIN__POINT.moved__point(5, 6);
 
 // The argument is a copy: changing `home__point` doesn't change it.
@@ -627,7 +684,8 @@ procedure main(void) {
         };
         variable c__cell := cell_at__cell(ORIGIN__POINT.moved__point(2, 3));
         variable far__point_n := farther__point_n(c__cell.at__point, ORIGIN__POINT);
-        variable p__point := farther__point_n(ORIGIN__POINT, ORIGIN__POINT) otherwise ORIGIN__POINT.moved__point(1, 1);
+        constant SAME__POINT_N := farther__point_n(ORIGIN__POINT, ORIGIN__POINT);
+        variable p__point := ORIGIN__POINT.moved__point(1, 1);
         print(corners__point);
         corners__point[0] := corners__point[0].same_place__point().moved__point(7, 7);
         print(corners__point[0]);
@@ -646,10 +704,14 @@ procedure main(void) {
         print(c__cell.grid__count_i[1]);
         print(c__cell.label__text.size());
         print(c__cell.path__point);
-        print(c__cell.near__point_n otherwise ORIGIN__POINT);
-        print(far__point_n otherwise ORIGIN__POINT);
-        print(farther__point_n(ORIGIN__POINT, ORIGIN__POINT) otherwise c__cell.at__point);
+        show_point(c__cell.near__point_n, ORIGIN__POINT);
+        show_point(far__point_n, ORIGIN__POINT);
+        show_point(farther__point_n(ORIGIN__POINT, ORIGIN__POINT), c__cell.at__point);
         print(farther__point_n(ORIGIN__POINT, ORIGIN__POINT) is null);
+        start context_same if SAME__POINT_N is not null {
+            p__point := SAME__POINT_N;
+            leave context_same;
+        } end context_same
         start context_far on far__point_n {
             null {
                 print(0);
@@ -661,12 +723,12 @@ procedure main(void) {
             }
         } end context_far
         print(p__point);
-        print(q__count_ni otherwise (1 / zero__count_i));
-        print(last__point_n otherwise ORIGIN__POINT);
+        show_count(q__count_ni, zero__count_i);
+        show_point(last__point_n, ORIGIN__POINT);
         visit(p__point);
         visit(c__cell.path__point[1]);
         print(visits__count_i);
-        print(last__point_n otherwise ORIGIN__POINT);
+        show_point(last__point_n, ORIGIN__POINT);
         start context_cells {
             variable cells__cell[2] := { all c__cell };
             cells__cell[0].at__point := ORIGIN__POINT;
@@ -675,17 +737,17 @@ procedure main(void) {
             print(cells__cell[0] == cells__cell[1]);
             start context_each for each__cell in cells__cell {
                 cells__cell[1].best__count_ni := null;
-                print(each__cell.best__count_ni otherwise -1);
+                show_count(each__cell.best__count_ni, -1);
                 restart context_each;
             } end context_each
-            print(cells__cell[1].best__count_ni otherwise -1);
+            show_count(cells__cell[1].best__count_ni, -1);
             gates__gate_n[1] := OR__GATE;
-            print(gates__gate_n[1] otherwise AND__GATE);
-            print(gates__gate_n[2] otherwise NOT__GATE);
+            show_gate(gates__gate_n[1], AND__GATE);
+            show_gate(gates__gate_n[2], NOT__GATE);
             null := cell_at__cell(ORIGIN__POINT);
             flags__flag_n[0] := null;
-            print(flags__flag_n[0] otherwise false);
-            print(flags__flag_n[1] otherwise false);
+            show_flag(flags__flag_n[0], false);
+            show_flag(flags__flag_n[1], false);
             leave context_cells;
         } end context_cells
         leave context_rest;
@@ -768,7 +830,7 @@ requires wheel__wheel_state.speed__count_i > 5;
 /// (nullable named text types are).
 #[test]
 fn nullable_text_and_bit_patterns_are_rejected_natively() {
-    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    print(mask__bits8_n otherwise 0x01);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    print(mask__bits8_n is null);\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     assert!(e.contains("bit patterns"), "{e}");
@@ -996,6 +1058,21 @@ procedure note(n__count_i) {
     return;
 }
 
+// Prints a nullable number, or the second argument when it is null.
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+
 function total__count_i(items__count_i_queue) {
     variable sum__count_i := 0;
     start context_each for n__count_i in items__count_i_queue {
@@ -1059,10 +1136,10 @@ procedure main(void) {
     copy__count_i_queue := ring__count_i_queue;
     copy__count_i_queue := copy__count_i_queue.add(6);
     print(copy__count_i_queue);
-    print(ring__count_i_queue.last() otherwise 0);
+    show_count(ring__count_i_queue.last(), 0);
     ring__count_i_queue := ring__count_i_queue.without_last();
-    print(ring__count_i_queue.first() otherwise 0);
-    print(ring__count_i_queue.last() otherwise 0);
+    show_count(ring__count_i_queue.first(), 0);
+    show_count(ring__count_i_queue.last(), 0);
     ring__count_i_queue := ring__count_i_queue.add(9);
     start context_drain for n__count_i in ring__count_i_queue {
         ring__count_i_queue := ring__count_i_queue.without_first();
@@ -1075,7 +1152,7 @@ procedure main(void) {
         restart context_entries;
     } end context_entries
     print(entries__entry_set.size());
-    print(entries__entry_set.index_of(entry__entry("bob", null, 1)) otherwise -1);
+    show_count(entries__entry_set.index_of(entry__entry("bob", null, 1)), -1);
     print(entries__entry_set.index_of(entry__entry("bob", 3, 1)) is null);
     print(entries__entry_set.first() is null);
     entries__entry_set := entries__entry_set.without_first();
@@ -1098,7 +1175,16 @@ procedure main(void) {
     print(gates__gate_to_entry_map);
     smallest__entry_n := gates__gate_to_entry_map.first();
     gates__gate_to_entry_map := gates__gate_to_entry_map.without_first();
-    print((smallest__entry_n otherwise entry__entry("z", 0, 0)).name__tag);
+    start context_smallest on smallest__entry_n {
+        null {
+            print("z");
+            leave context_smallest;
+        }
+        not null {
+            print(smallest__entry_n.name__tag);
+            leave context_smallest;
+        }
+    } end context_smallest
     print(gates__gate_to_entry_map[OR__GATE] is null);
     print(gates__gate_to_entry_map);
     flags__flag_to_count_i_map[true] := 1;
@@ -1122,7 +1208,7 @@ procedure main(void) {
     } end context_largest
     print(letters__character_set);
     print(masks__bits8_set);
-    print(masks__bits8_set.index_of(0xFF) otherwise -1);
+    show_count(masks__bits8_set.index_of(0xFF), -1);
     print(empty__tag_to_count_i_map);
     print(empty__tag_to_count_i_map.first() is null);
     empty__tag_to_count_i_map := empty__tag_to_count_i_map.without_last();
@@ -1148,7 +1234,29 @@ const MORE_TEXT: &str = r#"function row_total__count_i(row__count_i[]) {
 }
 
 function first_or_default__tag(name__tag_n) {
-    return name__tag_n otherwise "def";
+    start context_name on name__tag_n {
+        null {
+            return "def";
+        }
+        not null {
+            return name__tag_n;
+        }
+    } end context_name
+}
+
+// Prints a nullable number, or the second argument when it is null.
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
+    return;
 }
 
 function shout__tag(name__tag) {
@@ -1187,15 +1295,15 @@ procedure main(void) {
     print(word__text);
     print(line__text[2 for 2] == word__text[0 for 2]);
     print(line__text[2 for 2] != "13");
-    print(line__text[2 for all].parse_integer() otherwise 0);
-    print(line__text[5 for all].parse_integer() otherwise 0);
-    print(line__text[12 for all].parse_integer() otherwise 0);
+    show_count(line__text[2 for all].parse_integer(), 0);
+    show_count(line__text[5 for all].parse_integer(), 0);
+    show_count(line__text[12 for all].parse_integer(), 0);
     print(line__text[8 for all].parse_integer() is null);
     print(line__text.parse_integer() is null);
     print(line__text[5 for 1].parse_integer() is null);
-    print(line__text.find("  ") otherwise -1);
-    print(line__text.find(" ") otherwise -1);
-    print(line__text.find("abc") otherwise -1);
+    show_count(line__text.find("  "), -1);
+    show_count(line__text.find(" "), -1);
+    show_count(line__text.find("abc"), -1);
     print(line__text.find("abcd") is null);
     print(line__text[16 for all].find(" ") is null);
     print(line__text.starts_with(" "));
@@ -1208,13 +1316,16 @@ procedure main(void) {
     print(first_or_default__tag(maybe__tag_n));
     maybe__tag_n := "xy";
     print(first_or_default__tag(maybe__tag_n));
-    print(maybe__tag_n otherwise "no");
+    start context_maybe if maybe__tag_n is not null {
+        print(maybe__tag_n);
+        leave context_maybe;
+    } end context_maybe
     print(shout__tag("q") == "q  ");
     print(tags__tag_set);
-    print(tags__tag_set.index_of("ab") otherwise -1);
+    show_count(tags__tag_set.index_of("ab"), -1);
     counts__tag_to_count_i_map["a"] := 1;
     counts__tag_to_count_i_map[line__text[8 for 1]] := 2;
-    print(counts__tag_to_count_i_map["a  "] otherwise 0);
+    show_count(counts__tag_to_count_i_map["a  "], 0);
     print(counts__tag_to_count_i_map);
     start context_keys for key__tag in counts__tag_to_count_i_map {
         print(key__tag.size());
@@ -1441,6 +1552,32 @@ fn aoc_2016_fixes_match_the_vm() {
     }
 }
 
+/// `last` (R99) and `return ... if` guards (R91) natively: indices, rows,
+/// views, parameters, fields, call results, and out-of-range positions.
+#[test]
+fn last_and_return_guards_match_the_vm() {
+    recipes_ok(
+        "last_and_guards",
+        shared::LAST_AND_GUARDS,
+        &shared::more(),
+        shared::LAST_AND_GUARDS_OUTPUT,
+    );
+    for (k, index) in ["last + 1", "last - 2"].into_iter().enumerate() {
+        let src = shared::main_with(&format!(
+            "    variable xs__count_i[2] := {{ all 0 }};
+    print(xs__count_i[{index}]);
+"
+        ));
+        fails(&format!("last_bounds{k}"), &src, &[], "L1001", 3);
+    }
+    let view = shared::main_with(
+        "    variable line__text[4] := \"abcd\";
+    print(line__text[last - 1 for 3]);
+",
+    );
+    fails("last_view_bounds", &view, &[], "L1001", 3);
+}
+
 #[test]
 fn builds_are_deterministic() {
     let a = build(KITCHEN_SINK, "main").unwrap();
@@ -1547,11 +1684,15 @@ fn aoc_days_7_to_10() {
     let circuit = "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
                    [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n";
     let wires = "[AoC example removed]\n";
+    // With a wire a that depends on b: part 2 sets b to part 1's a.
+    let circuit_with_a = format!("{circuit}x -> b\nb RSHIFT 1 -> a\n");
     // Days 7 and 9 as they are (collections, views, named text types),
     // then their versions with records but no collections, and from
     // before records, as extra coverage.
     aoc_real("07", day!("07"), "example", circuit, wires);
-    aoc_real("07", day!("07"), "solve", circuit, "0\n0\n");
+    // The example has no wire a, so there is no answer (R91: no default).
+    aoc_real("07", day!("07"), "solve", circuit, "");
+    aoc_real("07", day!("07"), "solve", &circuit_with_a, "[AoC example removed]");
     aoc_typed(
         "07",
         include_str!("testdata/aoc2015_day07_records.lane"),
@@ -1559,12 +1700,22 @@ fn aoc_days_7_to_10() {
         circuit,
         wires,
     );
+    // This version reads a wire that no gate drives as 0.
     aoc_typed(
         "07",
         include_str!("testdata/aoc2015_day07_records.lane"),
         "solve",
         circuit,
-        "0\n0\n",
+        "0
+0
+",
+    );
+    aoc_typed(
+        "07",
+        include_str!("testdata/aoc2015_day07_records.lane"),
+        "solve",
+        &circuit_with_a,
+        "[AoC example removed]",
     );
     let day07 = include_str!("testdata/aoc2015_day07_flat.lane");
     aoc("07", day07, "example", circuit, wires);

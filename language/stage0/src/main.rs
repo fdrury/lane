@@ -1283,6 +1283,28 @@ choice Gate {
         format!("procedure main(void) {{\n{body}    return;\n}}\n")
     }
 
+    /// What test programs print for a number that may be absent: the
+    /// number, or the second argument when it is null.
+    pub(crate) const SHOW_COUNT: &str = "procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+";
+
+    /// `main_with`, followed by `show_count`.
+    pub(crate) fn main_with_show(body: &str) -> String {
+        format!("{}{SHOW_COUNT}", main_with(body))
+    }
+
     const WHEEL: &str = "    variable Front__Wheel_State := Wheel_State {
         speed__count_i := 10,
         slip__count_i := 2,
@@ -1574,7 +1596,7 @@ procedure report(wheel__wheel_state) {{
             "{}",
             whole.message
         );
-        let otherwise = main_with(
+        let with_else = main_with(
             "    variable kind__gate := AND__GATE;
     start context_a on kind__gate {
         AND__GATE {
@@ -1586,7 +1608,7 @@ procedure report(wheel__wheel_state) {{
     } end context_a
 ",
         );
-        assert!(typed_codes(&otherwise).contains(&"L0811"));
+        assert!(typed_codes(&with_else).contains(&"L0811"));
         // Branches end in leave, restart, or return.
         let open = main_with(
             "    variable kind__gate := AND__GATE;
@@ -1634,8 +1656,8 @@ procedure report(wheel__wheel_state) {{
         assert_eq!(typed(&src).unwrap(), out);
     }
 
-    /// Nullable values, `on`, `is null`, `otherwise`, and `null :=` (R82,
-    /// R91, R94), with the program's output.
+    /// Nullable values, `on`, `is null`, guards, and `null :=` (R82, R91,
+    /// R94), with the program's output.
     pub(crate) fn nullables_program() -> (String, &'static str) {
         let src = format!(
             "function find__count_ni(values__count_i[], wanted__count_i) {{
@@ -1651,7 +1673,7 @@ function plus_one__count_i(value__count_i) {{
     return value__count_i + 1;
 }}
 {}",
-            main_with(
+            main_with_show(
                 "    variable values__count_i[4] := {
         5,
         6,
@@ -1685,7 +1707,7 @@ function plus_one__count_i(value__count_i) {{
     where__count_ni := find__count_ni(values__count_i, 9);
     print(where__count_ni is null);
     print(where__count_ni is not null);
-    print(where__count_ni otherwise -1);
+    show_count(where__count_ni, -1);
     start context_check if where__count_ni is not null {
         print(where__count_ni * 2);
         leave context_check;
@@ -1710,8 +1732,11 @@ function plus_one__count_i(value__count_i) {{
     print((where__count_ni is null) or (where__count_ni > 10));
     null := find__count_ni(values__count_i, 5);
     seen__flag_n := true;
-    print(seen__flag_n otherwise false);
-    print(nothing__count_ni[0] otherwise 7);
+    start context_seen if seen__flag_n is not null {
+        print(seen__flag_n);
+        leave context_seen;
+    } end context_seen
+    show_count(nothing__count_ni[0], 7);
     my__car.best__count_ni := 3;
     start context_best if my__car.best__count_ni is not null {
         print(my__car.best__count_ni + 1);
@@ -1811,10 +1836,10 @@ function plus_one__count_i(value__count_i) {
                 && !help.contains("constant"),
             "{help}"
         );
-        // `is null` and `otherwise` need a nullable value.
+        // `is null` needs a nullable value.
         assert_eq!(
-            check("    variable n__count_i := 1;\n    print(n__count_i is null);\n    print(n__count_i otherwise 0);\n"),
-            vec!["L0816", "L0816"]
+            check("    variable n__count_i := 1;\n    print(n__count_i is null);\n"),
+            vec!["L0816"]
         );
         // `on` a nullable needs both cases, once each, and a name.
         let on = check(
@@ -1880,10 +1905,23 @@ procedure main(void) {
         not null {
             print(x__count_ni * 10);
             x__count_ni := x__count_ni + 1;
-            print(x__count_ni otherwise 0);
+            show_count(x__count_ni, 0);
             leave context_on;
         }
     } end context_on
+    return;
+}
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
     return;
 }
 ";
@@ -2159,7 +2197,9 @@ variable Count__Count_I := 0;
             results.0.unwrap(),
             "[AoC example removed]\n"
         );
-        assert_eq!(results.1.unwrap(), "0\n0\n");
+        // The example has no wire a, so there is no answer (R91: no
+        // default).
+        assert_eq!(results.1.unwrap(), "");
         assert_eq!(results.2.unwrap(), "[AoC example removed]\n");
     }
 
@@ -2365,7 +2405,7 @@ function total__count_i(numbers__count_i_queue) {{
     return sum__count_i;
 }}
 {}",
-            main_with(
+            main_with_show(
                 "    variable todo__count_i_queue[3] := {
         5,
         6,
@@ -2404,11 +2444,11 @@ function total__count_i(numbers__count_i_queue) {{
     print(todo__count_i_queue);
     print(todo__count_i_queue.size());
     print(todo__count_i_queue.length);
-    print(todo__count_i_queue.first() otherwise 0);
+    show_count(todo__count_i_queue.first(), 0);
     todo__count_i_queue := todo__count_i_queue.without_first();
     todo__count_i_queue := todo__count_i_queue.add(8);
-    print(todo__count_i_queue.first() otherwise 0);
-    print(todo__count_i_queue.last() otherwise 0);
+    show_count(todo__count_i_queue.first(), 0);
+    show_count(todo__count_i_queue.last(), 0);
     todo__count_i_queue := todo__count_i_queue.without_last();
     print(todo__count_i_queue);
     print(total__count_i(todo__count_i_queue));
@@ -2417,9 +2457,9 @@ function total__count_i(numbers__count_i_queue) {{
     seen__count_i_set := seen__count_i_set.add(12);
     seen__count_i_set := seen__count_i_set.add(0);
     print(seen__count_i_set);
-    print(seen__count_i_set.index_of(12) otherwise -1);
+    show_count(seen__count_i_set.index_of(12), -1);
     print(seen__count_i_set.index_of(5) is null);
-    print(seen__count_i_set.first() otherwise 0);
+    show_count(seen__count_i_set.first(), 0);
     print(names__wire_name_set);
     points__point_set := points__point_set.with_origin__point_set();
     start context_points for p__point in points__point_set {
@@ -2431,14 +2471,14 @@ function total__count_i(numbers__count_i_queue) {{
     signals__wire_name_to_count_i_map[\"ab\"] := 2;
     signals__wire_name_to_count_i_map[\"x\"] := 3;
     print(signals__wire_name_to_count_i_map);
-    print(signals__wire_name_to_count_i_map[\"x\"] otherwise 0);
+    show_count(signals__wire_name_to_count_i_map[\"x\"], 0);
     print(signals__wire_name_to_count_i_map[\"zz\"] is null);
     print(signals__wire_name_to_count_i_map.size());
     start context_keys for key__wire_name in signals__wire_name_to_count_i_map {
         print(key__wire_name);
         restart context_keys;
     } end context_keys
-    print(signals__wire_name_to_count_i_map.last() otherwise 0);
+    show_count(signals__wire_name_to_count_i_map.last(), 0);
     signals__wire_name_to_count_i_map := signals__wire_name_to_count_i_map.without_last();
     print(signals__wire_name_to_count_i_map);
 ",
@@ -2523,11 +2563,11 @@ function total__count_i(numbers__count_i_queue) {{
             vec!["L0822"]
         );
         assert_eq!(
-            with("    print(q__count_i_queue.index_of(1) otherwise 0);\n"),
+            with("    print(q__count_i_queue.index_of(1) is null);\n"),
             vec!["L0822"]
         );
         assert_eq!(
-            with("    print(q__count_i_queue.take_first() otherwise 0);\n"),
+            with("    print(q__count_i_queue.take_first() is null);\n"),
             vec!["L0822"]
         );
         assert_eq!(
@@ -2549,7 +2589,7 @@ function total__count_i(numbers__count_i_queue) {{
         );
         assert_eq!(with("    q__count_i_queue.take_first();\n"), vec!["L0822"]);
         assert_eq!(
-            with("    print(q__count_i_queue.peek_last() otherwise 0);\n"),
+            with("    print(q__count_i_queue.peek_last() is null);\n"),
             vec!["L0822"]
         );
         assert_eq!(with("    q__count_i_queue.first();\n"), vec!["L0612"]);
@@ -2798,19 +2838,19 @@ function f__count_i(a__count_i) {
     /// The text helpers and `character_from_code` (10.6), with their
     /// output (natively too).
     pub(crate) fn text_helpers_program() -> (String, &'static str) {
-        let src = main_with(
+        let src = main_with_show(
             "    variable line__text[24] := \"turn on 12,-34 through\";
     variable pattern__text[8] := \"on\";
     variable name__wire_name := \"ab\";
     print(line__text.starts_with(\"turn on\"));
     print(line__text.starts_with(\"turn off\"));
-    print(line__text.find(\",\") otherwise -1);
+    show_count(line__text.find(\",\"), -1);
     print(line__text.find(\"x\") is null);
-    print(line__text.find(\" \") otherwise -1);
+    show_count(line__text.find(\" \"), -1);
     print(line__text[18 for all].find(\" \") is null);
-    print(line__text.find(pattern__text) otherwise -1);
-    print(line__text[8 for all].parse_integer() otherwise 0);
-    print(line__text[11 for all].parse_integer() otherwise 0);
+    show_count(line__text.find(pattern__text), -1);
+    show_count(line__text[8 for all].parse_integer(), 0);
+    show_count(line__text[11 for all].parse_integer(), 0);
     print(line__text.parse_integer() is null);
     print(line__text[18 for all].starts_with(\"ou\"));
     print(name__wire_name.starts_with(\"a\"));
@@ -3045,7 +3085,7 @@ procedure main(void) {
 }
 
 function last__character(letters__character[]) {
-    return letters__character[letters__character.length - 1];
+    return letters__character[last];
 }
 
 procedure show(line__text[]) {
@@ -3065,9 +3105,22 @@ procedure main(void) {
     print(last__character("q"));
     print(line__text.count_of__count_i("a"));
     show("z");
-    print(signed__text.parse_integer() otherwise 0);
-    print(signed__text[4 for all].parse_integer() otherwise 0);
+    show_count(signed__text.parse_integer(), 0);
+    show_count(signed__text[4 for all].parse_integer(), 0);
     print(signed__text[3 for all].parse_integer() is null);
+    return;
+}
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
     return;
 }
 "#;
@@ -3123,7 +3176,7 @@ procedure main(void) {
     print(u__count_i_queue.size());
     u__count_i_queue := q__count_i_queue.add(9);
     print(u__count_i_queue);
-    q__count_i_queue := q__count_i_queue.add(q__count_i_queue.last() otherwise 0);
+    q__count_i_queue := q__count_i_queue.add(q__count_i_queue.size());
     print(q__count_i_queue);
     print(greeting__text);
     print(greeting__text.size());
@@ -3156,7 +3209,7 @@ procedure main(void) {
         );
         // The old names say what replaced them.
         let d = check_source(&main_with(
-            "    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue.take_first() otherwise 0);\n",
+            "    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue.take_first() is null);\n",
         ));
         assert_eq!(d.len(), 1, "{d:?}");
         assert!(d[0].message.contains("read with `q__count_i_queue.first()`, then `q__count_i_queue := q__count_i_queue.without_first();`"), "{d:?}");
@@ -3195,34 +3248,34 @@ procedure main(void) {
     s__count_i_set := s__count_i_set.add(9);
     got__count_ni := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     s__count_i_set := s__count_i_set.add(1);
     print(s__count_i_set);
     got__count_ni := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     got__count_ni := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     s__count_i_set := s__count_i_set.add(7);
     s__count_i_set := s__count_i_set.add(8);
     s__count_i_set := s__count_i_set.add(20);
     s__count_i_set := s__count_i_set.add(30);
     s__count_i_set := s__count_i_set.add(25);
     print(s__count_i_set);
-    print(s__count_i_set.index_of(20) otherwise -1);
+    show_count(s__count_i_set.index_of(20), -1);
     got__count_ni := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     got__count_ni := s__count_i_set.first();
     s__count_i_set := s__count_i_set.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     s__count_i_set := s__count_i_set.add(26);
     s__count_i_set := s__count_i_set.add(10);
     s__count_i_set := s__count_i_set.add(10);
     print(s__count_i_set);
-    print(s__count_i_set.first() otherwise -1);
-    print(s__count_i_set.last() otherwise -1);
+    show_count(s__count_i_set.first(), -1);
+    show_count(s__count_i_set.last(), -1);
     print(s__count_i_set.size());
     t__count_i_set := s__count_i_set;
     t__count_i_set := t__count_i_set.add(1);
@@ -3235,7 +3288,7 @@ procedure main(void) {
     print(total__count_i);
     got__count_ni := s__count_i_set.last();
     s__count_i_set := s__count_i_set.without_last();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     start context_drain {
         variable next__count_ni := s__count_i_set.first();
         s__count_i_set := s__count_i_set.without_first();
@@ -3250,29 +3303,42 @@ procedure main(void) {
     m__count_i_to_count_i_map[1] := 10;
     got__count_ni := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     m__count_i_to_count_i_map[3] := 30;
     m__count_i_to_count_i_map[9] := 90;
     m__count_i_to_count_i_map[7] := 70;
     got__count_ni := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     m__count_i_to_count_i_map[4] := 40;
     print(m__count_i_to_count_i_map);
-    print(m__count_i_to_count_i_map[7] otherwise -1);
+    show_count(m__count_i_to_count_i_map[7], -1);
     m__count_i_to_count_i_map[7] := 77;
     got__count_ni := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     got__count_ni := m__count_i_to_count_i_map.first();
     m__count_i_to_count_i_map := m__count_i_to_count_i_map.without_first();
-    print(got__count_ni otherwise -1);
+    show_count(got__count_ni, -1);
     m__count_i_to_count_i_map[8] := 80;
     print(m__count_i_to_count_i_map);
-    print(m__count_i_to_count_i_map[9] otherwise -1);
+    show_count(m__count_i_to_count_i_map[9], -1);
     u__count_i_to_count_i_map := m__count_i_to_count_i_map;
-    print(u__count_i_to_count_i_map.first() otherwise -1);
+    show_count(u__count_i_to_count_i_map.first(), -1);
     print(u__count_i_to_count_i_map);
+    return;
+}
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
     return;
 }
 "#;
@@ -3357,27 +3423,27 @@ procedure main(void) {
         leave context_found;
     } end context_found
 
-    print(line__text.find_last("-") otherwise -1);
-    print(line__text[0 for 5].find_last("-") otherwise -1);
-    print(line__text.find_last("cd-") otherwise -1);
+    show_count(line__text.find_last("-"), -1);
+    show_count(line__text[0 for 5].find_last("-"), -1);
+    show_count(line__text.find_last("cd-"), -1);
     print(line__text.find_last(" ") is null);
-    print(line__text.find_last("ab  ") otherwise -1);
+    show_count(line__text.find_last("ab  "), -1);
     print(line__text.find_last("zz") is null);
-    print("aaa".find_last("aa") otherwise -1);
+    show_count("aaa".find_last("aa"), -1);
     print("ab".find_last("abc") is null);
-    print(labelled__wire_name(4).find_last("4") otherwise -1);
+    show_count(labelled__wire_name(4).find_last("4"), -1);
 
     print(labelled__wire_name(3));
     print(labelled__wire_name(3).starts_with("x3"));
-    print(labelled__wire_name(3).find("3") otherwise -1);
-    print(banner__text(7).find_last("-") otherwise -1);
-    print(banner__text(7)[5 for 1].parse_integer() otherwise -1);
+    show_count(labelled__wire_name(3).find("3"), -1);
+    show_count(banner__text(7).find_last("-"), -1);
+    show_count(banner__text(7)[5 for 1].parse_integer(), -1);
     print(initial__character(2).starts_with("c"));
 
     print(KEYPAD__TEXT[1]);
     print(KEYPAD__TEXT[1][2]);
     print(KEYPAD__TEXT[2][3] == " ");
-    print(KEYPAD__TEXT[1].find("d") otherwise -1);
+    show_count(KEYPAD__TEXT[1].find("d"), -1);
     print(KEYPAD__TEXT[1][1 for 2] == "cd");
 
     sides__count_i[1] := row_of__count_i(4);
@@ -3398,6 +3464,19 @@ procedure main(void) {
     words__wire_name[1][0] := "a";
     words__wire_name[0] := words__wire_name[1];
     print(words__wire_name);
+    return;
+}
+procedure show_count(n__count_ni, if_null__count_i) {
+    start context_show on n__count_ni {
+        null {
+            print(if_null__count_i);
+            leave context_show;
+        }
+        not null {
+            print(n__count_ni);
+            leave context_show;
+        }
+    } end context_show
     return;
 }
 "#;
@@ -3484,8 +3563,8 @@ c
             ("    variable n__count_i := 1;\n    print(n__count_i.contains(1));\n", "L0822"),
             ("    variable s__count_i_set[2] := {};\n    s__count_i_set.contains(1);\n", "L0612"),
             // `find_last` works on text and looks for text or a character.
-            ("    variable n__count_i := 1;\n    print(n__count_i.find_last(\"a\") otherwise 0);\n", "L0824"),
-            ("    print(\"ab\".find_last(1) otherwise 0);\n", "L0824"),
+            ("    variable n__count_i := 1;\n    print(n__count_i.find_last(\"a\") is null);\n", "L0824"),
+            ("    print(\"ab\".find_last(1) is null);\n", "L0824"),
             ("    variable n__count_i := \"ab\".find_last(\"a\");\n", "L0815"),
         ] {
             assert_eq!(more_codes(&main_with(body)), vec![code], "{body}");
@@ -3500,7 +3579,7 @@ c
         assert_eq!(more_codes(&src), vec!["L0824"]);
         // An undeclared function is reported once, with no follow-on errors
         // about its result.
-        let src = main_with("    variable p__point := missing__point(3);\n    print(missing__point(1).x__count_i);\n    print(missing__point(2).find(\"a\") otherwise 0);\n");
+        let src = main_with("    variable p__point := missing__point(3);\n    print(missing__point(1).x__count_i);\n    print(missing__point(2).find(\"a\") is null);\n");
         assert_eq!(more_codes(&src), vec!["L0605", "L0605", "L0605"]);
     }
 
@@ -3509,6 +3588,191 @@ c
         assert_eq!(
             run(PRIORITY_QUEUE).unwrap(),
             "3\n{1, 5, 9}\n1\n5\n{7, 8, 9, 20, 25, 30}\n3\n7\n8\n{9, 10, 20, 25, 26, 30}\n9\n30\n6\n{1, 9, 10, 20, 25, 26, 30}\n111\n30\n10\n20\n25\n26\n{2, 4}\n10\n30\n{4 := 40, 5 := 50, 7 := 70, 9 := 90}\n70\n40\n50\n{7 := 77, 8 := 80, 9 := 90}\n90\n77\n{7 := 77, 8 := 80, 9 := 90}\n"
+        );
+    }
+
+    /// `last` (R99) in indices, rows, views, parameters, fields, and call
+    /// results, and `return ... if` guards (R91), with the output (natively
+    /// too).
+    pub(crate) const LAST_AND_GUARDS: &str = r#"// The position after the first comma, or null if there is none.
+function after_comma__count_ni(line__text[]) {
+    constant AT__COUNT_NI := line__text.find(",");
+    return null if AT__COUNT_NI is null;
+    return AT__COUNT_NI + 1;
+}
+
+function final__character(letters__character[]) {
+    return letters__character[last];
+}
+
+function digits__count_i(void) {
+    variable result__count_i[3] := { all 4 };
+    result__count_i[last] := 5;
+    return result__count_i;
+}
+
+procedure report(line__text[]) {
+    constant AFTER__COUNT_NI := after_comma__count_ni(line__text);
+    return if AFTER__COUNT_NI is null;
+    print(AFTER__COUNT_NI * 10);
+    return;
+}
+
+procedure main(void) {
+    constant GRID__COUNT_I[2][3] := {
+        {
+            1,
+            2,
+            3,
+        },
+        {
+            4,
+            5,
+            6,
+        },
+    };
+    variable xs__count_i[4] := { all 7 };
+    variable word__text[8] := "abcdef";
+    variable k__count_i := 1;
+    variable my__car := Car {
+        front__wheel_state := Wheel_State {
+            speed__count_i := 1,
+            slip__count_i := 0,
+            brake__flag := false,
+        },
+        history__count_i := { all 2 },
+        name__text := "car",
+        best__count_ni := null,
+    };
+    xs__count_i[last] := 9;
+    xs__count_i[last - k__count_i]++;
+    print(xs__count_i);
+    print(xs__count_i[last]);
+    print(GRID__COUNT_I[last][last - 2]);
+    print(GRID__COUNT_I[0][last]);
+    print(GRID__COUNT_I[last]);
+    print(word__text[last] == " ");
+    print(word__text[last - 7 for 3]);
+    print(word__text[last - 1 for all] == "  ");
+    print(final__character("xyz"));
+    print(final__character(word__text[0 for 3]));
+    print(xs__count_i[GRID__COUNT_I[0][last]]);
+    my__car.history__count_i[last] := 8;
+    print(my__car.history__count_i[last]);
+    print(my__car.name__text[last - 1 for 2] == "  ");
+    print(digits__count_i()[last]);
+    report("ab,cd");
+    report("abcd");
+    return;
+}
+"#;
+
+    pub(crate) const LAST_AND_GUARDS_OUTPUT: &str =
+        "{7, 7, 8, 9}\n9\n4\n3\n{4, 5, 6}\ntrue\nabc\ntrue\nz\nc\n9\n8\ntrue\n5\n30\n";
+
+    #[test]
+    fn last_positions_and_return_guards() {
+        assert_eq!(more_run(LAST_AND_GUARDS).unwrap(), LAST_AND_GUARDS_OUTPUT);
+        // Out of range is an error, never a wrap-around.
+        for index in ["last + 1", "last - 2", "last - 9"] {
+            let src = main_with(&format!(
+                "    variable xs__count_i[2] := {{ all 0 }};\n    print(xs__count_i[{index}]);\n"
+            ));
+            assert_eq!(run(&src), Err(vec!["L1001"]), "{index}");
+        }
+    }
+
+    #[test]
+    fn last_is_only_a_position_in_an_index() {
+        for (body, says) in [
+            ("    variable n__count_i := last;\n", "only inside an index"),
+            (
+                "    variable line__text[4] := \"ab\";\n    print(line__text[0 for last]);\n",
+                "can't be a view's length",
+            ),
+            (
+                "    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue[last]);\n",
+                "is a collection",
+            ),
+        ] {
+            let d = check_source(&main_with(body));
+            assert!(
+                d.iter()
+                    .any(|d| d.code == "L0826" && d.message.contains(says)),
+                "{body}: {d:?}"
+            );
+        }
+        // `last()` is still a collection's method.
+        assert!(check_source(&main_with(
+            "    variable q__count_i_queue[2] := {};\n    print(q__count_i_queue.last() is null);\n"
+        ))
+        .is_empty());
+        // Counting back by hand is a warning with the `last` form.
+        let d = check_source(&main_with(
+            "    variable xs__count_i[4] := { all 0 };\n    print(xs__count_i[xs__count_i.length - 1]);\n    print(xs__count_i[xs__count_i.length - 3]);\n    print(xs__count_i[2 for xs__count_i.length - 2]);\n",
+        ));
+        let lints: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0907", "L0907"],
+            "{d:?}"
+        );
+        assert!(lints[0].contains("write `xs__count_i[last]`"), "{lints:?}");
+        assert!(
+            lints[1].contains("write `xs__count_i[last - 2]`"),
+            "{lints:?}"
+        );
+        assert!(d.iter().all(|d| d.severity == super::Severity::Warning));
+        // Another array's length is not the same thing.
+        assert!(check_source(&main_with(
+            "    variable xs__count_i[4] := { all 0 };\n    variable ys__count_i[2] := { all 0 };\n    print(xs__count_i[ys__count_i.length - 1]);\n"
+        ))
+        .is_empty());
+    }
+
+    /// There is no null default (R91): `otherwise` is a targeted error.
+    #[test]
+    fn there_is_no_null_default() {
+        let d = check_source(&main_with(
+            "    variable at__count_ni := \"a,b\".find(\",\");\n    variable n__count_i := 0;\n    n__count_i := at__count_ni otherwise 0;\n",
+        ));
+        assert_eq!(
+            d.iter().map(|d| d.code).collect::<Vec<_>>(),
+            vec!["L0825"],
+            "{d:?}"
+        );
+        let help = d[0].help.as_deref().unwrap();
+        assert!(
+            help.contains("on at__count_ni { null { ... } not null { ... } }")
+                && help.contains("leave context_x if at__count_ni is null;")
+                && help.contains("return ... if"),
+            "{help}"
+        );
+        // A call is copied into a constant first.
+        let d = check_source(&main_with("    print(\"a,b\".find(\",\") otherwise 0);\n"));
+        assert_eq!(d[0].code, "L0825");
+        assert!(
+            d[0].help
+                .as_deref()
+                .unwrap()
+                .contains("copy it into a constant first"),
+            "{d:?}"
+        );
+        // `otherwise` is no longer a keyword: it is an ordinary word.
+        assert!(!crate::lexer::KEYWORDS.iter().any(|k| k.word == "otherwise"));
+        // A guard proves presence for the rest of the block; `return ...
+        // if` in a function, too.
+        assert!(check_source(
+            "function plus__count_ni(x__count_ni) {\n    return null if x__count_ni is null;\n    return x__count_ni + 1;\n}\n"
+        )
+        .is_empty());
+        // A guard is not the end of a function: it still needs a return.
+        let d = check_source(
+            "function f__count_ni(x__count_ni) {\n    return null if x__count_ni is null;\n}\n",
+        );
+        assert!(
+            d.iter().any(|d| d.code == "L0503" || d.code == "L0504"),
+            "{d:?}"
         );
     }
 }

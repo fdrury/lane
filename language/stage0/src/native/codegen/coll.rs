@@ -56,7 +56,7 @@ fn stmts_mention(stmts: &[Stmt], norm: &str) -> bool {
         StmtKind::Decl(d) => init(&d.init) || d.dims.iter().any(|e| mentions(e, norm)),
         StmtKind::Assign { target, value } => mentions(target, norm) || mentions(value, norm),
         StmtKind::Call(e) | StmtKind::Discard(e) => mentions(e, norm),
-        StmtKind::Return(v) => opt(v),
+        StmtKind::Return { value, cond } => opt(value) || opt(cond),
         StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
         StmtKind::Context {
             each,

@@ -96,9 +96,6 @@ enum Op {
     Pop,
     /// Pop a value; push whether it is `null`.
     IsNull,
-    /// `x otherwise d`: if the top value is not null, jump to the target
-    /// keeping it; otherwise drop it and fall through to the default.
-    OtherwiseStart(u32),
     /// Pop the field values of a record literal (in the literal's order)
     /// and push the record: (record type, layout).
     MakeRecord(u32, u32),
@@ -364,11 +361,9 @@ impl Compiler {
 
     fn patch(&mut self, at: usize, target: u32) {
         match &mut self.ir.code[at] {
-            Op::Jump(t)
-            | Op::JumpIfFalse(t)
-            | Op::JumpIfTrue(t)
-            | Op::LogicStart(_, t)
-            | Op::OtherwiseStart(t) => *t = target,
+            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => {
+                *t = target
+            }
             _ => unreachable!("patching a non-jump"),
         }
     }
@@ -807,17 +802,28 @@ impl Compiler {
                     self.call(callee, args, e.span);
                 }
             }
-            StmtKind::Return(v) => match v {
-                Some(e) => {
-                    self.expr(e);
-                    self.emit_ensures(true, s.span);
-                    self.emit(Op::ReturnValue, s.span);
+            StmtKind::Return { value: v, cond } => {
+                // `return ... if cond;` returns only when the condition holds.
+                let skip = cond.as_ref().map(|c| {
+                    self.expr(c);
+                    self.emit(Op::JumpIfFalse(0), s.span)
+                });
+                match v {
+                    Some(e) => {
+                        self.expr(e);
+                        self.emit_ensures(true, s.span);
+                        self.emit(Op::ReturnValue, s.span);
+                    }
+                    None => {
+                        self.emit_ensures(false, s.span);
+                        self.emit(Op::Return, s.span);
+                    }
                 }
-                None => {
-                    self.emit_ensures(false, s.span);
-                    self.emit(Op::Return, s.span);
+                if let Some(at) = skip {
+                    let next = self.here();
+                    self.patch(at, next);
                 }
-            },
+            }
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
                 let is_leave = matches!(s.kind, StmtKind::Leave { .. });
                 if let Some(c) = cond {
@@ -1106,12 +1112,11 @@ impl Compiler {
                     self.emit(Op::Not, e.span);
                 }
             }
-            ExprKind::Otherwise { value, default } => {
-                self.expr(value);
-                let start = self.emit(Op::OtherwiseStart(0), e.span);
-                self.expr(default);
-                let end = self.here();
-                self.patch(start, end);
+            // R99: the last position, the length of what is indexed less one.
+            ExprKind::Last { length } => {
+                self.expr(length);
+                self.constant(Value::Int(1), e.span);
+                self.emit(Op::Binary(BinOp::Sub), e.span);
             }
             ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
                 // `m[key]`: the value, or null (R92).
@@ -1349,13 +1354,6 @@ impl<'a> Vm<'a> {
                 Op::IsNull => {
                     let v = self.pop();
                     self.stack.push(Value::Bool(v == Value::Null));
-                }
-                Op::OtherwiseStart(end) => {
-                    if self.stack.last() != Some(&Value::Null) {
-                        pc = *end as usize;
-                    } else {
-                        self.pop();
-                    }
                 }
                 Op::MakeRecord(record, layout) => {
                     let info = self.ir.records[*record as usize].clone();

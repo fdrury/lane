@@ -834,7 +834,12 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Flow::Normal)
             }
-            StmtKind::Return(v) => {
+            StmtKind::Return { value: v, cond } => {
+                if let Some(c) = cond {
+                    if !self.cond(c)? {
+                        return Ok(Flow::Normal);
+                    }
+                }
                 let value = match v {
                     Some(e) => Some(self.eval(e)?),
                     None => None,
@@ -1617,9 +1622,14 @@ impl<'a> Interp<'a> {
                 let v = self.eval(value)?;
                 Ok(Value::Bool((v == Value::Null) != *negated))
             }
-            ExprKind::Otherwise { value, default } => match self.eval(value)? {
-                Value::Null => self.eval(default),
-                v => Ok(v),
+            // R99: the last position, the length of what is indexed less one.
+            ExprKind::Last { length } => match self.eval(length)? {
+                Value::Int(n) => Ok(Value::Int(n - 1)),
+                v => Err(rt(
+                    "L1010",
+                    e.span,
+                    format!("`last` needs an array, not a {}", v.kind()),
+                )),
             },
             ExprKind::Length { base, used } => {
                 let owned;

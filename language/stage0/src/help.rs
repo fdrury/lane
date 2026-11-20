@@ -95,6 +95,34 @@ TWO RULES THAT SHAPE EVERY BLOCK
       todo__point_queue := todo__point_queue.without_first();
   With the same variable on both sides, these run in place: no copy.
 
+VALUES THAT MAY BE MISSING
+  A value that may be absent is "nullable", and its name says so with an
+  `n` (`comma__count_ni`, `best__point_n`). `find`, `parse_integer`, and
+  a map lookup give one. There is no default for a missing value: Lane
+  makes you decide what absence means, where it happens (L0825).
+  When absence means something, act on both cases:
+      start context_found on comma__count_ni {
+          null {
+              ...
+              leave context_found;
+          }
+          not null {
+              ...
+              leave context_found;
+          }
+      } end context_found
+  When absence means the input is malformed or the work is done, guard
+  it; after the guard the value is known present:
+      leave context_lines if COMMA__COUNT_NI is null;
+      return null if COMMA__COUNT_NI is null;   (in a function)
+
+THE LAST POSITION
+  Inside an index, `last` is the last position of what is indexed:
+  `x[last]`, `x[last - 1]`, `grid[last][last - 2]`, and a view's start,
+  `line__text[last - 3 for 4]`. On text it is the last slot (as
+  `.length` is the capacity). An index past either end is an error,
+  never a wrap-around.
+
 WHERE YOUR PROGRAM RUNS: TARGETS
   A "target" is the kind of machine a program is built for. Programs
   have to be built differently for different machines because they

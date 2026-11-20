@@ -515,12 +515,9 @@ impl Checker {
                 dims: Some(0),
                 unit: Some(ty.norm.clone()),
             },
-            ExprKind::Otherwise { value, .. } => Ty {
-                nullable: false,
-                ..self.ty_of(value, proofs)
-            },
             ExprKind::Restarts(_)
             | ExprKind::Length { .. }
+            | ExprKind::Last { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
             | ExprKind::IsNull { .. } => Ty::plain(0),
@@ -1629,17 +1626,17 @@ impl Checker {
     fn nullable_help(&self, e: &Expr) -> String {
         if path_of(e).is_some_and(|p| self.killed.contains(&p)) {
             return format!(
-                "{0} may be assigned before this point in the branch (by this statement or an earlier one, including a context that may run again), so the check no longer holds here; use it before that assignment, or check it again after it: `on {1} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {1} is not null`, or a default: `{1} otherwise 0`",
+                "{0} may be assigned before this point in the branch (by this statement or an earlier one, including a context that may run again), so the check no longer holds here; use it before that assignment, or check it again after it: `on {1} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {1} is not null`, or a guard `leave context_x if {1} is null;`",
                 self.show(e),
                 expr_text(e)
             );
         }
         match path_of(e) {
             Some(_) => format!(
-                "check it first: `on {0} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {0} is not null`, or a default: `{0} otherwise 0`",
+                "check it first: `on {0} {{ null {{ ... }} not null {{ ... }} }}`, a context `if {0} is not null`, or a guard `leave context_x if {0} is null;` (or `restart`, or `return ... if`), after which it is present",
                 expr_text(e)
             ),
-            None => "copy it into a constant and check that (a check covers a variable or field, not an element or a call), or give a default with `otherwise`".to_string(),
+            None => "copy it into a constant and check that (a check covers a variable or field, not an element or a call)".to_string(),
         }
     }
 
@@ -1739,7 +1736,7 @@ impl Checker {
     fn check_returns(&mut self, b: &Block, valued: bool) {
         for s in &b.stmts {
             match &s.kind {
-                StmtKind::Return(v) => match (v, valued) {
+                StmtKind::Return { value: v, .. } => match (v, valued) {
                     (None, true) => self.err("L0506", s.span, "this function must return a value"),
                     (Some(e), false) => {
                         self.err("L0507", e.span, "a procedure returns with a bare `return;`")
@@ -1803,10 +1800,12 @@ impl Checker {
             for i in after {
                 self.end_proof(i);
             }
-            // R82: the lines after `leave context_x if x is null;` run only
-            // when the condition was false, so `x` is present there.
-            if let StmtKind::Leave { cond: Some(c), .. } | StmtKind::Restart { cond: Some(c), .. } =
-                &s.kind
+            // R82: the lines after `leave context_x if x is null;` (or
+            // `restart`, or `return ... if`) run only when the condition was
+            // false, so `x` is present there.
+            if let StmtKind::Leave { cond: Some(c), .. }
+            | StmtKind::Restart { cond: Some(c), .. }
+            | StmtKind::Return { cond: Some(c), .. } = &s.kind
             {
                 let known = not_null_when(c, false);
                 self.proven.extend(known);
@@ -2043,7 +2042,10 @@ impl Checker {
                     self.call(callee, args, e.span, true, false);
                 }
             }
-            StmtKind::Return(v) => {
+            StmtKind::Return { value: v, cond } => {
+                if let Some(c) = cond {
+                    self.value(c);
+                }
                 if let Some(e) = v {
                     // A whole array may be returned (result slot, R37).
                     self.arg(e);
@@ -2502,6 +2504,7 @@ impl Checker {
         for i in indices {
             self.value(i);
         }
+        self.lint_indices(name, indices);
         let Some(sym) = self.lookup(&name.norm).cloned() else {
             self.err(
                 "L0605",
@@ -2666,8 +2669,26 @@ impl Checker {
             );
         }
         self.index(start);
+        self.lint_length_index(base, start);
         if let Some(l) = length {
             self.index(l);
+        }
+    }
+
+    /// L0907 for each index of `name[i][j]...`.
+    fn lint_indices(&mut self, name: &Name, indices: &[Expr]) {
+        for (k, i) in indices.iter().enumerate() {
+            let of = Expr {
+                span: name.span,
+                kind: match k {
+                    0 => ExprKind::Name(name.clone()),
+                    _ => ExprKind::Index {
+                        base: name.clone(),
+                        indices: indices[..k].to_vec(),
+                    },
+                },
+            };
+            self.lint_length_index(&of, i);
         }
     }
 
@@ -3116,6 +3137,7 @@ impl Checker {
                 for i in indices {
                     self.index(i);
                 }
+                self.lint_indices(base, indices);
                 match self.lookup(&base.norm).cloned() {
                     None => self.err(
                         "L0605",
@@ -3201,6 +3223,19 @@ impl Checker {
                 self.arg(base);
                 for i in indices {
                     self.index(i);
+                }
+                for (k, i) in indices.iter().enumerate() {
+                    let of = match k {
+                        0 => (**base).clone(),
+                        _ => Expr {
+                            span: base.span,
+                            kind: ExprKind::Element {
+                                base: base.clone(),
+                                indices: indices[..k].to_vec(),
+                            },
+                        },
+                    };
+                    self.lint_length_index(&of, i);
                 }
                 let b = self.ty_of(base, true);
                 if let Some(d) = b.dims {
@@ -3413,28 +3448,81 @@ impl Checker {
                     );
                 }
             }
-            ExprKind::Otherwise { value, default } => {
-                self.expr(value);
-                let t = self.ty_of(value, false);
-                if t.kind == Kind::Null || (!t.nullable && t.kind != Kind::Unknown) {
-                    self.err_help(
-                        "L0816",
-                        e.span,
-                        format!(
-                            "{} is never null, so `otherwise` never applies",
-                            self.show(value)
-                        ),
-                        "use the value directly",
-                    );
-                }
-                self.expr(default);
-                let want = Ty {
-                    nullable: false,
-                    ..t
-                };
-                self.check_store(&want, default, &expr_text(value), true);
-            }
+            ExprKind::Last { length } => self.last_position(length, e.span),
         }
+    }
+
+    /// `last` in an index or a view's start (R99): the last position of
+    /// what is indexed, an array or text (or a row of one). What is indexed
+    /// is checked where it is indexed; here only its kind matters.
+    fn last_position(&mut self, length: &Expr, at: Span) {
+        let ExprKind::Length { base, .. } = &length.kind else {
+            return;
+        };
+        let indexed = match &base.kind {
+            ExprKind::Name(n) | ExprKind::Index { base: n, .. } => self.is_collection_name(&n.norm),
+            _ => matches!(self.ty_of(base, true).kind, Kind::Collection(_)),
+        };
+        if indexed {
+            self.err_help(
+                "L0826",
+                at,
+                format!(
+                    "`last` is a position in an array, and {} is a collection",
+                    self.show(base)
+                ),
+                "a map is indexed by key; a collection's last item is `last()` (R92)",
+            );
+        }
+    }
+
+    /// Lint (L0907): `x[x.length - k]` counts back from the end by hand;
+    /// `x[last - (k - 1)]` says it directly and can't be off by one (R99).
+    /// `of` is what the index belongs to: the array, or a row of it.
+    fn lint_length_index(&mut self, of: &Expr, index: &Expr) {
+        let ExprKind::Binary {
+            op: BinOp::Sub,
+            lhs,
+            rhs,
+        } = &index.kind
+        else {
+            return;
+        };
+        let ExprKind::Length { base, used: false } = &lhs.kind else {
+            return;
+        };
+        if !same_place(base, of) {
+            return;
+        }
+        let shown = match &of.kind {
+            ExprKind::Index { base, indices } => {
+                format!("{}{}", base.text, "[...]".repeat(indices.len()))
+            }
+            _ => expr_text(of),
+        };
+        let written = match &rhs.kind {
+            ExprKind::Int(k) => k.clone(),
+            ExprKind::Name(n) => n.text.clone(),
+            _ => "k".to_string(),
+        };
+        let better = match &rhs.kind {
+            ExprKind::Int(k) if k == "1" => "last".to_string(),
+            ExprKind::Int(k) => match k.parse::<i64>() {
+                Ok(n) if n > 1 => format!("last - {}", n - 1),
+                _ => format!("last - ({k} - 1)"),
+            },
+            _ => format!("last - ({written} - 1)"),
+        };
+        self.diags.push(
+            Diagnostic::warning(
+                "L0907",
+                index.span,
+                format!("`{shown}.length - {written}` counts back from the end by hand: write `{shown}[{better}]`"),
+            )
+            .with_help(
+                "`last` is the last position of what is indexed (R99), so the index can't be off by one or name another array",
+            ),
+        );
     }
 
     /// `Type { field := value, ... }`: every field exactly once (R87).
@@ -3666,10 +3754,7 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
             fields.iter().for_each(|f| names_in_init(&f.init, out));
         }
         ExprKind::IsNull { value, .. } => names_in_expr(value, out),
-        ExprKind::Otherwise { value, default } => {
-            names_in_expr(value, out);
-            names_in_expr(default, out);
-        }
+        ExprKind::Last { length } => names_in_expr(length, out),
         ExprKind::View {
             base,
             start,
@@ -3703,7 +3788,10 @@ fn names_in_block<'a>(b: &'a Block, out: &mut Vec<&'a Name>) {
                 names_in_expr(value, out);
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => names_in_expr(e, out),
-            StmtKind::Return(v) => v.iter().for_each(|e| names_in_expr(e, out)),
+            StmtKind::Return { value, cond } => {
+                value.iter().for_each(|e| names_in_expr(e, out));
+                cond.iter().for_each(|e| names_in_expr(e, out));
+            }
             StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
                 cond.iter().for_each(|e| names_in_expr(e, out));
             }
@@ -3779,6 +3867,47 @@ fn expr_text(e: &Expr) -> String {
     }
 }
 
+/// The same array, row, or field, written the same way (for L0907):
+/// names, fields, and indices that are names or whole-number literals.
+fn same_place(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Name(x), ExprKind::Name(y)) => x.norm == y.norm,
+        (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
+        (
+            ExprKind::Index {
+                base: x,
+                indices: xi,
+            },
+            ExprKind::Index {
+                base: y,
+                indices: yi,
+            },
+        ) => {
+            x.norm == y.norm
+                && xi.len() == yi.len()
+                && xi.iter().zip(yi).all(|(p, q)| same_place(p, q))
+        }
+        (
+            ExprKind::Element {
+                base: x,
+                indices: xi,
+            },
+            ExprKind::Element {
+                base: y,
+                indices: yi,
+            },
+        ) => {
+            same_place(x, y)
+                && xi.len() == yi.len()
+                && xi.iter().zip(yi).all(|(p, q)| same_place(p, q))
+        }
+        (ExprKind::Field { base: x, field: f }, ExprKind::Field { base: y, field: g }) => {
+            f.norm == g.norm && same_place(x, y)
+        }
+        _ => false,
+    }
+}
+
 fn target_text(e: &Expr) -> String {
     expr_text(e)
 }
@@ -3839,7 +3968,7 @@ fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
 
 pub fn is_terminator(s: &Stmt) -> bool {
     match &s.kind {
-        StmtKind::Return(_) => true,
+        StmtKind::Return { cond: None, .. } => true,
         StmtKind::Leave { cond: None, .. } | StmtKind::Restart { cond: None, .. } => true,
         // Control never continues after a context that always runs (it has
         // an `else` or no condition) and that nothing inside leaves.
@@ -3872,7 +4001,10 @@ fn exit_only(b: &Block) -> bool {
             b.stmts[0].kind,
             StmtKind::Leave { cond: None, .. }
                 | StmtKind::Restart { cond: None, .. }
-                | StmtKind::Return(None)
+                | StmtKind::Return {
+                    value: None,
+                    cond: None
+                }
         )
 }
 

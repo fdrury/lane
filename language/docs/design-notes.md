@@ -130,7 +130,7 @@ meaning.
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
-| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`/`restart` accept a trailing `if cond`. | Decided; implemented. The dispatch-header alternative is open |
+| R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
 | R49 | Only a chain containing `else if` must end with an `else` arm (L0211), matching MISRA C Rule 15.7. An `else` that only exits must carry a comment saying why (L0210). | Decided; implemented |
 | R50 | License: Apache-2.0. | Decided |
@@ -165,7 +165,7 @@ meaning.
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices and nullables; outcomes wait on R38) |
-| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. | Decided; implemented in stage 0, natively too |
+| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block. | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[6 for 7]` (7 elements from position 6) and `line__text[6 for all]` (to the end; `all` is already a keyword). See 10.4. | Decided; implemented in stage 0, natively too |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
@@ -174,7 +174,7 @@ meaning.
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented |
-| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; `otherwise` being removed |
+| R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). | Decided; implemented in stage 0, natively too (`x := x.add(...)` runs in place) |
 | R93 | Keywords are lowercase. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented (`lane keywords`, `editors/`) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
@@ -182,7 +182,7 @@ meaning.
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; needs recipe ranges (R22, R86) first |
-| R99 | `last` names the last position of an array or view: `x[last]`, `x[last - 1]`, `line__text[last - 3 for 4]`. Negative indices don't exist; an index below the first position or past `last` is an error, never a wrap-around. | Decided; being built |
+| R99 | `last` names the last position of an array or view: `x[last]`, `x[last - 1]`, `line__text[last - 3 for 4]`. Negative indices don't exist; an index below the first position or past `last` is an error, never a wrap-around. | Decided; implemented in stage 0, natively too (10.1; L0826, lint L0907) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 
 ---
@@ -325,9 +325,10 @@ which recipes apply.
   `feet` and `metres` have the same dimension and different scales:
   they convert where a value is stored (4.5), and nowhere else.
 - **Rules.** `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`,
-  `maximum`, `otherwise`, `+=`, and `-=` need the same unit on both sides,
+  `maximum`, `+=`, and `-=` need the same unit on both sides,
   dimension and scale (L0712; a mismatch of scale only says how to
-  convert by storing one side first). `*` and `/` multiply and divide
+  convert by storing one side first). `.length`, `.size()`, and `last`
+  (R99) are counts. `*` and `/` multiply and divide
   dimensions and multiply scales; `count` only
   scales, so `count_i * metres_i` is metres and `count_i + metres_i` is an
   error. `rem` and `mod` keep the left side's unit, and the right side
@@ -423,7 +424,7 @@ parameter, `return`, a record field, and a queue item.
   null stored into a nullable one, and a factor whose numerator or
   denominator needs more than 64 bits.
 - **Operations never convert:** `+ - == != < <= > >= minimum maximum
-  otherwise += -= rem mod` need the same scale, and a mismatch of scale
+  += -= rem mod` need the same scale, and a mismatch of scale
   only gets a targeted L0712: "`a__feet_i + b__metres_i` mixes feet and
   metres; convert one first by storing it, e.g. `variable a__metres_i :=
   a__feet_i;`". `*` and `/` multiply scales, so `kilometres_per_hour *
@@ -679,7 +680,10 @@ start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
   is an error (L0502, L0503).
 - `leave context_x if cond;` and `restart context_x if cond;` are
   conditional jumps. Any enclosing context may be named, giving
-  multi-level break and continue.
+  multi-level break and continue. `return if cond;` (a procedure) and
+  `return value if cond;` (a function) return only when the condition
+  holds; they are guards, not the end of a path, so the function still
+  ends in a `return`.
 - A chain with `else if` ends in `else` (R49). An `else` that only exits
   must say why in a comment.
 - Code after an unconditional terminator is unreachable, which is an
@@ -903,7 +907,7 @@ One family, each a generalization of the last:
    makes each element nullable (`signals__count_ni[729] := { all null };`).
    `null` goes only into nullable names (L0813). Tests are
    `x is null` and `x is not null`; `== null` is an error (L0814).
-   `x otherwise 0` gives a present value. Anywhere else (arithmetic, an
+   There is no default for a null value (R91, L0825). Anywhere else (arithmetic, an
    index, a condition, a parameter or name that isn't nullable) a
    nullable value must be **known present** (L0815), which stage 0
    decides with a deliberately simple rule:
@@ -912,7 +916,8 @@ One family, each a generalization of the last:
      also through `and` (`if (a is not null) and (b is not null)`), and in
      later arms or `else` after `if x is null { ... }`;
    - on the right of `x is not null and ...` or `x is null or ...`;
-   - after `leave context_x if x is null;` (or `restart`), for the rest
+   - after `leave context_x if x is null;` (or `restart`, or `return …
+     if x is null;`), for the rest
      of the block, since those lines run only when the condition was
      false; also through `or` (`leave context_x if (x is null) or (y is
      null);` proves both).
@@ -1062,6 +1067,21 @@ variable history__volts_q[64] := { all 0 };
   per line, with a trailing comma (L0602, L0603).
 - Indexing is zero-based. Out-of-range indices are ruled out by proof;
   stage 0 checks them at run time (L1001).
+- **`last` (R99):** inside an index, `last` is the last position of what
+  is indexed, its length minus one: `x[last]`, `x[last - 1]`,
+  `grid[last][last - 2]` (each dimension its own), a parameter's
+  `name[last]` (its length travels with it), a field's
+  `car.history__count_i[last]`, a call's `digits__count_i()[last]`, and
+  a view's start, `line__text[last - 3 for 4]`. On padded text it is the
+  last slot, as `.length` is the capacity; `.size()` is the used part. It
+  is a count for the unit checker. It is written only there (L0826): not
+  as a value on its own, not as a view's length (`[i for all]` runs to the
+  end), and not on a collection (a map is indexed by key; the last item is
+  `last()`). There are no negative indices: a position before 0 or after
+  `last` stops with L1001, never wrapping around. A lint (L0907) suggests
+  `x[last - (k - 1)]` for `x[x.length - k]`. Each engine reads `last` as
+  `.length - 1` of what it indexes, so in stage 0 a call's result is
+  computed once more for its length.
 - `samples__volts_q.length` is the array's fixed capacity, written
   without parentheses (R58). A row has one too: `grid[0].length`. It is
   known at compile time for a declared array, and travels with the array
@@ -1121,7 +1141,8 @@ variable history__volts_q[64] := { all 0 };
   other character value, such as `line__text[3]`. UTF-8 is handled as
   byte arrays.
 - `text.length` is the capacity; `text.size()` is the used length, up to
-  the last non-space (R58).
+  the last non-space (R58). `text[last]` is the last slot of the
+  capacity (R99).
 - A named text type (`type wire_name is text[2];`, R95, section 4.3)
   fixes a text's length once, in the recipe, for keys and fields.
 
@@ -1557,12 +1578,16 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   and rounded once (ties to even), on every engine and natively.
   `lane units` lists the units, every implicit conversion, and every
   `to_count`.
-- **Records, choices, nullable values, `on`, and methods** (R79-R85,
-  R91, R94; section 8): in the checker, the tree-walker, and the VM, with
+- **Records, choices, nullable values, `on`, guards, and methods**
+  (R79-R85, R91, R94; section 8): in the checker, the tree-walker, and
+  the VM, with
   the program folder's `.recipe` files read first (section 4.3), and in
   the native back end: records and nullable values are laid out in
   memory and passed by address, choices are their member's position.
-  Nullable text and bit patterns are not native yet (L0701).
+  Nullable text and bit patterns are not native yet (L0701). There is no
+  null default (R91): `otherwise` is gone, and writing it is L0825.
+- **`last`** (R99, 10.1): in indices and view starts, on every engine
+  and natively.
 - **Named text types, views, collections, and text helpers** (R84, R88,
   R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
   and the VM, with the semantics shared in `collections.rs`, and in the

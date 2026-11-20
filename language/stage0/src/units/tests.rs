@@ -199,13 +199,13 @@ fn same_unit_for_addition_comparison_and_their_friends() {
     ok("    d__metres_i := d__metres_i mod 7;\n");
     bad("    d__metres_i := d__metres_i mod t__seconds_i;\n");
     bad("    n__count_i := n__count_i rem d__metres_i;\n");
-    // `otherwise` needs one unit too.
-    let nullable = "    variable m__metres_ni := null;\n";
+    // `last` is a position, so it is a count (R99).
+    let array = "    variable a__metres_i[3] := { all 0 };\n";
     ok(&format!(
-        "{nullable}    d__metres_i := m__metres_ni otherwise 0;\n"
+        "{array}    d__metres_i := a__metres_i[last - n__count_i];\n"
     ));
     bad(&format!(
-        "{nullable}    d__metres_i := m__metres_ni otherwise t__seconds_i;\n"
+        "{array}    d__metres_i := a__metres_i[last - d__metres_i];\n"
     ));
     // The message says both units and where each came from.
     let d = diags(&crate::tests::main_with(&format!(
@@ -282,16 +282,16 @@ fn stores_need_the_destination_unit() {
         // For-each items, collection items, and map keys and values.
         "    variable ts__seconds_i[2] := { all 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
         "    variable q__metres_i_queue[2] := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
-        "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.index_of(t__seconds_i) otherwise 0);\n",
+        "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.index_of(t__seconds_i) is null);\n",
         "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    print(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.
         "    variable ts__seconds_i[2] := { all 0 };\n    variable g__metres_i[2][2] := { all 0 };\n    g__metres_i[1] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
-        "    t__seconds_i := \"a-b\".find_last(\"-\") otherwise 0;\n",
+        "    variable at__seconds_ni := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
         "    variable m__count_i_to_metres_i_map[2] := {};\n    m__count_i_to_metres_i_map[1] := t__seconds_i;\n",
-        "    variable m__count_i_to_metres_i_map[2] := {};\n    t__seconds_i := m__count_i_to_metres_i_map.first() otherwise 0;\n",
+        "    variable m__count_i_to_metres_i_map[2] := {};\n    variable v__seconds_ni := m__count_i_to_metres_i_map.first();\n",
     ] {
         assert_eq!(errors(body), vec!["L0713"], "{body}");
     }
@@ -341,7 +341,8 @@ fn indices_and_sizes_are_counts() {
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    a__count_i[2] := a__count_i[to_count(d__metres_i)];\n",
-        "    a__count_i[line__text.parse_integer() otherwise 0] := 1;\n",
+        "    a__count_i[last - 1] := a__count_i[last];\n",
+        "    print(line__text[last - 3 for 2]);\n",
     ] {
         assert!(check(fine).is_empty(), "{fine}: {:?}", check(fine));
     }
@@ -372,8 +373,8 @@ fn built_ins_have_units() {
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    n__count_i := character_code(c__character) - character_code(\"0\");\n",
-        "    n__count_i := \"abc\".find(\"b\") otherwise 0;\n",
-        "    d__metres_i := \"12\".parse_integer() otherwise 0;\n",
+        "    variable at__count_ni := \"abc\".find(\"b\");\n",
+        "    variable p__metres_ni := \"12\".parse_integer();\n",
         "    n__count_i := file_length(\"x.txt\");\n",
         "    print(to_bits8(n__count_i));\n",
         "    print(character_from_code(to_count(d__metres_i)));\n",
@@ -530,14 +531,29 @@ procedure main(void) {
         restart context_each;
     } end context_each
     print(row__metres_i);
-    print(n__metres_ni otherwise 0);
+    show_metres(n__metres_ni);
     start context_items for item__metres_i in q__metres_i_queue {
         print(item__metres_i);
         restart context_items;
     } end context_items
     map__count_i_to_metres_i_map[1] := k__kilometres_i;
-    print(map__count_i_to_metres_i_map[1] otherwise 0);
+    show_metres(map__count_i_to_metres_i_map[1]);
     print(Trip__Leg.length__metres_i);
+    return;
+}
+
+// A distance that may be absent, or 0 when it is.
+procedure show_metres(d__metres_ni) {
+    start context_show on d__metres_ni {
+        null {
+            print(0);
+            leave context_show;
+        }
+        not null {
+            print(d__metres_ni);
+            leave context_show;
+        }
+    } end context_show
     return;
 }
 ";

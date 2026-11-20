@@ -20,10 +20,10 @@ syn case match
 " --- Keywords --------------------------------------------------------------
 syn keyword laneDeclaration constant variable function procedure void record choice type unit equals
 syn keyword laneControl     in return start end leave restart if else for compare on
-syn keyword laneOperator    and or not xor rem mod is otherwise
+syn keyword laneOperator    and or not xor rem mod is
 syn keyword laneContract    requires ensures
 syn keyword laneLiteral     true false null
-syn keyword laneOther       out all use
+syn keyword laneOther       out all last use
 syn keyword laneCollection  queue set map
 " Planned keywords (not reserved by the compiler yet).
 syn keyword laneDeclaration outcome

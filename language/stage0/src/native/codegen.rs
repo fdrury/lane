@@ -1477,7 +1477,20 @@ impl<'p> Cg<'p> {
                     )),
                 }
             }
-            StmtKind::Return(v) => self.ret(v.as_ref(), s.span),
+            StmtKind::Return { value, cond: None } => self.ret(value.as_ref(), s.span),
+            StmtKind::Return {
+                value,
+                cond: Some(c),
+            } => {
+                // `return ... if cond;` returns only when the condition holds.
+                let skip = self.a.new_label();
+                self.cond(c, s.span)?;
+                self.a.test_rr(W32, Rax, Rax);
+                self.a.jcc(Cond::E, skip);
+                self.ret(value.as_ref(), s.span)?;
+                self.a.bind(skip);
+                Ok(())
+            }
             StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
                 let is_leave = matches!(s.kind, StmtKind::Leave { .. });
                 let ctx = self
@@ -3161,14 +3174,6 @@ impl<'p> Cg<'p> {
                 Some(sc) => Shape::Obj(sc),
                 None => Shape::Scalar,
             },
-            ExprKind::Otherwise { value, default } => match self.shape(value)? {
-                Shape::Obj(s) => match self.nullable_base(s) {
-                    Some(b) => of(b),
-                    None => Shape::Obj(s),
-                },
-                Shape::Null => self.shape(default)?,
-                other => other,
-            },
             ExprKind::Null => Shape::Null,
             _ => Shape::Scalar,
         })
@@ -3479,78 +3484,8 @@ impl<'p> Cg<'p> {
                 self.construct(at, sc, fields)?;
                 Ok(ObjRef { base: at, sc })
             }
-            ExprKind::Otherwise { value, default } => match self.shape(value)? {
-                Shape::Null => self.obj(default),
-                Shape::Obj(s) => {
-                    let Some(b) = self.nullable_base(s) else {
-                        // Never null: the default is not evaluated.
-                        return self.obj(value);
-                    };
-                    if !b.is_agg() {
-                        return Err(not());
-                    }
-                    let o = self.obj(value)?;
-                    let out = ABase::At(self.temp_obj(b, e.span)?);
-                    let (dflt, done) = (self.a.new_label(), self.a.new_label());
-                    self.addr_of(Rax, o.base);
-                    self.a.load_u8(Rax, Mem::Base(Rax, b.size() as i32));
-                    self.a.test_rr(W32, Rax, Rax);
-                    self.a.jcc(Cond::E, dflt);
-                    self.copy_bytes(o.base, out, b.size() as u64);
-                    self.a.jmp(done);
-                    self.a.bind(dflt);
-                    // Evaluated only when null (R91).
-                    let r = self.store_value(out, b, default, true, e.span);
-                    if let Some(d) = trapped(r)? {
-                        self.emit_trap(&d);
-                    }
-                    self.a.bind(done);
-                    Ok(ObjRef { base: out, sc: b })
-                }
-                _ => Err(not()),
-            },
             _ => Err(not()),
         }
-    }
-
-    /// `x otherwise default` as a single value (R91): the default is
-    /// evaluated only when `x` is null.
-    fn otherwise(&mut self, value: &'p Expr, default: &'p Expr, span: Span) -> CR<Val> {
-        let sc = match self.shape(value)? {
-            Shape::Null => return self.expr(default),
-            Shape::Obj(sc) => sc,
-            // Never null.
-            _ => return self.expr(value),
-        };
-        let Some(b) = self.nullable_base(sc).filter(|b| !b.is_agg()) else {
-            return Err(unsupported(span, "a record can't be used here"));
-        };
-        let o = self.obj(value)?;
-        let (dflt, done) = (self.a.new_label(), self.a.new_label());
-        self.addr_of(Rcx, o.base);
-        self.a.load_u8(Rax, Mem::Base(Rcx, b.size() as i32));
-        self.a.test_rr(W32, Rax, Rax);
-        self.a.jcc(Cond::E, dflt);
-        self.load_elem(Rax, b, Mem::Base(Rcx, 0));
-        self.a.jmp(done);
-        self.a.bind(dflt);
-        match self.expr(default) {
-            Ok(v) if v.sc == b => {}
-            Ok(v) => {
-                return Err(unsupported(
-                    default.span,
-                    format!(
-                        "the default is a {}, but the value is a {}",
-                        v.sc.describe(),
-                        b.describe()
-                    ),
-                ))
-            }
-            Err(CErr::Trap(d)) => self.emit_trap(&d),
-            Err(e) => return Err(e),
-        }
-        self.a.bind(done);
-        Ok(Val::of(b))
     }
 
     /// An element of an array of records or nullable values.
@@ -4376,7 +4311,6 @@ impl<'p> Cg<'p> {
                 }
                 Ok(Val::of(Sc::Bool))
             }
-            ExprKind::Otherwise { value, default } => self.otherwise(value, default, e.span),
             ExprKind::Null => Err(unsupported(e.span, "`null` can't be used here")),
             ExprKind::RecordLit { .. } => Err(unsupported(e.span, "a record can't be used here")),
             ExprKind::Restarts(ctx) => {
@@ -4392,6 +4326,13 @@ impl<'p> Cg<'p> {
                 Ok(Val::of(Sc::Int))
             }
             ExprKind::Length { base, used } => self.length(base, *used, e.span),
+            // R99: the last position, the length of what is indexed less
+            // one (a length is never negative, so this can't overflow).
+            ExprKind::Last { length } => {
+                self.expr(length)?;
+                self.a.alu_ri(Alu::Sub, W64, Rax, 1);
+                Ok(Val::of(Sc::Int))
+            }
             ExprKind::Unary { op, operand } => self.unary(*op, operand, e.span),
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
             ExprKind::Str(_) => Err(unsupported(e.span, "text can't be used here")),
@@ -5069,14 +5010,12 @@ fn mentions(e: &Expr, norm: &str) -> bool {
         ExprKind::Element { base, indices } => {
             mentions(base, norm) || indices.iter().any(|i| mentions(i, norm))
         }
-        ExprKind::Field { base, .. } | ExprKind::Length { base, .. } => mentions(base, norm),
+        ExprKind::Field { base, .. }
+        | ExprKind::Length { base, .. }
+        | ExprKind::Last { length: base } => mentions(base, norm),
         ExprKind::Unary { operand, .. } => mentions(operand, norm),
         ExprKind::IsNull { value, .. } | ExprKind::Convert { value, .. } => mentions(value, norm),
-        ExprKind::Binary { lhs, rhs, .. }
-        | ExprKind::Otherwise {
-            value: lhs,
-            default: rhs,
-        } => mentions(lhs, norm) || mentions(rhs, norm),
+        ExprKind::Binary { lhs, rhs, .. } => mentions(lhs, norm) || mentions(rhs, norm),
         ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
         ExprKind::View {
             base,

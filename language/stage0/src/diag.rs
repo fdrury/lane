@@ -315,6 +315,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`.restarts()` starts at 0, so `context_x.restarts() < N` runs exactly N times and       `<= N` runs N + 1 times, a classic off-by-one. If N + 1 passes are intended, say so       with `< N + 1`.",
     ),
     (
+        "L0907",
+        "Counting back from the end by hand (warning)",
+        "`x[x.length - 1]` and `x[x.length - k]` count back from the end by hand, naming \
+      the array twice; a different array, or `.size()` for `.length`, is an easy slip. \
+      Write `x[last]` and `x[last - (k - 1)]` instead (R99): `last` is the last position \
+      of exactly what is indexed.",
+    ),
+    (
         "L0407",
         "One name per function",
         "Functions no longer have a separate result name: write `function name__unit_i(...)` \
@@ -627,8 +635,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Units differ in an operation",
         "Units come from names (R3), and are compared as dimensions after expanding compound \
       units, so `metres / seconds` is the same as a declared `metres_per_second`. `+`, \
-      `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`, `maximum`, `otherwise`, `+=`, \
-      and `-=` need the same unit on both sides. `*` and `/` multiply and divide units. \
+      `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`, `maximum`, `+=`, and `-=` need \
+      the same unit on both sides. `*` and `/` multiply and divide units. \
       `rem` and `mod` keep the left side's unit, and the right side has that unit or is \
       `count`. `count` is dimensionless: it only scales other units, so `count_i * \
       metres_i` is metres, but `count_i + metres_i` is an error. A literal (`3`) or a \
@@ -888,9 +896,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - `on x { null { ... } not null { ... } }`: inside `not null`, `x` is present;\n\
       - a context whose condition proves it: `start context_c if x is not null { ... }` \
       (also through `and`, and in later arms after `if x is null { ... }`);\n\
-      - an early exit: after `leave context_c if x is null;` (or `restart`, or `if (x is \
-      null) or (y is null)`), `x` is present for the rest of the block;\n\
-      - a default: `x otherwise 0`, which is never null.\n\
+      - a guard: after `leave context_c if x is null;` (or `restart`, or `return null if \
+      x is null;` in a function, or `if (x is null) or (y is null)`), `x` is present for \
+      the rest of the block.\n\
+      There is no default (R91, L0825).\n\
       The check is simple and deliberately conservative: a proof covers a variable or \
       field path, not an array element or a call. It holds, in statement order, until \
       the end of the block or the first statement that may assign to the variable: an assignment \
@@ -901,13 +910,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `x := x.f();`), which is evaluated before the store. A \
       walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
       fine, since `restart` checks the condition again. After the assignment, check the \
-      value again or give a default. Copy an element or a call result into a constant to \
+      value again. Copy an element or a call result into a constant to \
       test it once.",
     ),
     (
         "L0816",
         "Never null",
-        "`is null`, `is not null`, and `otherwise` apply only to nullable values (R82, R94): \
+        "`is null` and `is not null` apply only to nullable values (R82, R94): \
       names with `n` before the representation letter (`_ni`) or a final `_n`. This value's \
       name says it is always present, so the test would always give the same answer.",
     ),
@@ -993,6 +1002,38 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       spaces are padding, so they never match: `\"ab  \".find(\" \")` is null, and a text \
       pattern's own trailing spaces are dropped. A character such as `\" \"` matches \
       itself.",
+    ),
+    (
+        "L0825",
+        "No null default",
+        "Lane has no null default and no shorthand for one (R91): `otherwise` was removed, \
+      because `x otherwise 0` silently turns \"absent\" into a plausible value, and a \
+      missing comma in a line of input became position 0 without a word. Handle the null \
+      case where it happens, in one of two ways:\n\
+      - act on both cases, when absence means something: `start context_x on x { null { \
+      ... } not null { ... } } end context_x`; inside `not null`, `x` is present (R81, \
+      R82);\n\
+      - or guard it, when absence means the input is malformed or the work is done: \
+      `leave context_x if x is null;`, `restart context_x if x is null;`, or, in a \
+      function, `return null if x is null;` (the result is nullable then). After the \
+      guard, `x` is known present for the rest of the block.\n\
+      A guard or `on` covers a name: copy a call's result or an array element into a \
+      constant first (`constant COMMA__COUNT_NI := line__text.find(\",\");`). When a value \
+      is genuinely right for the null case (a count of things not seen is 0), write it in \
+      the `null` branch, where a reader can see the decision.",
+    ),
+    (
+        "L0826",
+        "`last` outside an index",
+        "`last` is the last position of what is indexed (R99): `x[last]`, `x[last - 1]`, \
+      `grid[last][last - 2]` (each dimension its own), and a view's start, \
+      `line__text[last - 3 for 4]`. It is the length minus one, so on padded text it is \
+      the last slot, as `.length` is the capacity; `.size()` is the used part. It is \
+      written only inside the brackets it belongs to: it is a position, so it isn't a \
+      view's length (`x[i for all]` runs to the end), and a collection has no positions \
+      (its last item is `last()`, and a map is indexed by key). An index below 0 or \
+      past `last` is an error (L1001), never a wrap-around: there are no negative \
+      indices.",
     ),
     (
         "L0818",

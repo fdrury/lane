@@ -155,11 +155,12 @@ pub enum ExprKind {
         value: Box<Expr>,
         negated: bool,
     },
-    /// `x otherwise default` (R91): the default is evaluated only when `x`
-    /// is null.
-    Otherwise {
-        value: Box<Expr>,
-        default: Box<Expr>,
+    /// `last` inside an index or a view's start (R99): the last position
+    /// of the array (or of that dimension), its length minus one. The
+    /// parser fills in `length`, the `.length` of what is indexed, so every
+    /// engine reads it as `length - 1`; the source shows `last`.
+    Last {
+        length: Box<Expr>,
     },
     /// `line__text[6 for 7]` or `line__text[6 for all]` (`length` is
     /// `None`): a read-only window into an array (R84). It is read where it
@@ -269,7 +270,13 @@ pub enum StmtKind {
         value: Expr,
     },
     Call(Expr),
-    Return(Option<Expr>),
+    /// `return;`, `return value;`, or a guard with a trailing condition:
+    /// `return null if x__count_ni is null;` (R91), after which `x` is
+    /// known present.
+    Return {
+        value: Option<Expr>,
+        cond: Option<Expr>,
+    },
     Leave {
         target: Name,
         cond: Option<Expr>,

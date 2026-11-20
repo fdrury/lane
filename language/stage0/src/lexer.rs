@@ -37,7 +37,8 @@ pub enum Kw {
     On,
     Null,
     Is,
-    Otherwise,
+    // The last position of an array, inside an index (R99).
+    Last,
     Record,
     Choice,
     // Named text types and collections (R88, R92, R95).
@@ -147,17 +148,20 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("requires", KeywordKind::Contract, Kw::Requires),
     current("ensures", KeywordKind::Contract, Kw::Ensures),
     current("all", KeywordKind::Other, Kw::All),
+    // `x[last]`, `x[last - 1]`: the last position of what is indexed (R99).
+    current("last", KeywordKind::Other, Kw::Last),
     current("for", KeywordKind::Control, Kw::For),
     current("xor", KeywordKind::Operator, Kw::Xor),
     current("rem", KeywordKind::Operator, Kw::Rem),
     current("mod", KeywordKind::Operator, Kw::Mod),
     current("true", KeywordKind::Literal, Kw::True),
     current("false", KeywordKind::Literal, Kw::False),
-    // Records, choices, and nullable values (R79-R82, R91, R94).
+    // Records, choices, and nullable values (R79-R82, R94). There is no
+    // null default (R91): `otherwise` is gone, and the parser explains what
+    // to write instead (L0825).
     current("on", KeywordKind::Control, Kw::On),
     current("null", KeywordKind::Literal, Kw::Null),
     current("is", KeywordKind::Operator, Kw::Is),
-    current("otherwise", KeywordKind::Operator, Kw::Otherwise),
     current("record", KeywordKind::Declaration, Kw::Record),
     current("choice", KeywordKind::Declaration, Kw::Choice),
     // Named text types in recipes (R95) and the collection kinds (R92).
@@ -783,7 +787,7 @@ mod tests {
         Kw::On,
         Kw::Null,
         Kw::Is,
-        Kw::Otherwise,
+        Kw::Last,
         Kw::Record,
         Kw::Choice,
         Kw::Type,
@@ -827,7 +831,7 @@ mod tests {
             Kw::On => 26,
             Kw::Null => 27,
             Kw::Is => 28,
-            Kw::Otherwise => 29,
+            Kw::Last => 29,
             Kw::Record => 30,
             Kw::Choice => 31,
             Kw::Type => 32,
