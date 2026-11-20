@@ -458,7 +458,9 @@ impl Loader {
             let Some(recipe) = m.declared.get(&w) else {
                 continue;
             };
-            let seen = self.canonical.get(recipe).is_some_and(|c| mine.contains(c));
+            // Every file reads the language's own recipe.
+            let seen = recipe == crate::process::RECIPE_FILE
+                || self.canonical.get(recipe).is_some_and(|c| mine.contains(c));
             if !seen {
                 self.diags.push(
                     Diagnostic::error(
