@@ -136,7 +136,7 @@ review's "Promising" list.
 ## Language design
 
 #### LN-001: Error tracking can't be proved for feedback loops
-- Status: decision needed
+- Status: open; deferred by the owner (2026-11-20)
 - Source: review 11-18 #1; safety scorecard 1; notes OQ 10, R12 status
 - Rules: R12
 
@@ -147,7 +147,7 @@ Proposed: prove per-operation rounding only, give state variables a
 declared error invariant, and prototype a PID and a small EKF first.
 
 #### LN-002: A value's type comes from its name
-- Status: decision needed
+- Status: decided: a value's type and unit come from its name (owner, 2026-11-20)
 - Source: review 11-18 #12; safety scorecard 12; learnability (cheat-sheet test, "`__` has no single meaning", the representation letter, simplification 1); notes OQ 3, R1 status; AoC 2015 finding 8
 - Rules: R1, R3, R29, R44, R70, R89, R95
 
@@ -322,7 +322,7 @@ as proved, aren't designed. Most checks kept in the AoC days are of this
 kind (195 of 621 stores). D3 depends on it.
 
 #### LN-019: The prover must not decide the generated code
-- Status: decision needed
+- Status: decided (R110): the prover never changes the generated code
 - Source: review 11-18 #2; safety scorecard 2; notes OQ 15; certification D3 (c), section 5
 - Rules: R34, R100
 
@@ -825,7 +825,7 @@ Undoing steps reads
 ---
 
 #### LN-188: Magic numbers: may expressions contain number literals?
-- Status: decision needed
+- Status: decided (R108): number literals only in constant declarations, ranges and sizes, plus `0` and `1` in expressions; being built
 - Source: owner question, 2026-11-20
 - Rules: R14, R98
 
@@ -849,7 +849,7 @@ like Ada, store the used length with the text and zero the rest, so
 `.size()` is instant and trailing spaces are real characters.
 
 #### LN-190: A division stored where it converts rounds twice
-- Status: decision needed
+- Status: decided: a division stored where it converts names both roundings, one per operation (owner, 2026-11-20)
 - Source: rounding build (bc08b3c), `language/examples/units.lane`; notes open question 11
 - Rules: R25, R104
 
@@ -1008,7 +1008,7 @@ because `first` is 0. Fix: suggest `first + (width__count_i - 1)`, and
 make `first` inside the term L0826.
 
 #### LN-092: A text constant from a call needs its size written
-- Status: open
+- Status: decided (R109): a constant takes its size from its value; being built
 - Source: AoC 2016 finding 43
 - Rules: R42; L0609
 
@@ -1038,7 +1038,7 @@ and sections 4.5 and 13.7 still use `round_down`, `round_up` and
 `round_nearest`.
 
 #### LN-096: `point`, `of` and `offset` aren't reserved yet
-- Status: open
+- Status: decided (R101): the keyword is `reading`, reserved everywhere; being built
 - Source: notes R93 status
 - Rules: R93
 
