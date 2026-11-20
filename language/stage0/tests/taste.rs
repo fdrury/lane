@@ -37,8 +37,8 @@ impl Drop for Folder {
     }
 }
 
-/// Every AoC day (2015 except day 4 and 2016 except day 5, whose MD5
-/// loops are too slow for a debug build), with each of its `example` and
+/// Every AoC day except those that use the MD5 module (2015 day 4, 2016
+/// days 5 and 14: millions of hashes, too slow on the VM), with each of its `example` and
 /// `solve` procedures: `lane taste` prints exactly what `lane run` prints,
 /// on both streams, and exits with the same code. A day whose input is
 /// missing (inputs are personal and not in the repository) fails the same
@@ -48,14 +48,18 @@ fn taste_runs_every_aoc_day_exactly_like_run() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/advent-of-code");
     let reports = Folder::new("aoc");
     let mut jobs: Vec<(PathBuf, String, &str)> = Vec::new();
-    for (year, skip) in [("2015", "day04.lane"), ("2016", "day05.lane")] {
+    for year in ["2015", "2016"] {
         let dir = root.join(year);
         let mut days: Vec<PathBuf> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| {
                 let name = p.file_name().unwrap().to_string_lossy();
-                name.starts_with("day") && name.ends_with(".lane") && name != skip
+                name.starts_with("day")
+                    && name.ends_with(".lane")
+                    && !std::fs::read_to_string(p)
+                        .unwrap()
+                        .contains("use local common.md5")
             })
             .collect();
         days.sort();
