@@ -108,7 +108,7 @@ meaning.
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; review concerns open |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions and SI prefixes are declared in `.recipe` files and applied implicitly within the same quantity kind, computed exactly and rounded once at the destination. Every implicit conversion is listed in the compiler report. | Decided; implemented in stage 0 for scale factors (4.5); quantity kinds, SI prefixes, and offsets (°C/°F) not yet; "only when exact" proposal open |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_down()`, `.round_up()`, or `.round_nearest()` (ties to even). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implicit rounding implemented, rounding methods being built |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle; syntax open |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -182,8 +182,11 @@ meaning.
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; needs recipe ranges (R22, R86) first |
-| R99 | `last` names the last position of an array or view: `x[last]`, `x[last - 1]`, `line__text[last - 3 for 4]`. Negative indices don't exist; an index below the first position or past `last` is an error, never a wrap-around. | Decided; implemented in stage 0, natively too (10.1; L0826, lint L0907) |
+| R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; `last` implemented, anchors being built |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
+| R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; being built |
+| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; being built |
+| R103 | A record field may be marked `descending` in its recipe, reversing that field's order when records are compared (sets, maps, `<`). Other fields keep ascending order. | Decided; being built |
 
 ---
 
@@ -884,8 +887,8 @@ One family, each a generalization of the last:
    names the choice as its unit and takes no representation letter:
    `variable main__engine_state := STOPPED__ENGINE_STATE;`. Only `==`
    and `!=` against the same choice are allowed: no arithmetic, no
-   ordering, and no use as an index (L0810). An `ordered` form and
-   choice-indexed arrays are possible later.
+   ordering, and no arithmetic as an index; arrays may be indexed by a
+   choice itself (R102).
 2. **Flag:** the standard choice `{ false, true }`. Comparisons produce
    flags, and `and`, `or`, `not` operate on them. `true`/`false` are
    implemented in stage 0.
