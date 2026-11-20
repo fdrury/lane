@@ -56,8 +56,10 @@ enum Kind {
     Choice(String),
     /// An outcome (R38): handled only with `on`.
     Outcome(String),
-    /// A queue, set, or map (R92), by its full unit (`point_queue`).
-    Collection(String),
+    /// A queue, set, or map (R92), by its full unit (`point_queue`), and a
+    /// set's order if it declares one (R103, `OrderSpec::canonical`): the
+    /// order is part of the type, so sets with different orders differ.
+    Collection(String, Option<String>),
     /// The `null` literal.
     Null,
 }
@@ -330,9 +332,52 @@ impl Checker {
         }
     }
 
-    /// The outcome member a name is, with its outcome and position.
+    /// The outcome member a name is, with its outcome and position. A
+    /// local that clashes with the member (L0607) hides it in its block,
+    /// so its uses are the local's, with no follow-on errors (L0830).
     fn outcome_member(&self, norm: &str) -> Option<(String, usize)> {
+        if self.scopes.iter().any(|s| s.contains_key(norm)) {
+            return None;
+        }
         self.outcome_members.get(norm).cloned()
+    }
+
+    /// If `norm` is the name of an outcome or choice member (names ignore
+    /// case), the member as declared and what it belongs to:
+    /// ("LENGTH__MEASURED_LENGTH", "the outcome `Measured_Length`").
+    fn member_named(&self, norm: &str) -> Option<(String, String)> {
+        let in_outcome = self.outcomes.values().find_map(|t| {
+            let m = t.members.iter().find(|m| m.norm == norm)?;
+            Some((m.text.clone(), format!("the outcome `{}`", t.text)))
+        });
+        in_outcome.or_else(|| {
+            self.choices.values().find_map(|t| {
+                let m = t.members.iter().find(|m| m.norm == norm)?;
+                Some((m.text.clone(), format!("the choice `{}`", t.text)))
+            })
+        })
+    }
+
+    /// L0607 or L0604 for a value named like an outcome or choice member:
+    /// the message names the member, since nothing else in the name says
+    /// why it clashes.
+    fn member_clash(&mut self, code: &'static str, name: &Name) -> bool {
+        let Some((member, owner)) = self.member_named(&name.norm) else {
+            return false;
+        };
+        let unit = names::unit(&name.norm).unwrap_or("");
+        self.err_help(
+            code,
+            name.span,
+            format!(
+                "`{}` is the name of `{member}`, a member of {owner} (names ignore case)",
+                name.text
+            ),
+            format!(
+                "a value can't share its name with a member: name it after what it holds instead, e.g. `result__{unit}`"
+            ),
+        );
+        true
     }
 
     /// The size of the named text type a value name holds
@@ -372,7 +417,7 @@ impl Checker {
 
     fn coll_of(&self, ty: &Ty) -> Option<(CollKind, Ty, Option<Ty>)> {
         match &ty.kind {
-            Kind::Collection(unit) => self.coll_parts(unit),
+            Kind::Collection(unit, _) => self.coll_parts(unit),
             _ => None,
         }
     }
@@ -398,7 +443,7 @@ impl Checker {
         };
         if names::collection(unit).is_some() {
             return (
-                Kind::Collection(unit.to_string()),
+                Kind::Collection(unit.to_string(), None),
                 false,
                 Some(unit.to_string()),
             );
@@ -423,6 +468,196 @@ impl Checker {
         }
     }
 
+    /// A name's type with the order its declaration gives a set (R103):
+    /// the order is part of the set's type, so it travels with the name.
+    fn ordered(
+        &self,
+        (kind, nullable, unit): (Kind, bool, Option<String>),
+        order: &Option<OrderSpec>,
+    ) -> (Kind, bool, Option<String>) {
+        let kind = match kind {
+            Kind::Collection(u, _) => Kind::Collection(u, OrderSpec::text(order)),
+            other => other,
+        };
+        (kind, nullable, unit)
+    }
+
+    fn ordered_ty(&self, t: Ty, order: &Option<OrderSpec>) -> Ty {
+        let (kind, nullable, unit) = self.ordered((t.kind, t.nullable, t.unit), order);
+        Ty {
+            kind,
+            nullable,
+            unit,
+            ..t
+        }
+    }
+
+    /// `order (...)` after a name (R103): only a set takes one. A set of
+    /// records names every field exactly once, each with a direction; a
+    /// set of single values gives one direction, `order (descending)`.
+    /// Writing the default order (all ascending, in declaration order) is
+    /// an error, so an `order` clause always says something.
+    fn check_order(&mut self, name: &Name, order: &Option<OrderSpec>) {
+        let Some(order) = order else {
+            return;
+        };
+        let example = "e.g. `variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};`";
+        let inner = match names::collection_of(&name.norm) {
+            Some((CollKind::Set, inner)) => inner,
+            Some((CollKind::Map, _)) => {
+                self.err_help(
+                    "L0833",
+                    order.span,
+                    format!("`{}` is a map, and a map takes no `order`", name.text),
+                    "a map's keys are always sorted ascending (R88); to visit entries in another order, keep a set with the order you want beside it",
+                );
+                return;
+            }
+            Some((CollKind::Queue, _)) => {
+                self.err_help(
+                    "L0833",
+                    order.span,
+                    format!("`{}` is a queue, and a queue takes no `order`", name.text),
+                    "a queue keeps its items in the order they were added; a set with an `order` is a priority queue",
+                );
+                return;
+            }
+            None => {
+                self.err_help(
+                    "L0833",
+                    order.span,
+                    format!("`{}` is not a set, so it takes no `order`", name.text),
+                    "only a set chooses its sort order (R103)",
+                );
+                return;
+            }
+        };
+        for k in &order.keys {
+            if k.descending.is_none() {
+                let what = k
+                    .field
+                    .as_ref()
+                    .map_or(String::new(), |f| format!(" `{}`", f.text));
+                self.err_help(
+                    "L0833",
+                    k.span,
+                    format!("the order of `{}` needs a direction for{what}", name.text),
+                    "write `ascending` or `descending` after each field; neither is assumed",
+                );
+                return;
+            }
+        }
+        let fields = match self.type_kind(inner) {
+            Some(Kind::Record(r)) => self
+                .records
+                .get(&r)
+                .map(|t| (t.text.clone(), t.fields.clone())),
+            _ => None,
+        };
+        let Some((record, fields)) = fields else {
+            // A set of single values: one direction, no field.
+            let ok = match order.keys.as_slice() {
+                [k] => k.field.is_none(),
+                _ => false,
+            };
+            if !ok {
+                self.err_help(
+                    "L0833",
+                    order.span,
+                    format!(
+                        "the items of `{}` are single values (`{inner}`), so its order is one direction",
+                        name.text
+                    ),
+                    "write `order (descending)`; without an `order`, the items are ascending",
+                );
+            } else if order.keys[0].descending == Some(false) {
+                self.err_help(
+                    "L0833",
+                    order.span,
+                    format!(
+                        "`order (ascending)` is the order `{}` has without it",
+                        name.text
+                    ),
+                    "leave the `order` out, or write `order (descending)`",
+                );
+            }
+            return;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for k in &order.keys {
+            let Some(f) = &k.field else {
+                self.err_help(
+                    "L0833",
+                    k.span,
+                    format!("the items of `{}` are `{record}` records, so each part of the order names a field", name.text),
+                    example,
+                );
+                return;
+            };
+            if !fields.iter().any(|x| x.name.norm == f.norm) {
+                let list: Vec<String> = fields
+                    .iter()
+                    .map(|x| format!("`{}`", x.name.text))
+                    .collect();
+                self.err_help(
+                    "L0833",
+                    f.span,
+                    format!("`{record}` has no field `{}`", f.text),
+                    format!("its fields are {}", list.join(", ")),
+                );
+                return;
+            }
+            if seen.contains(&f.norm) {
+                self.err_help(
+                    "L0833",
+                    f.span,
+                    format!(
+                        "`{}` is named twice in the order of `{}`",
+                        f.text, name.text
+                    ),
+                    "name each field exactly once",
+                );
+                return;
+            }
+            seen.push(f.norm.clone());
+        }
+        let missing: Vec<String> = fields
+            .iter()
+            .filter(|x| !seen.contains(&x.name.norm))
+            .map(|x| format!("`{}`", x.name.text))
+            .collect();
+        if !missing.is_empty() {
+            self.err_help(
+                "L0833",
+                order.span,
+                format!(
+                    "the order of `{}` leaves out {}: it names every field of `{record}` exactly once",
+                    name.text,
+                    missing.join(", ")
+                ),
+                "so items that differ in any field are different items; give each field a direction",
+            );
+            return;
+        }
+        let default = order.keys.iter().all(|k| k.descending == Some(false))
+            && order
+                .keys
+                .iter()
+                .zip(&fields)
+                .all(|(k, f)| k.field.as_ref().is_some_and(|n| n.norm == f.name.norm));
+        if default {
+            self.err_help(
+                "L0833",
+                order.span,
+                format!(
+                    "this is the order `{}` has without it: every field ascending, in declaration order",
+                    name.text
+                ),
+                "leave the `order` out, or give the order you want",
+            );
+        }
+    }
+
     fn describe(&self, ty: &Ty) -> String {
         let base = match &ty.kind {
             Kind::Record(r) => format!(
@@ -438,12 +673,16 @@ impl Checker {
                 self.outcomes.get(o).map_or(o.as_str(), |t| t.text.as_str())
             ),
             Kind::Null => return "`null`".into(),
-            Kind::Collection(unit) => match (names::collection(unit), self.coll_parts(unit)) {
+            Kind::Collection(unit, order) => match (names::collection(unit), self.coll_parts(unit))
+            {
                 (Some((CollKind::Map, inner)), _) => match names::map_parts(inner) {
                     Some((k, v)) => format!("map from `{k}` to `{v}`"),
                     None => "map".into(),
                 },
-                (Some((kind, inner)), _) => format!("{} of `{inner}`", kind.word()),
+                (Some((kind, inner)), _) => match order {
+                    Some(o) => format!("{} of `{inner}` in `order ({o})`", kind.word()),
+                    None => format!("{} of `{inner}`", kind.word()),
+                },
                 _ => "collection".into(),
             },
             Kind::Plain => match &ty.unit {
@@ -496,7 +735,7 @@ impl Checker {
             ExprKind::Index { base, .. }
                 if self
                     .lookup(&base.norm)
-                    .is_some_and(|s| matches!(s.ty, Kind::Collection(_))) =>
+                    .is_some_and(|s| matches!(s.ty, Kind::Collection(..))) =>
             {
                 // `m[key]`: the value, or null if the key is missing.
                 let unit = self.lookup(&base.norm).and_then(|s| s.unit.clone());
@@ -809,11 +1048,13 @@ impl Checker {
             return;
         }
         if self.globals.contains_key(&name.norm) {
-            self.err(
-                "L0604",
-                name.span,
-                format!("`{}` is already declared (names ignore case)", name.text),
-            );
+            if !self.member_clash("L0604", name) {
+                self.err(
+                    "L0604",
+                    name.span,
+                    format!("`{}` is already declared (names ignore case)", name.text),
+                );
+            }
             return;
         }
         self.globals.insert(name.norm.clone(), sym);
@@ -831,15 +1072,18 @@ impl Checker {
                     .map(|p| {
                         (
                             p.name.text.clone(),
-                            self.name_full_ty(
-                                &p.name.norm,
-                                self.value_dims(&p.name.norm, p.dims.len()),
+                            self.ordered_ty(
+                                self.name_full_ty(
+                                    &p.name.norm,
+                                    self.value_dims(&p.name.norm, p.dims.len()),
+                                ),
+                                &p.order,
                             ),
                         )
                     })
                     .collect();
                 if f.result.is_some() {
-                    sym = sym.typed(self.name_ty(&f.name.norm));
+                    sym = sym.typed(self.ordered(self.name_ty(&f.name.norm), &f.result_order));
                 }
                 self.declare_global(&f.name, sym);
                 self.imported
@@ -856,7 +1100,7 @@ impl Checker {
                     true,
                     const_value,
                 )
-                .typed(self.name_ty(&d.name.norm))
+                .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
                 .indexed_by(self.dim_choices(&d.dims));
                 self.declare_global(&d.name, sym);
                 self.imported
@@ -906,21 +1150,24 @@ impl Checker {
                     format!("`{}` is already declared (names ignore case)", name.text),
                 );
             } else {
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0607",
-                        name.span,
-                        format!("`{}` shadows a name from an enclosing scope", name.text),
-                    )
-                    .with_help(
-                        "names ignore case, so this also clashes with any spelling of it outside this block (`LIMIT__COUNT_I` and `limit__count_i` are one name); choose a different name",
-                    ),
-                );
+                // A member of an outcome or choice is named in the message.
+                if !self.member_clash("L0607", name) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0607",
+                            name.span,
+                            format!("`{}` shadows a name from an enclosing scope", name.text),
+                        )
+                        .with_help(
+                            "names ignore case, so this also clashes with any spelling of it outside this block (`LIMIT__COUNT_I` and `limit__count_i` are one name); choose a different name",
+                        ),
+                    );
+                }
                 // The clash is reported once. The new name is still declared
                 // here, so its uses in this block find it rather than the
-                // outer name, and nothing follows only from the clash
-                // (a read-only outer constant, L0606; a global, L0614; a
-                // different type).
+                // outer name (or the member), and nothing follows only from
+                // the clash (a read-only outer constant, L0606; a global,
+                // L0614; a different type; a member's value, L0830).
                 self.scopes
                     .last_mut()
                     .expect("scope")
@@ -1142,7 +1389,7 @@ impl Checker {
             ExprKind::First | ExprKind::Last { .. } | ExprKind::Restarts(_) => true,
             // `x.size()` of an array or text, not of a collection.
             ExprKind::Length { base, used: true } => {
-                !matches!(self.ty_of(base, true).kind, Kind::Collection(_))
+                !matches!(self.ty_of(base, true).kind, Kind::Collection(..))
             }
             _ => false,
         };
@@ -1704,7 +1951,7 @@ impl Checker {
                         true,
                         const_value,
                     )
-                    .typed(self.name_ty(&d.name.norm))
+                    .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
                     .indexed_by(self.dim_choices(&d.dims));
                     self.declare_global(&d.name, sym);
                 }
@@ -1757,15 +2004,18 @@ impl Checker {
                         .map(|p| {
                             (
                                 p.name.text.clone(),
-                                self.name_full_ty(
-                                    &p.name.norm,
-                                    self.value_dims(&p.name.norm, p.dims.len()),
+                                self.ordered_ty(
+                                    self.name_full_ty(
+                                        &p.name.norm,
+                                        self.value_dims(&p.name.norm, p.dims.len()),
+                                    ),
+                                    &p.order,
                                 ),
                             )
                         })
                         .collect();
                     if f.result.is_some() {
-                        sym = sym.typed(self.name_ty(&f.name.norm));
+                        sym = sym.typed(self.ordered(self.name_ty(&f.name.norm), &f.result_order));
                     }
                     self.declare_global(&f.name, sym);
                 }
@@ -1909,6 +2159,7 @@ impl Checker {
     }
 
     fn check_decl_body(&mut self, d: &Decl) {
+        self.check_order(&d.name, &d.order);
         if let Some((kind, _)) = names::collection_of(&d.name.norm) {
             self.check_collection_decl(d, kind);
             return;
@@ -1930,7 +2181,7 @@ impl Checker {
         if let Some(n) = self.text_size(&d.name.norm) {
             sizes.push(n);
         }
-        let want = self.name_full_ty(&d.name.norm, 0);
+        let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
         let choices = self.dim_choices(&d.dims);
         self.check_init(&d.init, &sizes, &choices, &want, &d.name.text);
     }
@@ -1939,7 +2190,7 @@ impl Checker {
     /// and an empty list, the starting items one per line, or another
     /// collection of the same kind.
     fn check_collection_decl(&mut self, d: &Decl, kind: CollKind) {
-        let want = self.name_full_ty(&d.name.norm, 0);
+        let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
         for dim in &d.dims {
             if self.dim_choice(dim).is_some() {
                 self.err_help(
@@ -2279,11 +2530,32 @@ impl Checker {
         if !kinds {
             return;
         }
+        // R103: a set's order is part of its type.
+        if let (Kind::Collection(u, a), Kind::Collection(v, b)) = (&want.kind, &got.kind) {
+            if u == v && a != b {
+                let say = |o: &Option<String>| match o {
+                    Some(o) => format!("`order ({o})`"),
+                    None => "the default, ascending order".to_string(),
+                };
+                self.err_help(
+                    "L0833",
+                    e.span,
+                    format!(
+                        "`{what}` is sorted in {}, but this set is sorted in {}",
+                        say(a),
+                        say(b)
+                    ),
+                    "a set's order is part of its type: declare both with the same `order`",
+                );
+                return;
+            }
+        }
         let mismatch = match (&want.kind, &got.kind) {
             (Kind::Unknown, _) | (_, Kind::Unknown) => false,
             (Kind::Plain, Kind::Plain) => false,
             (a, b) => a != b,
         };
+
         if mismatch {
             let (w, g) = (
                 self.describe(&Ty {
@@ -2373,10 +2645,24 @@ impl Checker {
         self.result = f
             .result
             .as_ref()
-            .map(|r| self.name_full_ty(&r.norm, usize::MAX))
+            .map(|r| self.ordered_ty(self.name_full_ty(&r.norm, usize::MAX), &f.result_order))
             .map(|t| Ty { dims: None, ..t });
+        match (&f.result, &f.result_order) {
+            (Some(r), order) => self.check_order(r, order),
+            (None, Some(order)) => self.err_help(
+                "L0833",
+                order.span,
+                format!(
+                    "procedure `{}` has no result, so it takes no `order`",
+                    f.name.text
+                ),
+                "an `order` after the parameters belongs to a function that returns a set",
+            ),
+            (None, None) => {}
+        }
         for p in &f.params {
             self.check_value_name(&p.name, false);
+            self.check_order(&p.name, &p.order);
             for d in p.dims.iter().flatten() {
                 self.expr(d);
             }
@@ -2389,8 +2675,8 @@ impl Checker {
                 );
             }
             let dims = self.value_dims(&p.name.norm, p.dims.len());
-            let sym =
-                Sym::value(SymKind::Param, dims, false, None).typed(self.name_ty(&p.name.norm));
+            let sym = Sym::value(SymKind::Param, dims, false, None)
+                .typed(self.ordered(self.name_ty(&p.name.norm), &p.order));
             self.declare_local(&p.name, sym);
         }
         for e in &f.requires {
@@ -2401,8 +2687,8 @@ impl Checker {
         if let Some(r) = &f.result {
             // The function's own name stands for its result here (it
             // intentionally hides the function itself).
-            let sym =
-                Sym::value(SymKind::Constant, usize::MAX, false, None).typed(self.name_ty(&r.norm));
+            let sym = Sym::value(SymKind::Constant, usize::MAX, false, None)
+                .typed(self.ordered(self.name_ty(&r.norm), &f.result_order));
             self.scopes
                 .last_mut()
                 .expect("scope")
@@ -2503,6 +2789,14 @@ impl Checker {
             | StmtKind::Restart { cond: Some(c), .. }
             | StmtKind::Return { cond: Some(c), .. } = &s.kind
             {
+                let known = not_null_when(c, false);
+                self.proven.extend(known);
+            }
+            // A context with one arm and no `else`, which never leaves to
+            // the lines after it, is a guard too: they run only when its
+            // condition was false (`start context_x if x is null { ...;
+            // return ...; } end context_x`).
+            if let Some(c) = guard_context(s) {
                 let known = not_null_when(c, false);
                 self.proven.extend(known);
             }
@@ -2648,7 +2942,7 @@ impl Checker {
                     false,
                     const_value,
                 )
-                .typed(self.name_ty(&d.name.norm))
+                .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
                 .indexed_by(self.dim_choices(&d.dims));
                 self.declare_local(&d.name, sym);
             }
@@ -2848,7 +3142,7 @@ impl Checker {
                             Kind::Record(_)
                                 | Kind::Choice(_)
                                 | Kind::Outcome(_)
-                                | Kind::Collection(_)
+                                | Kind::Collection(..)
                         )
                     };
                     let kinds_differ = item_ty.0 != element.kind
@@ -3175,7 +3469,7 @@ impl Checker {
 
     fn is_collection_name(&self, norm: &str) -> bool {
         self.lookup(norm)
-            .is_some_and(|s| matches!(s.ty, Kind::Collection(_)))
+            .is_some_and(|s| matches!(s.ty, Kind::Collection(..)))
     }
 
     /// Does a path go through a map's value (`m[key].field`)?
@@ -3450,7 +3744,7 @@ impl Checker {
             }
         }
         let b = self.ty_of(base, true);
-        let not_array = matches!(b.kind, Kind::Collection(_) | Kind::Null) || b.dims == Some(0);
+        let not_array = matches!(b.kind, Kind::Collection(..) | Kind::Null) || b.dims == Some(0);
         if not_array {
             let desc = self.describe(&b);
             self.err_help(
@@ -3836,7 +4130,7 @@ impl Checker {
                 }
                 let special = matches!(
                     t.kind,
-                    Kind::Record(_) | Kind::Choice(_) | Kind::Collection(_)
+                    Kind::Record(_) | Kind::Choice(_) | Kind::Collection(..)
                 );
                 if b.name != "print" && special {
                     let desc = self.describe(&t);
@@ -4006,7 +4300,7 @@ impl Checker {
         };
         let text = usize::from(self.text_size(&base.norm).is_some());
         sym.kind != SymKind::Function
-            && !matches!(sym.ty, Kind::Collection(_))
+            && !matches!(sym.ty, Kind::Collection(..))
             && sym.dims != usize::MAX
             && !indices.is_empty()
             && indices.len() + text < sym.dims
@@ -4250,7 +4544,7 @@ impl Checker {
                 ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
                     None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
                     // A collection's capacity and size (R58).
-                    Some(sym) if matches!(sym.ty, Kind::Collection(_)) => {}
+                    Some(sym) if matches!(sym.ty, Kind::Collection(..)) => {}
                     Some(sym) if sym.dims == 0 => self.err(
                         "L0609",
                         n.span,
@@ -4280,7 +4574,7 @@ impl Checker {
                 _ => {
                     self.read(base);
                     let t = self.ty_of(base, true);
-                    if t.dims == Some(0) && !matches!(t.kind, Kind::Collection(_)) {
+                    if t.dims == Some(0) && !matches!(t.kind, Kind::Collection(..)) {
                         self.err_help(
                             "L0609",
                             base.span,
@@ -4369,7 +4663,7 @@ impl Checker {
                 let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
                 if [&lt, &rt]
                     .iter()
-                    .any(|t| matches!(t.kind, Kind::Collection(_)))
+                    .any(|t| matches!(t.kind, Kind::Collection(..)))
                 {
                     self.err_help(
                         "L0810",
@@ -4464,7 +4758,7 @@ impl Checker {
         };
         let indexed = match &base.kind {
             ExprKind::Name(n) | ExprKind::Index { base: n, .. } => self.is_collection_name(&n.norm),
-            _ => matches!(self.ty_of(base, true).kind, Kind::Collection(_)),
+            _ => matches!(self.ty_of(base, true).kind, Kind::Collection(..)),
         };
         if indexed {
             self.err_help(
@@ -5229,6 +5523,28 @@ fn exit_only(b: &Block) -> bool {
                     cond: None
                 }
         )
+}
+
+/// The condition of a context that acts as a guard (R82): one arm, no
+/// `else`, not a for-each, and every path through the arm ends in
+/// `return`, in leaving or restarting an enclosing context, or in
+/// restarting this one (which tests the condition again), never in
+/// leaving it. Control reaches the lines after it only when the condition
+/// was false.
+fn guard_context(s: &Stmt) -> Option<&Expr> {
+    match &s.kind {
+        StmtKind::Context {
+            name,
+            each: None,
+            arms,
+            default: None,
+            ..
+        } if arms.len() == 1 => {
+            let arm = &arms[0];
+            (terminates(&arm.body) && !leaves(&arm.body, &name.norm)).then_some(&arm.cond)
+        }
+        _ => None,
+    }
 }
 
 /// Does anything in the block `leave` the named context?

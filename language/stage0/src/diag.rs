@@ -152,7 +152,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0103",
         "Invalid escape sequence",
-        "Strings support only these escapes: \\\\  \\\"  \\n  \\t",
+        "Text and character literals support only these escapes: `\\\\` (a backslash), \
+      `\\\"` (a quote), `\\n` (a line break), `\\t` (a tab), and `\\r` (a carriage return). \
+      Each is one character, so `\"\\r\"` is a character: \
+      `leave context_x if symbol__character == \"\\r\";` skips the carriage return of a \
+      CRLF line break.\n\
+      Fix: write one of these, or `\\\\` for a backslash itself.",
     ),
     (
         "L0104",
@@ -462,7 +467,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0604",
         "Duplicate declaration",
         "This name is already declared in the same scope. Names are case-insensitive (R28), \
-      so `Speed__knots_i` and `speed__knots_i` are the same name.",
+      so `Speed__knots_i` and `speed__knots_i` are the same name. A module-level value \
+      named like an outcome or choice member (`LENGTH__MEASURED_LENGTH`) clashes with the \
+      member, which the message names (see L0607).",
+
     ),
     (
         "L0605",
@@ -498,7 +506,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0607",
         "Shadowing is not allowed",
         "A local declaration may not reuse a name from an enclosing scope, including global \
-      names and parameters.",
+      names and parameters.\n\
+      The members of outcomes and choices are global names too, and names ignore case \
+      (R28), so a value can't take a member's name: in an outcome `Measured_Length` with the \
+      member `LENGTH__MEASURED_LENGTH`, a parameter `length__measured_length` is that \
+      member's name. The message names the member and its outcome or choice, and the \
+      value's uses in its block are the value's, so nothing else is reported for them.\n\
+      Fix: name the value after what it holds (`result__measured_length`). A member whose \
+      description is a likely value name (`length`, `marker`) invites this clash; a \
+      fuller description (`MEASURED__MEASURED_LENGTH`) avoids it.",
     ),
     (
         "L0608",
@@ -1015,7 +1031,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (also through `and`, and in later arms after `if x is null { ... }`);\n\
       - a guard: after `leave context_c if x is null;` (or `restart`, or `return null if \
       x is null;` in a function, or `if (x is null) or (y is null)`), `x` is present for \
-      the rest of the block.\n\
+      the rest of the block;\n\
+      - a context that acts as a guard: after `start context_c if x is null { ...; \
+      return ...; } end context_c`, with one arm, no `else`, and every path through the \
+      arm ending in `return` or in leaving an enclosing context (never `leave context_c`), \
+      `x` is present for the rest of the block, as after a one-line guard.\n\
       There is no default (R91, L0825).\n\
       The check is simple and deliberately conservative: a proof covers a variable or \
       field path, not an array element or a call. It holds, in statement order, until \
@@ -1229,6 +1249,34 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       used (`null :=` doesn't apply), and a built outcome must be stored, returned, or passed \
       on. Failures are outcomes; ordinary absence (a `find` with no match) is a nullable value \
       (R82).",
+    ),
+    (
+        "L0833",
+        "A set's order",
+        "A set is sorted (R88). Without an `order` clause its items are ascending: numbers \
+      numerically, text by ASCII, records field by field in declaration order. A set may \
+      choose its own order instead (R103), after its name and capacity:\n\
+      \n\
+      variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};\n\
+      variable seen__count_i_set[100] order (descending) := {};\n\
+      \n\
+      - A set of records names every field of the record exactly once, each with \
+      `ascending` or `descending` (neither is assumed), so items that differ in any field \
+      are different items. The first field decides, then the next, and so on.\n\
+      - A set of single values (numbers, characters, a named text type, a choice) gives \
+      one direction and no field: `order (descending)`.\n\
+      - An `order` identical to the default (every field ascending, in declaration order, \
+      or `order (ascending)`) is an error: leave it out.\n\
+      - Only a set takes `order`. A map's keys are always ascending, and a queue keeps the \
+      order its items were added in.\n\
+      - The order is part of the set's type: a set is assigned, copied, passed, or returned \
+      only where a set with the same order is expected. A parameter or a function's result \
+      writes it too: `procedure show(tallies__letter_count_set order (count__count_i \
+      descending, letter__character ascending))`, `function top__letter_count_set(...) order \
+      (...)`.\n\
+      It applies everywhere the set is ordered: `first()`, `last()`, `without_first()`, \
+      `without_last()`, `contains`, `index_of`, printing, and iteration. A set read with \
+      `first()` and `without_first()` is a priority queue in that order.",
     ),
     (
         "L0840",

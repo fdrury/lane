@@ -27,6 +27,8 @@ mod ranges;
 mod span;
 mod taster;
 #[cfg(test)]
+mod tests_days_6_10;
+#[cfg(test)]
 mod tests_outcomes;
 #[cfg(test)]
 mod tests_ranges;

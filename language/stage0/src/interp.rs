@@ -32,7 +32,7 @@ pub enum Value {
         value: u64,
         width: u8,
     },
-    Array(Rc<Vec<Value>>),
+    Array(Arr),
     /// No value, held by a nullable name (R82).
     Null,
     /// A choice member (R80). Members are numbered in order; the name is
@@ -50,7 +50,102 @@ pub enum Value {
 impl Value {
     /// An array of these items.
     pub(crate) fn array(items: Vec<Value>) -> Value {
-        Value::Array(Rc::new(items))
+        Value::Array(Arr::new(items))
+    }
+
+    /// The value to keep in a variable, a field, an element, or a
+    /// collection: a view's window copied out of its array (R84), so a
+    /// kept value never holds a large array alive or makes a later change
+    /// to it copy the whole array. Anything else is itself.
+    pub(crate) fn kept(self) -> Value {
+        match self {
+            Value::Array(a) if !a.is_whole() => Value::array(a.to_vec()),
+            other => other,
+        }
+    }
+}
+
+/// The items of an array value: shared (`Rc`), and possibly a window of a
+/// larger array (a view, R84: a pointer and a length). Making a view
+/// copies nothing; a view is only ever read, and changing an array that
+/// is a window copies the window first (`make_mut`).
+#[derive(Clone)]
+pub struct Arr {
+    data: Rc<Vec<Value>>,
+    start: usize,
+    len: usize,
+}
+
+impl Arr {
+    pub(crate) fn new(items: Vec<Value>) -> Arr {
+        let len = items.len();
+        Arr {
+            data: Rc::new(items),
+            start: 0,
+            len,
+        }
+    }
+
+    /// Is this the whole of its array, not a window of a larger one?
+    pub(crate) fn is_whole(&self) -> bool {
+        self.start == 0 && self.len == self.data.len()
+    }
+
+    /// The window of `len` items from `start` (checked by the caller),
+    /// sharing the items.
+    pub(crate) fn window(&self, start: usize, len: usize) -> Arr {
+        debug_assert!(start + len <= self.len);
+        Arr {
+            data: Rc::clone(&self.data),
+            start: self.start + start,
+            len,
+        }
+    }
+
+    /// The items, for changing: copied first if they are shared or a
+    /// window (copy on write, as `Rc::make_mut`).
+    pub(crate) fn make_mut(&mut self) -> &mut [Value] {
+        if !self.is_whole() {
+            *self = Arr::new(self.to_vec());
+        }
+        Rc::make_mut(&mut self.data).as_mut_slice()
+    }
+
+    /// Pad (or cut) to `n` items of `fill`, copying first as `make_mut`.
+    pub(crate) fn resize(&mut self, n: usize, fill: Value) {
+        if !self.is_whole() {
+            *self = Arr::new(self.to_vec());
+        }
+        Rc::make_mut(&mut self.data).resize(n, fill);
+        self.len = n;
+    }
+
+    /// The items, taken out without a copy when nothing else shares them.
+    pub(crate) fn into_vec(self) -> Vec<Value> {
+        if self.is_whole() {
+            Rc::unwrap_or_clone(self.data)
+        } else {
+            self.to_vec()
+        }
+    }
+}
+
+impl std::ops::Deref for Arr {
+    type Target = [Value];
+    fn deref(&self) -> &[Value] {
+        &self.data[self.start..self.start + self.len]
+    }
+}
+
+impl PartialEq for Arr {
+    fn eq(&self, other: &Arr) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for Arr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
     }
 }
 
@@ -174,7 +269,7 @@ pub(crate) fn navigate_mut<'v>(
                                 ),
                             ));
                         }
-                        &mut Rc::make_mut(items)[i as usize]
+                        &mut items.make_mut()[i as usize]
                     }
                     _ => return Err(rt("L1010", span, "indexing something that is not an array")),
                 }
@@ -424,6 +519,14 @@ impl<'a> Interp<'a> {
     }
 
     fn decl_value(&mut self, d: &Decl) -> R<Value> {
+        // A collection (R92), with a set's order (R103): the one size is
+        // its capacity.
+        if let Some(spec) =
+            collections::spec_with_order(&d.name.norm, &d.order, &self.texts, &self.records)
+        {
+            let capacity = self.int(&d.dims[0])?;
+            return self.make_collection(spec, capacity, &d.init, d.span);
+        }
         self.fitted(&d.name.norm, &d.dims, &d.init, d.span)
     }
 
@@ -508,7 +611,8 @@ impl<'a> Interp<'a> {
                 "convert explicitly with `to_bits{width}(to_count(x))`"
             ))),
             Value::Array(items) => Ok(Value::array(
-                Rc::unwrap_or_clone(items)
+                items
+                    .into_vec()
                     .into_iter()
                     .map(|i| Self::size_bits(i, width, span))
                     .collect::<R<Vec<_>>>()?,
@@ -546,7 +650,7 @@ impl<'a> Interp<'a> {
                         if items.len() > n {
                             return Err(rt("L0620", e.span, "text is longer than the array"));
                         }
-                        Rc::make_mut(items).resize(n, Value::Char(b' '));
+                        items.resize(n, Value::Char(b' '));
                     } else if items.len() != n {
                         return Err(rt(
                             "L1011",
@@ -555,7 +659,7 @@ impl<'a> Interp<'a> {
                         ));
                     }
                 }
-                Ok(v)
+                Ok(v.kept())
             }
             Init::Fill { value, .. } => {
                 let v = self.eval(value)?;
@@ -671,7 +775,7 @@ impl<'a> Interp<'a> {
         // A nullable name holds either `null` or a value (the checker
         // allows `null` only in nullable names).
         if value == Value::Null || *v == Value::Null {
-            *v = value;
+            *v = value.kept();
             return Ok(());
         }
         // Collections copy their items; the target keeps its capacity.
@@ -722,7 +826,7 @@ impl<'a> Interp<'a> {
                 && a.iter().all(|x| matches!(x, Value::Char(_)));
             if is_text && b.len() < a.len() {
                 // Shorter text is padded with spaces (R21).
-                Rc::make_mut(b).resize(a.len(), Value::Char(b' '));
+                b.resize(a.len(), Value::Char(b' '));
             } else if a.len() != b.len() {
                 return Err(rt(
                     "L1011",
@@ -736,7 +840,7 @@ impl<'a> Interp<'a> {
                 .with_help("text longer than its array is never truncated silently"));
             }
         }
-        *v = value;
+        *v = value.kept();
         Ok(())
     }
 

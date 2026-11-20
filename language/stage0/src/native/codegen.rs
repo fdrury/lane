@@ -38,6 +38,7 @@ use super::runtime::{encode_record, placeholder, Runtime, STACK_BYTES};
 use super::x86::{Alu, Asm, Cond, Label, Mem, Reg, Shift, Symbol, Width};
 use crate::ast::*;
 use crate::builtins::Method;
+use crate::collections::SortKey;
 use crate::diag::{render_human, Diagnostic};
 use crate::interp::{mask, Interp, Value};
 use crate::names::{self, CollKind};
@@ -180,6 +181,10 @@ struct CollTy {
     item: Sc,
     /// A map's values (unused for a queue or set).
     value: Sc,
+    /// A set's own order (R103): 0 for the default (R88), otherwise one
+    /// more than its position in `Codegen::orders`. Part of the type, so
+    /// sets with different orders never share code or storage.
+    order: u16,
 }
 
 impl Ty {
@@ -588,8 +593,10 @@ struct Cg<'p> {
     text_aggs: HashMap<u32, Sc>,
     /// Comparison and search routines for set items and map keys, emitted
     /// after the program (see `coll.rs`).
-    routines: HashMap<(bool, Sc), Label>,
-    pending_routines: Vec<(Label, bool, Sc)>,
+    routines: HashMap<(bool, Sc, u16), Label>,
+    pending_routines: Vec<(Label, bool, Sc, u16)>,
+    /// The orders sets declare (R103), numbered from 1 by `CollTy::order`.
+    orders: Vec<Rc<[SortKey]>>,
 }
 
 /// A compiled program.
@@ -647,6 +654,7 @@ pub fn build_files(
         text_aggs: HashMap::new(),
         routines: HashMap::new(),
         pending_routines: Vec::new(),
+        orders: Vec::new(),
     };
     for item in &program.items {
         match item {
@@ -957,7 +965,10 @@ impl<'p> Cg<'p> {
     /// whole numbers.
     fn param_ty(&mut self, p: &Param) -> CR<Ty> {
         let elem = match self.implied(&p.name, p.name.span)? {
-            Some(Implied::Coll(c)) => return Ok(Ty::C(c, None)),
+            Some(Implied::Coll(c)) => {
+                let c = self.with_order(c, &p.name, &p.order);
+                return Ok(Ty::C(c, None));
+            }
             Some(Implied::Named(n)) => {
                 // Text of exactly `n` characters: the caller fits it.
                 let mut dims = vec![Dim::Dynamic; p.dims.len()];
@@ -2248,7 +2259,11 @@ impl<'p> Cg<'p> {
         };
         let global = self.f.is_init;
         match self.implied(&d.name, d.name.span)? {
-            Some(Implied::Coll(ct)) => return self.decl_coll(d, ct),
+            Some(Implied::Coll(ct)) => {
+                let ct = self.with_order(ct, &d.name, &d.order);
+                return self.decl_coll(d, ct);
+            }
+
             Some(Implied::Named(n)) => return self.decl_named_text(d, n),
             _ => {}
         }
@@ -3030,6 +3045,14 @@ impl<'p> Cg<'p> {
     /// A path argument as (slot holding its address, slot holding its
     /// length), as the VM displays it: text without trailing spaces.
     fn text_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
+        self.text_arg_with(e, true)
+    }
+
+    /// Text as (address slot, length slot): without its trailing spaces
+    /// (`trim`), or whole, for a routine that reads only as far as it
+    /// needs (`find`, `starts_with`, `parse_integer`), so a view to the
+    /// end of a long text costs no more than a short one.
+    pub(super) fn text_arg_with(&mut self, e: &'p Expr, trim: bool) -> CR<(Loc, Loc)> {
         let (p, n) = (self.temp(), self.temp());
         if self.is_array(e)? {
             let r = self.arr(e)?;
@@ -3039,7 +3062,11 @@ impl<'p> Cg<'p> {
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
             self.dim(Rdx, r.dims[0]);
-            self.a.call(self.rt.text_size);
+            if trim {
+                self.a.call(self.rt.text_size);
+            } else {
+                self.a.mov_rr(W64, Rax, Rdx);
+            }
             self.a.store(W64, n.mem(0), Rax);
         } else {
             let v = self.expr(e)?;

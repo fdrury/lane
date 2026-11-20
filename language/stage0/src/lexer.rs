@@ -60,6 +60,11 @@ pub enum Kw {
     // Ranges of whole numbers (R22, R98): `range 0 to 9`, `range ?`.
     Range,
     To,
+    // A set's sort order (R103): `order (count__count_i descending,
+    // letter__character ascending)`.
+    Order,
+    Ascending,
+    Descending,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
 }
@@ -228,6 +233,13 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `range ?` for a local whose range the compiler calculates.
     current("range", KeywordKind::Declaration, Kw::Range),
     current("to", KeywordKind::Declaration, Kw::To),
+    // A set's sort order (R103), after its name and capacity:
+    // `variable common__letter_count_set[26] order (count__count_i
+    // descending, letter__character ascending) := {};`, or `order
+    // (descending)` for a set of single values.
+    current("order", KeywordKind::Declaration, Kw::Order),
+    current("ascending", KeywordKind::Declaration, Kw::Ascending),
+    current("descending", KeywordKind::Declaration, Kw::Descending),
     // Reserved, but the construct is not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
 ];
@@ -600,6 +612,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         Some(b'"') => value.push('"'),
                         Some(b'n') => value.push('\n'),
                         Some(b't') => value.push('\t'),
+                        Some(b'r') => value.push('\r'),
                         other => {
                             let span = Span {
                                 line: esc_line,
@@ -813,7 +826,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 47] = [
+    const ALL_KW: [Kw; 50] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -861,6 +874,9 @@ mod tests {
         Kw::Gives,
         Kw::Range,
         Kw::To,
+        Kw::Order,
+        Kw::Ascending,
+        Kw::Descending,
     ];
 
     fn position(k: Kw) -> usize {
@@ -912,6 +928,9 @@ mod tests {
             Kw::Gives => 44,
             Kw::Range => 45,
             Kw::To => 46,
+            Kw::Order => 47,
+            Kw::Ascending => 48,
+            Kw::Descending => 49,
         }
     }
 

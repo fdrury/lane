@@ -22,6 +22,7 @@ syn keyword laneDeclaration constant variable function procedure void record cho
 " Imports (R26) and outcomes (R38).
 syn keyword laneDeclaration use local lib outcome gives
 syn keyword laneDeclaration range to
+syn keyword laneDeclaration order ascending descending
 " Contextual keywords: words only in a reading scale (R101), not reserved.
 syn keyword laneDeclaration point of offset
 syn keyword laneControl     in return start end leave restart if else for compare on

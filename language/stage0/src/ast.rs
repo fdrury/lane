@@ -335,6 +335,56 @@ impl RangeSpec {
     }
 }
 
+/// A set's sort order (R103), after its name and capacity:
+/// `order (count__count_i descending, letter__character ascending)` for a
+/// set of records (every field once, each with a direction), or
+/// `order (descending)` for a set of single values.
+#[derive(Debug, Clone)]
+pub struct OrderSpec {
+    pub keys: Vec<OrderKey>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct OrderKey {
+    /// The record field, or `None` for the item itself (a set of single
+    /// values).
+    pub field: Option<Name>,
+    /// `Some(true)` for `descending`, `Some(false)` for `ascending`; `None`
+    /// if the direction is missing (an error the checker reports).
+    pub descending: Option<bool>,
+    pub span: Span,
+}
+
+impl OrderSpec {
+    /// The order as one canonical text, independent of how names are
+    /// capitalized: `count__count_i descending, letter__character
+    /// ascending`, or `descending`. Two sets have the same order exactly
+    /// when these are equal.
+    pub fn canonical(&self) -> String {
+        self.keys
+            .iter()
+            .map(|k| {
+                let dir = match k.descending {
+                    Some(true) => "descending",
+                    Some(false) => "ascending",
+                    None => "?",
+                };
+                match &k.field {
+                    Some(f) => format!("{} {dir}", f.norm),
+                    None => dir.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The canonical text of an optional order (`None`: the default).
+    pub fn text(order: &Option<OrderSpec>) -> Option<String> {
+        order.as_ref().map(OrderSpec::canonical)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Decl {
     pub is_const: bool,
@@ -345,6 +395,8 @@ pub struct Decl {
     pub dims: Vec<Expr>,
     /// `range LOW to HIGH` or `range ?` (R22, R98).
     pub range: Option<RangeSpec>,
+    /// A set's `order (...)` (R103).
+    pub order: Option<OrderSpec>,
     pub init: Init,
     pub span: Span,
 }
@@ -358,6 +410,8 @@ pub struct Param {
     pub dims: Vec<Option<Expr>>,
     /// A whole number's declared range (R22): `x__count_i range 0 to 100`.
     pub range: Option<RangeSpec>,
+    /// A set parameter's `order (...)` (R103): part of its type.
+    pub order: Option<OrderSpec>,
 }
 
 /// `for item in array` on a context's start line (R76).
@@ -465,6 +519,8 @@ pub struct Function {
     /// A whole-number result's range, after the parameter list (R22):
     /// `function lights__count_i(grid__flag[][]) range 0 to 1000000`.
     pub result_range: Option<RangeSpec>,
+    /// A set result's `order (...)` (R103), after the parameter list.
+    pub result_order: Option<OrderSpec>,
     /// Contracts (checked at run time in stage 0; proven later).
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,

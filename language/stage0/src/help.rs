@@ -203,6 +203,11 @@ VALUES THAT MAY BE MISSING
   it; after the guard the value is known present:
       leave context_lines if COMMA__COUNT_NI is null;
       return null if COMMA__COUNT_NI is null;   (in a function)
+  A guard that needs statements first is a context that always returns:
+      start context_missing if COMMA__COUNT_NI is null {
+          print_malformed_line(line__count_i);
+          return;
+      } end context_missing
 
 RESULTS THAT MAY HAVE FAILED: OUTCOMES
   Absence is a nullable value; a failure is an outcome. An outcome,

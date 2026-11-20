@@ -7,7 +7,7 @@
 //! use       := "use" ("local" | "lib") NAME ("." NAME)* "{" NAME ("," NAME)* "}" ";"
 //!              -- every item listed (R26); `lib` is not supported yet
 //! spec      := (decl | signature)*                   -- `.liner` files (R43)
-//! signature := ("function" | "procedure") NAME "(" params ")" range? (";" | contract+)
+//! signature := ("function" | "procedure") NAME "(" params ")" range? order? (";" | contract+)
 //! recipe    := (record | choice | outcome | texttype | unit)*  -- `.recipe` files
 //! outcome   := "outcome" TYPE "{" (NAME ("gives" NAME range?)? ",")+ "}"  -- R38
 //! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* range? ";")+ "}"
@@ -18,15 +18,19 @@
 //!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101),
 //!              -- where `point`, `of`, and `offset` are contextual words
 //! item      := decl | function
-//! decl      := ("constant" | "variable") NAME ("[" expr "]")* range? ":=" init ";"
+//! decl      := ("constant" | "variable") NAME ("[" expr "]")* range? order? ":=" init ";"
 //!                                          -- a size, or a choice's name (R102)
 //! range     := "range" expr "to" expr | "range" "?"   -- whole numbers (R22, R98)
+//! order     := "order" "(" key ("," key)* ")"        -- a set's sort order (R103)
+//! key       := NAME ("ascending" | "descending")    -- a set of records
+//!            | ("ascending" | "descending")         -- a set of single values
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
 //!            | "{" (NAME ":=" init ",")+ "}"  -- one item per choice member (R102)
-//! function  := "function" NAME "(" params ")" range? contract* block   -- NAME carries the result unit (R66)
+//! function  := "function" NAME "(" params ")" range? order? contract* block   -- NAME carries the result unit (R66)
 //!            | "procedure" NAME "(" params ")" contract* block
 //! params    := "void" | param ("," param)* ","?     -- always by value
-//! param     := NAME ("[" "]")* range?
+//! param     := NAME ("[" "]")* range? order?
+
 //! contract  := ("requires" | "ensures") expr ";"
 //! block     := "{" stmt* "}"
 //! stmt      := decl
@@ -835,6 +839,7 @@ impl<'a> Parser<'a> {
             );
             return Err(());
         }
+        let order = self.opt_order()?;
         if !self.eat(&Tok::Assign) {
             self.error_expected("`:=` (every constant and variable needs a starting value)");
             return Err(());
@@ -846,9 +851,57 @@ impl<'a> Parser<'a> {
             name,
             dims,
             range,
+            order,
             init,
             span: start.to(end),
         })
+    }
+
+    /// `order (count__count_i descending, letter__character ascending)` or
+    /// `order (descending)` (R103), if the next word is `order`. Each key
+    /// is a field and a direction, or a direction alone; the checker says
+    /// which a set needs, and reports a missing direction.
+    fn opt_order(&mut self) -> PResult<Option<OrderSpec>> {
+        if !self.at_kw(Kw::Order) {
+            return Ok(None);
+        }
+        let start = self.bump().span;
+        self.expect(
+            Tok::LParen,
+            "`(` (an order is written `order (field__unit descending, ...)`, or `order (descending)`)",
+        )?;
+        let mut keys = Vec::new();
+        loop {
+            let key_start = self.span();
+            let field = match self.peek() {
+                Tok::Ident(_) => Some(self.name("a field")?),
+                _ => None,
+            };
+            let descending = if self.eat_kw(Kw::Descending) {
+                Some(true)
+            } else if self.eat_kw(Kw::Ascending) {
+                Some(false)
+            } else {
+                None
+            };
+            if field.is_none() && descending.is_none() {
+                self.error_expected("a field, or `ascending` or `descending`");
+                return Err(());
+            }
+            keys.push(OrderKey {
+                field,
+                descending,
+                span: key_start.to(self.prev_span()),
+            });
+            if self.eat(&Tok::Comma) {
+                continue;
+            }
+            let end = self.expect(Tok::RParen, "`,` or `)`")?;
+            return Ok(Some(OrderSpec {
+                keys,
+                span: start.to(end),
+            }));
+        }
     }
 
     /// `range LOW to HIGH` or `range ?` (R22, R98), if the next word is
@@ -1036,10 +1089,12 @@ impl<'a> Parser<'a> {
                     }
                 }
                 let range = self.opt_range()?;
+                let order = self.opt_order()?;
                 params.push(Param {
                     name: pname,
                     dims,
                     range,
+                    order,
                 });
                 if self.eat(&Tok::Comma) {
                     if *self.peek() == Tok::RParen {
@@ -1053,6 +1108,7 @@ impl<'a> Parser<'a> {
             }
         }
         let result_range = self.opt_range()?;
+        let result_order = self.opt_order()?;
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
         let no_contracts = spec && *self.peek() == Tok::Semi;
@@ -1094,6 +1150,7 @@ impl<'a> Parser<'a> {
                 name,
                 params,
                 result_range,
+                result_order,
                 requires,
                 ensures,
                 body: Block {
@@ -1111,7 +1168,9 @@ impl<'a> Parser<'a> {
             name,
             params,
             result_range,
+            result_order,
             requires,
+
             ensures,
             body,
             span,

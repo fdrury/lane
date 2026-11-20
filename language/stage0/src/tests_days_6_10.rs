@@ -1,0 +1,524 @@
+//! Tests of the fixes from AoC 2016 days 6-10 (findings 17-21 of
+//! `projects/advent-of-code/2016/README.md`) and of per-set sort orders
+//! (R103): the checker's rules, and the same results on both engines (the
+//! native back end runs these programs too, in `native/differential.rs`).
+
+use crate::tests::run_in;
+use crate::Recipe;
+
+pub(crate) const FIXES_TYPES: &str = "record Letter_Count {
+    count__count_i range 0 to 100;
+    letter__character;
+}
+type tag is text[3];
+choice Heading {
+    NORTH__HEADING,
+    SOUTH__HEADING,
+}
+outcome Measured_Length {
+    LENGTH__MEASURED_LENGTH gives length__count_i range 0 to 1000,
+    MALFORMED__MEASURED_LENGTH,
+}
+";
+
+pub(crate) fn fixes_types() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "fixes.recipe".into(),
+        source: FIXES_TYPES.into(),
+    }]
+}
+
+fn run(src: &str) -> Result<String, Vec<&'static str>> {
+    run_in(&fixes_types(), src, "main", std::path::PathBuf::from("."))
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    crate::front_end_with(src, &fixes_types())
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+fn main_with(body: &str) -> String {
+    format!("procedure main(void) {{\n{body}    return;\n}}\n")
+}
+
+/// Views to the end of a long text, read in place (finding 17, R84), the
+/// text helpers on them near the padding, the `\r` and `\t` escapes
+/// (finding 21), and a context that acts as a guard (finding 19).
+pub(crate) const VIEWS_ESCAPES_AND_GUARDS: &str = r#"constant CAPACITY__COUNT_I := 20000;
+
+// The length of the line at the start of `text`, without its line break
+// or a carriage return before it.
+function line_length__count_i(text__text[]) range 0 to CAPACITY__COUNT_I {
+    constant NEWLINE__COUNT_NI := text__text.find("\n");
+    variable length__count_i range 0 to CAPACITY__COUNT_I := text__text.size();
+    start context_end on NEWLINE__COUNT_NI {
+        null {
+            leave context_end;
+        }
+        not null {
+            length__count_i := NEWLINE__COUNT_NI;
+            leave context_end;
+        }
+    } end context_end
+    return length__count_i if length__count_i == 0;
+    return length__count_i - 1 if text__text[first + (length__count_i - 1)] == "\r";
+    return length__count_i;
+}
+
+// The sum of two numbers that may be absent, or -1: the context returns
+// on every path, so after it both are known present.
+function sum_or_none__count_i(a__count_ni range 0 to 100, b__count_ni range 0 to 100) range -1 to 200 {
+    variable missing__count_i range 0 to 2 := 0;
+    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        missing__count_i := 1;
+        return -missing__count_i;
+    } end context_missing
+    return a__count_ni + b__count_ni;
+}
+
+procedure main(void) {
+    variable input__text[CAPACITY__COUNT_I] := { all " " };
+    variable start__count_i range 0 to CAPACITY__COUNT_I + 1 := 0;
+    variable lines__count_i range 0 to CAPACITY__COUNT_I := 0;
+    variable letters__count_i range 0 to CAPACITY__COUNT_I := 0;
+    variable spaced__text[8] := "a b  ";
+    input__text := "ab\r\ncde\n\tfgh\r\n";
+    // A loop over the lines, each a view to the end of the text.
+    start context_lines if start__count_i < input__text.size() {
+        constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i for all]);
+        lines__count_i++;
+        letters__count_i += LENGTH__COUNT_I;
+        print(input__text[first + start__count_i for LENGTH__COUNT_I]);
+        start__count_i += (LENGTH__COUNT_I + 1);
+        start context_crlf if input__text[first + start__count_i] == "\n" {
+            start__count_i++;
+            leave context_crlf;
+        } end context_crlf
+        restart context_lines;
+    } end context_lines
+    print(lines__count_i);
+    print(letters__count_i);
+    print(character_code("\r"));
+    print(character_code("\t"));
+    print(character_code(input__text[first + 2]));
+    // Trailing spaces are padding, so they never match.
+    print(spaced__text.find(" ") is null);
+    print(spaced__text[first + 2 for all].find(" ") is null);
+    print(spaced__text[first + 3 for all].find(" ") is null);
+    print(spaced__text[first + 1 for all].starts_with(" "));
+    print(spaced__text[first + 3 for all].starts_with(" "));
+    print(spaced__text[first + 2 for all].find_last("b") is null);
+    print(input__text[first + 4 for all].find("fgh") is null);
+    print(input__text[first + 12 for all].find("\n") is null);
+    print(input__text[first + 14 for all].find("\n") is null);
+    print("12 apples"[first + 1 for all].parse_integer() is null);
+    print(sum_or_none__count_i(2, 3));
+    print(sum_or_none__count_i(null, 3));
+    print(sum_or_none__count_i(2, null));
+    return;
+}
+"#;
+
+pub(crate) const VIEWS_ESCAPES_AND_GUARDS_OUTPUT: &str = "ab\ncde\n\tfgh\n3\n9\n13\n9\n13\nfalse\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\nfalse\ntrue\nfalse\n5\n-1\n-1\n";
+
+/// Sets in their own order (R103): a set of records and sets of single
+/// values (numbers and a named text type), through `add`, `first()`,
+/// `last()`, `without_first()`, `contains`, `index_of`, iteration,
+/// printing, a parameter, and a function's result.
+pub(crate) const SET_ORDERS: &str = r#"function counted__letter_count(count__count_i range 0 to 100, letter__character) {
+    return Letter_Count {
+        count__count_i := count__count_i,
+        letter__character := letter__character,
+    };
+}
+
+// The first two items of a set, in the same order.
+function top__letter_count_set(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) order (count__count_i descending, letter__character ascending) {
+    variable best__letter_count_set[4] order (count__count_i descending, letter__character ascending) := {};
+    start context_take for tally__letter_count in tallies__letter_count_set {
+        leave context_take if best__letter_count_set.size() == 2;
+        best__letter_count_set := best__letter_count_set.add(tally__letter_count);
+        restart context_take;
+    } end context_take
+    return best__letter_count_set;
+}
+
+procedure ends(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) {
+    constant FIRST__LETTER_COUNT_N := tallies__letter_count_set.first();
+    constant LAST__LETTER_COUNT_N := tallies__letter_count_set.last();
+    constant AT__COUNT_NI := tallies__letter_count_set.index_of(counted__letter_count(2, "c"));
+    return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_NI is null);
+    print(FIRST__LETTER_COUNT_N.letter__character);
+    print(LAST__LETTER_COUNT_N.letter__character);
+    print(AT__COUNT_NI);
+    return;
+}
+
+procedure main(void) {
+    variable common__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
+    variable copy__letter_count_set[26] order (count__count_i descending, letter__character ascending) := {};
+    variable plain__letter_count_set[26] := {};
+    variable seen__count_i_set[10] range 0 to 100 order (descending) := {
+        5,
+        50,
+    };
+    variable tags__tag_set[4] order (descending) := {};
+    variable kept__count_i range 0 to 26 := 0;
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(1, "z"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "b"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "a"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(2, "c"));
+    common__letter_count_set := common__letter_count_set.add(counted__letter_count(3, "a"));
+    plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(1, "z"));
+    plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(3, "b"));
+    print(common__letter_count_set);
+    print(plain__letter_count_set);
+    ends(common__letter_count_set);
+    print(common__letter_count_set.size());
+    print(common__letter_count_set.contains(counted__letter_count(2, "c")));
+    print(common__letter_count_set.contains(counted__letter_count(2, "d")));
+    print(top__letter_count_set(common__letter_count_set));
+    copy__letter_count_set := common__letter_count_set;
+    common__letter_count_set := common__letter_count_set.without_first();
+    print(common__letter_count_set);
+    print(copy__letter_count_set.size());
+    // A priority queue, most common first.
+    start context_drain if copy__letter_count_set.size() > 0 {
+        constant NEXT__LETTER_COUNT_N := copy__letter_count_set.first();
+        copy__letter_count_set := copy__letter_count_set.without_first();
+        leave context_drain if NEXT__LETTER_COUNT_N is null;
+        print(NEXT__LETTER_COUNT_N.letter__character);
+        kept__count_i++;
+        restart context_drain;
+    } end context_drain
+    print(kept__count_i);
+    seen__count_i_set := seen__count_i_set.add(7);
+    seen__count_i_set := seen__count_i_set.add(50);
+    print(seen__count_i_set);
+    start context_each for seen__count_i in seen__count_i_set {
+        print(seen__count_i);
+        restart context_each;
+    } end context_each
+    seen__count_i_set := seen__count_i_set.without_last();
+    print(seen__count_i_set);
+    tags__tag_set := tags__tag_set.add("ab");
+    tags__tag_set := tags__tag_set.add("abc");
+    tags__tag_set := tags__tag_set.add("b");
+    print(tags__tag_set);
+    print(tags__tag_set.contains("ab"));
+    return;
+}
+"#;
+
+pub(crate) const SET_ORDERS_OUTPUT: &str = "{Letter_Count { count__count_i := 3, letter__character := a }, Letter_Count { count__count_i := 3, letter__character := b }, Letter_Count { count__count_i := 2, letter__character := c }, Letter_Count { count__count_i := 1, letter__character := z }}
+{Letter_Count { count__count_i := 1, letter__character := z }, Letter_Count { count__count_i := 3, letter__character := b }}
+a
+z
+2
+4
+true
+false
+{Letter_Count { count__count_i := 3, letter__character := a }, Letter_Count { count__count_i := 3, letter__character := b }}
+{Letter_Count { count__count_i := 3, letter__character := b }, Letter_Count { count__count_i := 2, letter__character := c }, Letter_Count { count__count_i := 1, letter__character := z }}
+4
+a
+b
+c
+z
+4
+{50, 7, 5}
+50
+7
+5
+{50, 7}
+{b, abc, ab}
+true
+";
+
+#[test]
+fn views_escapes_and_guards_run_the_same_on_both_engines() {
+    assert_eq!(
+        run(VIEWS_ESCAPES_AND_GUARDS).unwrap(),
+        VIEWS_ESCAPES_AND_GUARDS_OUTPUT
+    );
+}
+
+#[test]
+fn a_view_is_a_window_not_a_copy() {
+    use crate::interp::Value;
+    use crate::span::Span;
+    // A view of a long array shares its items (R84, 10.4): a pointer and a
+    // length, whatever the length.
+    let long = Value::array(vec![Value::Char(b'x'); 100_000]);
+    let view = crate::collections::view(&long, 99_990, None, Span::default()).unwrap();
+    let (Value::Array(whole), Value::Array(window)) = (&long, &view) else {
+        panic!("arrays");
+    };
+    assert_eq!(window.len(), 10);
+    assert!(!window.is_whole());
+    assert!(
+        std::ptr::eq(&whole[99_990], &window[0]),
+        "the window is copied"
+    );
+    // Kept in a variable, the window is copied out, so it holds only
+    // itself.
+    let Value::Array(kept) = view.clone().kept() else {
+        panic!("an array");
+    };
+    assert!(kept.is_whole());
+    assert_eq!(kept.len(), 10);
+    assert_eq!(view, Value::Array(kept));
+}
+
+#[test]
+fn escapes_in_text_and_characters() {
+    // `\r` and `\t` are characters; other escapes are still L0103.
+    assert!(codes(&main_with("    print(character_code(\"\\r\"));\n")).is_empty());
+    assert!(codes(&main_with("    print(\"a\\tb\\r\");\n")).is_empty());
+    assert_eq!(codes(&main_with("    print(\"\\q\");\n")), vec!["L0103"]);
+    let help = crate::diag::explain("L0103").unwrap();
+    assert!(help.contains("`\\r` (a carriage return)"), "{help}");
+}
+
+#[test]
+fn a_context_that_always_returns_is_a_guard() {
+    let function = |body: &str| {
+        codes(&format!(
+            "function f__count_i(a__count_ni range 0 to 9, b__count_ni range 0 to 9) range 0 to 18 {{
+    variable seen__count_i range 0 to 1 := 0;
+{body}    return a__count_ni + b__count_ni;
+}}
+"
+        ))
+    };
+    // Every path returns: the lines after it know both are present.
+    let guard = "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        seen__count_i := 1;
+        return 0;
+    } end context_missing
+";
+    assert!(function(guard).is_empty(), "{:?}", function(guard));
+    // Paths that return, restart the context (which tests the condition
+    // again), or leave an enclosing context.
+    let nested = "    start context_outer {
+        start context_missing if a__count_ni is null {
+            start context_which if seen__count_i == 0 {
+                seen__count_i := 1;
+                restart context_missing;
+            } end context_which
+            return 0;
+        } end context_missing
+        start context_other if b__count_ni is null {
+            leave context_outer;
+        } end context_other
+        return a__count_ni + b__count_ni;
+    } end context_outer
+    return 0;
+";
+    let nested_codes = codes(&format!(
+        "function f__count_i(a__count_ni range 0 to 9, b__count_ni range 0 to 9) range 0 to 18 {{
+    variable seen__count_i range 0 to 1 := 0;
+{nested}}}
+"
+    ));
+    assert!(nested_codes.is_empty(), "{nested_codes:?}");
+    // Not a guard: a path leaves the context itself, there is an `else`,
+    // or a second arm.
+    for body in [
+        "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        leave context_missing if seen__count_i == 0;
+        return 0;
+    } end context_missing
+",
+        "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        return 0;
+    } else {
+        // present here, but not after the context
+        leave context_missing;
+    } end context_missing
+",
+        "    start context_missing if a__count_ni is null {
+        return 0;
+    } else if b__count_ni is null {
+        return 1;
+    } end context_missing
+",
+    ] {
+        assert!(function(body).contains(&"L0815"), "{body}");
+    }
+    // The proof ends at the first assignment, as for other guards.
+    let assigned = function(
+        "    start context_missing if a__count_ni is null {
+        return 0;
+    } end context_missing
+    a__count_ni := null;
+",
+    );
+    assert!(assigned.contains(&"L0815"), "{assigned:?}");
+    let help = crate::diag::explain("L0815").unwrap();
+    assert!(help.contains("a context that acts as a guard"), "{help}");
+}
+
+#[test]
+fn a_value_named_like_a_member_is_one_error() {
+    // A parameter with an outcome member's name (finding 18): one error,
+    // naming the member, and nothing for its uses.
+    let src = "procedure show(length__measured_length) {
+    start context_show on length__measured_length {
+        LENGTH__MEASURED_LENGTH {
+            print(length__measured_length.length__count_i);
+            leave context_show;
+        }
+        MALFORMED__MEASURED_LENGTH {
+            leave context_show;
+        }
+    } end context_show
+    return;
+}
+";
+    let diags = crate::front_end_with(src, &fixes_types()).1;
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].code, "L0607");
+    assert_eq!(
+        diags[0].message,
+        "`length__measured_length` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `Measured_Length` (names ignore case)"
+    );
+    // A local constant, and a choice member.
+    let local = main_with(
+        "    constant LENGTH__MEASURED_LENGTH := MALFORMED__MEASURED_LENGTH;
+    variable north__heading := SOUTH__HEADING;
+    print(north__heading == SOUTH__HEADING);
+",
+    );
+    let diags = crate::front_end_with(&local, &fixes_types()).1;
+    let messages: Vec<(&str, &str)> = diags.iter().map(|d| (d.code, d.message.as_str())).collect();
+    assert_eq!(
+        messages,
+        vec![
+            ("L0607", "`LENGTH__MEASURED_LENGTH` is the name of `LENGTH__MEASURED_LENGTH`, a member of the outcome `Measured_Length` (names ignore case)"),
+            ("L0607", "`north__heading` is the name of `NORTH__HEADING`, a member of the choice `Heading` (names ignore case)"),
+        ]
+    );
+    // A module-level value: L0604, naming the member too.
+    let global = "constant MALFORMED__MEASURED_LENGTH := LENGTH__MEASURED_LENGTH(3);\n";
+    let diags = crate::front_end_with(global, &fixes_types()).1;
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].code, "L0604");
+    assert!(diags[0]
+        .message
+        .contains("a member of the outcome `Measured_Length`"));
+    // Elsewhere, the member is still the member.
+    let elsewhere = format!(
+        "{src_fixed}{main}",
+        src_fixed = src.replace("length__measured_length", "result__measured_length"),
+        main = main_with(
+            "    show(LENGTH__MEASURED_LENGTH(4));\n    show(MALFORMED__MEASURED_LENGTH);\n"
+        )
+    );
+    assert_eq!(run(&elsewhere).unwrap(), "4\n");
+}
+
+#[test]
+fn sets_run_in_their_own_order_on_both_engines() {
+    assert_eq!(run(SET_ORDERS).unwrap(), SET_ORDERS_OUTPUT);
+}
+
+#[test]
+fn set_orders_are_checked() {
+    let decl = |clause: &str| {
+        codes(&main_with(&format!(
+            "    variable s__letter_count_set[26] {clause} := {{}};\n"
+        )))
+    };
+    for clause in [
+        // Every field, exactly once, each with a direction.
+        "order (count__count_i descending)",
+        "order (count__count_i descending, count__count_i ascending)",
+        "order (count__count_i, letter__character ascending)",
+        "order (count__count_i descending, nope__flag ascending)",
+        "order (descending)",
+        // The default order, written out.
+        "order (count__count_i ascending, letter__character ascending)",
+    ] {
+        assert_eq!(decl(clause), vec!["L0833"], "{clause}");
+    }
+    // Another field order, all ascending, is not the default.
+    assert!(decl("order (letter__character ascending, count__count_i ascending)").is_empty());
+    let other = |d: &str| codes(&main_with(&format!("{d}\n")));
+    for d in [
+        // Single values: one direction, not the default.
+        "    variable s__count_i_set[4] range 0 to 9 order (ascending) := {};",
+        "    variable s__count_i_set[4] range 0 to 9 order (x__count_i descending) := {};",
+        "    variable s__count_i_set[4] range 0 to 9 order (descending, ascending) := {};",
+        // Only a set takes an order.
+        "    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};",
+        "    variable q__count_i_queue[4] range 0 to 9 order (descending) := {};",
+        "    variable n__count_i range 0 to 9 order (descending) := 0;",
+    ] {
+        assert_eq!(other(d), vec!["L0833"], "{d}");
+    }
+    let map =
+        other("    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};");
+    assert_eq!(map, vec!["L0833"]);
+    let message = crate::front_end_with(
+        &main_with(
+            "    variable m__character_to_count_i_map[4] range 0 to 9 order (descending) := {};\n",
+        ),
+        &[],
+    )
+    .1[0]
+        .message
+        .clone();
+    assert_eq!(
+        message,
+        "`m__character_to_count_i_map` is a map, and a map takes no `order`"
+    );
+    // The order is part of the type: assigning, copying, and passing
+    // between orders are errors.
+    let ordered = "order (count__count_i descending, letter__character ascending)";
+    let types = codes(&format!(
+        "procedure show(s__letter_count_set) {{
+    print(s__letter_count_set);
+    return;
+}}
+procedure show_ordered(s__letter_count_set {ordered}) {{
+    print(s__letter_count_set);
+    return;
+}}
+function same__letter_count_set(s__letter_count_set {ordered}) {{
+    return s__letter_count_set;
+}}
+{}",
+        main_with(&format!(
+            "    variable a__letter_count_set[26] {ordered} := {{}};
+    variable b__letter_count_set[26] := a__letter_count_set;
+    variable c__letter_count_set[26] {ordered} := a__letter_count_set;
+    b__letter_count_set := a__letter_count_set;
+    c__letter_count_set := a__letter_count_set.add(Letter_Count {{
+        count__count_i := 1,
+        letter__character := \"a\",
+    }});
+    show(a__letter_count_set);
+    show_ordered(c__letter_count_set);
+"
+        ))
+    ));
+    // `b := a` twice (declared and assigned), `show(a)`, and the result
+    // of `same`, whose name has no order.
+    assert_eq!(types, vec!["L0833", "L0833", "L0833", "L0833"], "{types:?}");
+    // `order`, `ascending`, and `descending` are reserved.
+    assert!(!codes("procedure order(void) {\n    return;\n}\n").is_empty());
+    for word in ["order", "ascending", "descending"] {
+        assert!(
+            crate::lexer::KEYWORDS
+                .iter()
+                .any(|k| k.word == word && k.token.is_some()),
+            "{word}"
+        );
+    }
+    let help = crate::diag::explain("L0833").unwrap();
+    assert!(help.contains("order (descending)"), "{help}");
+}

@@ -18,7 +18,8 @@
 //!
 //! **Order** (R88) is a generated routine per key type: numbers signed,
 //! characters, flags, bit patterns, and choices unsigned, text by its bytes,
-//! records field by field in declaration order, a null field first.
+//! records field by field in declaration order, a null field first. A set
+//! with its own order (R103) gets routines of its own (`emit_ordered_cmp`).
 
 use super::*;
 
@@ -512,7 +513,7 @@ impl<'p> Cg<'p> {
         let (receiver, method, args) = Self::method_parts(e);
         match self.lang_method_name(method).expect("a language method") {
             Method::StartsWith => {
-                let (tp, tn) = self.text_arg(receiver)?;
+                let (tp, tn) = self.text_arg_with(receiver, false)?;
                 let (pp, pn) = self.text_arg(&args[0])?;
                 self.a.load(W64, Rcx, tp.mem(0));
                 self.a.load(W64, Rdx, tn.mem(0));
@@ -549,8 +550,11 @@ impl<'p> Cg<'p> {
         dest: ABase,
         span: Span,
     ) -> CR<()> {
-        let (tp, tn) = self.text_arg(receiver)?;
+        // `find_last` searches back from the last character that is data;
+        // the others read the text from its start only as far as they need.
+        let (tp, tn) = self.text_arg_with(receiver, m == Method::FindLast)?;
         let (value, status) = (self.temp(), self.temp());
+
         if m != Method::ParseInteger {
             let (pp, pn) = self.text_arg(&args[0])?;
             self.a.load(W64, Rcx, tp.mem(0));
@@ -615,7 +619,40 @@ impl<'p> Cg<'p> {
             }
             _ => (self.item_sc(inner, name)?, Sc::Int),
         };
-        Ok(CollTy { kind, item, value })
+        Ok(CollTy {
+            kind,
+            item,
+            value,
+            order: 0,
+        })
+    }
+
+    /// `ct` with the order a set's declaration or parameter gives it
+    /// (R103), numbered in `orders` (the same order, the same number).
+    pub(super) fn with_order(
+        &mut self,
+        ct: CollTy,
+        name: &Name,
+        order: &Option<OrderSpec>,
+    ) -> CollTy {
+        let fields: Option<Vec<String>> = names::unit(&name.norm)
+            .and_then(names::collection)
+            .and_then(|(_, inner)| self.record_decls.get(inner))
+            .map(|r| r.fields.iter().map(|f| f.name.norm.clone()).collect());
+        let Some(keys) = crate::collections::sort_keys(order, fields.as_deref()) else {
+            return ct;
+        };
+        let at = match self.orders.iter().position(|k| *k == keys) {
+            Some(at) => at,
+            None => {
+                self.orders.push(keys);
+                self.orders.len() - 1
+            }
+        };
+        CollTy {
+            order: at as u16 + 1,
+            ..ct
+        }
     }
 
     fn item_sc(&mut self, unit: &str, name: &Name) -> CR<Sc> {
@@ -1022,7 +1059,7 @@ impl<'p> Cg<'p> {
     /// rax = position, rdx = 1 if found: a binary search for the key at
     /// `key` among the sorted items of the collection in slot `p` (R88).
     fn coll_search(&mut self, ty: &CollTy, p: Loc, key: ABase) {
-        let search = self.routine(true, ty.item);
+        let search = self.routine(true, ty.item, ty.order);
         self.addr_of(R8, key);
         self.a.load(W64, Rcx, p.mem(0));
         // The sorted items start at `head` (positions are counted from it).
@@ -1491,34 +1528,77 @@ impl<'p> Cg<'p> {
     // ----- order (R88) ------------------------------------------------------
 
     /// The comparison (`search` false) or binary search routine for keys
-    /// of type `sc`, emitted after the program.
-    pub(super) fn routine(&mut self, search: bool, sc: Sc) -> Label {
-        if let Some(&l) = self.routines.get(&(search, sc)) {
+    /// of type `sc` in a set's `order` (0: the default), emitted after the
+    /// program.
+    pub(super) fn routine(&mut self, search: bool, sc: Sc, order: u16) -> Label {
+        if let Some(&l) = self.routines.get(&(search, sc, order)) {
             return l;
         }
         let l = self.a.new_label();
-        self.routines.insert((search, sc), l);
-        self.pending_routines.push((l, search, sc));
+        self.routines.insert((search, sc, order), l);
+        self.pending_routines.push((l, search, sc, order));
         l
     }
 
     pub(super) fn emit_routines(&mut self) {
-        while let Some((l, search, sc)) = self.pending_routines.pop() {
+        while let Some((l, search, sc, order)) = self.pending_routines.pop() {
             self.a.bind(l);
             if search {
-                self.emit_search(sc);
+                self.emit_search(sc, order);
             } else {
-                self.emit_cmp(sc);
+                self.emit_ordered_cmp(sc, order);
                 self.a.ret();
             }
         }
     }
 
+    /// `emit_cmp` in a set's own order (R103; VM: `Collection::compare`):
+    /// each key compares a record field, or the whole item, and a
+    /// descending key negates the result; the first that differs decides.
+    fn emit_ordered_cmp(&mut self, sc: Sc, order: u16) {
+        if order == 0 {
+            return self.emit_cmp(sc);
+        }
+        let keys = self.orders[order as usize - 1].clone();
+        let fields = match self.agg_kind(sc).cloned() {
+            Some(AggKind::Record { fields, .. }) => fields,
+            _ => Vec::new(),
+        };
+        let done = self.a.new_label();
+        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+        for k in keys.iter() {
+            match k.field.and_then(|f| fields.get(f)) {
+                Some(f) => {
+                    let off = f.offset as i32;
+                    if off != 0 {
+                        self.a.push(Rsi);
+                        self.a.push(Rdi);
+                        self.a.alu_ri(Alu::Add, W64, Rsi, off);
+                        self.a.alu_ri(Alu::Add, W64, Rdi, off);
+                    }
+                    self.cmp_field(f.elem, f.dims.iter().product());
+                    if off != 0 {
+                        self.a.pop(Rdi);
+                        self.a.pop(Rsi);
+                    }
+                }
+                None => self.emit_cmp(sc),
+            }
+            if k.descending {
+                self.a.neg(W64, Rax);
+            }
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::Ne, done);
+        }
+        self.a.bind(done);
+    }
+
     /// search(rcx = items, rdx = count, r8 = key) -> rax = the key's
     /// position, rdx = 1; or rax = where it would go, rdx = 0. Keeps the
     /// bounds in r14 (low) and r15 (high), the middle in rbx.
-    fn emit_search(&mut self, sc: Sc) {
-        let cmp = self.routine(false, sc);
+    fn emit_search(&mut self, sc: Sc, order: u16) {
+        let cmp = self.routine(false, sc, order);
+
         let (top, less, found, not_found) = (
             self.a.new_label(),
             self.a.new_label(),

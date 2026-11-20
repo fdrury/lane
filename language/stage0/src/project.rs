@@ -663,6 +663,17 @@ impl Loader {
             {
                 problems.push("its ranges differ".to_string());
             }
+            // A set's order is part of its type (R103).
+            if f.params.len() == s.params.len()
+                && (f
+                    .params
+                    .iter()
+                    .zip(&s.params)
+                    .any(|(a, b)| OrderSpec::text(&a.order) != OrderSpec::text(&b.order))
+                    || OrderSpec::text(&f.result_order) != OrderSpec::text(&s.result_order))
+            {
+                problems.push("its set orders differ".to_string());
+            }
             if !same_exprs(&f.requires, &s.requires) {
                 problems.push("its `requires` lines differ".to_string());
             }

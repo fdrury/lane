@@ -10,7 +10,9 @@
 //!   Inserting shifts the items on the nearer side of the position, so it
 //!   is O(n) (at most n/2 moves). Sorted order is by value (R88): numbers
 //!   numerically, characters and text by ASCII, records field by field in
-//!   declaration order (never memory layout), and choices by member order.
+//!   declaration order (never memory layout), and choices by member order;
+//!   or in a set's own order (R103, `Collection::compare`).
+
 //! - No method changes its receiver (R92): `add`, `without_first`, and
 //!   `without_last` give a changed copy. `q := q.add(x);` with the same
 //!   variable on both sides changes `q` in place instead (`in_place`),
@@ -24,9 +26,11 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use crate::ast::OrderSpec;
 use crate::builtins::Method;
 use crate::diag::Diagnostic;
-use crate::interp::{rt, Interp, Value, R};
+use crate::interp::{rt, Arr, Interp, RecordInfo, Value, R};
+
 use crate::names::{self, CollKind};
 use crate::span::Span;
 
@@ -42,14 +46,61 @@ pub enum Fit {
     Bits(u8),
 }
 
-/// What a collection holds, from its name's unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a collection holds, from its name's unit, and a set's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub kind: CollKind,
     /// The item of a queue or set, or the key of a map.
     pub item: Fit,
     /// The value of a map.
     pub value: Fit,
+    /// A set's own order (R103), or `None` for the default (R88).
+    pub order: Option<Rc<[SortKey]>>,
+}
+
+/// One part of a set's order (R103): a record field (by its position in
+/// the record), or the item itself, and its direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortKey {
+    pub field: Option<usize>,
+    pub descending: bool,
+}
+
+/// The sort keys of an `order (...)` clause on a set whose items are
+/// records with these fields (lowercased, in declaration order), or
+/// single values (`fields` is `None`). The checker has accepted the
+/// clause (L0833).
+pub fn sort_keys(order: &Option<OrderSpec>, fields: Option<&[String]>) -> Option<Rc<[SortKey]>> {
+    let order = order.as_ref()?;
+    let keys: Vec<SortKey> = order
+        .keys
+        .iter()
+        .map(|k| SortKey {
+            field: k
+                .field
+                .as_ref()
+                .and_then(|f| fields.and_then(|fs| fs.iter().position(|x| *x == f.norm))),
+            descending: k.descending == Some(true),
+        })
+        .collect();
+    Some(Rc::from(keys))
+}
+
+/// The collection a declaration (or a parameter) named `norm` holds,
+/// with its `order` (R103). `records` gives the fields of record items.
+pub fn spec_with_order(
+    norm: &str,
+    order: &Option<OrderSpec>,
+    texts: &HashMap<String, usize>,
+    records: &HashMap<String, Rc<RecordInfo>>,
+) -> Option<Spec> {
+    let unit = names::unit(norm)?;
+    let mut spec = spec_for(unit, texts)?;
+    let fields = names::collection(unit)
+        .and_then(|(_, inner)| records.get(inner))
+        .map(|r| r.fields.as_slice());
+    spec.order = sort_keys(order, fields);
+    Some(spec)
 }
 
 /// The fit for values whose unit is `unit`.
@@ -75,12 +126,14 @@ pub fn spec_for(unit: &str, texts: &HashMap<String, usize>) -> Option<Spec> {
             kind,
             item: fit_for(key, texts),
             value: fit_for(value, texts),
+            order: None,
         });
     }
     Some(Spec {
         kind,
         item: fit_for(inner, texts),
         value: Fit::Any,
+        order: None,
     })
 }
 
@@ -109,7 +162,7 @@ pub fn char_as_text(v: Value) -> Value {
 
 pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
     match f {
-        Fit::Any => Ok(v),
+        Fit::Any => Ok(v.kept()),
         Fit::Text(n) => fit_text(v, n, span),
         Fit::Bits(w) => Interp::size_bits(v, w, span),
     }
@@ -123,9 +176,11 @@ pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
         Value::Char(c) => fit_text(Value::array(vec![Value::Char(c)]), n, span),
         Value::Array(mut items) if items.iter().all(|x| matches!(x, Value::Char(_))) => {
             if items.len() == n {
-                // Already fitted: keep sharing it.
-                return Ok(Value::Array(items));
+                // Already fitted: keep sharing it (a view's window is
+                // copied, so a kept text never holds its array alive).
+                return Ok(Value::Array(items).kept());
             }
+
             if items.len() > n {
                 return Err(rt(
                     "L1011",
@@ -137,7 +192,7 @@ pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
                 )
                 .with_help("text longer than its type is never truncated silently"));
             }
-            Rc::make_mut(&mut items).resize(n, Value::Char(b' '));
+            items.resize(n, Value::Char(b' '));
             Ok(Value::Array(items))
         }
         other => Err(rt(
@@ -160,7 +215,8 @@ pub fn fit_text_at(v: Value, depth: usize, n: usize, span: Span) -> R<Value> {
             Ok(Value::Array(items))
         }
         Value::Array(items) => Ok(Value::array(
-            Rc::unwrap_or_clone(items)
+            items
+                .into_vec()
                 .into_iter()
                 .map(|i| fit_text_at(i, depth - 1, n, span))
                 .collect::<R<Vec<_>>>()?,
@@ -279,13 +335,45 @@ impl Collection {
         )
     }
 
+    /// How two items (keys) compare in this collection: by the set's own
+    /// order (R103), or by `order` (R88). A key compares a record field,
+    /// or the whole item, and a descending key reverses it.
+    fn compare(&self, a: &Value, b: &Value, span: Span) -> R<Ordering> {
+        let Some(keys) = &self.spec.order else {
+            return order(a, b, span);
+        };
+        for k in keys.iter() {
+            let o = match (k.field, a, b) {
+                (Some(f), Value::Record(x), Value::Record(y)) => {
+                    match (x.fields.get(f), y.fields.get(f)) {
+                        (Some(p), Some(q)) => order(p, q, span)?,
+                        _ => return Err(rt("L1010", span, "a set's order names a missing field")),
+                    }
+                }
+                (Some(_), _, _) => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("cannot order a {} and a {} by a field", a.kind(), b.kind()),
+                    ))
+                }
+                (None, _, _) => order(a, b, span)?,
+            };
+            let o = if k.descending { o.reverse() } else { o };
+            if o != Ordering::Equal {
+                return Ok(o);
+            }
+        }
+        Ok(Ordering::Equal)
+    }
+
     /// Binary search: `Ok(position)` of `key`, or `Err(position)` where it
     /// would go.
     fn search(&self, key: &Value, span: Span) -> R<Result<usize, usize>> {
         let (mut low, mut high) = (0, self.count);
         while low < high {
             let middle = low + (high - low) / 2;
-            match order(&self.items[middle], key, span)? {
+            match self.compare(&self.items[middle], key, span)? {
                 Ordering::Less => low = middle + 1,
                 Ordering::Greater => high = middle,
                 Ordering::Equal => return Ok(Ok(middle)),
@@ -444,7 +532,7 @@ impl Collection {
         if other.count > self.capacity {
             return Err(self.full(span));
         }
-        let mut fresh = Collection::new(self.spec, self.capacity);
+        let mut fresh = Collection::new(self.spec.clone(), self.capacity);
         match self.spec.kind {
             CollKind::Queue => {
                 for (k, item) in other.items().into_iter().enumerate() {
@@ -477,10 +565,10 @@ impl Collection {
 
 /// The items a for-each visits (R76): an array's elements, or a
 /// collection's items in order (a map: its keys).
-pub fn items_of(v: Value, span: Span) -> R<Rc<Vec<Value>>> {
+pub fn items_of(v: Value, span: Span) -> R<Arr> {
     match v {
         Value::Array(items) => Ok(items),
-        Value::Collection(c) => Ok(Rc::new(c.items())),
+        Value::Collection(c) => Ok(Arr::new(c.items())),
         v => Err(rt(
             "L1010",
             span,
@@ -492,8 +580,9 @@ pub fn items_of(v: Value, span: Span) -> R<Rc<Vec<Value>>> {
     }
 }
 
-/// `array[start for length]` (or `[start for all]`): a copy of the window.
-/// Views are only ever read, so a copy behaves exactly like the window.
+/// `array[start for length]` (or `[start for all]`): the window, read in
+/// place (a pointer and a length, R84): nothing is copied, so a view to
+/// the end of a large array costs no more than a short one.
 pub fn view(base: &Value, start: i128, length: Option<i128>, span: Span) -> R<Value> {
     let Value::Array(items) = base else {
         return Err(rt(
@@ -518,9 +607,7 @@ pub fn view(base: &Value, start: i128, length: Option<i128>, span: Span) -> R<Va
             format!("the view [{start} for {length}] goes past the end of an array of {n}"),
         ));
     }
-    Ok(Value::array(
-        items[start as usize..(start + length) as usize].to_vec(),
-    ))
+    Ok(Value::Array(items.window(start as usize, length as usize)))
 }
 
 /// The characters of a text that are data. Trailing spaces are padding
@@ -555,35 +642,158 @@ fn text_bytes(v: &Value, span: Span) -> R<Vec<u8>> {
     }
 }
 
-/// `t.find(other)`: the first position of `other` in `t`.
+/// A text read in place (a view of a large array is not copied, R84): a
+/// single character, or an array of characters.
+struct TextRef<'v> {
+    one: [Value; 1],
+    items: Option<&'v [Value]>,
+}
+
+impl<'v> TextRef<'v> {
+    fn of(v: &'v Value, span: Span) -> R<TextRef<'v>> {
+        match v {
+            Value::Char(c) => Ok(TextRef {
+                one: [Value::Char(*c)],
+                items: None,
+            }),
+            Value::Array(items) => Ok(TextRef {
+                one: [Value::Null],
+                items: Some(&items[..]),
+            }),
+            other => Err(rt(
+                "L1010",
+                span,
+                format!("expected text, found a {}", other.kind()),
+            )),
+        }
+    }
+
+    fn items(&self) -> &[Value] {
+        self.items.unwrap_or(&self.one)
+    }
+
+    fn len(&self) -> usize {
+        self.items().len()
+    }
+
+    /// The character at `i` (below `len()`).
+    fn at(&self, i: usize, span: Span) -> R<u8> {
+        match &self.items()[i] {
+            Value::Char(c) => Ok(*c),
+            other => Err(rt(
+                "L1010",
+                span,
+                format!("expected text, found an array of {}s", other.kind()),
+            )),
+        }
+    }
+
+    /// Does `p` match at `i`?
+    fn matches(&self, i: usize, p: &[u8], span: Span) -> R<bool> {
+        for (k, &b) in p.iter().enumerate() {
+            if self.at(i + k, span)? != b {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Is position `i` data, before the trailing spaces (R21)? Only the
+    /// characters from `i` on are read, so a check near the start of a
+    /// long text is quick.
+    fn is_data(&self, i: usize, span: Span) -> R<bool> {
+        if self.items.is_none() {
+            return Ok(i == 0);
+        }
+        for k in i..self.len() {
+            if self.at(k, span)? != b' ' {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The used length: up to the last character that isn't a space.
+    fn used(&self, span: Span) -> R<usize> {
+        if self.items.is_none() {
+            return Ok(1);
+        }
+        let mut n = self.len();
+        while n > 0 && self.at(n - 1, span)? == b' ' {
+            n -= 1;
+        }
+        Ok(n)
+    }
+}
+
+/// `t.find(other)`: the first position of `other` in `t`. The text is
+/// read in place from its start, so finding a line break near the start
+/// of a long text costs only the characters up to it: a match counts if
+/// its last character is data (trailing spaces are padding, R21), which
+/// is only in doubt for a pattern ending in a space.
 pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
-    let (t, p) = (text_bytes(t, span)?, text_bytes(other, span)?);
+    let p = text_bytes(other, span)?;
+    let t = TextRef::of(t, span)?;
+    if p.is_empty() {
+        return Ok(Some(0));
+    }
     if p.len() > t.len() {
         return Ok(None);
     }
-    Ok((0..=t.len() - p.len()).find(|&i| t[i..i + p.len()] == p[..]))
+    for i in 0..=t.len() - p.len() {
+        if t.matches(i, &p, span)? {
+            // A later match ends later, so if this one runs into the
+            // padding, so does every later one.
+            return Ok(t.is_data(i + p.len() - 1, span)?.then_some(i));
+        }
+    }
+    Ok(None)
 }
 
 /// `t.find_last(other)`: the last position of `other` in `t`.
 pub fn find_last(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
-    let (t, p) = (text_bytes(t, span)?, text_bytes(other, span)?);
-    if p.len() > t.len() {
+    let p = text_bytes(other, span)?;
+    let t = TextRef::of(t, span)?;
+    let used = t.used(span)?;
+    if p.len() > used {
         return Ok(None);
     }
-    Ok((0..=t.len() - p.len())
-        .rev()
-        .find(|&i| t[i..i + p.len()] == p[..]))
+    for i in (0..=used - p.len()).rev() {
+        if t.matches(i, &p, span)? {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+/// `t.starts_with(other)`, read in place like `find`.
+pub fn starts_with(t: &Value, other: &Value, span: Span) -> R<bool> {
+    let p = text_bytes(other, span)?;
+    let t = TextRef::of(t, span)?;
+    if p.is_empty() {
+        return Ok(true);
+    }
+    Ok(p.len() <= t.len() && t.matches(0, &p, span)? && t.is_data(p.len() - 1, span)?)
 }
 
 /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
 /// start of `t`, stopping at the first character that isn't a digit.
-/// `None` if there are no digits.
+/// `None` if there are no digits. Only those characters are read.
 pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
-    let bytes = text_bytes(t, span)?;
+    let t = TextRef::of(t, span)?;
+    let mut bytes = Vec::new();
+    for i in 0..t.len() {
+        let b = t.at(i, span)?;
+        let sign = i == 0 && (b == b'-' || b == b'+');
+        if !sign && !b.is_ascii_digit() {
+            break;
+        }
+        bytes.push(b);
+    }
     let negative = bytes.first() == Some(&b'-');
     let signed = negative || bytes.first() == Some(&b'+');
     let digits = &bytes[usize::from(signed)..];
-    let count = digits.iter().take_while(|b| b.is_ascii_digit()).count();
+    let count = digits.len();
     if count == 0 {
         return Ok(None);
     }
@@ -633,10 +843,8 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
         Method::First | Method::Last => Ok(collection(receiver, m, span)?.peek(m == Method::Last)),
         Method::IndexOf => collection(receiver, m, span)?.index_of(arg(0), span),
         Method::Contains => collection(receiver, m, span)?.contains(arg(0), span),
-        Method::StartsWith => {
-            let (t, p) = (text_bytes(receiver, span)?, text_bytes(&arg(0), span)?);
-            Ok(Value::Bool(t.starts_with(&p)))
-        }
+        Method::StartsWith => Ok(Value::Bool(starts_with(receiver, &arg(0), span)?)),
+
         Method::Find => Ok(match find(receiver, &arg(0), span)? {
             Some(at) => Value::Int(at as i128),
             None => Value::Null,
@@ -727,6 +935,7 @@ mod tests {
             kind: CollKind::Queue,
             item: Fit::Any,
             value: Fit::Any,
+            order: None,
         };
         let mut q = Collection::new(spec, 2);
         q.add(Value::Int(1), s).unwrap();

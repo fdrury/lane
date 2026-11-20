@@ -298,6 +298,8 @@ struct Compiler {
     texts: HashMap<String, usize>,
     /// Coverage model and state, when compiling for `lane taste`.
     cov: Option<probes::Cover>,
+    /// Record types by name, for the fields a set's order names (R103).
+    record_infos: HashMap<String, Rc<RecordInfo>>,
 }
 
 pub fn compile(program: &Program) -> Ir {
@@ -344,6 +346,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
         members: types.members,
         texts: types.texts,
         cov,
+        record_infos: record_infos.clone(),
     };
     for item in &program.items {
         if let Item::Record(r) = item {
@@ -543,9 +546,10 @@ impl Compiler {
         self.scopes.pop();
     }
 
-    /// The collection a value name holds, numbered for `MakeCollection`.
-    fn spec(&mut self, norm: &str) -> Option<u32> {
-        let spec = names::unit(norm).and_then(|u| collections::spec_for(u, &self.texts))?;
+    /// The collection a value name holds, with a set's order (R103),
+    /// numbered for `MakeCollection`.
+    fn spec(&mut self, norm: &str, order: &Option<OrderSpec>) -> Option<u32> {
+        let spec = collections::spec_with_order(norm, order, &self.texts, &self.record_infos)?;
         self.ir.specs.push(spec);
         Some((self.ir.specs.len() - 1) as u32)
     }
@@ -584,7 +588,7 @@ impl Compiler {
     }
 
     fn decl(&mut self, d: &Decl, slot: Slot) {
-        if let Some(spec) = self.spec(&d.name.norm) {
+        if let Some(spec) = self.spec(&d.name.norm, &d.order) {
             self.collection_value(spec, &d.dims, &d.init, d.span);
             let info = DeclInfo {
                 sizes: 0,
@@ -1445,7 +1449,7 @@ impl<'a> Vm<'a> {
                     let start = self.stack.len() - layout.len();
                     let mut fields = vec![Value::Null; info.fields.len()];
                     for (k, v) in layout.iter().zip(self.stack.drain(start..)) {
-                        fields[*k] = v;
+                        fields[*k] = v.kept();
                     }
                     self.stack
                         .push(Value::Record(Rc::new(RecordValue { info, fields })));
@@ -1503,7 +1507,7 @@ impl<'a> Vm<'a> {
                                         ),
                                     ));
                                 }
-                                target = &mut Rc::make_mut(items)[i as usize];
+                                target = &mut items.make_mut()[i as usize];
                             }
                             _ => {
                                 return Err(rt(
@@ -1605,7 +1609,7 @@ impl<'a> Vm<'a> {
                 }
                 Op::MakeList(n) => {
                     let start = self.stack.len() - *n as usize;
-                    let items: Vec<Value> = self.stack.drain(start..).collect();
+                    let items: Vec<Value> = self.stack.drain(start..).map(Value::kept).collect();
                     self.stack.push(Value::array(items));
                 }
                 Op::MakeFill(n) => {
@@ -1838,7 +1842,7 @@ impl<'a> Vm<'a> {
                     if items.len() > size {
                         return Err(rt("L0620", span, "text is longer than the array"));
                     }
-                    Rc::make_mut(items).resize(size, Value::Char(b' '));
+                    items.resize(size, Value::Char(b' '));
                 } else if items.len() != size {
                     return Err(rt(
                         "L1011",
@@ -1859,13 +1863,16 @@ impl<'a> Vm<'a> {
         if let Some((depth, n)) = info.text {
             v = collections::fit_text_at(v, depth as usize, n as usize, span)?;
         }
-        Ok(v)
+        Ok(v.kept())
     }
 
     /// A new, empty collection: pop its capacity.
     fn new_collection(&mut self, spec: u32, span: Span) -> R<Collection> {
         match self.pop() {
-            Value::Int(n) if n > 0 => Ok(Collection::new(self.ir.specs[spec as usize], n as usize)),
+            Value::Int(n) if n > 0 => Ok(Collection::new(
+                self.ir.specs[spec as usize].clone(),
+                n as usize,
+            )),
             _ => Err(rt("L0615", span, "a capacity must be positive")),
         }
     }

@@ -1704,6 +1704,35 @@ fn last_and_return_guards_match_the_vm() {
     fails("last_view_bounds", &view, &[], "L1001", 3);
 }
 
+/// The fixes from AoC 2016 days 6-10 natively: views to the end of a long
+/// text (read in place, with `find` and `starts_with` stopping at the
+/// padding), the `\r` and `\t` escapes, and a context that acts as a
+/// guard.
+#[test]
+fn views_escapes_and_guards_match_the_vm() {
+    use crate::tests_days_6_10 as fixes;
+    recipes_ok(
+        "views_escapes_guards",
+        fixes::VIEWS_ESCAPES_AND_GUARDS,
+        &fixes::fixes_types(),
+        fixes::VIEWS_ESCAPES_AND_GUARDS_OUTPUT,
+    );
+}
+
+/// Sets in their own order (R103) natively: a set of records and sets of
+/// single values, through every method, iteration, a parameter, and a
+/// result.
+#[test]
+fn set_orders_match_the_vm() {
+    use crate::tests_days_6_10 as fixes;
+    recipes_ok(
+        "set_orders",
+        fixes::SET_ORDERS,
+        &fixes::fixes_types(),
+        fixes::SET_ORDERS_OUTPUT,
+    );
+}
+
 #[test]
 fn builds_are_deterministic() {
     let a = build(KITCHEN_SINK, "main").unwrap();

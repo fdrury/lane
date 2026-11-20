@@ -391,3 +391,70 @@ fn recipes_apply_to_the_folders_below() {
     let (out, err, code) = p.lane("deep/er", &["run", "main.lane", "--start", "main"]);
     assert_eq!((out.as_str(), code), ("2\n", 0), "{err}");
 }
+
+/// A set's order is part of its type (R103), across a module too: the
+/// `.liner` repeats it, and an importer passes a set with the same order.
+#[test]
+fn set_orders_cross_a_module_boundary() {
+    let spec = "procedure show_largest(values__count_i_set range 0 to 9 order (descending));\n";
+    let body = "procedure show_largest(values__count_i_set range 0 to 9 order (descending)) {
+    constant LARGEST__COUNT_NI := values__count_i_set.first();
+    return if LARGEST__COUNT_NI is null;
+    print(LARGEST__COUNT_NI);
+    return;
+}
+";
+    let main = "use local common.sets { show_largest };
+
+procedure main(void) {
+    variable values__count_i_set[4] range 0 to 9 order (descending) := {
+        3,
+        7,
+    };
+    show_largest(values__count_i_set);
+    return;
+}
+";
+    let p = Project::new(
+        "set_orders",
+        &[
+            BAKERY,
+            ("common/sets.liner", spec),
+            ("common/sets.lane", body),
+            ("app/main.lane", main),
+        ],
+    );
+    let (out, err, code) = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    assert_eq!((out.as_str(), code), ("7\n", 0), "{err}");
+    // Passing a set in another order is an error at the call.
+    let unordered = main.replace(" order (descending) := {", " := {");
+    let p = Project::new(
+        "set_orders_call",
+        &[
+            BAKERY,
+            ("common/sets.liner", spec),
+            ("common/sets.lane", body),
+            ("app/main.lane", &unordered),
+        ],
+    );
+    let err = p.check("app");
+    assert!(err.contains("[L0833]"), "{err}");
+    // The `.liner` writes the order as the body does.
+    let p = Project::new(
+        "set_orders_spec",
+        &[
+            BAKERY,
+            (
+                "common/sets.liner",
+                "procedure show_largest(values__count_i_set range 0 to 9);\n",
+            ),
+            ("common/sets.lane", body),
+            ("app/main.lane", main),
+        ],
+    );
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0848]") && err.contains("set orders differ"),
+        "{err}"
+    );
+}

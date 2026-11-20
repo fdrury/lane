@@ -158,8 +158,14 @@ register:
   computed again for its length, as in the VM.
 - **Text helpers:** `starts_with`, `find`, `find_last`, and
   `parse_integer` are runtime routines on a pointer and a length;
-  trailing spaces are padding and are dropped first (a single character
-  is itself). `find_last` tries each position from the last one back.
+  trailing spaces are padding (a single character is itself). A
+  pattern's are dropped first, and so are those of `find_last`'s text,
+  which it searches from the last position back. `starts_with`, `find`,
+  and `parse_integer` take the text whole and read it from the start
+  only as far as they need, so a view to the end of a long input costs
+  no more than a short one: a match counts if its last character is
+  data, before the padding (only in doubt for a pattern ending in a
+  space, a check that reads on to the next non-space).
   `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` stops
   with L1009 beyond 64 bits. `character_from_code` checks 0..127 (L1019).
 - **Collection layout:** one block, `[count][head][capacity]` (8 bytes
@@ -193,7 +199,12 @@ register:
   signed; characters, flags, bit patterns, and choices unsigned; named
   text by its bytes; records field by field in declaration order (not by
   the layout's bytes), each array field item by item; a null field before
-  any value.
+  any value. A set with its own order (R103) has its own routines: each
+  key compares a field (or the whole item) as above, a descending key
+  negates the result, and the first key that differs decides. The order
+  is part of the collection's type (`CollTy::order`, numbered in
+  `Codegen::orders`), as in the checker.
+
 - **Copies:** `a := b;` and `variable a[n] := b;` copy the items (a queue
   from its oldest, so the copy's head is 0) into `a`'s own capacity, and
   stop with L1018 if they don't fit. A for-each copies the collection
