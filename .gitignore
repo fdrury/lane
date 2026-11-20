@@ -18,3 +18,6 @@ projects/advent-of-code/**/input*
 
 # Native build outputs
 *.exe
+
+# Licensed standards and anything derived from them: private, never public.
+/private/
