@@ -258,7 +258,7 @@ variant decrease, and `.restarts()` in a never-ending context needs a
 declared bound.
 
 #### LN-013: Declarations come before the guards that make them safe
-- Status: decision needed
+- Status: decided via LN-199
 - Source: AoC 2016 findings 27, 28, the note after 43, pain point 1
 - Rules: R82, R97
 
@@ -615,7 +615,7 @@ Every day now declares `input__text[INPUT_CAPACITY__COUNT_I] := read_file(...)`
 in one step.
 
 #### LN-053: An array can't be refilled in one statement
-- Status: open
+- Status: decided via LN-204
 - Source: AoC 2015 finding 4
 - Rules: R42
 
@@ -689,7 +689,7 @@ Each `write_file` takes ten lines of `on` when most callers only stop or
 report. Proposed: `leave context_x if w is FAILED__WRITE_RESULT;`.
 
 #### LN-062: A nullable value can't be compared with a present one
-- Status: decided (bc08b3c): stays an error, as in Rust (`x == Some(v)`); the help now shows `(x is not null) and (x == v)`
+- Status: decided (owner, 2026-11-20): a nullable value is checked against null before it is compared with anything other than null; when comparing two nullables, both are checked
 - Source: AoC 2016 finding 50
 - Rules: R82, R91, R94, R106
 
@@ -938,7 +938,7 @@ and typed. Usage errors and help text come from the declaration. Rust's
 rules (clustering, `--`, `--long=value`) are handled by the runtime.
 
 #### LN-199: Declare now, assign after the guards
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): declare with no value; the compiler proves it is assigned before it is read; being built
 - Source: owner, 2026-11-20; resolves LN-013
 - Rules: R97
 
@@ -970,7 +970,7 @@ procedure-only, as the newer file built-ins already are (L0622); later,
 SPARK-style `depends` contracts for hardware registers.
 
 #### LN-202: Floating point without NaN or infinity
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-20): no NaN; one fixed rounding mode (nearest, ties to even); no fused multiply-add; no flushing tiny values to zero; float to whole only through the five rounding methods. Open: infinity
 - Source: owner, 2026-11-20; related LN-025
 - Rules: R59
 
@@ -993,7 +993,7 @@ Still to decide: the maximum line length, and whether a long expression
 breaks before or after its operator.
 
 #### LN-204: Assigning to a whole array at once
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): `grid := { all 0 };` works like the declaration form; being built
 - Source: owner, 2026-11-20; related LN-053
 - Rules: R42
 
@@ -1011,7 +1011,7 @@ are never null as a whole, so `_n` on an array or collection always means
 its elements. Text, once its own type (LN-195), is a single value and may
 be nullable as a whole.
 #### LN-210: A constant computed when the program runs may hold literals
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): literals are fine in any constant declaration, including constants computed at run time
 - Source: R108 build (AoC and coreutils rewrites)
 - Rules: R108
 
@@ -1023,7 +1023,7 @@ known only when the program runs, keeping literals for constants whose
 value is known when compiling?
 
 #### LN-211: Text has no escapes for alert, backspace, escape, form feed, vertical tab
-- Status: open
+- Status: decided (owner, 2026-11-20): add the escapes; being built
 - Source: R108 build (coreutils echo, paste, tr, fold)
 - Rules: R21, R108
 
@@ -1032,6 +1032,16 @@ a byte such as 7 or 27 can't be written as a character and needs a named
 code constant (`ALERT_CODE__COUNT_I`). C and GNU tools write `\a`, `\b`,
 `\e`, `\f` and `\v`; Rust writes `\x1b`. Proposed: `\x` escapes, or the
 five names.
+
+#### LN-212: May a map key or set item be null?
+- Status: decision needed (recommended: no)
+- Source: owner, 2026-11-20
+- Rules: R82, R88, R92
+
+A missing entry is already shown by absence, so a null key adds a second
+way to say "nothing". Java's `HashMap` allows one null key; `TreeMap` and
+Ada's ordered maps don't; Rust allows `Option` keys. Recommendation: keys
+and set items are never nullable.
 
 ## Compiler and checker
 
@@ -1542,7 +1552,7 @@ it. Recommended: (a) `xor` works on flags, and `==` and `!=` between
 flags count as Boolean operators (Taster already counts them so).
 
 #### LN-145: Must every inserted check be removable by proof? (D3)
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): development builds keep run-time checks; a certified build (`--certified`) requires every check proven; being built
 - Source: certification D3, 4.6, 4.7 item 7; safety risk 2, native, next 1
 - Rules: R100
 

@@ -199,6 +199,11 @@ meaning.
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
+| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; being built |
+| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; being built |
+| R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; being built |
+| R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
 
 ---
 
