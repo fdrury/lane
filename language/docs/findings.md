@@ -53,8 +53,8 @@ Counts by area and status:
 | Certification | 143-162 | 9 | 8 | 2 | 1 | 0 | 20 |
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
-| Added later | 188-194 | 3 | 4 | 0 | 0 | 0 | 7 |
-| **Total** | | **79** | **61** | **9** | **42** | **3** | **194** |
+| Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
+| **Total** | | **78** | **71** | **12** | **42** | **3** | **205** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -889,6 +889,127 @@ of nullable elements. One suffix, two meanings.
 
 Tool output prints `× 100 + 27315` instead of the grouped form the
 language now requires in source.
+
+#### LN-195: Text as its own type with a stored length; character arrays as plain arrays
+- Status: decision needed (proposal from owner discussion, 2026-11-20)
+- Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193
+- Rules: R5, R21, R58
+
+Split today's padded text into two things. **Character arrays** are
+ordinary arrays: fully initialized, no padding meaning, compared only
+with an array or view of the same length. **Text** is its own type with
+a declared capacity and a stored current length (the length field is as
+wide as the capacity needs, so there is no 255 limit), compared by its
+used characters. Comparing text with a character array needs a window of
+the same length.
+
+#### LN-196: Formatting text (like `sprintf`), checked when compiling
+- Status: decision needed
+- Source: owner, 2026-11-20
+- Rules: R21, R38, R85
+
+A way to build text from values. C's `printf` is unchecked and positional;
+Rust's `format!` and Zig's formatting are checked when compiling; Swift
+and Python put the names inside the text. To design: interpolation such
+as `"{distance__kilometres_i} km"`, width and precision options, units
+shown or not, and what happens when the result doesn't fit the target's
+capacity (an outcome, or a compile error when it can be known).
+
+#### LN-197: The start procedure returns the exit status
+- Status: decision needed
+- Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
+- Rules: R37
+
+Like C's `int main`, the start procedure would give the exit status as
+its result instead of calling `set_exit_status(n)`. Procedures don't
+return values today (R37), so this is a single, named exception for the
+start procedure.
+
+#### LN-198: Command-line arguments as declared, typed parameters
+- Status: decision needed
+- Source: owner, 2026-11-20; replaces provisional `argument_count()` / `argument(k)` (LN-163-170)
+- Rules: R37, R100
+
+Instead of a count and an array of byte chunks, a program declares the
+arguments it accepts (options, flags, defaults, repeated operands) in a
+recipe, and the start procedure receives them already parsed, checked
+and typed. Usage errors and help text come from the declaration. Rust's
+`clap`, Python's `argparse` and Go's `flag` are the models; GNU option
+rules (clustering, `--`, `--long=value`) are handled by the runtime.
+
+#### LN-199: Declare now, assign after the guards
+- Status: decision needed
+- Source: owner, 2026-11-20; resolves LN-013
+- Rules: R97
+
+The owner prefers option (b): declare at the top, guard, then assign. To
+decide: either declare with a zero placeholder (`:= 0`), or declare with
+no value and have the compiler prove it's assigned before it's read
+(definite assignment, as in Rust, Java and C#), so no invented value can
+ever be read.
+
+#### LN-200: Proving type consistency across module interfaces
+- Status: decision needed
+- Source: owner, 2026-11-20; related LN-076
+- Rules: R26, R43
+
+Types are private to the module that declares them unless its `.liner`
+exports them. To decide: nominal identity (a type is its defining module
+plus its name, as in Ada and Rust) checked whenever a `.liner` is
+compiled against, with the bakery pinning each module's version so two
+programs can't see different definitions.
+
+#### LN-201: Effects: functions must not read the outside world
+- Status: decision needed
+- Source: owner question about LN-015, 2026-11-20
+- Rules: R37, R53
+
+`read_file` and `file_length` are built-ins a function can call, although
+functions are meant to be pure. Proposal: every outside-world built-in is
+procedure-only, as the newer file built-ins already are (L0622); later,
+SPARK-style `depends` contracts for hardware registers.
+
+#### LN-202: Floating point without NaN or infinity
+- Status: decision needed
+- Source: owner, 2026-11-20; related LN-025
+- Rules: R59
+
+Ban NaN and infinity by requiring proof that no operation can produce
+them (division by zero, `0 * infinity`, square root of a negative), as is
+already required for whole numbers. Outside values are checked where
+they enter. Still to confirm: one fixed rounding mode (nearest, ties to
+even), no fused multiply-add contraction, no flushing of tiny values to
+zero, and float-to-whole conversion only through the five rounding
+methods.
+
+#### LN-203: Indentation and line continuation rules
+- Status: decision needed
+- Source: owner, 2026-11-20
+- Rules: R28, R31
+
+Four spaces per indentation level, no tabs; a continued line is indented
+twice (eight spaces) and later continuation lines stay at that level.
+Still to decide: the maximum line length, and whether a long expression
+breaks before or after its operator.
+
+#### LN-204: Assigning to a whole array at once
+- Status: decision needed
+- Source: owner, 2026-11-20; related LN-053
+- Rules: R42
+
+`grid := { all 0 };` should refill an array in one statement, without a
+loop. Element-wise arithmetic on whole arrays (`grid := grid + 1`) is a
+bigger question for the numerics library.
+
+#### LN-205: No collection, array, or text-as-a-whole null
+- Status: decision needed
+- Source: owner, 2026-11-20; resolves LN-193
+- Rules: R82
+
+Arrays and collections can be empty and can hold nullable elements, but
+are never null as a whole, so `_n` on an array or collection always means
+its elements. Text, once its own type (LN-195), is a single value and may
+be nullable as a whole.
 
 ## Compiler and checker
 
