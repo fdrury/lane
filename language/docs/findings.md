@@ -53,8 +53,8 @@ Counts by area and status:
 | Certification | 143-162 | 9 | 8 | 2 | 1 | 0 | 20 |
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
-| Language design (later) | 188-189 | 0 | 2 | 0 | 0 | 0 | 2 |
-| **Total** | | **81** | **59** | **10** | **36** | **3** | **189** |
+| Added later | 188-194 | 3 | 4 | 0 | 0 | 0 | 7 |
+| **Total** | | **79** | **61** | **10** | **41** | **3** | **194** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -689,7 +689,7 @@ Each `write_file` takes ten lines of `on` when most callers only stop or
 report. Proposed: `leave context_x if w is FAILED__WRITE_RESULT;`.
 
 #### LN-062: A nullable value can't be compared with a present one
-- Status: open
+- Status: decided (bc08b3c): stays an error, as in Rust (`x == Some(v)`); the help now shows `(x is not null) and (x == v)`
 - Source: AoC 2016 finding 50
 - Rules: R82, R91, R94, R106
 
@@ -699,7 +699,7 @@ present one (a flag, not a default), or name the `and` form in L0815's
 help.
 
 #### LN-063: Digit separators
-- Status: decided (R105, 683f659)
+- Status: fixed (R105, bc08b3c)
 - Source: AoC 2016 finding 42
 - Rules: R105
 
@@ -707,7 +707,7 @@ help.
 of five or more digits, fours for hex and binary) is still to confirm.
 
 #### LN-064: Rounding on whole-number division
-- Status: decided (R104, 683f659)
+- Status: fixed (R104, bc08b3c)
 - Source: notes OQ 11, R65 status
 - Rules: R25, R65, R104
 
@@ -848,6 +848,48 @@ capacity and a stored length; Rust keeps a pointer and length. Proposal:
 like Ada, store the used length with the text and zero the rest, so
 `.size()` is instant and trailing spaces are real characters.
 
+#### LN-190: A division stored where it converts rounds twice
+- Status: decision needed
+- Source: rounding build (bc08b3c), `language/examples/units.lane`; notes open question 11
+- Rules: R25, R104
+
+`(d__feet_i / n__count_i).round_toward_zero()` stored as metres also needs
+a conversion method, so the value is rounded twice. Open: round once from
+the exact quotient, with one method.
+
+#### LN-191: Divisions exact by mathematics still need a method
+- Status: open
+- Source: rounding build (bc08b3c)
+- Rules: R104
+
+The compiler proves exactness only for constants, so 2016 day 15's LCM and
+2015 day 25's triangular number need `.round_toward_zero()` although they
+never leave a remainder.
+
+#### LN-192: The VM and tree-walker give different columns for L1008
+- Status: open
+- Source: rounding build (bc08b3c)
+- Rules: R100
+
+When an input file is missing, the two engines report L1008 at different
+columns. The message is otherwise the same. This was already so before.
+
+#### LN-193: `_n` means different things by shape
+- Status: decision needed
+- Source: rounding build (bc08b3c)
+- Rules: R82
+
+`name__text_n[20]` is one nullable text, but `xs__count_ni[8]` is an array
+of nullable elements. One suffix, two meanings.
+
+#### LN-194: `lane units` and `lane ranges` print numbers without separators
+- Status: open
+- Source: rounding build (bc08b3c)
+- Rules: R105
+
+Tool output prints `× 100 + 27315` instead of the grouped form the
+language now requires in source.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
@@ -950,14 +992,14 @@ same error, and a non-nullable copy checks and runs but doesn't build
 natively (L0701).
 
 #### LN-090: A view of an array of nullable values is refused
-- Status: open
+- Status: fixed (bc08b3c)
 - Source: AoC 2016 finding 47
 - Rules: R82, R84
 
 The elements may be null, not the array, but any view of it is L0815.
 
 #### LN-091: L0827's help writes `first` twice
-- Status: open
+- Status: fixed (bc08b3c)
 - Source: AoC 2016 finding 46
 - Rules: R99; L0826, L0827
 
@@ -987,7 +1029,7 @@ refuse such a record name where the recipe declares it, naming R89.
 - Rules: R53
 
 #### LN-095: Stage 0 has three rounding names, R25 has five
-- Status: open
+- Status: fixed (bc08b3c)
 - Source: notes R25 status, 4.5, 13.7; commit 683f659
 - Rules: R25
 
@@ -1149,7 +1191,7 @@ A view is a pointer and a length on every engine.
 A slot-resolved VM, a release build and native executables.
 
 #### LN-117: A number past 64 bits in the input crashes natively
-- Status: open
+- Status: fixed (bc08b3c): `parse_integer` gives null past 64 bits on every engine
 - Source: AoC 2016 finding 38
 - Rules: R100
 
