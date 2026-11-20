@@ -54,7 +54,9 @@ language and core libraries keep plain names.
 
 Current implementation: `language/stage0`, a Rust bootstrap front end
 with a VM, a tree-walking interpreter, and a first native back end
-(section 13.7). Practice programs live in `projects/advent-of-code/`.
+(section 13.7). Practice programs live in `projects/advent-of-code/`,
+and GNU coreutils rewritten in Lane, compared with GNU's, in
+`projects/coreutils/` (on the provisional process built-ins, 13.10).
 
 ## 2. Principles
 
@@ -1756,7 +1758,7 @@ interference need abstract cache models or measurement.
   requirement IDs, plus DWARF debug info.
 - Dead code is a compile error.
 - Targets, most popular first:
-  1. x86-64 (host)
+  1. x86-64 (host): Windows and Linux in stage 0 (13.7)
   2. ARM Thumb-2
   3. AArch64
   4. TriCore
@@ -1925,15 +1927,22 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   0.265 ms to 0.048 ms per hash). `lane run file.lane --start <procedure>`.
 - **Tree-walking interpreter**, kept as a cross-check (`--engine tree`).
   Every test runs on both engines and requires identical output.
-- **Native back end, phase 1** (`lane build file.lane --start <procedure>`):
-  Windows x86-64 executables written by Lane itself (x86-64 encoder,
-  PE32+ writer, kernel32 only). Machine types come from declarations and
+- **Native back end, phase 1** (`lane build file.lane --start <procedure>
+  [--target windows-x86-64|linux-x86-64]`): executables written by Lane
+  itself, with no C, linker, or libc (x86-64 encoder; a PE32+ writer
+  calling kernel32 only, the default on Windows; and a static ELF64
+  writer making Linux system calls directly). The code generator and the
+  operating-system-neutral runtime are shared; only the I/O, exit, and
+  entry routines differ (`windows.rs`, `linux.rs`). On Linux the program
+  runs on its own stack in static memory, sized from the call graph.
+  Machine types come from declarations and
   names (whole numbers are 64-bit with overflow checks; see 14x), one
   fixed template per operation, run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
   every test program and AoC 2015 day (days 6, 7, and 9 also in their
-  versions from before collections and views). MD5: about 25x faster
+  versions from before collections and views), on Windows and, through
+  WSL when it is installed, on Linux. MD5: about 25x faster
   than the VM (1.5 µs per hash); day 9 (records) about 25x. Design and
   differences:
   `language/stage0/src/native/README.md`.
@@ -1959,7 +1968,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
   `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
   in any unit, deliberately stripping its unit); the text helpers
-  `starts_with`, `find`, `find_last`, and `parse_integer` (10.6).
+  `starts_with`, `find`, `find_last`, and `parse_integer` (10.6); and
+  the provisional process built-ins (13.10).
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
   `unit feet equals 381/1250 metres;`, `unit celsius is point of kelvin
@@ -2073,6 +2083,66 @@ functions, and there are no built-in one-off forms such as
 - **Deterministic record and replay (idea):** static memory, no heap,
   and deterministic execution make snapshots small and replays exact,
   so stepping *backwards* through a run is realistic.
+
+### 13.10 The process interface (provisional)
+
+What a command-line tool needs from its process, added for the coreutils
+(`projects/coreutils/`) in the smallest form that fits Lane's rules, on
+every engine and natively (Windows and Linux). **Provisional: each piece
+is a placeholder for the owner to redesign**, ideally as the standard
+library modules of R72.
+
+- **Arguments:** `argument_count()` gives how many arguments follow the
+  program's name; `argument(position)` gives one as a `Byte_Chunk`
+  (positions count from 0, R99's counts from `first`; a position with no
+  argument stops with L1001). Built-ins, not a parameter of the start
+  procedure, so the entry point stays `procedure main(void)` (R45) and a
+  procedure anywhere can read them; they never change while the program
+  runs, so functions may call them. `lane run file.lane --start main --
+  args...` passes them to the VM and the tree-walker.
+- **The exit status:** `set_exit_status(status)` sets the status the
+  program exits with when it ends normally (0..255, else L1021); a
+  run-time error still exits with 1. Chosen over an `exit_with(status)`
+  that stops at once, because every path then still ends in `return` (R7,
+  no hidden exit) and output is flushed as usual; and over a result of
+  the start procedure, because procedures have no results (R37).
+- **Bytes:** raw data is `bits8`, so text keeps its rule (7-bit ASCII,
+  R21) and a tool such as `cat` passes any byte through. The language
+  provides one record for it, `Byte_Chunk { bytes__bits8[65536];
+  size__count_i range 0 to 65536; }`: the first `size__count_i` bytes are
+  used. Arguments and reads come as chunks; a program compares them with
+  text, parses numbers, and so on in Lane (`projects/coreutils/common/`).
+  UTF-8 text is not designed: it blocks many tools (the coreutils
+  README's blockers).
+- **Output:** `write_output(value)` and `write_error(value)` write bytes
+  (a `bits8` array, view, or value), text (every character, padding too:
+  unlike `print`, they write exactly what they are given), a character,
+  or a whole number in decimal, with no newline. Standard output is
+  buffered with `print`'s output; standard error is not. If standard
+  output is closed (the reader of a pipe stopped), `lane run` stops with
+  L1022; a Linux executable ends at once from `SIGPIPE`'s default action,
+  as GNU tools do (exit status 1 if the signal is ignored).
+- **Input and files:** `standard_input()` gives the file number of
+  standard input; `open_file(path)` gives an `Open_Result` (`OPENED` with
+  a file number, or `FAILED` with a `File_Error`: not found, permission
+  denied, a directory, not a directory, other); `read_chunk(file)` gives
+  a `Read_Result` (`DATA` with a `Byte_Chunk` of up to 65536 bytes,
+  `ENDED`, or `FAILED` with a `File_Error`); `close_file(file)` closes it.
+  Failures are outcomes (R38), never crashes. Paths are bytes or text,
+  relative to the current folder (unlike `read_file`, relative to the
+  program). `open_file` and `read_chunk` change what the program sees
+  next, so only procedures may call them (L0622), and functions stay free
+  of side effects (R37).
+- **The language's recipe:** `File_Error`, `Byte_Chunk`, `Open_Result`,
+  and `Read_Result` are declared in Lane in a recipe every program reads
+  first (`process::RECIPE` in stage 0), so they are ordinary types to the
+  checker and every engine.
+- **Known limits:** a file number is a plain whole number (a program
+  could forge one; reading one that isn't open gives `FAILED` with
+  `OTHER`); an argument longer than a chunk stops with L1011; there is no
+  writing to named files, no seeking, no directories, metadata,
+  environment, signals, or time (the blockers in
+  `projects/coreutils/README.md`).
 
 ---
 

@@ -35,15 +35,21 @@ COMMANDS
                      compiled instructions.
       --engine tree  runs on the original, slower interpreter. Results are
                      identical; it exists to cross-check the VM.
+      -- arguments   everything after `--` goes to the program, which
+                     reads it with argument_count() and argument(k).
 
-  build <file.lane> --start <procedure> [-o out.exe]
-      Checks the program, then compiles it to a Windows x86-64 program
-      (an .exe) that starts at that procedure. Lane writes the machine
-      code and the .exe itself: no C compiler or linker is involved. The
-      .exe goes next to the .lane file unless you name it with -o, and
-      the files it reads are relative to the .exe's folder. It prints the
-      same output and the same errors as `lane run`, much faster. Whole
-      numbers are 64-bit in a native program (the VM uses 128 bits).
+  build <file.lane> --start <procedure> [--target <target>] [-o out]
+      Checks the program, then compiles it to a program for this
+      computer that starts at that procedure. Lane writes the machine
+      code and the executable itself: no C compiler or linker is
+      involved. The executable goes next to the .lane file unless you
+      name it with -o, and the files read_file reads are relative to its
+      folder. It prints the same output and the same errors as `lane
+      run`, much faster. Whole numbers are 64-bit in a native program
+      (the VM uses 128 bits).
+      --target windows-x86-64  a Windows .exe (the default on Windows)
+      --target linux-x86-64    a Linux program for x86-64 PCs and
+                               servers (and WSL), with no libc
 
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder and in each folder above it, up to the project
@@ -282,8 +288,8 @@ WHERE YOUR PROGRAM RUNS: TARGETS
 
   Today (stage 0) Lane runs programs on its built-in virtual machine, on
   this computer, and `lane build` makes executables for "this Windows
-  PC" (x86-64). Linux and microcontrollers come next. `lane preheat`
-  shows which work on this machine.
+  PC" and for "a Linux PC or server" (both x86-64). Microcontrollers come
+  next. `lane preheat` shows which work on this machine.
 
 LEARN MORE
   - The design notes describe every rule and why it exists:

@@ -1,10 +1,12 @@
-# Native back end (phase 1): Windows x86-64
+# Native back end (phase 1): x86-64 for Windows and Linux
 
-`lane build <file.lane> --start <procedure> [-o out.exe]` compiles a
-program to a Windows x86-64 console executable. Nothing else is involved:
-no C compiler, no linker, no libc (R15, R52). The executable goes next to
-the `.lane` file by default, because the files it reads are found relative
-to the executable's own folder.
+`lane build <file.lane> --start <procedure> [--target <target>] [-o out]`
+compiles a program to an x86-64 executable: a Windows console executable
+(`windows-x86-64`, the default on Windows) or a static Linux executable
+(`linux-x86-64`). Nothing else is involved: no C compiler, no linker, no
+libc (R15, R52). The executable goes next to the `.lane` file by default
+(`.exe` on Windows, no extension on Linux), because the files `read_file`
+reads are found relative to the executable's own folder.
 
 The goal is that a native program behaves exactly as `lane run` does on
 the VM: the same standard output, the same coded run-time errors printed
@@ -15,16 +17,64 @@ choices, outcomes, nullable values, `on`, methods, named text types,
 collections, views, and the text helpers) and on the ten Advent of Code
 2015 days, read from disk with their project (recipes and the shared
 `common.parsing` module); days 6, 7, and 9 also run in their earlier
-versions (`testdata/`), as extra coverage.
+versions (`testdata/`), as extra coverage. Every program is built for
+both targets; the Linux executable runs through `wsl.exe` when WSL is
+installed (otherwise those runs are skipped, with a note).
 
 | File | Role |
 |------|------|
 | `codegen.rs` | Static types and template code generation |
 | `codegen/coll.rs` | Named text types, views, the text helpers, and collections |
-| `runtime.rs` | Support routines: buffered output, number printing, files, error reports, the entry point |
+| `codegen/io.rs` | The process built-ins (provisional, design notes 13.10) |
+| `runtime.rs` | Support routines that don't depend on the system: buffered output, number printing, text helpers, error reports, the entry point |
+| `windows.rs` | The Windows part of the runtime: writing, exiting, `read_file`, the entry point (kernel32) |
+| `linux.rs` | The Linux part of the runtime, the same routines with raw `syscall`s |
+| `io_runtime.rs` | Routines of the process built-ins for both systems, emitted only when a program uses them |
+| `target.rs` | The targets, and what differs between them |
 | `x86.rs` | The x86-64 encoder |
-| `pe.rs` | The PE32+ executable writer (kernel32 imports only) |
-| `differential.rs` | VM-versus-native tests (Windows only) |
+| `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
+| `elf.rs` | The ELF64 executable writer (static, no interpreter, no sections) |
+| `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
+
+## Targets
+
+The code generator, its templates, and the system-neutral runtime are the
+same for both targets; runtime routines keep one internal convention (the
+Windows x64 one: arguments in rcx, rdx, r8, r9, 32 bytes of shadow space)
+everywhere. What differs:
+
+| | `windows-x86-64` | `linux-x86-64` |
+|---|---|---|
+| File | PE32+ console executable (`pe.rs`) | static ELF64, `ET_DYN` (position independent), no interpreter, no section headers (`elf.rs`) |
+| System calls | kernel32 imports | `syscall`: `read`, `write`, `openat`, `close`, `readlink`, `exit_group` |
+| Stack | the PE stack, reserved and committed up front | the program's own, in zeroed static memory, switched to at the entry point; `ulimit -s` doesn't matter |
+| `read_file` paths | relative to the executable (`GetModuleFileNameA`) | relative to the executable (`/proc/self/exe`) |
+| L1008 reasons | Windows' texts ("The system cannot find the file specified.") | glibc's ("No such file or directory"), as `lane run` there |
+| Arguments | `CommandLineToArgvW`, then UTF-8 | `argv` from the initial stack, as bytes |
+| A closed output pipe | the write fails; output goes on (ignored) | `SIGPIPE` ends the program (its default action); if ignored, exit status 1 |
+
+The ELF layout: headers in the first page, then code (read and execute),
+read-only data (read), and data followed by zeroed data (read and write),
+each on its own page at the same file offset as its address. Code reaches
+data only RIP-relatively, so no relocations are needed and the kernel can
+load the executable anywhere.
+
+The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
+`out` keeps its source pointer in rsi across a flush.
+
+## The process built-ins (provisional)
+
+`argument_count`, `argument`, `write_output`, `write_error`,
+`set_exit_status`, `standard_input`, `open_file`, `read_chunk`, and
+`close_file` (design notes 13.10) are compiled by `codegen/io.rs`.
+`argument`, `open_file`, and `read_chunk` give a record of the language's
+recipe (`Byte_Chunk`, and the outcomes `Open_Result` and `Read_Result`
+lowered to records), built in place: zeroed (so its bytes are canonical),
+then filled by the routine: `read` writes straight into the chunk's bytes.
+`write_output` goes through the output buffer, `write_error` straight to
+standard error. The exit status is a word of static memory that the entry
+point passes to the exit call. File numbers are Linux descriptors or
+Windows handles; standard input is never closed.
 
 ## Static types
 
@@ -288,7 +338,8 @@ unreachable and is not compiled.
 Lane has no recursion, so each function's stack need is exact: its frame
 plus the deepest of its callees (and the runtime routines). The PE stack
 reserve and commit are set to the entry procedure's need plus 256 KiB for
-Windows, rounded up to 64 KiB. The whole stack is committed up front, so no
+Windows, rounded up to 64 KiB; on Linux the same size is reserved in
+zeroed static memory, which the kernel maps lazily. The whole stack is committed up front, so no
 stack probes are needed even for large frames (day 10 has 128 MB of local
 arrays).
 
