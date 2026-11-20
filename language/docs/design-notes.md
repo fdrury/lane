@@ -107,7 +107,7 @@ meaning.
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. | Decided; implemented |
-| R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; review concerns open |
+| R22 | Integers declare only a range: `variable floor__count_i range -10000 to 10000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); review concerns open |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_down()`, `.round_up()`, or `.round_nearest()` (ties to even). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively |
@@ -171,7 +171,7 @@ meaning.
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[first + 6 for 7]` (7 elements from 6 after `first`) and `line__text[first + 6 for all]` (to the end; `all` is already a keyword). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. The bootstrap uses 64-bit internally until recipe ranges are implemented. | Decided |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -183,7 +183,7 @@ meaning.
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
-| R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; needs recipe ranges (R22, R86) first |
+| R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; implemented in stage 0, natively too (L0827) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
@@ -414,11 +414,10 @@ like a unit and can't look like a built-in unit, a representation
 letter, or a collection kind (L0819). Only text types can be named so
 far; ranged numeric types come with units.
 
-Ranges live in recipe types; the owner leans away from per-variable
-ranges, which the review recommends (see Open questions). A variable stores
-values in the unit its name gives. The type's range, resolution, and
-accuracy convert exactly, so the same `airspeed` type can be held in
-`knots` or `metres_per_second`.
+Whole numbers declare their range on each declaration, in the unit
+their name gives (5.2). A domain type's range, resolution, and accuracy
+(proposed above) would convert exactly, so the same `airspeed` type could
+be held in `knots` or `metres_per_second`.
 
 ### 4.4 Declared operations and quantity kinds (R4)
 
@@ -474,8 +473,8 @@ queue item.
 - **Exact or written rounding (L0715).** The conversion is exact when
   the factor and the offset are both whole numbers in lowest terms
   (kilometres to metres, × 1000; celsius to hundredths of a kelvin above
-  absolute zero, × 100 + 27315); stage 0 has no ranges, so that is the
-  whole proof. Otherwise it needs its rounding method, and the message
+  absolute zero, × 100 + 27315). The converted value is then checked
+  against the destination's range, in the destination's unit (5.2). Otherwise it needs its rounding method, and the message
   says so: "`distance__feet_i` converted to metres can round
   (× 381/1250); say how: `distance__feet_i.round_down()`,
   `.round_up()`, or `.round_nearest()`". The method goes right after the
@@ -592,11 +591,97 @@ denominators grow with every operation, reducing them costs a GCD whose
 time depends on the data, and irrational results need rounding anyway.
 A fraction with a fixed denominator is fixed point.
 
-### 5.2 Integer representation (R22, R24)
+### 5.2 Integer ranges and representation (R22, R24, R86, R98)
 
-- The programmer declares a range. By a fixed rule in the spec, the
-  compiler stores it as signed only if the range includes negatives, in
-  the smallest of 8/16/32/64 bits that holds it.
+Every whole number (`_i`, nullable `_ni`) declares the values it can
+hold, after its name and any array sizes:
+```
+constant GRID_SIZE__COUNT_I := 512;
+variable floor__count_i range -10000 to 10000 := 0;
+variable grid__count_i[10][10] range 0 to 9 := { all 0 };   // each element
+variable q__count_i_queue[64] range 0 to 99 := {};          // every whole number it holds
+variable total__count_i range ? := 0;                        // calculated
+function lights__count_i(grid__flag[][]) range 0 to 1000000 {
+procedure visit(x__count_i range 0 to GRID_SIZE__COUNT_I - 1) {
+record Reindeer { speed__kilometres_per_second_i range 0 to 999; }
+outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
+```
+- **Where ranges are required (decided, implemented in stage 0).**
+  Parameters, function results, record fields, outcome payloads, and
+  module-level variables declare an explicit range: they are where values
+  cross from one part of a program to another. Local variables declare
+  one or `range ?`. Constants declare none: their value is their range
+  (a local constant's range is calculated from its initializer). Flags,
+  characters, text, bit patterns (which have their width), choices,
+  records, and named text take none. A collection's range covers every
+  whole number it holds: a queue's or set's items, and a map's keys and
+  values (one range for both). Bounds are constant expressions, folded
+  when compiling, and may be negative. Errors: a missing range (L0720),
+  one where none belongs (L0721), bad bounds (L0722). A `.liner`
+  repeats its signatures' ranges exactly (L0848); importers see them as
+  numbers, so they need none of the module's constants.
+- **Units.** A range is in the variable's own unit. A conversion at a
+  destination (R25) is checked against the destination's range.
+- **Intervals.** Every whole-number expression has an interval: from the
+  declared ranges of what it reads (variables, parameters, fields,
+  function results), constants' values, and interval arithmetic on `+ - *
+  / rem mod`, `minimum`, `maximum`, `absolute_value`, and conversions;
+  `.length` and `.size()` from declared sizes, capacities, and named text
+  types; `find`, `find_last`, and `index_of` give 0 to the length minus 1;
+  `character_code` gives 0 to 127; `context_x.restarts()` gives 0 to the
+  context's pass bound; `parse_integer()` gives any 64-bit number (a value
+  from outside is validated where it is stored, R100). Inside an arm,
+  its condition narrows the variables (and array elements) it compares
+  (`if i < 10` gives `i` at most 9), and so does a guard after it (`leave
+  context_x if i >= 10;`), until they are stored again.
+- **`range ?` (R98).** A local's range is calculated from every value
+  stored in it: its initializer, assignments, `++`/`--`, and `+=`/`-=`.
+  The stores are iterated to a fixed point (with widening, then
+  narrowing). A store that keeps growing the value is bounded only when
+  it is a step, `x + d` or `x - d` (possibly clamped with `minimum` or
+  `maximum`), and the number of times it can run is bounded: the product
+  of the pass bounds of the restarting contexts around it. A context's
+  passes are bounded by a for-each over an array, collection, or named
+  text of known size; by `context_x.restarts() < N` (or `<= N - 1`) on an
+  arm or a `restart ... if` guard; or by a counter: an arm or guard `i <
+  LIMIT` (or `i > LIMIT`, counting down) where every store of `i` in the
+  context steps it by at least 1 and every `restart` comes after such a
+  step. The range is then the stored values' hull plus the passes times
+  the step. Otherwise the compiler reports L0723, naming the variable,
+  the store that makes the range unbounded, and the fix: declare the
+  range, or bound the loop. The analysis is sound but simple, and its
+  limits are deliberate: no relations between variables (`i + k < n` does
+  not bound `i`), no use of `requires`, a for-each over an array
+  parameter (whose length is not known when compiling) is unbounded,
+  multiplicative growth (`x := (x * 10) + d`) is never calculated, and a
+  step inside branches that exclude each other counts once per branch. On
+  the Advent of Code solutions (190 locals), `?` calculates 107; of the
+  83 it can't, 54 are running totals in loops with no pass bound
+  (mostly loops over input text read through a `name[]` parameter or up
+  to `.size()`), 17 are computed from such a value, 8 grow by
+  multiplication (number parsing), 3 store a value with no bound, and 1
+  is wider than 64 bits.
+- **Run-time checks, until the prover exists.** Every store into a
+  ranged whole number (a variable, an array element, a field, a
+  parameter, a result, a collection's item or a map's value and key) is
+  checked while the program runs, with the same error on the VM, the
+  tree-walker, and natively (L1020: "90 is outside the range 0 to 50 of
+  the result of `clamp__count_i`"; natively a compare and a branch each
+  way to the shared failure routine). `null` passes. A store the
+  intervals prove in range has no check (R100), so a `?` variable's own
+  stores are never checked; a store that is always outside is L0724, and
+  an array or collection stored whole (assigned, passed, returned) must
+  have its range inside the destination's (L0725), since it is not
+  checked item by item. On the Advent of Code solutions, 426 of 621
+  stores are proved and have no check.
+- **`lane ranges <file>`** lists every range, declared or calculated
+  (with the stores each `?` came from), the width it implies, the `?`
+  that couldn't be calculated and why, and every check, kept or omitted.
+- **Widths (next step, R86).** Storage doesn't follow ranges yet: native
+  code stores every whole number in 64 bits, the VM in 128. By a fixed
+  rule in the spec, the compiler will store a value as signed only if its
+  range includes negatives, in the smallest of 8/16/32/64 bits that holds
+  it; `lane ranges` already shows that width.
 - Because overflow is ruled out by proof and arithmetic is exact, width
   affects memory and speed, not meaning. The compiler report lists every
   chosen layout.
@@ -1561,7 +1646,9 @@ Only reading the clock is built in. Timing budgets
   possibly through Why3). Functional proof is opt-in per module, like
   SPARK's levels.
 - **Stage 0** checks `requires`/`ensures` while running (L1013, L1014).
-  It also checks bounds, division, and overflow.
+  It also checks bounds, division, overflow, and every store into a
+  ranged whole number that its intervals can't prove in range (L1020,
+  5.2); a proved one has no check.
 - **Open (review):** code generation must not depend on proof results;
   justified assumptions for cases the solver can't prove; a checked
   narrowing outcome; per-variable subranges; `global`/`depends` effect
@@ -1792,6 +1879,13 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   differences:
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
+- **Ranges** (R22, R98, section 5.2): declared after a whole number's
+  name and sizes (`range 0 to 9`) or calculated (`range ?`), required at
+  boundaries (L0720-L0722), calculated by interval arithmetic with
+  narrowing from conditions and pass bounds of loops (L0723), and checked
+  where a store can't be proved in range (L1020) on every engine and
+  natively; a proved store has no check, and `lane ranges` lists both.
+  Widths don't follow ranges yet (R86).
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
   `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
@@ -1993,8 +2087,8 @@ design", to be addressed together):
      both knots).
    Temperature vs. temperature change and instant vs. duration are
    settled as readings and differences (R101). Open: distinct unit
-   spellings vs. an optional type word, and whether ranges then move to
-   individual declarations (which the reviewers also recommend).
+   spellings vs. an optional type word. Ranges are on individual
+   declarations (5.2), as the reviewers recommended.
 4. **Prefixed units:** whether units with SI prefixes need explicit
    renderings (unit names themselves are plural, R74).
 6. Syntax for `compare` labels, array operations, variants, and test
@@ -2016,9 +2110,10 @@ design", to be addressed together):
     needs the size when compiling (L0701). Open: how the result size is
     stated or found.
 13b. **Types and representation in `.recipe` files** (syntax not yet
-    confirmed): ranges, whole/fixed/fraction/float representation, and
-    bits width. Records, choices, and named text types are in stage 0
-    (section 4.3).
+    confirmed): domain types with a range, whole/fixed/fraction/float
+    representation, and bits width. Whole numbers declare their range on
+    each declaration (5.2); records, choices, and named text types are in
+    stage 0 (section 4.3).
 14. **Wide integers on small processors:** a 64-bit (or 128-bit) value on
     an 8- or 16-bit microcontroller is compiled into multi-word
     arithmetic (add-with-carry chains, multiplication and division
@@ -2029,9 +2124,10 @@ design", to be addressed together):
 14x. Integer width rule. Direction: width follows from the declared range
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
-    Until ranges exist, stage 0 and the first native back end default to
-    64-bit whole numbers, stopping with an error on overflow. Frozen widths and atomicity for shared or
-    persisted data.
+    Ranges exist (5.2), but storage doesn't follow them yet: stage 0's
+    native back end stores every whole number in 64 bits (the VM in 128),
+    stopping with an error on overflow; widths from ranges are the next
+    step. Open: frozen widths and atomicity for shared or persisted data.
 
 **Verification**
 
