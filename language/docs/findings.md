@@ -258,7 +258,7 @@ variant decrease, and `.restarts()` in a never-ending context needs a
 declared bound.
 
 #### LN-013: Declarations come before the guards that make them safe
-- Status: decided via LN-199
+- Status: fixed via LN-199 (R112, 34ee550)
 - Source: AoC 2016 findings 27, 28, the note after 43, pain point 1
 - Rules: R82, R97
 
@@ -269,7 +269,7 @@ guard that skips it. Proposed: let `leave`, `restart` and `return … if`
 guards stand among the declarations.
 
 #### LN-014: A value chosen by a condition needs a placeholder
-- Status: decision needed
+- Status: fixed via LN-199 (R112, 34ee550): `tee` declares `variable open__open_result;` and assigns it in both arms
 - Source: coreutils finding 1
 - Rules: R97, R100
 
@@ -942,7 +942,7 @@ and typed. Usage errors and help text come from the declaration. Rust's
 rules (clustering, `--`, `--long=value`) are handled by the runtime.
 
 #### LN-199: Declare now, assign after the guards
-- Status: decided (owner, 2026-11-20): declare with no value; the compiler proves it is assigned before it is read; being built
+- Status: fixed (R112, 34ee550): `variable x__t;` with no value; definite assignment along every path (L0628), constants and module-level variables still need a value (L0629); no store where it is declared natively
 - Source: owner, 2026-11-20; resolves LN-013
 - Rules: R97
 
@@ -997,7 +997,7 @@ Still to decide: the maximum line length, and whether a long expression
 breaks before or after its operator.
 
 #### LN-204: Assigning to a whole array at once
-- Status: decided (owner, 2026-11-20): `grid := { all 0 };` works like the declaration form; being built
+- Status: fixed (R113, 34ee550): `grid := { all 0 };` and lists, for arrays of any dimension, rows, record array fields, and text; a collection's `{}` is LN-222
 - Source: owner, 2026-11-20; related LN-053
 - Rules: R42
 
@@ -1027,7 +1027,7 @@ known only when the program runs, keeping literals for constants whose
 value is known when compiling?
 
 #### LN-211: Text has no escapes for alert, backspace, escape, form feed, vertical tab
-- Status: decided (owner, 2026-11-20): add the escapes; being built
+- Status: fixed (34ee550): `\a`, `\b`, `\e`, `\f`, `\v`; `\e` kept though ISO C lacks it (GCC, Clang, Bash, GNU `echo -e`); no `\xHH`, which would give every character a second spelling (`character_from_code` names the rest); coreutils' named codes replaced
 - Source: R108 build (coreutils echo, paste, tr, fold)
 - Rules: R21, R108
 
@@ -1289,6 +1289,64 @@ With procedures returning values, the split is about effects, not about
 returning: a function is pure (same inputs, same answer, no outside
 world); a procedure may have effects. Nim's `func` and `proc` work the
 same way; SPARK's functions are pure too.
+#### LN-220: Native code keeps overflow checks on constant positions
+- Status: open
+- Source: R115 build (`--certified` counts)
+- Rules: R100, R99
+
+`x[first + 1]` has no bounds check natively (a constant position in a
+declared array, R100), but the `+` before it keeps its overflow check,
+which can never fail. At least 60 of the 2,269 overflow checks the
+Advent of Code days and coreutils tools keep are on `first + 1` alone,
+and more are on other constant arithmetic (`first + HEIGHT_AT__COUNT_I`
+with a constant). Proposed: fold constant arithmetic in an index when
+compiling, as sizes already are (L0615).
+
+#### LN-221: No program passes a certified build yet
+- Status: open
+- Source: R115 build (`lane check --certified --start solve|main` on every Advent of Code day and coreutils tool)
+- Rules: R86, R100, R115
+
+0 of 50 Advent of Code days and 1 of 21 coreutils tools (`true`) pass.
+The 5,134 unproven checks, by kind: overflow 2,269 (44%, in 69 of the
+71 programs), bounds 1,374 (27%), range 586 (11%), file 350 (7%),
+division 131, argument position 115, length 94, full collection 62,
+text fits 52, precondition 45, bit width 39, shift 14, character code
+3. Overflow checks go only with proofs that results fit from the
+operands' ranges (R86); bounds checks with index ranges proven against
+array sizes (most indices are `first + i` with `i` ranged); file and
+argument checks are LN-223; full collections are LN-032; contracts
+LN-150. `false` fails on one argument-position check alone.
+
+#### LN-222: A collection can't be emptied with `{}` by assignment
+- Status: decision needed
+- Source: R113 build
+- Rules: R92, R113
+
+R113 lets an array take its declaration's forms in an assignment
+(`grid := { all 0 };`). A collection's declaration forms, `{}` and a
+list of items, are refused in an assignment (L0616), so a queue is
+emptied only by assigning another empty collection. Options: allow
+`q := {};` and `q := { a, b, };` as in a declaration (Rust's
+`v.clear()` and Ada's `Clear` are methods instead), or keep collections
+changing only through their methods and a method `.cleared()`.
+
+#### LN-223: Do checks of outside values count against a certified build?
+- Status: decision needed
+- Source: R115 build
+- Rules: R100, R115
+
+R100 says a value from outside the program is validated where it
+enters, and that validation is live code, not defensive code. Today
+`--certified` lists every kept check, including those that validate
+outside values and can never be proven: `read_file` stopping when a
+file can't be read (350 checks), an argument position past the last
+argument (115), and a bit pattern or range check on a value read in.
+Options: (a) they count, so a certified program reads files only through
+built-ins that give outcomes (`open_file`, LN-167) and handles every
+failure; (b) checks at an entry point are listed as validation and
+allowed. Recommendation: (a), which keeps "certified" meaning no
+inserted stop at all.
 
 ## Compiler and checker
 
@@ -1799,7 +1857,7 @@ it. Recommended: (a) `xor` works on flags, and `==` and `!=` between
 flags count as Boolean operators (Taster already counts them so).
 
 #### LN-145: Must every inserted check be removable by proof? (D3)
-- Status: decided (owner, 2026-11-20): development builds keep run-time checks; a certified build (`--certified`) requires every check proven; being built
+- Status: fixed (R115, 34ee550): `lane build --certified` and `lane check --certified --start` refuse while any check the listing keeps remains, and list each (L0853), human or JSON; today's counts are LN-221
 - Source: certification D3, 4.6, 4.7 item 7; safety risk 2, native, next 1
 - Rules: R100
 
