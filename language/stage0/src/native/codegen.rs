@@ -500,6 +500,9 @@ struct Ctx {
 enum Pre {
     Load(Reg, Loc),
     Mov(Reg, Reg),
+    /// The address of a second failure record (`fail_bounds`' message for
+    /// an empty array).
+    Record(Reg, Symbol),
 }
 
 struct Stub {
@@ -1344,6 +1347,7 @@ impl<'p> Cg<'p> {
                 match p {
                     Pre::Load(r, loc) => self.a.load(W64, r, loc.mem(0)),
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
+                    Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
                 }
             }
             self.a.lea(Rcx, Mem::Symbol(s.record, 0));
@@ -3430,8 +3434,10 @@ impl<'p> Cg<'p> {
         let stub = if proofs.iter().any(|p| p.is_none()) {
             let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
             let d = Diagnostic::error("L1001", span, msg);
+            let msg = format!("index {} is outside an empty array", ph('d', 0));
+            let empty = self.record(&Diagnostic::error("L1001", span, msg));
             let routine = self.rt.fail_bounds;
-            Some(self.stub(&d, routine, vec![]))
+            Some(self.stub(&d, routine, vec![Pre::Record(R9, empty)]))
         } else {
             None
         };
@@ -5147,7 +5153,7 @@ impl<'p> Cg<'p> {
         self.a.jcc(Cond::Ae, overflow);
         self.a.div(W64, Rcx);
         match rounding {
-            Rounding::Exact | Rounding::Nearest => {
+            Rounding::Exact | Rounding::NearestEven => {
                 // The remainder against what is left of the divisor.
                 self.a.mov_rr(W64, R9, Rcx);
                 self.a.alu_rr(Alu::Sub, W64, R9, Rdx);
@@ -5158,13 +5164,20 @@ impl<'p> Cg<'p> {
                 self.a.test_ri(W32, Rax, 1);
                 self.a.jcc(Cond::E, keep);
             }
-            // Down is toward negative infinity: a negative value with a
-            // remainder grows in magnitude; up is the mirror image.
-            Rounding::Down | Rounding::Up => {
+            // The magnitude truncated is toward zero.
+            Rounding::TowardZero => self.a.jmp(keep),
+            // Away from zero, a remainder grows the magnitude.
+            Rounding::AwayFromZero => {
+                self.a.test_rr(W64, Rdx, Rdx);
+                self.a.jcc(Cond::E, keep);
+            }
+            // Toward negative infinity: a negative value with a remainder
+            // grows in magnitude; toward positive is the mirror image.
+            Rounding::TowardNegative | Rounding::TowardPositive => {
                 self.a.test_rr(W64, Rdx, Rdx);
                 self.a.jcc(Cond::E, keep);
                 self.a.test_rr(W64, R8, R8);
-                let toward_zero = if rounding == Rounding::Down {
+                let toward_zero = if rounding == Rounding::TowardNegative {
                     Cond::Ns
                 } else {
                     Cond::S
@@ -5191,6 +5204,61 @@ impl<'p> Cg<'p> {
         self.untag(old);
     }
 
+    /// After `idiv` (rax = the quotient truncated toward zero, rdx = the
+    /// remainder, rcx = the divisor): round rax the way the division says
+    /// (R104). A remainder means the divisor is at least 2 in size, so the
+    /// quotient is at most 2^62 in size and a step of 1 can't overflow.
+    /// Uses r8 and r9; rcx and rdx are lost.
+    fn round_quotient(&mut self, rounding: Rounding) {
+        if matches!(rounding, Rounding::Exact | Rounding::TowardZero) {
+            return;
+        }
+        let done = self.a.new_label();
+        self.a.test_rr(W64, Rdx, Rdx);
+        self.a.jcc(Cond::E, done);
+        // r8 = -1 if the exact quotient is negative, else 0: the remainder
+        // has the dividend's sign.
+        self.a.mov_rr(W64, R8, Rdx);
+        self.a.alu_rr(Alu::Xor, W64, R8, Rcx);
+        self.a.shift_ri(Shift::Sar, W64, R8, 63);
+        match rounding {
+            // q - 1 when negative.
+            Rounding::TowardNegative => self.a.alu_rr(Alu::Add, W64, Rax, R8),
+            // q + 1 when positive.
+            Rounding::TowardPositive => {
+                self.a.alu_rr(Alu::Add, W64, Rax, R8);
+                self.a.alu_ri(Alu::Add, W64, Rax, 1);
+            }
+            Rounding::AwayFromZero => {
+                self.a.alu_ri(Alu::Or, W64, R8, 1);
+                self.a.alu_rr(Alu::Add, W64, Rax, R8);
+            }
+            _ => {
+                let away = self.a.new_label();
+                // r8 = the step away from zero, -1 or 1.
+                self.a.alu_ri(Alu::Or, W64, R8, 1);
+                // rdx = |remainder|, rcx = |divisor| (2^63 unsigned for
+                // the most negative), then rcx = |divisor| - |remainder|.
+                for r in [Rdx, Rcx] {
+                    self.a.mov_rr(W64, R9, r);
+                    self.a.shift_ri(Shift::Sar, W64, R9, 63);
+                    self.a.alu_rr(Alu::Xor, W64, r, R9);
+                    self.a.alu_rr(Alu::Sub, W64, r, R9);
+                }
+                self.a.alu_rr(Alu::Sub, W64, Rcx, Rdx);
+                self.a.cmp_rr(W64, Rdx, Rcx);
+                self.a.jcc(Cond::B, done);
+                self.a.jcc(Cond::A, away);
+                // A tie goes to the even neighbour.
+                self.a.test_ri(W32, Rax, 1);
+                self.a.jcc(Cond::E, done);
+                self.a.bind(away);
+                self.a.alu_rr(Alu::Add, W64, Rax, R8);
+            }
+        }
+        self.a.bind(done);
+    }
+
     /// rax = rax `op` rcx on whole numbers, stopping on overflow (L1009) and
     /// division by zero (L1002).
     fn int_op(&mut self, op: BinOp, span: Span) {
@@ -5204,7 +5272,7 @@ impl<'p> Cg<'p> {
                 }
                 self.a.jcc(Cond::O, stub);
             }
-            BinOp::Div => {
+            BinOp::Div(rounding) => {
                 let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
                 let overflow = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
                 let ok = self.a.new_label();
@@ -5218,6 +5286,7 @@ impl<'p> Cg<'p> {
                 self.a.bind(ok);
                 self.a.cqo();
                 self.a.idiv(W64, Rcx);
+                self.round_quotient(rounding);
             }
             BinOp::Rem | BinOp::Mod => {
                 let zero = self.fail_stub("L1002", span, "division by zero", vec![]);

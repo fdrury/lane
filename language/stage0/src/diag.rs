@@ -58,6 +58,20 @@ impl Diagnostic {
     }
 }
 
+/// L0718: a rounding method by its name from before the five methods
+/// (R25): `round_down`, `round_up`, or `round_nearest`.
+pub fn renamed_rounding(method: &crate::ast::Name) -> Diagnostic {
+    let new = crate::ast::Rounding::renamed(&method.norm).map_or("", crate::ast::Rounding::method);
+    Diagnostic::error(
+        "L0718",
+        method.span,
+        format!("`{}` is now `{new}`", method.text),
+    )
+    .with_help(format!(
+        "write `.{new}()`; the five rounding methods name their direction: `.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, and `.round_nearest_even()` (R25)"
+    ))
+}
+
 /// Render one diagnostic for a terminal, with the offending source line.
 pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
     let mut out = format!(
@@ -175,7 +189,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0106",
         "Malformed number",
         "Numbers are written as digits, optionally followed by `.` and more digits \
-      (e.g. `42`, `0.05`). Exponents and suffixes are not supported.",
+      (e.g. `42`, `0.05`), with `_` between groups of digits (L0107). Exponents and \
+      suffixes are not supported.",
+    ),
+    (
+        "L0107",
+        "Digit grouping",
+        "Long numbers group their digits with `_` so that a dropped or extra digit shows \
+      (R105), and every number is grouped one way:\n\
+      - a decimal number of five or more digits groups them by threes from the right: \
+      `35_651_584`, `4_294_967_295`, `-9_223_372_036_854_775_808`; a fraction's digits \
+      group by threes from the point (`0.123_45`);\n\
+      - a hex or binary number of more than four digits groups them by fours from the \
+      right: `0xFFFF_FFFF`, `0b1010_0101`;\n\
+      - a number of four or fewer digits has no `_`: `1000`, `2016`, `0xFF`.\n\
+      `_` goes only between digits. The message shows the number as it should be \
+      written.",
     ),
     (
         "L0108",
@@ -267,9 +296,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0116",
         "No `%` operator",
-        "Lane writes the remainder as `a rem b` (sign of a, pairs with `/`, which truncates \
-      toward zero) and the modulo as `a mod b` (sign of b, so `-7 mod 3` is 2). The `%` \
-      suffix means wrapping on bit patterns (`+%`, `<<%`).",
+        "Lane writes the remainder as `a rem b` (sign of a: what `(a / b).round_toward_zero()` \
+      leaves) and the modulo as `a mod b` (sign of b, so `-7 mod 3` is 2: what \
+      `(a / b).round_toward_negative()` leaves when b is positive). The `%` suffix means \
+      wrapping on bit patterns (`+%`, `<<%`).",
     ),
     (
         "L0409",
@@ -494,7 +524,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fixes, in order of preference:\n\
       - move it up: an initializer can call functions, including ones that return \
       arrays, records, or collections, so the computation usually goes with it \
-      (`variable input__text[20000] := read_file(\"input.txt\");`);\n\
+      (`variable input__text[20_000] := read_file(\"input.txt\");`);\n\
       - if its value needs the statements above it, start a nested context there and \
       declare it first inside: `start context_x { constant TOTAL__COUNT_I := ...; ... \
       leave context_x; } end context_x`;\n\
@@ -554,8 +584,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Array size must be constant",
         "Array sizes and collection capacities are compile-time constants (R5), and must be \
       positive. A size is constant arithmetic, worked out when checking: integer literals, \
-      constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` (truncating \
-      toward zero), `rem`, `mod`, negation, and parentheses, e.g. \
+      constants whose own value is constant arithmetic, `+`, `-`, `*`, `/` (exact, or \
+      rounded as written, R104), `rem`, `mod`, negation, and parentheses, e.g. \
       `ways__count_i[CAPACITY__LITRES_I + 1]` or `constant SIZE__COUNT_I := \
       CAPACITY__LITRES_I + 1;`. Variables, calls, and `.length` are not constant. A \
       constant declared later in the file can't be used yet.",
@@ -634,7 +664,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
       `unit metres_per_second is metres / seconds;` (a compound unit), or \
       `unit feet equals 381/1250 metres;` (a scaled unit, R25), or \
-      `unit celsius is point of kelvin offset 27315/100;` (a reading scale, R101). A compound unit \
+      `unit celsius is point of kelvin offset 27_315/100;` (a reading scale, R101). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
       `unit metres_per_second_squared is metres / (seconds * seconds);`. A unit can't be \
@@ -666,7 +696,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix a name, fix the arithmetic, or strip a unit deliberately with `to_count(x)`, \
       which `lane units` lists. Units with the same dimension but different scales (`feet` \
       and `metres`) are different here too: units convert only where a value is stored \
-      (R25), so store one side first (`variable a__metres_i range ? := a__feet_i.round_nearest();`) \
+      (R25), so store one side first (`variable a__metres_i range ? := a__feet_i.round_nearest_even();`) \
       and the conversion and its rounding happen in one visible place. Readings and \
       differences (R101) have their own rules (L0716); a reading moves only by \
       differences in its own difference unit.",
@@ -698,22 +728,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       absolute zero, can't leave a fraction for a whole number. One that can (feet into \
       metres, × 381/1250) is an error unless the value is followed by its rounding \
       direction, a method on the converted value: \
-      `variable d__metres_i range ? := distance__feet_i.round_down();`, `.round_up()`, or \
-      `.round_nearest()`. Rounding follows the mathematical value: down is toward \
-      negative infinity (-2.5 becomes -3), up toward positive infinity (-2.5 becomes -2), \
-      and nearest takes the nearer whole number with ties to even (-2.5 becomes -2, 3.5 \
-      becomes 4, 2.5 becomes 2). The method applies to the conversion where the value is \
-      stored, so it goes right after the whole value (`(a__feet_i + b__feet_i).round_up()`); \
-      written where nothing converts, or where the conversion is exact, it has nothing \
-      to round and is an error too. `lane units` lists every conversion as exact or with \
-      its rounding. Integer division `/` still truncates toward zero (an open question).",
+      `variable d__metres_i range ? := distance__feet_i.round_toward_negative();`, \
+      `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or \
+      `.round_nearest_even()`. Rounding follows the mathematical value:\n\
+      - toward negative (infinity): -2.5 becomes -3, 2.5 becomes 2;\n\
+      - toward positive (infinity): -2.5 becomes -2, 2.5 becomes 3;\n\
+      - toward zero: -2.5 becomes -2, 2.5 becomes 2;\n\
+      - away from zero: -2.5 becomes -3, 2.5 becomes 3;\n\
+      - nearest even: the nearer whole number, and a tie goes to the even one (-2.5 \
+      becomes -2, 2.5 becomes 2, 3.5 becomes 4).\n\
+      The method applies to the conversion where the value is stored, so it goes right \
+      after the whole value (`(a__feet_i + b__feet_i).round_toward_positive()`); written \
+      where nothing converts, or where the conversion is exact, it has nothing to round \
+      and is an error too. `lane units` lists every conversion as exact or with its \
+      rounding. Whole-number division `/` says how it rounds with the same methods \
+      (L0717).",
     ),
     (
         "L0716",
         "Readings and differences",
         "A reading is a point on a scale whose 0 is a choice: a temperature in celsius, a \
       time stamp (R101). A recipe declares a reading scale as a point of its difference \
-      unit: `unit celsius is point of kelvin offset 27315/100;`. Reading minus reading \
+      unit: `unit celsius is point of kelvin offset 27_315/100;`. Reading minus reading \
       (the same unit) is a difference (kelvin); reading plus or minus a difference is a \
       reading, and so is a difference plus a reading. Adding two readings, subtracting a \
       reading from a difference, multiplying, dividing, negating, or taking the absolute \
@@ -722,6 +758,36 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       readings; a reading never compares with, or is stored as, a difference, nor the \
       other way round. A reading converts by its scale and offset (celsius into \
       fahrenheit is × 9/5 + 32), a difference by its scale only.",
+    ),
+    (
+        "L0717",
+        "Say how a division rounds",
+        "Whole-number division `/` says how it rounds unless the compiler proves it exact \
+      (R104), with the same five methods as a conversion (R25), written after the \
+      division in parentheses: `(total__count_i / parts__count_i).round_toward_zero()`.\n\
+      - `.round_toward_negative()`: -7 / 2 is -4, 7 / 2 is 3;\n\
+      - `.round_toward_positive()`: -7 / 2 is -3, 7 / 2 is 4;\n\
+      - `.round_toward_zero()`: -7 / 2 is -3, 7 / 2 is 3 (the remainder is dropped; `rem` \
+      gives it);\n\
+      - `.round_away_from_zero()`: -7 / 2 is -4, 7 / 2 is 4;\n\
+      - `.round_nearest_even()`: the nearer whole number, and a tie goes to the even one \
+      (-7 / 2 is -4, 5 / 2 is 2, 7 / 4 is 2).\n\
+      A division needs no method only when the proof is one a reader can repeat: its \
+      divisor is the constant 1 (or -1), or both sides are constants (literals, or \
+      constants whose value is constant arithmetic) and the divisor divides the dividend: \
+      `constant HALF__COUNT_I := GRID__COUNT_I / 2;` with an even `GRID__COUNT_I`. \
+      Declared ranges don't prove a division exact, so a range declared elsewhere never \
+      decides whether a method is needed. `rem` and `mod` need no method: they give the \
+      remainder, exactly.",
+    ),
+    (
+        "L0718",
+        "Renamed rounding method",
+        "The rounding methods name their direction (R25): `round_down` is now \
+      `round_toward_negative`, `round_up` is `round_toward_positive`, and `round_nearest` \
+      is `round_nearest_even` (ties to even). With them come `round_toward_zero` and \
+      `round_away_from_zero`. The old names are reserved, so a program that still uses \
+      one gets this message rather than an unknown name.",
     ),
     (
         "L0714",
@@ -736,12 +802,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0720",
         "Missing range",
         "A whole number (`_i`, or nullable `_ni`) declares the values it can hold (R22), \
-      written after its name and any sizes: `variable floor__count_i range -10000 to 10000 \
+      written after its name and any sizes: `variable floor__count_i range -10_000 to 10_000 \
       := 0;`, `variable grid__count_i[10][10] range 0 to 9 := { all 0 };` (each element), \
       `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a collection \
       holds: items, keys, and values). Parameters (`x__count_i range 0 to 100`), function \
       results (after the parameter list: `function lights__count_i(grid__flag[][]) range 0 \
-      to 1000000`), record fields and outcome payloads (`speed__count_i range 0 to 300;`), \
+      to 1_000_000`), record fields and outcome payloads (`speed__count_i range 0 to 300;`), \
       and module-level variables declare an explicit range: they are boundaries. A local \
       variable declares one or `range ?`, which the compiler calculates from everything \
       stored in it (R98). A constant declares none: its value is its range. The width a \
@@ -810,7 +876,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       literals and constants, L0615) is worked out when checking, so its failures are \
       reported then, not when the program runs: a step that divides by zero (`/`, `rem`, \
       `mod`), or a value outside the 64-bit range of whole numbers \
-      (-9223372036854775808 to 9223372036854775807).",
+      (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807).",
     ),
     (
         "L0626",
@@ -824,10 +890,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1001",
         "Index out of bounds (run time)",
-        "An array index was outside the array, or a view (`line__text[first + 6 for 7]`, R84) \
-      reached past its end: a view needs `first` <= start and start + length <= the array's \
-      length. The prover will rule this out at compile time; stage 0 checks it while \
-      running.",
+        "An array index was outside the array (\"index 3 is outside 0..2\", or \"index 0 \
+      is outside an empty array\" for an array or view with no elements), or a view \
+      (`line__text[first + 6 for 7]`, R84) reached past its end: a view needs `first` <= \
+      start and start + length <= the array's length. The prover will rule this out at \
+      compile time; stage 0 checks it while running.",
     ),
     (
         "L1002",
@@ -1063,7 +1130,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
       fine, since `restart` checks the condition again. After the assignment, check the \
       value again. Copy an element or a call result into a constant to \
-      test it once.",
+      test it once.\n\
+      Comparing: null is no value, so `==` and `!=` need a present value on each side \
+      (null neither equals nor differs from 3). Test it first, in one line: `(x is not \
+      null) and (x == 3)` runs the comparison only when `x` is present (R106); for `!=` \
+      say what null means, `(x is null) or (x != 3)` if null counts as different.\n\
+      An array of nullable values (`starts__count_ni[8]`) is never null itself, and \
+      neither is a view of it: both are read whole, by `for` or as an argument, and each \
+      element is checked where it is used. They go only to a parameter whose elements \
+      are nullable too (`xs__count_ni[]`).",
     ),
     (
         "L0816",
@@ -1186,7 +1261,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       all]` runs to the end), and a collection has no positions (its first and last items \
       are `first()` and `last()`, and a map is indexed by key). A position before \
       `first` or after `last` is an error (L1001), never a wrap-around: there are no \
-      negative indices.",
+      negative indices.\n\
+      They are written once, as the anchor: the count after it is a count, so it holds \
+      neither (`x[first + (first + w)]` counts from `first` twice, and `x[last - (first + \
+      1)]` mixes two anchors). Write the count alone: `x[first + w]`, `x[last - 1]`. A \
+      position inside another index is that index's own (`x[first + y[first]]`).",
     ),
     (
         "L0827",
@@ -1202,7 +1281,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `x[context_walk.restarts() + 1]`.\n\
       After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
       an operator of its own (R14): `x[first + (i - 1)]`; a chain of `+` needs none: \
-      `x[first + y + 1]`. A bare number or name is not a position: `x[0]` is \
+      `x[first + y + 1]`. The anchor is written once: `x[first + w - 1]` is \
+      `x[first + (w - 1)]`, never `x[first + ((first + w) - 1)]` (L0826). A bare number \
+      or name is not a position: `x[0]` is \
       `x[first]`, `x[i]` is `x[first + i]`, and `x[x.length - 1]` is `x[last]`. A view's \
       start is anchored too, `line__text[first + 6 for 7]`, but its length is a count. \
       An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \

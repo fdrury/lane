@@ -47,7 +47,7 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "function twice__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "function twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * 2;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (

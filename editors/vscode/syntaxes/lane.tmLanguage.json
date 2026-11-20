@@ -44,11 +44,11 @@
     },
     "numbers": {
       "patterns": [
-        { "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+\\b" },
-        { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+\\b" },
-        { "name": "invalid.illegal.numeric.lane", "match": "\\b[0-9][0-9.]*[A-Za-z_][A-Za-z0-9_]*\\b" },
-        { "name": "constant.numeric.decimal.lane", "match": "\\b[0-9]+\\.[0-9]+\\b" },
-        { "name": "constant.numeric.integer.lane", "match": "\\b[0-9]+\\b" }
+        { "comment": "Digits may be grouped with `_` between them (R105); the compiler checks the grouping.", "name": "constant.numeric.hex.lane", "match": "\\b0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*\\b" },
+        { "name": "constant.numeric.binary.lane", "match": "\\b0b[01]+(?:_[01]+)*\\b" },
+        { "name": "invalid.illegal.numeric.lane", "match": "\\b[0-9][0-9._]*(?:[A-Za-z][A-Za-z0-9_]*|_)\\b" },
+        { "name": "constant.numeric.decimal.lane", "match": "\\b[0-9]+(?:_[0-9]+)*\\.[0-9]+(?:_[0-9]+)*\\b" },
+        { "name": "constant.numeric.integer.lane", "match": "\\b[0-9]+(?:_[0-9]+)*\\b" }
       ]
     },
     "keywords": {

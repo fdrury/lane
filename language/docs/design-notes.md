@@ -109,10 +109,10 @@ meaning.
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open (LN-008) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. | Decided; implemented |
-| R22 | Integers declare only a range: `variable floor__count_i range -10000 to 10000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively (LN-095) |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet (LN-140) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -152,7 +152,7 @@ meaning.
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
-| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented. Open: whether `/` should name its rounding, as a conversion does (R25; Open questions, 11) (LN-064, LN-186) |
+| R65 | `/` on whole numbers rounds as written after it (R104); `rem` gives the remainder of `(a / b).round_toward_zero()` (R64). Division by zero must be proven impossible. Proposed lint: warn on `(a / b).round_toward_zero() * c`, which loses precision ("divide last"). | Decided; implemented (LN-064, LN-186) |
 | R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. Procedures carry no unit. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned (LN-142) |
@@ -186,13 +186,13 @@ meaning.
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
-| R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; implemented in stage 0, natively too (L0827); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
+| R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
-| R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
+| R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27_315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
-| R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none. | Decided; to be built (LN-064) |
-| R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`); hex and binary literals group by fours. | Decided; to be built (grouping rule to confirm) (LN-063) |
+| R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
+| R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`), and a fraction's digits by threes from the point (`0.000_25`); hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`); four or fewer digits have no `_` (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
 | R106 | `and` and `or` evaluate left to right and stop as soon as the result is known, so a safety or null test can guard the comparison after it: `(x is not null) and (x > LIMIT)`. Coverage uses masking MC/DC (certification D1). | Decided; implemented |
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 
@@ -260,7 +260,7 @@ A recipe declares:
   an exact rational conversion factor (`unit feet equals 381/1250
   metres;`, R25), and a reading scale is a point of a difference unit
   with an exact offset (`unit celsius is point of kelvin offset
-  27315/100;`, R101). Later: a complete LaTeX rendering for display.
+  27_315/100;`, R101). Later: a complete LaTeX rendering for display.
   Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
@@ -278,7 +278,7 @@ unit metres_per_second is metres / seconds;
 unit feet equals 381/1250 metres;
 unit knots equals 1852/3600 metres_per_second;
 unit kelvin;
-unit celsius is point of kelvin offset 27315/100;
+unit celsius is point of kelvin offset 27_315/100;
 unit timestamp_seconds is point of seconds;
 
 unit feet {
@@ -318,7 +318,7 @@ with the recipe's file name.
   factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
   exactly), then the units it applies to, which may be compound
   (`unit knots equals 1852/3600 metres_per_second;`). `unit celsius is
-  point of kelvin offset 27315/100;` declares a reading scale (R101):
+  point of kelvin offset 27_315/100;` declares a reading scale (R101):
   its readings are points on the scale of its difference unit, the unit
   after `of`, and the offset is where its 0 is, in that unit (an exact
   number of either sign, as for factors; absent is 0, as in `unit
@@ -455,9 +455,11 @@ these rules:
   metres for whole numbers) is implicit. One that can round is an error
   unless the value is followed by its rounding direction, written as an
   afterthought on the converted value:
-  `variable d__metres_i := distance__feet_i.round_down();`,
-  `.round_up()`, or `.round_nearest()`. Rounding is written nowhere
-  else.
+  `variable d__metres_i := distance__feet_i.round_toward_negative();`,
+  `.round_toward_positive()`, `.round_toward_zero()`,
+  `.round_away_from_zero()`, or `.round_nearest_even()`. The same five
+  methods say how a division rounds (R104, 5.3); rounding is written
+  nowhere else.
 - **The destination's unit wins** (assignment target, parameter, or the
   declared result of an operation).
 - **Readings and differences** (R101): a reading converts by its scale
@@ -479,28 +481,45 @@ queue item.
 - **Exact or written rounding (L0715).** The conversion is exact when
   the factor and the offset are both whole numbers in lowest terms
   (kilometres to metres, × 1000; celsius to hundredths of a kelvin above
-  absolute zero, × 100 + 27315). The converted value is then checked
+  absolute zero, × 100 + 27_315). The converted value is then checked
   against the destination's range, in the destination's unit (5.2). Otherwise it needs its rounding method, and the message
   says so: "`distance__feet_i` converted to metres can round
-  (× 381/1250); say how: `distance__feet_i.round_down()`,
-  `.round_up()`, or `.round_nearest()`". The method goes right after the
-  whole value that is stored (`(a__feet_i + b__feet_i).round_up()`);
-  written where nothing converts, where the conversion is exact, or
-  where the value isn't stored (`print(x.round_down())`, `x.round_down()
-  + 1`), it has nothing to round (L0715). The rounding names are
-  built-in methods, not keywords, and no procedure may take them.
-- **Rounding follows the mathematical value.** Down is toward negative
-  infinity, up toward positive infinity, and nearest takes the nearer
-  whole number with **ties to even** (unbiased, so rounding errors don't
-  drift one way over many conversions, and the IEEE 754 default):
+  (× 381/1250); say how: `distance__feet_i.round_toward_negative()`,
+  `.round_toward_positive()`, `.round_toward_zero()`,
+  `.round_away_from_zero()`, or `.round_nearest_even()`". The method goes
+  right after the whole value that is stored
+  (`(a__feet_i + b__feet_i).round_toward_positive()`); written where
+  nothing converts, where the conversion is exact, or where the value
+  isn't stored (`print(x.round_toward_negative())`,
+  `x.round_toward_negative() + 1`), it has nothing to round (L0715). The
+  rounding names are built-in methods, not keywords, and no procedure may
+  take them; the names before the five methods (`round_down`,
+  `round_up`, `round_nearest`) are L0718, which names the new one. After
+  a division the method is the division's (R104): a division stored
+  where it converts and can round says both,
+  `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`,
+  the division first.
+- **Rounding follows the mathematical value.** Each method names the
+  direction it goes: toward negative infinity, toward positive infinity,
+  toward zero, away from zero, or to the nearer whole number with **ties
+  to even** (unbiased, so rounding errors don't drift one way over many
+  conversions, and the IEEE 754 default):
 
-  | value | `round_down()` | `round_up()` | `round_nearest()` |
-  |---|---|---|---|
-  | 2.5 | 2 | 3 | 2 |
-  | 3.5 | 3 | 4 | 4 |
-  | -0.5 | -1 | 0 | 0 |
-  | -2.5 | -3 | -2 | -2 |
-  | -2.78 (27 °F in °C) | -3 | -2 | -3 |
+  | value | `toward_negative` | `toward_positive` | `toward_zero` | `away_from_zero` | `nearest_even` |
+  |---|---|---|---|---|---|
+  | 2.5 | 2 | 3 | 2 | 3 | 2 |
+  | 3.5 | 3 | 4 | 3 | 4 | 4 |
+  | -0.5 | -1 | 0 | 0 | -1 | 0 |
+  | -2.5 | -3 | -2 | -2 | -3 | -2 |
+  | -2.78 (27 °F in °C) | -3 | -2 | -2 | -3 | -3 |
+
+  Other languages name these differently, and Lane's names say where
+  each goes rather than borrowing one: IEEE 754 has the same directions
+  as attributes (with ties away from zero as a sixth), Ada has `'Floor`,
+  `'Ceiling`, `'Truncation`, `'Rounding` (ties away), and
+  `'Unbiased_Rounding` (ties to even), and Rust and MATLAB have `floor`,
+  `ceil`, `trunc`/`fix`, and a `round` whose ties go away from zero.
+  Lane has no method whose tie rule is hidden in a short name.
 
 - **Never into a key:** a set item or a map key is never converted (and
   neither is a lookup with `contains` or `index_of`), because two keys
@@ -513,14 +532,14 @@ queue item.
   += -= rem mod` need the same scale, and a mismatch of scale
   only gets a targeted L0712: "`a__feet_i + b__metres_i` mixes feet and
   metres; convert one first by storing it, e.g. `variable a__metres_i :=
-  a__feet_i.round_nearest();`" (the example has a rounding method only
+  a__feet_i.round_nearest_even();`" (the example has a rounding method only
   when the conversion can round). `*` and `/` multiply scales, so
   `kilometres_per_hour * seconds` is metres at 5/18, converted where it
   is stored.
 - **Reported:** `lane units <file>` lists the reading scales with their
   offsets, and every conversion: the location, the value and its
   destination, from and to, the exact arithmetic (`× 381/1250`,
-  `+ 273.15`, `× 9/5 + 32`), and "exact" or its rounding ("rounds down,
+  `+ 273.15`, `× 9/5 + 32`), and "exact" or its rounding ("rounds
   toward negative infinity").
 - **Run time:** the checker turns each conversion into `(v × num + add) /
   den` over one denominator, with its rounding, in a conversion node
@@ -535,10 +554,10 @@ queue item.
 - **Not yet:** quantity kinds (torque and energy share a dimension, so
   they would convert today if declared that way), and SI prefixes.
 
-**Open:** integer division `/` still truncates toward zero (R65), while
-a conversion names how it rounds; whether `/` should name its rounding
-too is a related open question (Open questions, 11). Where there is no
-destination (`compare`, `==`), stage 0 doesn't convert.
+Where there is no destination (`compare`, `==`), stage 0 doesn't
+convert. **Open:** whether a division stored where it converts should
+round once, from the exact quotient, rather than twice (Open questions,
+11).
 
 ### 4.6 Rendering (Icing)
 
@@ -563,7 +582,7 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
   list their declarations before any other statement. An initializer
   can call functions, including ones that return arrays, records, or
   collections, so a declaration carries its computation (`variable
-  input__text[20000] := read_file("input.txt");`; declared text is
+  input__text[20_000] := read_file("input.txt");`; declared text is
   padded from any text, as an assignment pads it). A value that needs
   earlier statements is declared first in a nested context, or as a
   `variable` at the top that is assigned later. The error names the
@@ -592,6 +611,20 @@ Every number's name ends with a letter that says which one it uses
 5. **Exact rationals at compile time**, for constants and conversion
    factors (e.g. ft → m = 381/1250), rounded once into the target type.
 
+**Writing numbers (R105).** A number is digits, with `_` between
+groups so that a dropped or extra digit shows, and one grouping is
+allowed: a decimal number of five or more digits groups by threes from
+the right (`35_651_584`, `4_294_967_295`), a fraction's digits by threes
+from the point (`0.000_25`); a hex or binary number of more than four
+digits groups by fours (`0xFFFF_FFFF`, `0b1_0100`); a number of four or
+fewer digits has no `_` (`1000`, `0xFF`). Any other grouping, or a
+missing one, is L0107, whose message shows the number as it should be
+written. Rust, Java, Swift, and Python allow `_` anywhere between digits
+and Ada between any two digits, but none requires it or a grouping, so
+`1_0000_0000` and `100000000` are both accepted; C++ uses `'`. Lane
+requires the grouping, so every number has one spelling and a misgrouped
+one is caught. Messages print numbers grouped too.
+
 Why runtime fractions with unbounded denominators aren't used:
 denominators grow with every operation, reducing them costs a GCD whose
 time depends on the data, and irrational results need rounding anyway.
@@ -603,11 +636,11 @@ Every whole number (`_i`, nullable `_ni`) declares the values it can
 hold, after its name and any array sizes:
 ```
 constant GRID_SIZE__COUNT_I := 512;
-variable floor__count_i range -10000 to 10000 := 0;
+variable floor__count_i range -10_000 to 10_000 := 0;
 variable grid__count_i[10][10] range 0 to 9 := { all 0 };   // each element
 variable q__count_i_queue[64] range 0 to 99 := {};          // every whole number it holds
 variable total__count_i range ? := 0;                        // calculated
-function lights__count_i(grid__flag[][]) range 0 to 1000000 {
+function lights__count_i(grid__flag[][]) range 0 to 1_000_000 {
 procedure visit(x__count_i range 0 to GRID_SIZE__COUNT_I - 1) {
 record Reindeer { speed__kilometres_per_second_i range 0 to 999; }
 outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
@@ -635,8 +668,11 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   `.length` and `.size()` from declared sizes, capacities, and named text
   types; `find`, `find_last`, and `index_of` give 0 to the length minus 1;
   `character_code` gives 0 to 127; `context_x.restarts()` gives 0 to the
-  context's pass bound; `parse_integer()` gives any 64-bit number (a value
-  from outside is validated where it is stored, R100). Inside an arm,
+  context's pass bound; `parse_integer()` gives any 64-bit number, or
+  null for digits that don't fit 64 bits (a value from outside is
+  validated where it is stored, R100); a division by its rounding (every
+  rounding is monotonic, so the bounds are the rounded quotients of the
+  corners). Inside an arm,
   its condition narrows the variables (and array elements) it compares
   (`if i < 10` gives `i` at most 9), and so does a guard after it (`leave
   context_x if i >= 10;`), until they are stored again.
@@ -711,10 +747,40 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   omit parentheses: `a + b + c`, `p and q and r`. Mixed operators
   (`(a * b) / c`, `(x > 0) and (y > 0)`) and non-associative chains
   (`(a - b) - c`) need parentheses (L0301, L0302).
-- `/` on whole numbers truncates toward zero (R65); `rem` and `mod`
-  (R64) give the matching remainder and the modulo. Division by zero
-  must be proven impossible. Fixed-point division rounds to the
+- **Division says how it rounds (R104).** `/` on whole numbers is
+  followed by one of R25's five methods unless the compiler proves it
+  exact: `(total__count_i / parts__count_i).round_toward_zero()`. Exact
+  means a proof a reader can repeat: the divisor is the constant 1 (or
+  -1), or both sides are constants (literals, or constants whose value is
+  constant arithmetic) and the divisor divides the dividend
+  (`constant HALF__COUNT_I := GRID__COUNT_I / 2;` with an even grid).
+  Declared ranges are not used, so a range declared elsewhere never
+  decides whether a method is needed, and neither does `range ?`
+  arithmetic. A missing method is L0717, whose fix-it rounds toward zero
+  (`(x__count_i / 2).round_toward_zero()`) and names the other four;
+  sizes, capacities, constants, and range bounds follow the same rule.
+  The method after a parenthesized division belongs to the division (the
+  parser makes them one node), so the unit checker and the ranges see
+  the rounded quotient; a division whose result is then stored where it
+  converts with rounding writes the conversion's method after it (4.5).
+  `rem` and `mod` (R64) give the remainder of rounding toward zero and,
+  for a positive divisor, toward negative infinity; they need no method.
+  Division by zero must be proven impossible (stage 0: L0625 for
+  constants, L1002 at run time). Fixed-point division rounds to the
   destination's resolution (rounding rule for fixed point still open).
+  C, Java, Rust, Swift, Go, and Ada truncate silently, Python's `//`
+  floors silently, MATLAB's `idivide` takes the rounding as an option
+  (default truncation), and Zig makes signed `/` an error unless the
+  program picks `@divTrunc`, `@divFloor`, or `@divExact` (the last
+  checked at run time). Lane, like Zig, makes the choice visible, but
+  with the conversion's five methods (one way to say rounding), and an
+  exact division is one proved when compiling, not checked while
+  running.
+- **Run time:** the VM and the tree-walker divide in 128 bits and round
+  as written (`Rounding::divide`); native code divides with `idiv` and
+  adjusts the truncated quotient by the remainder's sign against the
+  divisor's (and, for nearest, `|r|` against `|d| - |r|`). A remainder
+  means a divisor of at least 2, so the adjustment can't overflow.
 - **Open:** whether units of intermediate results (m² inside
   `(d * d) / t`) need declared operations, and whether comparisons
   inside `and`/`or` may drop their parentheses.
@@ -756,6 +822,18 @@ approximations, as in every finite number system.
 
 - Exact values use the normal operators `<`, `<=`, `>`, `>=`, `==`,
   `!=`.
+- **A nullable value is compared once it is present** (R82, R91, R94):
+  null is no value, so it neither equals nor differs from one, and
+  `x__count_ni == 3` is L0815, whose help gives the one-line form,
+  `(x__count_ni is not null) and (x__count_ni == 3)` (the comparison runs
+  only when `x` is present, R106), and for `!=` both readings of null:
+  `(x is null) or (x != 3)` if it counts as different, `(x is not null)
+  and (x != 3)` if not. An array or view that may hold null isn't compared
+  whole either. Swift, Kotlin, and C# compare an optional with a value
+  (null is unequal to every value), while Rust makes the program write
+  `x == Some(3)`; Lane keeps the test written, since a `!=` that is true
+  for null would decide silently what absence means, the shorthand R91
+  rules out.
 - Values that carry error use `compare`, which forces a decision about
   the "too close to call" band:
 
@@ -802,7 +880,7 @@ and registers. Implemented in stage 0; AoC 2015 day 4 computes MD5 with
 it.
 
 ```
-variable b__bits32 := 0xefcdab89;
+variable b__bits32 := 0xefcd_ab89;
 b__bits32 := b__bits32 +% (sum__bits32 <<% 7);
 mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
 ```
@@ -1119,7 +1197,8 @@ One family, each a generalization of the last:
      lowers an outcome after checking to a record (the member, then every
      payload) and a choice of its members, which every engine and the
      native back end already run, so it doesn't overlap the payloads yet.
-   - `parse_integer` stays nullable (10.6): "no digits here" is absence,
+   - `parse_integer` stays nullable (10.6): "no digits here" (or digits
+     past 64 bits) is absence,
      like `find` with no match, which callers test to classify text (a
      wire name or a number, AoC 2015 day 7); whether that is a failure is
      the caller's to say with its own outcome. A built-in outcome would
@@ -1302,7 +1381,7 @@ variable history__volts_q[64] := { all 0 };
 - Explicit size, plus a complete initializer or the fill form `{ all v }`
   with any value. A size (or a collection's capacity) is constant
   arithmetic, folded when checking (L0615): integer literals, constants
-  whose value is constant arithmetic, `+ - *`, `/` (truncating), `rem`,
+  whose value is constant arithmetic, `+ - *`, `/` (exact, or rounded as written, R104), `rem`,
   `mod`, negation, and parentheses, e.g. `ways__count_i[CAPACITY__LITRES_I + 1]`
   or `constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;`. A step that
   divides by zero or leaves the 64-bit range is a compile error (L0625). The item count must match the size (L0601). One item
@@ -1332,7 +1411,10 @@ variable history__volts_q[64] := { all 0 };
   is a position, `line__text[first + 6 for 7]`, and its length a count.
   An array's size (`variable x[10]`) is a capacity, and a map's key
   (`m["ab"]`) a key: neither has an anchor. `first` and `last` are
-  written only inside the brackets they belong to (L0826): not as a value
+  written only inside the brackets they belong to (L0826), and only as
+  the anchor, so the count after it holds neither (`x[first + (first +
+  w)]` counts from `first` twice and is L0826; L0827's help for `x[first
+  + w - 1]` is `x[first + (w - 1)]`): not as a value
   on their own, not as a view's length (`[first + i for all]` runs to the
   end), and not on a collection (a map is indexed by key; the first and
   last items are `first()` and `last()`, which stay methods). The unit
@@ -1340,7 +1422,10 @@ variable history__volts_q[64] := { all 0 };
   `x[first + distance__metres_i]` is L0712. Positions that `find` and
   `index_of` give count from `first` (10.6). Out-of-range positions are
   ruled out by proof; stage 0 checks them at run time: a position before
-  `first` or after `last` stops with L1001, never wrapping around. A lint
+  `first` or after `last` stops with L1001, never wrapping around ("index
+  3 is outside 0..2"; for an empty array or view, "index 0 is outside an
+  empty array", as Rust's message gives the length rather than an empty
+  range). A lint
   (L0907) suggests `x[last - (k - 1)]` for `x[first + (x.length - k)]`.
   `first` is 0 on every engine; each engine reads `last` as `.length - 1`
   of what it indexes, so in stage 0 a call's result is computed once more
@@ -1441,6 +1526,11 @@ too: `grid__count_i[first + 1][first for 3]`.
   right of `:=` to copy into an array (text is padded, R21), and in `==`
   / `!=` (equal lengths). It can't be stored as a value, returned,
   assigned to, or made from a single value (L0823).
+- A view of an array of nullable values holds nullable values and is
+  read as the array is, by `for` or as an argument to a parameter whose
+  elements are nullable (the array itself is never null, as in Swift or
+  Kotlin, where a slice of `[Int?]` is `[Int?]`); a nullable text's view
+  needs the text checked first.
 - Bounds are checked when the view is made: `0 <= start` and
   `start + length <= array.length`, otherwise L1001 (the prover will
   rule this out).
@@ -1572,8 +1662,11 @@ a function's result whose name says it is text (`__text`,
   (`_ni`), or null: `line__text[first for BRACKET__COUNT_I].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
-  whole number (null if there are no digits: absence, not a failure,
-  section 8). Combined with views it parses inside a line:
+  whole number (null if there are no digits, or if they don't fit 64
+  bits: absence, not a failure, section 8, and the same on every engine
+  and natively; Rust's `parse` gives an overflow error and C's `strtoll`
+  saturates, but a value that isn't one is absent here as no digits
+  are). Combined with views it parses inside a line:
   `line__text[first + COMMA__COUNT_I + 1 for all].parse_integer()`.
 
 A position that `find`, `find_last`, or `index_of` (10.5) gives counts
@@ -1982,12 +2075,16 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
   `unit feet equals 381/1250 metres;`, `unit celsius is point of kelvin
-  offset 27315/100;`) and checked as dimensions, scales, and readings
+  offset 27_315/100;`) and checked as dimensions, scales, and readings
   versus differences when compiling (L0710-L0716); a value stored where
   a unit of the same dimension and another scale (or zero) is wanted
   converts there, exactly, implicitly only when the conversion is exact
-  and otherwise rounded once as written (`.round_down()`, `.round_up()`,
-  `.round_nearest()`), on every engine and natively. `lane units` lists
+  and otherwise rounded once as written (`.round_toward_negative()`,
+  `.round_toward_positive()`, `.round_toward_zero()`,
+  `.round_away_from_zero()`, `.round_nearest_even()`), on every engine
+  and natively; whole-number division says how it rounds with the same
+  methods unless proved exact (R104, L0717), and long numbers are
+  grouped (R105, L0107). `lane units` lists
   the units, every conversion, and every `to_count`. Examples:
   `language/examples/units.lane` and `temperature.lane`.
 - **Records, choices, nullable values, `on`, guards, and methods**
@@ -2117,8 +2214,8 @@ library modules of R72.
   the start procedure, because procedures have no results (R37).
 - **Bytes** (LN-165, LN-170): raw data is `bits8`, so text keeps its rule (7-bit ASCII,
   R21) and a tool such as `cat` passes any byte through. The language
-  provides one record for it, `Byte_Chunk { bytes__bits8[65536];
-  size__count_i range 0 to 65536; }`: the first `size__count_i` bytes are
+  provides one record for it, `Byte_Chunk { bytes__bits8[65_536];
+  size__count_i range 0 to 65_536; }`: the first `size__count_i` bytes are
   used. Arguments and reads come as chunks; a program compares them with
   text, parses numbers, and so on in Lane (`projects/coreutils/common/`).
   UTF-8 text is not designed: it blocks many tools (the coreutils
@@ -2276,11 +2373,13 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-9. **Floating point** (LN-025): decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
+9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
-11. **Integer division and rounding** (LN-064): a conversion names how it rounds
-    (R25), but `/` on whole numbers still truncates toward zero (R65).
-    Open: whether `/` should name its rounding direction too (4.5).
+11. **A division that converts rounds twice:** a division says how it
+    rounds (R104), and a conversion after it says how the conversion
+    rounds (`(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`).
+    Open: whether such a value should instead be rounded once, from the
+    exact quotient (5.3's exact intermediates), with one method.
 12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind) (LN-028).
 13. Units of intermediate results in expressions (LN-069).
 13a. **Array sizes on results** (LN-058): parameters take any length (R75), but a

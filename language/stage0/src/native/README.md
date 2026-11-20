@@ -232,8 +232,10 @@ register:
   no more than a short one: a match counts if its last character is
   data, before the padding (only in doubt for a pattern ending in a
   space, a check that reads on to the next non-space).
-  `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` stops
-  with L1009 beyond 64 bits. `character_from_code` checks 0..127 (L1019).
+  `find`, `find_last`, and `parse_integer` give a nullable whole number; `parse_integer` gives
+  null beyond 64 bits, as the VM does (the value is built negative, so
+  `-9_223_372_036_854_775_808` parses). `character_from_code` checks
+  0..127 (L1019).
 - **Collection layout:** one block, `[count][head][capacity]` (8 bytes
   each), then `capacity` item slots, then (a map) `capacity` value slots
   from the next multiple of 8. The capacity is in the block because a
@@ -300,11 +302,20 @@ rounding the program wrote. It is compiled like the VM's
 offset added to all 128 bits (`add`, then `adc` of its sign), then the
 magnitude is divided by `den` with an unsigned `div` (its high half is
 checked against the divisor first, so `div` can't fault). The quotient
-is rounded by the remainder and the sign: to nearest with ties to even,
-down (a negative value with a remainder grows in magnitude), or up (a
-positive one does), then given its sign back. A result outside 64 bits
+is rounded by the remainder and the sign: toward negative infinity (a
+negative value with a remainder grows in magnitude), toward positive
+infinity (a positive one does), toward zero (the magnitude stays), away
+from zero (it grows), or to nearest with ties to even, then given its
+sign back. A result outside 64 bits
 stops with L1009 ("arithmetic overflow converting feet to metres"), at
 the same point as the VM would, which stops only beyond 128 bits.
+
+A whole-number division (R104) is an `idiv`, whose quotient (truncated
+toward zero) is moved one step away from zero when the remainder isn't
+0 and the method written after it says so: by the sign of the remainder
+against the divisor's, and for nearest by `|r|` against `|d| - |r|`
+(unsigned, so a divisor of `i64::MIN` works). A remainder means a
+divisor of at least 2 in size, so the step can't overflow.
 
 ## Code generation
 
@@ -398,7 +409,7 @@ arrays).
 - Whole numbers are 64-bit, the VM's 128-bit: results outside
   `i64` stop with L1009 (including `-i64::MIN`, `i64::MIN / -1`,
   `absolute_value(i64::MIN)`, `to_count` of a 64-bit pattern with the top
-  bit set, `parse_integer` of more digits) where the VM would go on.
+  bit set) where the VM would go on.
   Literals beyond `i64` stop with L1009.
 - The file in an L1008 report is the path as written; `lane run` puts the
   program's folder in front of it.

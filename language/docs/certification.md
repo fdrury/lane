@@ -594,7 +594,7 @@ its function that calls `fail` or `fail_bounds`:
 |---|---|---|
 | index and view bounds | L1001 | every index and view whose position isn't known when compiling; none on a choice index (R102) or a constant position inside a declared array (`x[first]`, `x[last - 1]`, a constant view), which can never fail (4.6) |
 | division by zero | L1002 | `/`, `rem`, `mod` |
-| overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count`, `parse_integer` |
+| overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count` |
 | length mismatch | L1011 | row copies, text fitted to a named text type |
 | contracts | L1013, L1014 | `requires` at entry, `ensures` at each return; plus a store of the calling line before each call to a function with contracts |
 | negative shift | L1015 | `<<`, `>>`, `<<%`, `>>%` |

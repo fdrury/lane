@@ -333,6 +333,33 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         ":==keyword.operator.assignment 0x1f=constant.numeric.hex \
          ;=punctuation.terminator.statement //=punctuation.definition.comment",
     ),
+    // Digit separators (R105).
+    (
+        "x := 4_294_967_295;",
+        ":==keyword.operator.assignment 4_294_967_295=constant.numeric.integer \
+         ;=punctuation.terminator.statement",
+    ),
+    (
+        "x := 0xFFFF_FFFF;",
+        ":==keyword.operator.assignment 0xFFFF_FFFF=constant.numeric.hex \
+         ;=punctuation.terminator.statement",
+    ),
+    (
+        "x := 0b1010_0101;",
+        ":==keyword.operator.assignment 0b1010_0101=constant.numeric.binary \
+         ;=punctuation.terminator.statement",
+    ),
+    (
+        "x := 12_345.678_9;",
+        ":==keyword.operator.assignment 12_345.678_9=constant.numeric.decimal \
+         ;=punctuation.terminator.statement",
+    ),
+    (
+        "x := 12_ + 3ab;",
+        ":==keyword.operator.assignment 12_=invalid.illegal.numeric \
+         +=keyword.operator.arithmetic 3ab=invalid.illegal.numeric \
+         ;=punctuation.terminator.statement",
+    ),
 ];
 
 #[test]

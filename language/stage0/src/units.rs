@@ -7,7 +7,7 @@
 //! a base unit, its own dimension, `unit metres_per_second is metres /
 //! seconds;` a compound unit, a product and quotient of declared units,
 //! `unit feet equals 381/1250 metres;` a scaled unit (R25), and
-//! `unit celsius is point of kelvin offset 27315/100;` a reading scale
+//! `unit celsius is point of kelvin offset 27_315/100;` a reading scale
 //! (R101). `count` is built in and dimensionless. Each unit is a dimension
 //! (each base unit's power) and an exact rational scale relative to the
 //! base units, so `metres / seconds` is `metres_per_second`, and
@@ -21,9 +21,10 @@
 //! field, a collection item) is converted there: multiplied by the exact
 //! factor (a reading: and shifted by the exact offset between the zeros).
 //! A conversion the checker proves exact is implicit; one that can round
-//! needs its direction written after the value, `x.round_down()`,
-//! `x.round_up()`, or `x.round_nearest()` (L0715). Never into a set item or
-//! a map key (two keys could become one), and never inside an operation:
+//! needs its direction written after the value, one of R25's five methods:
+//! `x.round_toward_negative()`, `.round_toward_positive()`,
+//! `.round_toward_zero()`, `.round_away_from_zero()`, or
+//! `.round_nearest_even()` (L0715). Never into a set item or a map key (two keys could become one), and never inside an operation:
 //! `+`, `-`, and comparisons need the same scale.
 //!
 //! Readings and differences (R101): reading minus reading is a difference,
@@ -440,7 +441,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                 "`{}` has nothing to round: the value isn't stored where it converts to another unit",
                 p.text
             ),
-            "a rounding method goes right after a value stored where its unit converts and the conversion can round (`variable d__metres_i range ? := distance__feet_i.round_down();`); remove it".into(),
+            "a rounding method goes right after a value stored where its unit converts and the conversion can round (`variable d__metres_i range ? := distance__feet_i.round_toward_negative();`); remove it".into(),
         );
     }
     let report = Report {
@@ -620,7 +621,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
                 span,
             },
         );
-        // `x.round_down()` becomes the conversion of `x`.
+        // `x.round_toward_negative()` becomes the conversion of `x`.
         let value = match value.kind {
             ExprKind::MethodCall { receiver, .. } if c.rounding != Rounding::Exact => *receiver,
             kind => Expr { kind, span },
@@ -669,12 +670,7 @@ pub fn listing(program: &Program, file: &str) -> String {
         let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
         implicit.sort_by_key(|c| (c.span.line, c.span.col));
         for c in implicit {
-            let rounding = match c.rounding {
-                Rounding::Exact => "exact",
-                Rounding::Down => "rounds down, toward negative infinity",
-                Rounding::Up => "rounds up, toward positive infinity",
-                Rounding::Nearest => "rounds to nearest, ties to even",
-            };
+            let rounding = c.rounding.describe();
             out.push_str(&format!(
                 "  {file}:{}:{}  {} into {}: {} -> {}, {} ({rounding})\n",
                 c.span.line,
@@ -1023,7 +1019,7 @@ impl UnitChecker {
                 None
             }
             ExprKind::Binary {
-                op: op @ (BinOp::Mul | BinOp::Div),
+                op: op @ (BinOp::Mul | BinOp::Div(_)),
                 lhs,
                 rhs,
             } => {
@@ -1056,7 +1052,7 @@ impl UnitChecker {
     }
 
     /// A reading scale (R101), `unit celsius is point of kelvin offset
-    /// 27315/100;`: the difference unit's dimension and scale, with the
+    /// 27_315/100;`: the difference unit's dimension and scale, with the
     /// reading's zero recorded. `None` (reported) if it is broken.
     fn point(
         &mut self,
@@ -1066,7 +1062,7 @@ impl UnitChecker {
         done: &mut HashMap<String, Option<(Dim, Ratio)>>,
         path: &mut Vec<String>,
     ) -> Option<(Dim, Ratio)> {
-        let example = "e.g. `unit celsius is point of kelvin offset 27315/100;` or `unit timestamp_seconds is point of seconds;`";
+        let example = "e.g. `unit celsius is point of kelvin offset 27_315/100;` or `unit timestamp_seconds is point of seconds;`";
         let problem = if of.norm == "count" {
             Some(format!(
                 "a reading is a point on a measured scale, and `count` has no unit; declare one: `unit {};`",
@@ -1178,7 +1174,7 @@ impl UnitChecker {
                 )
             }
             ExprKind::Binary {
-                op: BinOp::Div,
+                op: BinOp::Div(_),
                 lhs,
                 rhs,
             } => match (number(lhs), number(rhs)) {
@@ -1222,7 +1218,7 @@ impl UnitChecker {
                 name.text
             ),
             format!(
-                "a scale with an offset measures readings (R101): declare it as a point of its difference unit, e.g. `unit {} is point of kelvin offset 27315/100;`",
+                "a scale with an offset measures readings (R101): declare it as a point of its difference unit, e.g. `unit {} is point of kelvin offset 27_315/100;`",
                 name.norm
             ),
         );
@@ -1480,7 +1476,7 @@ impl UnitChecker {
     /// dimension but another scale (a reading: or another zero) converts
     /// where `kind` allows it (R25, R101), and the conversion is recorded.
     /// One that can round needs its direction written after the value
-    /// (`x.round_down()`), and a rounding method needs a conversion that
+    /// (`x.round_toward_negative()`), and a rounding method needs a conversion that
     /// can round (L0715). A reading never goes where a difference is
     /// wanted, nor the other way round (L0716).
     fn store(
@@ -1496,7 +1492,7 @@ impl UnitChecker {
         if let ExprKind::RangeCheck { value: inner, .. } = &value.kind {
             return self.store(want, got, inner, dest, target, kind);
         }
-        // `x.round_down()` (or, once applied, its conversion): `x`, and how
+        // `x.round_toward_negative()` (or, once applied, its conversion): `x`, and how
         // to round it.
         let (shown, rounding) = match &value.kind {
             ExprKind::MethodCall {
@@ -1669,10 +1665,11 @@ impl UnitChecker {
                     "L0715",
                     value.span,
                     format!(
-                        "`{x}` converted to {to} can round ({arithmetic}); say how: `{}`, `.round_up()`, or `.round_nearest()`",
-                        rounded_text(value, "round_down")
+                        "`{x}` converted to {to} can round ({arithmetic}); say how: `{}`, {}",
+                        rounded_text(value, Rounding::TowardNegative.method()),
+                        Rounding::others_text(Rounding::TowardNegative)
                     ),
-                    "write the direction after the value, where it is stored: down is toward negative infinity (-2.5 becomes -3), up toward positive infinity (-2.5 becomes -2), and nearest takes the nearer whole number, ties to even (-2.5 becomes -2, 3.5 becomes 4); `lane units` lists every conversion".into(),
+                    "write the direction after the value, where it is stored: -2.5 becomes -3 toward negative (infinity), -2 toward positive, -2 toward zero, -3 away from zero, and -2 to the nearest whole number with ties to even (3.5 becomes 4); `lane units` lists every conversion".into(),
                 );
                 return Stored::Reported;
             }
@@ -1907,7 +1904,7 @@ impl UnitChecker {
                         let rounding = if self.exact((bs, None), (scale, None)) {
                             ""
                         } else {
-                            ".round_nearest()"
+                            ".round_nearest_even()"
                         };
                         format!(
                             ", e.g. `variable {} range ? := {}{rounding};`",
@@ -2026,7 +2023,7 @@ impl UnitChecker {
                 let rounding = if self.exact(from, to) {
                     ""
                 } else {
-                    ".round_nearest()"
+                    ".round_nearest_even()"
                 };
                 Some(format!(
                     "e.g. `variable {suggested} range ? := {}{rounding};`",
@@ -2375,7 +2372,7 @@ impl UnitChecker {
                 let all: Vec<&Expr> = args.iter().collect();
                 self.call(callee, &all, e)
             }
-            // `x.round_down()`: `x`, rounded where it is stored, which
+            // `x.round_toward_negative()`: `x`, rounded where it is stored, which
             // `store` checks (R25).
             ExprKind::MethodCall {
                 receiver,
@@ -2480,12 +2477,12 @@ impl UnitChecker {
         let r = self.expr(rhs);
         let what = format!("`{}`", op.symbol());
         // A reading only moves by differences and compares (R101).
-        if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod)
+        if matches!(op, BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod)
             && (l.reading() || r.reading())
         {
             let doing = match op {
                 BinOp::Mul => ("multiplies", "multiplied"),
-                BinOp::Div => ("divides", "divided"),
+                BinOp::Div(_) => ("divides", "divided"),
                 _ => ("takes the remainder of", "divided"),
             };
             let u = if l.reading() { &l } else { &r };
@@ -2498,7 +2495,7 @@ impl UnitChecker {
                 self.same(&what, whole, (lhs, l), (rhs, r));
                 U::Skip
             }
-            BinOp::Mul | BinOp::Div => {
+            BinOp::Mul | BinOp::Div(_) => {
                 let sign = if op == BinOp::Mul { 1 } else { -1 };
                 let symbol = if op == BinOp::Mul { "×" } else { "/" };
                 match (l, r) {
@@ -2812,10 +2809,14 @@ fn runnable(factor: Ratio, offset: Ratio) -> Option<(i64, i64, i64)> {
     ))
 }
 
-/// `x.round_down()`, with parentheses around an operation:
-/// `(a__feet_i + b__feet_i).round_down()`.
+/// `x.round_toward_negative()`, with parentheses around an operation:
+/// `(a__feet_i + b__feet_i).round_toward_negative()`. A division already
+/// rounded (R104) needs none: `(a / b).round_toward_zero().round_toward_negative()`.
 fn rounded_text(x: &Expr, method: &str) -> String {
     match &x.kind {
+        ExprKind::Binary {
+            op: BinOp::Div(r), ..
+        } if *r != Rounding::Exact => format!("{}.{method}()", show(x)),
         ExprKind::Binary { .. } | ExprKind::Unary { .. } | ExprKind::IsNull { .. } => {
             format!("({}).{method}()", show(x))
         }
@@ -2849,7 +2850,7 @@ fn exact_number(e: &Expr) -> Option<Option<Ratio>> {
             den: r.den,
         })),
         ExprKind::Binary {
-            op: BinOp::Div,
+            op: BinOp::Div(_),
             lhs,
             rhs,
         } => {
@@ -2948,7 +2949,7 @@ fn group(how: &str) -> String {
 fn show_factor(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Binary {
-            op: BinOp::Div,
+            op: BinOp::Div(_),
             lhs,
             rhs,
         } => format!("{}/{}", show(lhs), show(rhs)),
@@ -2965,6 +2966,10 @@ pub fn show(e: &Expr) -> String {
             {
                 show(x)
             }
+            // `(a / b).round_toward_zero()` is already grouped.
+            ExprKind::Binary {
+                op: BinOp::Div(r), ..
+            } if *r != Rounding::Exact => show(x),
             ExprKind::Binary { .. } => format!("({})", show(x)),
             _ => show(x),
         }
@@ -2976,9 +2981,9 @@ pub fn show(e: &Expr) -> String {
             .collect::<String>()
     };
     match &e.kind {
-        ExprKind::Int(s) | ExprKind::Decimal(s) => s.clone(),
+        ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
-        ExprKind::Bits(v) => format!("0x{v:x}"),
+        ExprKind::Bits(v) => crate::lexer::show_hex(*v),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Null => "null".into(),
@@ -2999,6 +3004,17 @@ pub fn show(e: &Expr) -> String {
             UnOp::Neg => format!("-{}", operand(x, None)),
             UnOp::Not => format!("not {}", operand(x, None)),
         },
+        // A division and the rounding written after it (R104).
+        ExprKind::Binary {
+            op: BinOp::Div(r),
+            lhs,
+            rhs,
+        } if *r != Rounding::Exact => format!(
+            "({} / {}).{}()",
+            operand(lhs, None),
+            operand(rhs, None),
+            r.method()
+        ),
         ExprKind::Binary { op, lhs, rhs } => format!(
             "{} {} {}",
             operand(lhs, Some(*op)),

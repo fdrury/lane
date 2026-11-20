@@ -163,7 +163,7 @@ fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul) | Op::Negate | Op::Convert(_) => {
             CheckKind::Overflow
         }
-        Op::Binary(BinOp::Div | BinOp::Rem | BinOp::Mod) => CheckKind::Division,
+        Op::Binary(BinOp::Div(_) | BinOp::Rem | BinOp::Mod) => CheckKind::Division,
         Op::Binary(
             BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight,
         ) => CheckKind::Shift,

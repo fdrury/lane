@@ -778,7 +778,9 @@ pub fn starts_with(t: &Value, other: &Value, span: Span) -> R<bool> {
 
 /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
 /// start of `t`, stopping at the first character that isn't a digit.
-/// `None` if there are no digits. Only those characters are read.
+/// `None` if there are no digits, or if they don't fit 64 bits
+/// (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807). Only those
+/// characters are read.
 pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
     let t = TextRef::of(t, span)?;
     let mut bytes = Vec::new();
@@ -797,14 +799,18 @@ pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
     if count == 0 {
         return Ok(None);
     }
+    // Digits that don't fit 64 bits are not a number either, on every
+    // engine (the VM's 128 bits would hold more): null, so the program
+    // validates input where it reads it (R100).
     let mut value: i128 = 0;
     for d in &digits[..count] {
-        value = value
-            .checked_mul(10)
-            .and_then(|v| v.checked_add(i128::from(d - b'0')))
-            .ok_or_else(|| rt("L1009", span, "the number is too large"))?;
+        value = value * 10 + i128::from(d - b'0');
+        if value > 1 << 63 {
+            return Ok(None);
+        }
     }
-    Ok(Some(if negative { -value } else { value }))
+    let value = if negative { -value } else { value };
+    Ok(i64::try_from(value).ok().map(i128::from))
 }
 
 /// `character_from_code(n)`: the ASCII character with code `n`.

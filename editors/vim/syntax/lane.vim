@@ -57,11 +57,12 @@ syn match laneContextPrefix "\<context_\ze\w" nextgroup=laneContextName
 syn match laneContextName   "\w\+" contained
 
 " --- Literals --------------------------------------------------------------
-syn match laneNumberError "\<\d[0-9.]*[A-Za-z_]\w*\>"
-syn match laneNumber      "\<\d\+\>"
-syn match laneNumber      "\<\d\+\.\d\+\>"
-syn match laneNumber      "\<0x[0-9A-Fa-f]\+\>"
-syn match laneNumber      "\<0b[01]\+\>"
+" Digits may be grouped with `_` between them (R105): 4_294_967_295.
+syn match laneNumberError "\<\d[0-9._]*\([A-Za-z]\w*\|_\)\>"
+syn match laneNumber      "\<\d\+\(_\d\+\)*\>"
+syn match laneNumber      "\<\d\+\(_\d\+\)*\.\d\+\(_\d\+\)*\>"
+syn match laneNumber      "\<0x[0-9A-Fa-f]\+\(_[0-9A-Fa-f]\+\)*\>"
+syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
 
 syn match  laneEscapeError +\\.+ contained
 syn match  laneEscape      +\\[\\"nt]+ contained

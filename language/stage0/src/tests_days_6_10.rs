@@ -47,7 +47,7 @@ fn main_with(body: &str) -> String {
 /// Views to the end of a long text, read in place (finding 17, R84), the
 /// text helpers on them near the padding, the `\r` and `\t` escapes
 /// (finding 21), and a context that acts as a guard (finding 19).
-pub(crate) const VIEWS_ESCAPES_AND_GUARDS: &str = r#"constant CAPACITY__COUNT_I := 20000;
+pub(crate) const VIEWS_ESCAPES_AND_GUARDS: &str = r#"constant CAPACITY__COUNT_I := 20_000;
 
 // The length of the line at the start of `text`, without its line break
 // or a carriage return before it.

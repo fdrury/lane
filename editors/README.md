@@ -41,9 +41,11 @@ contracts, `true`/`false`, collections), contextual keywords (`point`,
 `of`, `offset`, coloured like the others), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
 escapes (`\\ \" \n \t`; a bad escape such as `\q` shows as an error),
-numbers (`123`, `1.5`, `0x1f`, `0b1010`), and operators. Things the
-compiler rejects show as errors: a lone `=`, `!` or `%`, and numbers with
-letters stuck on (`12ab`).
+numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`:
+`4_294_967_295`, `0xFFFF_FFFF`), and operators. Things the compiler
+rejects show as errors: a lone `=`, `!` or `%`, and numbers with letters
+or a trailing `_` stuck on (`12ab`, `12_`). Whether the digits are grouped
+as R105 says is left to the compiler (L0107).
 
 The `__` and `_` separators use a `comment` scope on purpose: it is the
 only way to make them dim in every colour theme. The side effect is that

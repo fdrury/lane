@@ -17,7 +17,7 @@
             <Keywords name="Numbers, prefix1">0x 0b</Keywords>
             <Keywords name="Numbers, prefix2"></Keywords>
             <Keywords name="Numbers, extras1">A B C D E F a b c d e f</Keywords>
-            <Keywords name="Numbers, extras2"></Keywords>
+            <Keywords name="Numbers, extras2">_</Keywords>
             <Keywords name="Numbers, suffix1"></Keywords>
             <Keywords name="Numbers, suffix2"></Keywords>
             <Keywords name="Numbers, range"></Keywords>

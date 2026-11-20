@@ -73,7 +73,7 @@ COMMANDS
       units that the programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
       `unit feet equals 381/1250 metres;` one that converts, and
-      `unit celsius is point of kelvin offset 27315/100;` a scale of
+      `unit celsius is point of kelvin offset 27_315/100;` a scale of
       readings (points such as temperatures or time stamps), whose
       differences are kelvin. A value's unit is in its name
       (`speed__metres_per_second_i`), and the checker makes sure the
@@ -83,10 +83,12 @@ COMMANDS
       same kind is wanted (feet into metres) is converted there, by the
       exact factor (and a reading's offset). An exact conversion is
       implicit; one that can round says how, after the value:
-          variable d__metres_i range ? := distance__feet_i.round_down();
-      or `.round_up()`, or `.round_nearest()` (ties to even). Down is
-      toward negative infinity, so -2.5 becomes -3. `+`, `-`, and
-      comparisons never convert, so store one side first.
+          variable d__metres_i range ? := distance__feet_i.round_toward_negative();
+      or `.round_toward_positive()`, `.round_toward_zero()`,
+      `.round_away_from_zero()`, or `.round_nearest_even()` (ties to
+      even): -2.5 becomes -3, -2, -2, -3, or -2. `+`, `-`, and
+      comparisons never convert, so store one side first. Division of
+      whole numbers says how it rounds with the same five methods.
 
   MODULES: a program uses code from another file with a `use` line at
       the top:
@@ -168,9 +170,9 @@ COMMANDS
 RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_ni` if it may be missing)
   says which values it can hold, after its name and any sizes:
-      variable floor__count_i range -10000 to 10000 := 0;
+      variable floor__count_i range -10_000 to 10_000 := 0;
       variable grid__count_i[10][10] range 0 to 9 := { all 0 };
-      function lights__count_i(grid__flag[][]) range 0 to 1000000 {
+      function lights__count_i(grid__flag[][]) range 0 to 1_000_000 {
       procedure visit(x__count_i range 0 to 511) {
   Parameters, results, record fields, and module-level variables declare
   their range: they are where values cross from one part of a program to
@@ -185,12 +187,18 @@ RANGES OF WHOLE NUMBERS
   prover exists, every store the compiler can't prove in range is checked
   while the program runs (L1020); one it can prove has no check at all.
 
+  Long numbers group their digits with `_`, by threes (or by fours in
+  hex and binary), so a missing digit shows: 4_294_967_295, 0xFFFF_FFFF.
+  Five digits or more must be grouped this way, four or fewer never are
+  (L0107). Division says how it rounds unless it is exact (L0717):
+      variable half__count_i range ? := (total__count_i / 2).round_toward_zero();
+
 TWO RULES THAT SHAPE EVERY BLOCK
   Declarations come first. Each block (a function body, a context arm)
   lists its `constant` and `variable` declarations before any other
   statement, so its names are all at the top (L0627). An initializer can
   call functions, so a declaration carries its computation:
-      variable input__text[20000] := read_file("input_day01.txt");
+      variable input__text[20_000] := read_file("input_day01.txt");
   If a value needs earlier statements, declare it first in a nested
   context, or declare a `variable` at the top and assign it later.
 

@@ -136,7 +136,7 @@ fn range_bounds_are_constant_and_ordered() {
     };
     assert_eq!(codes(&src("range 9 to 0")), vec!["L0722"]);
     assert_eq!(
-        codes(&src("range 0 to 99999999999999999999")),
+        codes(&src("range 0 to 99_999_999_999_999_999_999")),
         vec!["L0722"]
     );
     let not_constant = "procedure main(void) {\n    variable k__count_i range 0 to 9 := 3;\n    variable n__count_i range 0 to k__count_i := 0;\n    print(n__count_i);\n    return;\n}\n";
@@ -270,7 +270,7 @@ pub(crate) fn failing_store(input: i64) -> String {
 
 function half__count_ni(x__count_i range 0 to 100) range 0 to 20 {{
     return null if x__count_i == 0;
-    return x__count_i / 2;
+    return (x__count_i / 2).round_toward_zero();
 }}
 
 procedure main(void) {{

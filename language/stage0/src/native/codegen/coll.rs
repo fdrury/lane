@@ -519,7 +519,7 @@ impl<'p> Cg<'p> {
         };
         match m {
             Method::Find | Method::FindLast | Method::ParseInteger => {
-                self.text_method(m, receiver, args, dest, e.span)?
+                self.text_method(m, receiver, args, dest)?
             }
             Method::IndexOf => {
                 let c = self.coll(receiver)?;
@@ -584,7 +584,6 @@ impl<'p> Cg<'p> {
         receiver: &'p Expr,
         args: &'p [Expr],
         dest: ABase,
-        span: Span,
     ) -> CR<()> {
         // `find_last` searches back from the last character that is data;
         // the others read the text from its start only as far as they need.
@@ -611,14 +610,6 @@ impl<'p> Cg<'p> {
             self.a.load(W64, Rcx, tp.mem(0));
             self.a.load(W64, Rdx, tn.mem(0));
             self.a.call(self.rt.parse_integer);
-            let stub = self.fail_stub(
-                "L1009",
-                span,
-                "number too large for 64-bit native code",
-                vec![],
-            );
-            self.a.cmp_ri(W64, Rdx, 2);
-            self.a.jcc(Cond::E, stub);
             self.a.store(W64, value.mem(0), Rax);
             self.a.store(W64, status.mem(0), Rdx);
         }

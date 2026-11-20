@@ -36,14 +36,14 @@ choice File_Error {
     NO_SPACE__FILE_ERROR,
 }
 
-// Up to 65536 bytes, of which the first `size__count_i` are used.
+// Up to 65_536 bytes, of which the first `size__count_i` are used.
 record Byte_Chunk {
-    bytes__bits8[65536];
-    size__count_i range 0 to 65536;
+    bytes__bits8[65_536];
+    size__count_i range 0 to 65_536;
 }
 
 outcome Open_Result {
-    OPENED__OPEN_RESULT gives file__count_i range 0 to 9223372036854775807,
+    OPENED__OPEN_RESULT gives file__count_i range 0 to 9_223_372_036_854_775_807,
     FAILED__OPEN_RESULT gives open_error__file_error,
 }
 
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn only_procedures_open_and_read_files() {
-        let in_function = "function first__count_i(void) range 0 to 65536 {
+        let in_function = "function first__count_i(void) range 0 to 65_536 {
     variable got__read_result := read_chunk(standard_input());
     start context_got on got__read_result {
         DATA__READ_RESULT {

@@ -16,7 +16,11 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
-    Div,
+    /// Whole-number division, with the rounding written after it (R104):
+    /// `(a / b).round_toward_zero()` is `Div(TowardZero)`. `Div(Exact)` has
+    /// no method, which the checker allows only where it proves the
+    /// division leaves no remainder (L0717).
+    Div(Rounding),
     Eq,
     Ne,
     Lt,
@@ -60,7 +64,7 @@ impl BinOp {
             BinOp::Add => "+",
             BinOp::Sub => "-",
             BinOp::Mul => "*",
-            BinOp::Div => "/",
+            BinOp::Div(_) => "/",
             BinOp::Eq => "==",
             BinOp::Ne => "!=",
             BinOp::Lt => "<",
@@ -205,28 +209,61 @@ pub enum ExprKind {
     },
 }
 
-/// How a conversion rounds (R25). Rounding follows the mathematical value:
-/// down is toward negative infinity (-2.5 becomes -3), up toward positive
-/// infinity (-2.5 becomes -2), and nearest takes the nearer whole number,
-/// with ties to even (-2.5 becomes -2, 3.5 becomes 4).
+/// How a conversion (R25) or a whole-number division (R104) rounds.
+/// Rounding follows the mathematical value: toward negative infinity
+/// (-2.5 becomes -3), toward positive infinity (-2.5 becomes -2), toward
+/// zero (-2.5 becomes -2, 2.5 becomes 2), away from zero (-2.5 becomes -3,
+/// 2.5 becomes 3), or to the nearest whole number with ties to even (-2.5
+/// becomes -2, 3.5 becomes 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rounding {
-    /// The checker proved the conversion never leaves a fraction.
+    /// No method is written: the checker proved the conversion or the
+    /// division never leaves a fraction.
     Exact,
-    Down,
-    Up,
-    Nearest,
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+    NearestEven,
 }
 
 impl Rounding {
-    /// The rounding a method names: `x.round_down()`, `x.round_up()`, or
-    /// `x.round_nearest()`, written after a value whose conversion can
-    /// round. They are built-in methods, not keywords.
+    /// The five methods, in the order messages list them.
+    pub const METHODS: [Rounding; 5] = [
+        Rounding::TowardNegative,
+        Rounding::TowardPositive,
+        Rounding::TowardZero,
+        Rounding::AwayFromZero,
+        Rounding::NearestEven,
+    ];
+
+    /// The rounding a method names: `x.round_toward_negative()`,
+    /// `.round_toward_positive()`, `.round_toward_zero()`,
+    /// `.round_away_from_zero()`, or `.round_nearest_even()`, written after
+    /// a value whose conversion can round (R25) or after a division that
+    /// can leave a remainder (R104). They are built-in methods, not
+    /// keywords. The names from before the five methods (`round_down`,
+    /// `round_up`, `round_nearest`) still name their rounding here, so
+    /// nothing cascades from them; the checker reports each (L0718).
     pub fn from_method(norm: &str) -> Option<Rounding> {
         match norm {
-            "round_down" => Some(Rounding::Down),
-            "round_up" => Some(Rounding::Up),
-            "round_nearest" => Some(Rounding::Nearest),
+            "round_toward_negative" => Some(Rounding::TowardNegative),
+            "round_toward_positive" => Some(Rounding::TowardPositive),
+            "round_toward_zero" => Some(Rounding::TowardZero),
+            "round_away_from_zero" => Some(Rounding::AwayFromZero),
+            "round_nearest_even" => Some(Rounding::NearestEven),
+            _ => Rounding::renamed(norm),
+        }
+    }
+
+    /// A rounding method's old name (L0718): `round_down` is now
+    /// `round_toward_negative`, `round_up` is `round_toward_positive`, and
+    /// `round_nearest` is `round_nearest_even`.
+    pub fn renamed(norm: &str) -> Option<Rounding> {
+        match norm {
+            "round_down" => Some(Rounding::TowardNegative),
+            "round_up" => Some(Rounding::TowardPositive),
+            "round_nearest" => Some(Rounding::NearestEven),
             _ => None,
         }
     }
@@ -235,33 +272,65 @@ impl Rounding {
     pub fn method(self) -> &'static str {
         match self {
             Rounding::Exact => "",
-            Rounding::Down => "round_down",
-            Rounding::Up => "round_up",
-            Rounding::Nearest => "round_nearest",
+            Rounding::TowardNegative => "round_toward_negative",
+            Rounding::TowardPositive => "round_toward_positive",
+            Rounding::TowardZero => "round_toward_zero",
+            Rounding::AwayFromZero => "round_away_from_zero",
+            Rounding::NearestEven => "round_nearest_even",
         }
     }
 
-    /// `p / den` (`den` positive), rounded this way. `Exact` divides
-    /// without a remainder whenever the checker's proof holds.
-    pub fn divide(self, p: i128, den: i128) -> i128 {
-        let (q, r) = (p / den, p % den);
+    /// The other four methods, after the one a message shows first:
+    /// `` `.round_toward_positive()`, ..., or `.round_nearest_even()` ``.
+    pub fn others_text(shown: Rounding) -> String {
+        let names: Vec<String> = Rounding::METHODS
+            .iter()
+            .filter(|r| **r != shown)
+            .map(|r| format!("`.{}()`", r.method()))
+            .collect();
+        let (last, rest) = names.split_last().expect("four methods");
+        format!("{}, or {last}", rest.join(", "))
+    }
+
+    /// What the rounding does, for reports.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Rounding::Exact => "exact",
+            Rounding::TowardNegative => "rounds toward negative infinity",
+            Rounding::TowardPositive => "rounds toward positive infinity",
+            Rounding::TowardZero => "rounds toward zero",
+            Rounding::AwayFromZero => "rounds away from zero",
+            Rounding::NearestEven => "rounds to nearest, ties to even",
+        }
+    }
+
+    /// `p / d` (`d` not zero), rounded this way. `Exact` truncates, which
+    /// is exact wherever the checker's proof holds. The quotient may need
+    /// one more bit than its operands (`i64::MIN / -1`); the caller checks
+    /// that it fits.
+    pub fn divide(self, p: i128, d: i128) -> i128 {
+        let (q, r) = (p / d, p % d);
         if r == 0 {
             return q;
         }
+        // The exact quotient's sign; the remainder has the dividend's.
+        let s = if (r < 0) == (d < 0) { 1 } else { -1 };
         match self {
-            Rounding::Down if p < 0 => q - 1,
-            Rounding::Up if p > 0 => q + 1,
-            Rounding::Down | Rounding::Up => q,
-            Rounding::Exact | Rounding::Nearest => {
-                // `|r|` against `den - |r|`: below half, above half, or a tie.
-                let r = r.abs();
-                let away = match r.cmp(&(den - r)) {
+            Rounding::Exact | Rounding::TowardZero => q,
+            Rounding::AwayFromZero => q + s,
+            Rounding::TowardNegative if s < 0 => q - 1,
+            Rounding::TowardPositive if s > 0 => q + 1,
+            Rounding::TowardNegative | Rounding::TowardPositive => q,
+            Rounding::NearestEven => {
+                // `|r|` against `|d| - |r|`: below half, above half, or a tie.
+                let (r, d) = (r.abs(), d.abs());
+                let away = match r.cmp(&(d - r)) {
                     std::cmp::Ordering::Less => false,
                     std::cmp::Ordering::Greater => true,
                     std::cmp::Ordering::Equal => q % 2 != 0,
                 };
                 if away {
-                    q + p.signum()
+                    q + s
                 } else {
                     q
                 }
@@ -517,7 +586,7 @@ pub struct Function {
     pub name: Name,
     pub params: Vec<Param>,
     /// A whole-number result's range, after the parameter list (R22):
-    /// `function lights__count_i(grid__flag[][]) range 0 to 1000000`.
+    /// `function lights__count_i(grid__flag[][]) range 0 to 1_000_000`.
     pub result_range: Option<RangeSpec>,
     /// A set result's `order (...)` (R103), after the parameter list.
     pub result_order: Option<OrderSpec>,
@@ -574,7 +643,7 @@ pub struct TextTypeDecl {
 /// `unit metres;` (a base unit, its own dimension),
 /// `unit metres_per_second is metres / seconds;` (a compound unit),
 /// `unit feet equals 381/1250 metres;` (a scaled unit, R25), or
-/// `unit celsius is point of kelvin offset 27315/100;` (a reading scale,
+/// `unit celsius is point of kelvin offset 27_315/100;` (a reading scale,
 /// R101), declared in a recipe (R96).
 #[derive(Debug, Clone)]
 pub struct UnitDecl {
@@ -586,7 +655,7 @@ pub struct UnitDecl {
     pub factor: Option<Expr>,
     /// For a reading scale (`is point of kelvin`): its difference unit.
     pub point_of: Option<Name>,
-    /// A reading scale's offset (`offset 27315/100`): where the reading's
+    /// A reading scale's offset (`offset 27_315/100`): where the reading's
     /// zero is, in its difference unit. Absent is 0.
     pub offset: Option<Expr>,
     pub file: Option<String>,

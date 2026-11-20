@@ -61,7 +61,7 @@
 //! ```
 
 use crate::ast::*;
-use crate::diag::Diagnostic;
+use crate::diag::{renamed_rounding, Diagnostic};
 use crate::lexer::{Kw, Tok, Token};
 use crate::span::Span;
 
@@ -480,7 +480,7 @@ impl<'a> Parser<'a> {
     /// factor are ordinary expressions, so `*`, `/`, and parentheses follow
     /// R14; the checker allows only units in a definition and an exact
     /// positive number in a factor. `unit celsius is point of kelvin offset
-    /// 27315/100;` declares a reading scale (R101); `point`, `of`, and
+    /// 27_315/100;` declares a reading scale (R101); `point`, `of`, and
     /// `offset` mean something only there, so they aren't reserved (a
     /// record may still be called `Point`).
     fn unit_decl(&mut self) -> PResult<Item> {
@@ -517,7 +517,7 @@ impl<'a> Parser<'a> {
         };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 metres;`, or `unit celsius is point of kelvin offset 27315/100;`)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 metres;`, or `unit celsius is point of kelvin offset 27_315/100;`)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
@@ -1541,7 +1541,7 @@ impl<'a> Parser<'a> {
             Tok::Plus => BinOp::Add,
             Tok::Minus => BinOp::Sub,
             Tok::Star => BinOp::Mul,
-            Tok::Slash => BinOp::Div,
+            Tok::Slash => BinOp::Div(Rounding::Exact),
             Tok::EqEq => BinOp::Eq,
             Tok::NotEq => BinOp::Ne,
             Tok::Lt => BinOp::Lt,
@@ -1893,6 +1893,35 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let args = self.call_args()?;
                     let span = e.span.to(self.prev_span());
+                    // `(a / b).round_toward_zero()`: the division says how it
+                    // rounds (R104), so the method belongs to the `/`. (After
+                    // anything else, it is a conversion's rounding, R25.)
+                    let rounding = Rounding::from_method(&member.norm);
+                    if let (
+                        Some(rounding),
+                        true,
+                        ExprKind::Binary {
+                            op: BinOp::Div(Rounding::Exact),
+                            ..
+                        },
+                    ) = (rounding, args.is_empty(), &e.kind)
+                    {
+                        if Rounding::renamed(&member.norm).is_some() {
+                            self.diags.push(renamed_rounding(&member));
+                        }
+                        let ExprKind::Binary { lhs, rhs, .. } = e.kind else {
+                            unreachable!("matched above")
+                        };
+                        e = Expr {
+                            kind: ExprKind::Binary {
+                                op: BinOp::Div(rounding),
+                                lhs,
+                                rhs,
+                            },
+                            span,
+                        };
+                        continue;
+                    }
                     e = Expr {
                         kind: ExprKind::MethodCall {
                             receiver: Box::new(e),

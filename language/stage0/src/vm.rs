@@ -1507,10 +1507,7 @@ impl<'a> Vm<'a> {
                                     return Err(rt(
                                         "L1001",
                                         span,
-                                        format!(
-                                            "index {i} is outside 0..{}",
-                                            items.len().saturating_sub(1)
-                                        ),
+                                        crate::interp::outside(i, items.len()),
                                     ));
                                 }
                                 target = &mut items.make_mut()[i as usize];

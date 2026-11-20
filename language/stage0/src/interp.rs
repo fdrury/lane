@@ -247,6 +247,15 @@ pub(crate) fn navigate<'v>(mut v: &'v Value, steps: &[Step], span: Span) -> R<&'
     Ok(v)
 }
 
+/// L1001's message: the positions an array has, or that it has none.
+pub(crate) fn outside(i: i128, len: usize) -> String {
+    if len == 0 {
+        format!("index {i} is outside an empty array")
+    } else {
+        format!("index {i} is outside 0..{}", len - 1)
+    }
+}
+
 /// Follow `steps` into `v`, for writing.
 pub(crate) fn navigate_mut<'v>(
     mut v: &'v mut Value,
@@ -260,14 +269,7 @@ pub(crate) fn navigate_mut<'v>(
                 match v {
                     Value::Array(items) => {
                         if i < 0 || i as usize >= items.len() {
-                            return Err(rt(
-                                "L1001",
-                                span,
-                                format!(
-                                    "index {i} is outside 0..{}",
-                                    items.len().saturating_sub(1)
-                                ),
-                            ));
+                            return Err(rt("L1001", span, outside(i, items.len())));
                         }
                         &mut items.make_mut()[i as usize]
                     }
@@ -748,11 +750,7 @@ impl<'a> Interp<'a> {
             match v {
                 Value::Array(items) => {
                     if i < 0 || i as usize >= items.len() {
-                        return Err(rt(
-                            "L1001",
-                            span,
-                            format!("index {i} is outside 0..{}", items.len().saturating_sub(1)),
-                        ));
+                        return Err(rt("L1001", span, outside(i, items.len())));
                     }
                     v = &items[i as usize];
                 }
@@ -1555,7 +1553,7 @@ impl<'a> Interp<'a> {
             BinOp::WrapAdd => a.wrapping_add(b) & m,
             BinOp::WrapSub => a.wrapping_sub(b) & m,
             BinOp::WrapMul => a.wrapping_mul(b) & m,
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => {
                 return Err(rt(
                     "L1010",
                     span,
@@ -1885,7 +1883,7 @@ impl<'a> Interp<'a> {
             BinOp::Ge => Ok(Value::Bool(!Self::less(&l, &r, span)?)),
             BinOp::Gt => Ok(Value::Bool(Self::less(&r, &l, span)?)),
             BinOp::Le => Ok(Value::Bool(!Self::less(&r, &l, span)?)),
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => {
                 let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
                     return Err(rt(
                         "L1010",
@@ -1902,14 +1900,16 @@ impl<'a> Interp<'a> {
                     BinOp::Add => a.checked_add(b),
                     BinOp::Sub => a.checked_sub(b),
                     BinOp::Mul => a.checked_mul(b),
-                    _ => {
+                    BinOp::Div(rounding) => {
                         if b == 0 {
                             return Err(rt("L1002", span, "division by zero"));
                         }
-                        // Whole-number division truncates toward zero,
-                        // as in C, Ada, Java, and Rust (R65).
-                        a.checked_div(b)
+                        // Whole-number division rounds as written after it
+                        // (R104); with no method, the checker proved it
+                        // exact.
+                        a.checked_div(b).map(|_| rounding.divide(a, b))
                     }
+                    _ => unreachable!("an arithmetic operator"),
                 };
                 v.map(Value::Int)
                     .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))

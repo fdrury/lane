@@ -92,15 +92,17 @@ fn mul_b(a: i128, b: i128) -> i128 {
     }
 }
 
-/// Truncating division toward zero, with unbounded operands.
-fn div_b(a: i128, b: i128) -> i128 {
+/// Division rounded as written (R104), with unbounded operands. An
+/// unbounded divisor leaves a value smaller than 1 in size, with the
+/// quotient's sign, rounded.
+fn div_b(a: i128, b: i128, rounding: Rounding) -> i128 {
     if b.abs() >= INF {
-        return 0;
+        return rounding.divide(a.signum() * b.signum(), 2);
     }
     if a.abs() >= INF {
         return a.signum() * b.signum() * INF;
     }
-    a / b
+    rounding.divide(a, b)
 }
 
 /// A closed interval of whole numbers; a bound of `INF` in size is
@@ -176,7 +178,9 @@ impl Iv {
 
     /// `/` truncates toward zero (R65); a divisor of 0 is a run-time error,
     /// so it gives no value.
-    fn div(self, o: Iv) -> Option<Iv> {
+    /// Every rounding is monotonic, so the quotient's bounds are the
+    /// rounded quotients of the corners.
+    fn div(self, o: Iv, rounding: Rounding) -> Option<Iv> {
         let mut parts = Vec::new();
         if o.lo <= -1 {
             parts.push((o.lo, o.hi.min(-1)));
@@ -188,7 +192,7 @@ impl Iv {
         for (p, q) in parts {
             for a in [self.lo, self.hi] {
                 for b in [p, q] {
-                    let v = Iv::point(div_b(a, b));
+                    let v = Iv::point(div_b(a, b, rounding));
                     out = Some(out.map_or(v, |x| x.hull(v)));
                 }
             }
@@ -348,7 +352,7 @@ fn fold(e: &Expr, consts: &dyn Fn(&str) -> Option<i128>) -> Option<i128> {
                 BinOp::Add => a.checked_add(b),
                 BinOp::Sub => a.checked_sub(b),
                 BinOp::Mul => a.checked_mul(b),
-                BinOp::Div if b != 0 => Some(a / b),
+                BinOp::Div(rounding) if b != 0 => Some(rounding.divide(a, b)),
                 BinOp::Rem if b != 0 => Some(a % b),
                 BinOp::Mod if b != 0 => Some(((a % b) + b) % b),
                 _ => None,
@@ -2049,7 +2053,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             ExprKind::Binary { op, lhs, rhs } => {
                 let arithmetic = matches!(
                     op,
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod
                 );
                 if !arithmetic {
                     return None;
@@ -2059,7 +2063,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     BinOp::Add => Some(a.add(b)),
                     BinOp::Sub => Some(a.sub(b)),
                     BinOp::Mul => Some(a.mul(b)),
-                    BinOp::Div => a.div(b),
+                    BinOp::Div(rounding) => a.div(b, *rounding),
                     BinOp::Rem => a.rem(b),
                     _ => a.modulo(b),
                 }
@@ -2797,6 +2801,17 @@ impl Validator<'_> {
             d.file.clone_from(file);
             me.diags.push(d);
         };
+        // A bound that divides says how it rounds unless it divides
+        // evenly (R104).
+        let mut divisions = Vec::new();
+        crate::check::constant_divisions(low, &mut divisions);
+        crate::check::constant_divisions(high, &mut divisions);
+        for e in divisions {
+            if let Some(mut d) = crate::check::unproved_division(e, &|n| self.const_of(n)) {
+                d.file.clone_from(file);
+                self.diags.push(d);
+            }
+        }
         let l = fold(low, &|n| self.const_of(n));
         let h = fold(high, &|n| self.const_of(n));
         let (Some(l), Some(h)) = (l, h) else {

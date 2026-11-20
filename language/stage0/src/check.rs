@@ -422,6 +422,18 @@ impl Checker {
         }
     }
 
+    /// An array by name whose `n` is its elements' (`starts__count_ni[8]`,
+    /// `names__text_n[4][20]`): the array itself is never null. A text's
+    /// `n` (`name__text_n[20]`) is the whole text's.
+    fn nullable_elements(&self, e: &Expr) -> bool {
+        let ExprKind::Name(n) = &e.kind else {
+            return false;
+        };
+        self.lookup(&n.norm)
+            .is_some_and(|s| s.dims > 0 && s.dims != usize::MAX && s.kind != SymKind::Function)
+            && !self.is_text(&self.ty_of(e, true))
+    }
+
     /// Text: a character array, a named text type, or a view of one. A
     /// call's result has no static shape here, so its unit decides: a
     /// function named `__text`, `__character`, or with a named text type
@@ -808,12 +820,14 @@ impl Checker {
             } if Method::find(&method.norm).is_some() => {
                 self.lang_method_ty(receiver, Method::find(&method.norm).expect("checked"))
             }
-            // `x.round_down()`: `x`, rounded where it converts (R25).
+            // `x.round_toward_negative()`: `x`, rounded where it converts (R25).
             ExprKind::MethodCall {
                 receiver, method, ..
             } if Rounding::from_method(&method.norm).is_some() => self.ty_of(receiver, proofs),
+            // A view of an array of nullable values holds nullable values,
+            // as the array does; any other view is present once checked.
             ExprKind::View { base, .. } => Ty {
-                nullable: false,
+                nullable: self.nullable_elements(base) && self.ty_of(base, proofs).nullable,
                 ..self.ty_of(base, proofs)
             },
             // `WIRE__PARSED_LINE(next__instruction)`: an outcome (R38).
@@ -1204,6 +1218,11 @@ impl Checker {
     /// Fold a constant expression (`fold_constant`), reporting overflow
     /// and division by zero (L0625). `None` if it is not constant or fails.
     fn fold(&mut self, e: &Expr) -> Option<i128> {
+        let mut divisions = Vec::new();
+        constant_divisions(e, &mut divisions);
+        for d in divisions {
+            self.division(d);
+        }
         let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
         match fold_constant(e, &value_of)? {
             Ok(v) => Some(v),
@@ -1212,10 +1231,32 @@ impl Checker {
                     "L0625",
                     span,
                     msg,
-                    "whole numbers are 64-bit: keep constants within -9223372036854775808..9223372036854775807, and divide only by a constant that isn't zero",
+                    "whole numbers are 64-bit: keep constants within -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807, and divide only by a constant that isn't zero",
                 );
                 None
             }
+        }
+    }
+
+    /// A division with no rounding method must be proved exact (R104,
+    /// L0717). Bit patterns don't divide (L1010), so they are left to that.
+    fn division(&mut self, e: &Expr) {
+        let ExprKind::Binary { lhs, rhs, .. } = &e.kind else {
+            return;
+        };
+        let bits = |this: &Self, x: &Expr| {
+            matches!(x.kind, ExprKind::Bits(_))
+                || this
+                    .ty_of(x, true)
+                    .unit
+                    .is_some_and(|u| u.starts_with("bits"))
+        };
+        if bits(self, lhs) || bits(self, rhs) {
+            return;
+        }
+        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        if let Some(d) = unproved_division(e, &value_of) {
+            self.diags.push(d);
         }
     }
 
@@ -1363,6 +1404,7 @@ impl Checker {
     /// for `first + (x.length - k)`, which is `last - (k - 1)`.
     fn anchored(&mut self, of: &Expr, i: &Expr, tail: &str) {
         if self.is_anchored(i) {
+            self.position_in_count(of, i, tail);
             if let ExprKind::Binary {
                 op: BinOp::Add,
                 lhs,
@@ -1390,6 +1432,70 @@ impl Checker {
             format!(
                 "write `{shown}[{better}{tail}]`; the anchors are `first`, `last`, `x.size()`, and `context_x.restarts()`, plus or minus a count"
             ),
+        );
+    }
+
+    /// L0826: the count after an anchor holds a position, `first` or
+    /// `last` (`x[first + (first + w)]`), so the anchor is counted twice.
+    /// Positions inside another index or a call are their own.
+    fn position_in_count(&mut self, of: &Expr, i: &Expr, tail: &str) {
+        fn position(e: &Expr) -> Option<&Expr> {
+            match &e.kind {
+                ExprKind::First | ExprKind::Last { .. } => Some(e),
+                ExprKind::Binary { lhs, rhs, .. } => position(lhs).or_else(|| position(rhs)),
+                ExprKind::Unary { operand, .. } => position(operand),
+                _ => None,
+            }
+        }
+        // The anchor and the counts after it: the left end of a chain of
+        // `+`, or the left side of `-`.
+        let mut counts = Vec::new();
+        let mut at = i;
+        while let ExprKind::Binary { op, lhs, rhs } = &at.kind {
+            counts.push((*op, &**rhs));
+            if *op != BinOp::Add {
+                at = lhs;
+                break;
+            }
+            at = lhs;
+        }
+        let anchor = at;
+        let Some((op, count, inner)) = counts
+            .iter()
+            .find_map(|(op, c)| position(c).map(|p| (*op, *c, p)))
+        else {
+            return;
+        };
+        let word = if matches!(inner.kind, ExprKind::First) {
+            "first"
+        } else {
+            "last"
+        };
+        let show = crate::units::show;
+        let better = match (counts.len(), strip_first(count)) {
+            (1, Some((negative, rest))) => {
+                let sign = match (op, negative) {
+                    (BinOp::Add, false) | (BinOp::Sub, true) => "+",
+                    _ => "-",
+                };
+                let rest = match &rest.kind {
+                    ExprKind::Binary { .. } => format!("({})", show(&rest)),
+                    _ => show(&rest),
+                };
+                format!("write `{}[{} {sign} {rest}{tail}]`", show(of), show(anchor))
+            }
+            _ => "write the count alone after the anchor: `x[first + (w - 1)]`".to_string(),
+        };
+        self.err_help(
+            "L0826",
+            inner.span,
+            format!(
+                "`{}[{}{tail}]` counts from `{}` and then from `{word}` again: after the anchor comes a count, not a position (R99)",
+                show(of),
+                show(i),
+                show(anchor)
+            ),
+            better,
         );
     }
 
@@ -2529,6 +2635,19 @@ impl Checker {
             return;
         }
         if got.nullable && !want.nullable {
+            // An array (or a view of one) whose elements may be null is
+            // checked element by element, after it is read.
+            if self.nullable_elements(e)
+                || matches!(&e.kind, ExprKind::View { base, .. } if self.nullable_elements(base))
+            {
+                self.err_help(
+                    "L0815",
+                    e.span,
+                    format!("{} may hold null, but `{what}` holds no null", self.show(e)),
+                    "pass it to a parameter whose elements are nullable (`_ni`, or a final `_n`), or copy the present elements into an array that holds none, checking each with `on`",
+                );
+                return;
+            }
             let help = self.nullable_help(e);
             self.err_help(
                 "L0815",
@@ -2598,6 +2717,7 @@ impl Checker {
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 format!("the result of `{}`", callee.text)
             }
+            ExprKind::View { .. } => format!("`{}`", crate::units::show(e)),
             _ => "this value".to_string(),
         }
     }
@@ -2639,6 +2759,63 @@ impl Checker {
                 help,
             );
         }
+    }
+
+    /// A side of `==` or `!=` must be present, as everywhere (R82, R91):
+    /// null is no value, so it neither equals nor differs from one. A
+    /// nullable side gets L0815 with the one-line form, which tests it
+    /// first and compares only when it is present (R106).
+    fn compared_value(&mut self, side: &Expr, other: &Expr, op: BinOp) {
+        let t = self.ty_of(side, true);
+        let scalar = !self.nullable_elements(side) && t.dims == Some(0);
+        // An array (or a view) whose elements may be null: compared whole,
+        // a null element would have to equal or differ.
+        let elements = self.nullable_elements(side)
+            || matches!(&side.kind, ExprKind::View { base, .. } if self.nullable_elements(base));
+        if elements && t.nullable {
+            return self.err_help(
+                "L0815",
+                side.span,
+                format!(
+                    "{} may hold null, and null is no value, so `{}` can't compare it",
+                    self.show(side),
+                    op.symbol()
+                ),
+                "compare the elements one at a time in a `for` loop, testing each first: `(x is not null) and (x == y)`",
+            );
+        }
+        let (ExprKind::Name(_) | ExprKind::Field { .. }) = &side.kind else {
+            return self.need_value(side);
+        };
+        if !(t.nullable && scalar && t.kind != Kind::Null)
+            || path_of(side).is_some_and(|p| self.killed.contains(&p))
+        {
+            return self.need_value(side);
+        }
+        let x = crate::units::show(side);
+        let v = match &other.kind {
+            ExprKind::Binary { .. } => format!("({})", crate::units::show(other)),
+            _ => crate::units::show(other),
+        };
+        let help = if op == BinOp::Eq {
+            format!(
+                "test it first, in one line: `({x} is not null) and ({x} == {v})`; the comparison runs only when `{x}` is present (R106). Or act on both cases: `on {x} {{ null {{ ... }} not null {{ ... }} }}`"
+            )
+        } else {
+            format!(
+                "say what null means here, in one line: `({x} is null) or ({x} != {v})` if null counts as different, or `({x} is not null) and ({x} != {v})` if it doesn't; the comparison runs only when `{x}` is present (R106)"
+            )
+        };
+        self.err_help(
+            "L0815",
+            side.span,
+            format!(
+                "{} may be null, and null is no value, so `{}` can't compare it",
+                self.show(side),
+                op.symbol()
+            ),
+            help,
+        );
     }
 
     /// Check an expression and require it to be a present value.
@@ -3749,6 +3926,10 @@ impl Checker {
                     Some(_) => {}
                 }
             }
+            // An array by name is never null, though its elements may be
+            // (`starts__count_ni[first for n]`): it is viewed as it is read
+            // whole, by `for` or as an argument.
+            _ if self.nullable_elements(base) => self.read(base),
             _ => {
                 self.read(base);
                 self.need_value(base);
@@ -3984,7 +4165,11 @@ impl Checker {
         }
         if Rounding::from_method(&method.norm).is_some() {
             // How a conversion rounds (R25); the unit checker decides
-            // whether there is a conversion to round.
+            // whether there is a conversion to round. (After a division the
+            // parser made it the division's, R104.)
+            if Rounding::renamed(&method.norm).is_some() {
+                self.diags.push(crate::diag::renamed_rounding(method));
+            }
             self.read(receiver);
             self.need_value(receiver);
             for a in args {
@@ -4626,6 +4811,9 @@ impl Checker {
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => {
+                if *op == BinOp::Div(Rounding::Exact) {
+                    self.division(e);
+                }
                 // `x.restarts() <= N` runs N + 1 times: a classic off-by-one.
                 let restarts_le = (*op == BinOp::Le && matches!(lhs.kind, ExprKind::Restarts(_)))
                     || (*op == BinOp::Ge && matches!(rhs.kind, ExprKind::Restarts(_)));
@@ -4664,15 +4852,15 @@ impl Checker {
                     return;
                 }
                 // `==` and `!=` compare whole arrays and views too (R21, R84).
-                let operand = |this: &mut Self, side: &Expr| {
+                let operand = |this: &mut Self, side: &Expr, other: &Expr| {
                     if equality {
                         this.read(side);
-                        this.need_value(side);
+                        this.compared_value(side, other, *op);
                     } else {
                         this.value(side);
                     }
                 };
-                operand(self, lhs);
+                operand(self, lhs, rhs);
                 // Conditions stop early, so the right side of
                 // `x is not null and ...` knows `x` is present (and of
                 // `x is null or ...`).
@@ -4682,7 +4870,7 @@ impl Checker {
                     _ => Vec::new(),
                 };
                 let marks = self.enter_region(&known);
-                operand(self, rhs);
+                operand(self, rhs, lhs);
                 self.leave_region(marks);
                 let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
                 if [&lt, &rt]
@@ -4917,10 +5105,66 @@ impl Checker {
     }
 }
 
+/// R104: a whole-number division with no rounding method must be proved
+/// exact, and the proof is one a reader can repeat: the divisor is the
+/// constant 1 (or -1), or both sides are constants and the divisor divides
+/// the dividend. Anything else is L0717, whose fix rounds toward zero, as
+/// `/` did before. (A divisor of 0 is reported where it is divided, L0625
+/// or L1002.) `value_of` gives the constants' values.
+pub(crate) fn unproved_division(
+    e: &Expr,
+    value_of: &dyn Fn(&str) -> Option<i128>,
+) -> Option<Diagnostic> {
+    let ExprKind::Binary {
+        op: BinOp::Div(Rounding::Exact),
+        lhs,
+        rhs,
+    } = &e.kind
+    else {
+        return None;
+    };
+    let constant = |x: &Expr| fold_constant(x, value_of).and_then(Result::ok);
+    match (constant(lhs), constant(rhs)) {
+        (_, Some(-1..=1)) => return None,
+        (Some(n), Some(d)) if n % d == 0 => return None,
+        _ => {}
+    }
+    let written = crate::units::show(e);
+    Some(
+        Diagnostic::error(
+            "L0717",
+            e.span,
+            format!("`{written}` can leave a remainder, so it says how it rounds (R104)"),
+        )
+        .with_help(format!(
+            "write `({written}).{}()` to drop the remainder, or round another way with {}; only a division the compiler proves exact needs none (its divisor is the constant 1, or both sides are constants that divide evenly)",
+            Rounding::TowardZero.method(),
+            Rounding::others_text(Rounding::TowardZero)
+        )),
+    )
+}
+
+/// Every division in a constant expression (an array size, a capacity, a
+/// range bound) with no rounding method, for L0717.
+pub(crate) fn constant_divisions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.kind {
+        ExprKind::Binary { op, lhs, rhs } => {
+            if *op == BinOp::Div(Rounding::Exact) {
+                out.push(e);
+            }
+            constant_divisions(lhs, out);
+            constant_divisions(rhs, out);
+        }
+        ExprKind::Unary { operand, .. } => constant_divisions(operand, out),
+        ExprKind::Call { args, .. } => args.iter().for_each(|a| constant_divisions(a, out)),
+        _ => {}
+    }
+}
+
 /// The value of a constant whole-number expression, folded when checking
 /// (array sizes, capacities, and constant initializers; L0615, L0625): made
 /// only of integer literals, integer constants (`value_of` gives their
-/// values), `+`, `-`, `*`, `/` (truncating toward zero), `rem`, `mod`,
+/// values), `+`, `-`, `*`, `/` (rounded as written, R104), `rem`, `mod`,
 /// negation, `to_count` (R96), and parentheses. `None` if it is not one.
 /// `Some(Err(...))` if a step divides by zero or an operand or result
 /// leaves the 64-bit range.
@@ -4956,7 +5200,7 @@ pub(crate) fn fold_constant(
         })),
         ExprKind::Binary { op, lhs, rhs } => {
             use BinOp::*;
-            if !matches!(op, Add | Sub | Mul | Div | Rem | Mod) {
+            if !matches!(op, Add | Sub | Mul | Div(_) | Rem | Mod) {
                 return None;
             }
             let (l, r) = (fold_constant(lhs, value_of)?, fold_constant(rhs, value_of)?);
@@ -4967,7 +5211,7 @@ pub(crate) fn fold_constant(
             if let Some(v) = [l, r].into_iter().find(|&v| !fits(v)) {
                 return Some(out_of_range(v));
             }
-            if matches!(op, Div | Rem | Mod) && r == 0 {
+            if matches!(op, Div(_) | Rem | Mod) && r == 0 {
                 return Some(Err((
                     e.span,
                     format!(
@@ -4981,7 +5225,7 @@ pub(crate) fn fold_constant(
                 Add => l + r,
                 Sub => l - r,
                 Mul => l * r,
-                Div => l / r,
+                Div(rounding) => rounding.divide(l, r),
                 Rem => l % r,
                 _ => {
                     let m = l % r;
@@ -5180,12 +5424,54 @@ fn starts_with_first(e: &Expr) -> bool {
     }
 }
 
+/// A chain of `+` and `-` that starts with `first`, without it: `first +
+/// w - 1` is `w - 1` after `first +`, and `first - a + b` is `a - b` after
+/// `first -` (the bool: the rest is subtracted). `None` if `e` doesn't
+/// start with `first` followed by `+` or `-`.
+fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
+    let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+        return None;
+    };
+    if !matches!(op, BinOp::Add | BinOp::Sub) {
+        return None;
+    }
+    if matches!(lhs.kind, ExprKind::First) {
+        return Some((*op == BinOp::Sub, (**rhs).clone()));
+    }
+    let (negative, rest) = strip_first(lhs)?;
+    let op = match (op, negative) {
+        (BinOp::Add, true) => BinOp::Sub,
+        (BinOp::Sub, true) => BinOp::Add,
+        (op, _) => *op,
+    };
+    let span = rest.span.to(rhs.span);
+    Some((
+        negative,
+        Expr {
+            kind: ExprKind::Binary {
+                op,
+                lhs: Box::new(rest),
+                rhs: rhs.clone(),
+            },
+            span,
+        },
+    ))
+}
+
 /// An unanchored index written from `first` (R99), for L0827's help: `0`
 /// is `first`, `-k` is `first - k`, a chain of `+` continues after
-/// `first +`, a chain that ends in an anchor starts with it, and anything
-/// else is grouped: `first + (i - 1)`.
+/// `first +`, a chain that ends in an anchor starts with it, a chain that
+/// starts with `first` keeps it once (`first + w - 1` is `first + (w -
+/// 1)`), and anything else is grouped: `first + (i - 1)`.
 fn anchored_text(i: &Expr) -> String {
     let show = crate::units::show;
+    if let Some((negative, rest)) = strip_first(i) {
+        let sign = if negative { "-" } else { "+" };
+        return match &rest.kind {
+            ExprKind::Binary { .. } => format!("first {sign} ({})", show(&rest)),
+            _ => format!("first {sign} {}", show(&rest)),
+        };
+    }
     match &i.kind {
         ExprKind::Int(k) if k.parse::<i128>() == Ok(0) => "first".to_string(),
         ExprKind::Unary {

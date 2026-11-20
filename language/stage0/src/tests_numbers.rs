@@ -1,0 +1,417 @@
+//! Tests of numbers: R25's five rounding methods (on conversions), R104's
+//! rounding on division, and R105's digit separators. Each program runs on
+//! the VM and the tree-walker here (which must agree), and natively in
+//! `native/differential.rs`.
+
+use crate::tests::{main_with, run_in};
+use crate::Recipe;
+
+fn codes_with(recipes: &[Recipe], src: &str) -> Vec<&'static str> {
+    crate::front_end_with(src, recipes)
+        .1
+        .iter()
+        .map(|d| d.code)
+        .collect()
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    codes_with(&[], src)
+}
+
+fn diags(src: &str) -> Vec<crate::diag::Diagnostic> {
+    crate::front_end_with(src, &[]).1
+}
+
+fn run(src: &str) -> Result<String, Vec<&'static str>> {
+    run_in(&[], src, "main", ".".into())
+}
+
+/// The five methods, in R25's order.
+const METHODS: [&str; 5] = [
+    "round_toward_negative",
+    "round_toward_positive",
+    "round_toward_zero",
+    "round_away_from_zero",
+    "round_nearest_even",
+];
+
+/// Every division below by every method, with the dividend and the
+/// divisor passed as parameters so nothing is folded when compiling: ties
+/// (x.5) and other fractions, each sign of each side, and the extremes.
+pub(crate) fn division_program() -> (String, String) {
+    // (dividend, divisor, the five results as worked out by hand).
+    let table: [(&str, &str, [&str; 5]); 17] = [
+        ("7", "2", ["3", "4", "3", "4", "4"]),
+        ("-7", "2", ["-4", "-3", "-3", "-4", "-4"]),
+        ("5", "2", ["2", "3", "2", "3", "2"]),
+        ("-5", "2", ["-3", "-2", "-2", "-3", "-2"]),
+        ("7", "-2", ["-4", "-3", "-3", "-4", "-4"]),
+        ("-7", "-2", ["3", "4", "3", "4", "4"]),
+        ("6", "4", ["1", "2", "1", "2", "2"]),
+        ("-6", "4", ["-2", "-1", "-1", "-2", "-2"]),
+        ("7", "4", ["1", "2", "1", "2", "2"]),
+        ("-7", "4", ["-2", "-1", "-1", "-2", "-2"]),
+        ("5", "4", ["1", "2", "1", "2", "1"]),
+        ("-5", "-4", ["1", "2", "1", "2", "1"]),
+        ("8", "4", ["2", "2", "2", "2", "2"]),
+        ("-8", "3", ["-3", "-2", "-2", "-3", "-3"]),
+        (
+            "9_223_372_036_854_775_807",
+            "2",
+            [
+                "4611686018427387903",
+                "4611686018427387904",
+                "4611686018427387903",
+                "4611686018427387904",
+                "4611686018427387904",
+            ],
+        ),
+        (
+            "-9_223_372_036_854_775_807 - 1",
+            "3",
+            [
+                "-3074457345618258603",
+                "-3074457345618258602",
+                "-3074457345618258602",
+                "-3074457345618258603",
+                "-3074457345618258603",
+            ],
+        ),
+        (
+            "-9_223_372_036_854_775_807 - 1",
+            "-2",
+            [
+                "4611686018427387904",
+                "4611686018427387904",
+                "4611686018427387904",
+                "4611686018427387904",
+                "4611686018427387904",
+            ],
+        ),
+    ];
+    let mut src = String::from("procedure main(void) {\n");
+    let mut out = String::new();
+    for (p, d, want) in table {
+        src.push_str(&format!("    show({p}, {d});\n"));
+        for w in want {
+            out.push_str(w);
+            out.push('\n');
+        }
+    }
+    src.push_str("    return;\n}\n\nprocedure show(p__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807, d__count_i range -4 to 4) {\n");
+    for m in METHODS {
+        src.push_str(&format!("    print((p__count_i / d__count_i).{m}());\n"));
+    }
+    src.push_str("    return;\n}\n");
+    (src, out)
+}
+
+/// Conversions by every method (R25): half metres into metres (× 1/2)
+/// gives ties both sides of zero, and feet into metres (× 381/1250) other
+/// fractions.
+pub(crate) fn conversion_program() -> (String, String) {
+    let table: [(&str, &str, [&str; 5]); 8] = [
+        ("half", "5", ["2", "3", "2", "3", "2"]),
+        ("half", "-5", ["-3", "-2", "-2", "-3", "-2"]),
+        ("half", "7", ["3", "4", "3", "4", "4"]),
+        ("half", "-7", ["-4", "-3", "-3", "-4", "-4"]),
+        ("half", "3", ["1", "2", "1", "2", "2"]),
+        ("half", "-1", ["-1", "0", "0", "-1", "0"]),
+        ("feet", "10", ["3", "4", "3", "4", "3"]),
+        ("feet", "-10", ["-4", "-3", "-3", "-4", "-3"]),
+    ];
+    let mut src = String::from("procedure main(void) {\n");
+    let mut out = String::new();
+    for (unit, v, want) in table {
+        src.push_str(&format!("    from_{unit}({v});\n"));
+        for w in want {
+            out.push_str(w);
+            out.push('\n');
+        }
+    }
+    src.push_str("    return;\n}\n");
+    for (unit, name) in [("half", "h__half_metres_i"), ("feet", "f__feet_i")] {
+        src.push_str(&format!(
+            "\nprocedure from_{unit}({name} range -100 to 100) {{\n    variable m__metres_i range -100 to 100 := 0;\n"
+        ));
+        for m in METHODS {
+            src.push_str(&format!(
+                "    m__metres_i := {name}.{m}();\n    print(m__metres_i);\n"
+            ));
+        }
+        src.push_str("    return;\n}\n");
+    }
+    (src, out)
+}
+
+#[test]
+fn division_rounds_by_each_method_on_both_engines() {
+    let (src, out) = division_program();
+    assert_eq!(run(&src).unwrap(), out, "{src}");
+}
+
+#[test]
+fn conversions_round_by_each_method_on_both_engines() {
+    let (src, out) = conversion_program();
+    let recipes = crate::units::tests::conversions();
+    assert_eq!(
+        run_in(&recipes, &src, "main", ".".into()).unwrap(),
+        out,
+        "{src}"
+    );
+}
+
+#[test]
+fn rounding_matches_the_reference() {
+    use crate::ast::Rounding;
+    // `Rounding::divide` against a reference written another way: floor
+    // and ceiling through Euclidean division, nearest through doubling.
+    let floor = |p: i128, d: i128| {
+        let q = p.div_euclid(d);
+        if d < 0 && p.rem_euclid(d) != 0 {
+            q - 1
+        } else {
+            q
+        }
+    };
+    let ceil = |p: i128, d: i128| -floor(-p, d);
+    for p in -40i128..=40 {
+        for d in (-7i128..=7).filter(|&d| d != 0) {
+            let exact = p as f64 / d as f64;
+            let nearest = {
+                let lo = floor(p, d);
+                let twice = 2 * p - 2 * lo * d; // 2 × (p/d - lo) × d
+                match (twice * d.signum()).cmp(&d.abs()) {
+                    std::cmp::Ordering::Less => lo,
+                    std::cmp::Ordering::Greater => lo + 1,
+                    std::cmp::Ordering::Equal => lo + (lo & 1),
+                }
+            };
+            let want = [
+                floor(p, d),
+                ceil(p, d),
+                if exact < 0.0 { ceil(p, d) } else { floor(p, d) },
+                if exact < 0.0 { floor(p, d) } else { ceil(p, d) },
+                nearest,
+            ];
+            for (r, w) in Rounding::METHODS.iter().zip(want) {
+                assert_eq!(r.divide(p, d), w, "{p} / {d} {}", r.method());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_division_says_how_it_rounds_unless_proved_exact() {
+    let body = |line: &str| {
+        main_with(&format!(
+            "    constant TEN__COUNT_I := 10;\n    constant FIVE__COUNT_I := TEN__COUNT_I / 2;\n    variable x__count_i range 0 to 9 := 7;\n    variable y__count_i range ? := 0;\n{line}"
+        ))
+    };
+    // Proved exact: the divisor is the constant 1 (or -1), or both sides
+    // are constants that divide evenly.
+    for line in [
+        "    y__count_i := x__count_i / 1;\n",
+        "    y__count_i := x__count_i / -1;\n",
+        "    y__count_i := TEN__COUNT_I / FIVE__COUNT_I;\n",
+        "    y__count_i := 12 / 4;\n",
+        "    y__count_i := (TEN__COUNT_I * 3) / 6;\n",
+        "    y__count_i := (x__count_i / 2).round_toward_zero();\n",
+        "    y__count_i := (x__count_i / 2).round_nearest_even() * 3;\n",
+        "    y__count_i := x__count_i rem 2;\n",
+        "    y__count_i := x__count_i mod 2;\n",
+    ] {
+        assert!(
+            codes(&body(line)).is_empty(),
+            "{line}: {:?}",
+            codes(&body(line))
+        );
+    }
+    // Anything else needs a method.
+    for line in [
+        "    y__count_i := x__count_i / 2;\n",
+        "    y__count_i := TEN__COUNT_I / 3;\n",
+        "    y__count_i := 7 / 2;\n",
+        "    y__count_i := x__count_i / x__count_i;\n",
+        "    print(x__count_i / 3);\n",
+        "    y__count_i := (x__count_i / 2) + 1;\n",
+    ] {
+        assert_eq!(codes(&body(line)), vec!["L0717"], "{line}");
+    }
+    // Sizes, capacities, and range bounds too.
+    assert_eq!(
+        codes("variable a__count_i[10 / 3] range 0 to 9 := { all 0 };\n"),
+        vec!["L0717"]
+    );
+    assert!(codes("variable a__count_i[10 / 2] range 0 to 9 := { all 0 };\n").is_empty());
+    assert!(
+        codes("variable a__count_i[(10 / 3).round_toward_positive()] range 0 to 9 := { all 0 };\nprocedure main(void) {\n    print(a__count_i.length);\n    return;\n}\n")
+            .is_empty()
+    );
+    assert_eq!(
+        codes("variable a__count_i range 0 to 10 / 3 := 0;\n"),
+        vec!["L0717"]
+    );
+    // The fix-it rounds toward zero, and names the others.
+    let d = diags(&body("    y__count_i := (x__count_i + 1) / 2;\n"));
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(
+        d[0].message,
+        "`(x__count_i + 1) / 2` can leave a remainder, so it says how it rounds (R104)"
+    );
+    assert_eq!(
+        d[0].help.as_deref(),
+        Some(
+            "write `((x__count_i + 1) / 2).round_toward_zero()` to drop the remainder, or round another way with `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or `.round_nearest_even()`; only a division the compiler proves exact needs none (its divisor is the constant 1, or both sides are constants that divide evenly)"
+        )
+    );
+    // A constant rounded when compiling gives its value to sizes.
+    let sizes = main_with(
+        "    constant HALF__COUNT_I := (7 / 2).round_toward_positive();\n    variable a__count_i[HALF__COUNT_I] range ? := { all 0 };\n    print(a__count_i.length);\n    print((-7 / 2).round_away_from_zero());\n",
+    );
+    assert_eq!(run(&sizes).unwrap(), "4\n-4\n");
+}
+
+#[test]
+fn rounding_methods_have_their_new_names() {
+    // The old names are errors that name the new one, after a conversion
+    // or a division, and nothing else is reported.
+    let d = diags(&main_with(
+        "    variable x__count_i range 0 to 9 := 7;\n    print((x__count_i / 2).round_down());\n",
+    ));
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0718");
+    assert_eq!(d[0].message, "`round_down` is now `round_toward_negative`");
+    let recipes = crate::units::tests::conversions();
+    for (old, new) in [
+        ("round_down", "round_toward_negative"),
+        ("round_up", "round_toward_positive"),
+        ("ROUND_NEAREST", "round_nearest_even"),
+    ] {
+        let src = main_with(&format!(
+            "    variable f__feet_i range ? := 10;\n    variable m__metres_i range ? := f__feet_i.{old}();\n    print(m__metres_i);\n"
+        ));
+        let d = crate::front_end_with(&src, &recipes).1;
+        assert_eq!(d.len(), 1, "{old}: {d:#?}");
+        assert_eq!(d[0].code, "L0718");
+        assert_eq!(d[0].message, format!("`{old}` is now `{new}`"));
+    }
+    // They are built-in names, which nothing may declare.
+    assert!(codes("procedure round_toward_zero(void) {\n    return;\n}\n").contains(&"L0604"));
+    assert!(crate::diag::explain("L0717").is_some());
+    assert!(crate::diag::explain("L0718").is_some());
+}
+
+#[test]
+fn ranges_and_units_follow_the_rounding() {
+    // A rounded division's interval is rounded the same way: 9 / 2 toward
+    // positive is 5, which a range of 0 to 4 never holds (L0724); toward
+    // zero it is 4, proved in range.
+    let src = |m: &str| {
+        main_with(&format!(
+            "    variable x__count_i range 9 to 9 := 9;\n    variable h__count_i range 0 to 4 := (x__count_i / 2).{m}();\n    print(h__count_i);\n"
+        ))
+    };
+    assert!(codes(&src("round_toward_zero")).is_empty());
+    assert!(codes(&src("round_toward_negative")).is_empty());
+    assert_eq!(codes(&src("round_toward_positive")), vec!["L0724"]);
+    assert_eq!(codes(&src("round_away_from_zero")), vec!["L0724"]);
+    assert!(codes(&src("round_nearest_even")).is_empty());
+    // A rounded division keeps its units: metres over seconds is metres
+    // per second.
+    let recipes = crate::units::tests::conversions();
+    let body = |dest: &str| {
+        main_with(&format!(
+            "    variable d__metres_i range ? := 100;\n    variable t__seconds_i range 1 to 60 := 7;\n    variable {dest} range ? := (d__metres_i / t__seconds_i).round_nearest_even();\n    print(1);\n"
+        ))
+    };
+    assert!(codes_with(&recipes, &body("v__metres_per_second_i")).is_empty());
+    assert!(!codes_with(&recipes, &body("n__metres_i")).is_empty());
+    // Stored where it converts and can round, the conversion says how
+    // too: the division rounds first, then the conversion.
+    let twice = main_with(
+        "    variable f__feet_i range ? := 1000;\n    variable n__count_i range 1 to 9 := 3;\n    variable m__metres_i range ? := (f__feet_i / n__count_i).round_toward_zero().round_nearest_even();\n    print(m__metres_i);\n",
+    );
+    // 1000 / 3 is 333 feet toward zero, which is 101.4984 metres.
+    assert_eq!(
+        run_in(&recipes, &twice, "main", ".".into()).unwrap(),
+        "101\n"
+    );
+    let once = twice.replace(
+        ".round_toward_zero().round_nearest_even()",
+        ".round_toward_zero()",
+    );
+    assert_eq!(codes_with(&recipes, &once), vec!["L0715"]);
+}
+
+#[test]
+fn digits_are_grouped_by_threes_and_fours() {
+    let ok = [
+        "1000",
+        "10_000",
+        "4_294_967_295",
+        "0xFF",
+        "0xFFFF",
+        "0x1_FFFF",
+        "0xFFFF_FFFF",
+        "0b1010",
+        "0b1_0100",
+    ];
+    for n in ok {
+        let src = if n.starts_with("0x") || n.starts_with("0b") {
+            format!("variable n__bits32 := {n};\n")
+        } else {
+            format!("constant N__COUNT_I := {n};\n")
+        };
+        assert!(codes(&src).is_empty(), "{n}: {:?}", codes(&src));
+    }
+    let wrong = [
+        ("10000", "10_000"),
+        ("1_000", "1000"),
+        ("100_00", "10_000"),
+        ("4294_967_295", "4_294_967_295"),
+        ("0xFFFFF", "0xF_FFFF"),
+        ("0xFF_FF", "0xFFFF"),
+        ("0b10100", "0b1_0100"),
+    ];
+    for (n, want) in wrong {
+        let src = if n.starts_with("0x") || n.starts_with("0b") {
+            format!("variable n__bits32 := {n};\n")
+        } else {
+            format!("constant N__COUNT_I := {n};\n")
+        };
+        let d = diags(&src);
+        assert_eq!(d.len(), 1, "{n}: {d:#?}");
+        assert_eq!(d[0].code, "L0107", "{n}");
+        assert_eq!(
+            d[0].message,
+            format!("`{n}` is grouped wrongly: write `{want}`")
+        );
+    }
+    // A fraction's digits group from the point.
+    let recipe = |factor: &str| {
+        vec![Recipe {
+            file: "u.recipe".into(),
+            source: format!("unit metres;\nunit tiny equals {factor} metres;\n"),
+        }]
+    };
+    assert!(codes_with(&recipe("0.000_25"), "").is_empty());
+    assert_eq!(codes_with(&recipe("0.00025"), ""), vec!["L0107"]);
+    // `_` goes only between digits.
+    assert!(codes("constant N__COUNT_I := 1_000_;\n").contains(&"L0106"));
+    assert!(codes("constant N__COUNT_I := 1__000;\n").contains(&"L0106"));
+    // The value is the digits'.
+    let src = main_with(
+        "    print(4_294_967_295);\n    print(-9_223_372_036_854_775_807 - 1);\n    print(0xFFFF_FFFF);\n",
+    );
+    assert_eq!(
+        run(&src).unwrap(),
+        "4294967295\n-9223372036854775808\n0xffffffff\n"
+    );
+    // Messages show numbers grouped, as they are written.
+    let d = diags(&main_with(
+        "    variable x__count_i range 0 to 100_000 := 0;\n    variable y__count_i range ? := 0;\n    y__count_i := x__count_i / 10_000;\n",
+    ));
+    assert!(d[0].message.contains("`x__count_i / 10_000`"), "{d:#?}");
+    assert!(crate::diag::explain("L0107").is_some());
+}

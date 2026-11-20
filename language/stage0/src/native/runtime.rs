@@ -110,8 +110,9 @@ pub struct Runtime {
     pub text_size: Label,
     /// `fail(rcx = record, rdx, r8, r9 = arguments)`: never returns.
     pub fail: Label,
-    /// `fail_bounds(rcx = record, rdx = index, r8 = length)`: reports
-    /// `0..length-1` (0 for an empty array) and never returns.
+    /// `fail_bounds(rcx = record, rdx = index, r8 = length, r9 = record
+    /// for an empty array)`: reports `0..length-1`, or that the array is
+    /// empty, and never returns.
     pub fail_bounds: Label,
     /// `read_file(rcx = path, rdx = path length, r8 = destination,
     /// r9 = capacity) -> rax = file length, rdx = position of the first
@@ -130,8 +131,9 @@ pub struct Runtime {
     /// length) -> rax = the last position of the pattern, or -1`.
     pub text_find_last: Label,
     /// `parse_integer(rcx = text, rdx = length) -> rax = value, rdx =
-    /// 1 (a number), 0 (no digits), or 2 (too large for 64 bits)`: an
-    /// optional sign (`-` or `+`) and the digits that follow it.
+    /// 1 (a number) or 0 (no digits, or too large for 64 bits: null, as
+    /// on the VM)`: an optional sign (`-` or `+`) and the digits that
+    /// follow it.
     pub parse_integer: Label,
     flush: Label,
     /// `write(rcx = handle, rdx = pointer, r8 = length)`, unbuffered.
@@ -414,13 +416,16 @@ impl Runtime {
         a.mov_rr(W64, Rdx, Rax);
         a.jmp(rt.out);
 
-        // fail_bounds(rcx = record, rdx = index, r8 = length).
-        let empty = a.new_label();
+        // fail_bounds(rcx = record, rdx = index, r8 = length, r9 = the
+        // record for an empty array).
+        let not_empty = a.new_label();
         a.bind(rt.fail_bounds);
         a.test_rr(W64, R8, R8);
-        a.jcc(Cond::E, empty);
+        a.jcc(Cond::Ne, not_empty);
+        a.mov_rr(W64, Rcx, R9);
+        a.jmp(rt.fail);
+        a.bind(not_empty);
         a.alu_ri(Alu::Sub, W64, R8, 1);
-        a.bind(empty);
         a.jmp(rt.fail);
 
         // fail(rcx = record, rdx, r8, r9 = arguments). Frame: shadow space,
@@ -601,9 +606,9 @@ impl Runtime {
 
         // parse_integer(rcx = text, rdx = length): r8 = 1 if negative,
         // r9 = position, r10 = the first digit's position. A leading `-`
-        // or `+` is a sign.
-        let (plus, digits, top, end, positive, none, too_large) = (
-            a.new_label(),
+        // or `+` is a sign. The value is built negative, so the most
+        // negative number fits; past 64 bits it is null.
+        let (plus, digits, top, end, negative, none) = (
             a.new_label(),
             a.new_label(),
             a.new_label(),
@@ -639,26 +644,25 @@ impl Runtime {
         a.cmp_ri(W32, R11, 9);
         a.jcc(Cond::A, end);
         a.imul_rri(W64, Rax, Rax, 10);
-        a.jcc(Cond::O, too_large);
-        a.alu_rr(Alu::Add, W64, Rax, R11);
-        a.jcc(Cond::O, too_large);
+        a.jcc(Cond::O, none);
+        a.alu_rr(Alu::Sub, W64, Rax, R11);
+        a.jcc(Cond::O, none);
         a.alu_ri(Alu::Add, W64, R9, 1);
         a.jmp(top);
         a.bind(end);
         a.cmp_rr(W64, R9, R10);
         a.jcc(Cond::E, none);
         a.test_rr(W64, R8, R8);
-        a.jcc(Cond::E, positive);
+        a.jcc(Cond::Ne, negative);
+        // Positive: 2^63 itself doesn't fit (`neg` overflows).
         a.neg(W64, Rax);
-        a.bind(positive);
+        a.jcc(Cond::O, none);
+        a.bind(negative);
         a.mov_ri(W32, Rdx, 1);
         a.ret();
         a.bind(none);
         a.alu_rr(Alu::Xor, W32, Rax, Rax);
         a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
-        a.ret();
-        a.bind(too_large);
-        a.mov_ri(W32, Rdx, 2);
         a.ret();
 
         rt

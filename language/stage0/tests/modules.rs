@@ -52,13 +52,13 @@ const BAKERY: (&str, &str) = ("lane.bakery", "// The project root.\n");
 const TYPES: (&str, &str) = (
     "types.recipe",
     "record Point {
-    x__count_i range -1000000000 to 1000000000;
-    y__count_i range -1000000000 to 1000000000;
+    x__count_i range -1_000_000_000 to 1_000_000_000;
+    y__count_i range -1_000_000_000 to 1_000_000_000;
 }
 outcome Parsed_Point {
     POINT__PARSED_POINT gives point__point,
     EMPTY__PARSED_POINT,
-    BAD__PARSED_POINT gives column__count_i range -1000000000 to 1000000000,
+    BAD__PARSED_POINT gives column__count_i range -1_000_000_000 to 1_000_000_000,
 }
 ",
 );
@@ -66,7 +66,7 @@ outcome Parsed_Point {
 const SPEC: (&str, &str) = (
     "common/parsing.liner",
     "constant DIGIT_LIMIT__COUNT_I := 10;
-function digit_value__count_i(symbol__character) range -1000000000 to 1000000000
+function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
 requires character_code(symbol__character) >= 48;
 procedure greet(void);
 function point_of__parsed_point(line__text[]);
@@ -78,11 +78,11 @@ const BODY: (&str, &str) = (
     "constant BASE__COUNT_I := 48;
 
 // Private: the program has its own `helper__count_i`.
-function helper__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     return x__count_i - BASE__COUNT_I;
 }
 
-function digit_value__count_i(symbol__character) range -1000000000 to 1000000000
+function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
 requires character_code(symbol__character) >= 48;
 {
     return helper__count_i(character_code(symbol__character));
@@ -107,7 +107,7 @@ function point_of__parsed_point(line__text[]) {
 
 const MAIN: &str = "use local common.parsing { digit_value__count_i, greet, DIGIT_LIMIT__COUNT_I, point_of__parsed_point };
 
-function helper__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {
+function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     return x__count_i + 1000;
 }
 
@@ -264,8 +264,8 @@ fn unused_imports_and_clashes_are_errors() {
         "{err}"
     );
     let clash = MAIN.replace(
-        "function helper__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {",
-        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i range -1000000000 to 1000000000) range -1000000000 to 1000000000 {",
+        "function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {",
+        "constant DIGIT_limit__count_i := 3;\nfunction helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {",
     );
     assert!(project("clash", &clash).check("app").contains("[L0846]"));
 }
@@ -274,19 +274,19 @@ fn unused_imports_and_clashes_are_errors() {
 fn import_cycles_are_named() {
     let a = (
         "a/one.lane",
-        "use local a.two { two__count_i };\nfunction one__count_i(void) range -1000000000 to 1000000000 {\n    return two__count_i();\n}\n",
+        "use local a.two { two__count_i };\nfunction one__count_i(void) range -1_000_000_000 to 1_000_000_000 {\n    return two__count_i();\n}\n",
     );
     let a_spec = (
         "a/one.liner",
-        "function one__count_i(void) range -1000000000 to 1000000000;\n",
+        "function one__count_i(void) range -1_000_000_000 to 1_000_000_000;\n",
     );
     let b = (
         "a/two.lane",
-        "use local a.one { one__count_i };\nfunction two__count_i(void) range -1000000000 to 1000000000 {\n    return one__count_i();\n}\n",
+        "use local a.one { one__count_i };\nfunction two__count_i(void) range -1_000_000_000 to 1_000_000_000 {\n    return one__count_i();\n}\n",
     );
     let b_spec = (
         "a/two.liner",
-        "function two__count_i(void) range -1000000000 to 1000000000;\n",
+        "function two__count_i(void) range -1_000_000_000 to 1_000_000_000;\n",
     );
     let main = (
         "main.lane",
@@ -332,7 +332,7 @@ fn the_body_matches_its_spec() {
     let err = p.check("app");
     assert!(err.contains("[L0848]") && err.contains("requires"), "{err}");
     // The spec repeats each range exactly (R22).
-    let ranged = SPEC.1.replace("range -1000000000 to", "range 0 to");
+    let ranged = SPEC.1.replace("range -1_000_000_000 to", "range 0 to");
     let p2 = Project::new(
         "spec_ranges_differ",
         &[

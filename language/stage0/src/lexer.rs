@@ -212,7 +212,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // A unit's conversion (R25): `unit feet equals 381/1250 metres;`.
     current("equals", KeywordKind::Declaration, Kw::Equals),
     // A reading scale (R101): `unit celsius is point of kelvin offset
-    // 27315/100;`. Words only there, so not reserved.
+    // 27_315/100;`. Words only there, so not reserved.
     contextual("point", KeywordKind::Declaration),
     contextual("of", KeywordKind::Declaration),
     contextual("offset", KeywordKind::Declaration),
@@ -229,7 +229,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("outcome", KeywordKind::Declaration, Kw::Outcome),
     current("gives", KeywordKind::Declaration, Kw::Gives),
     // A whole number's range (R22, R98), after its name and any sizes:
-    // `variable floor__count_i range -10000 to 10000 := 0;`, or
+    // `variable floor__count_i range -10_000 to 10_000 := 0;`, or
     // `range ?` for a local whose range the compiler calculates.
     current("range", KeywordKind::Declaration, Kw::Range),
     current("to", KeywordKind::Declaration, Kw::To),
@@ -410,6 +410,51 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// `digits` with `_` between groups of `by` from the right, when there
+/// are more than four digits (R105): `4294967295` is `4_294_967_295` by
+/// threes, and `FFFFFFFF` is `FFFF_FFFF` by fours. Four or fewer digits
+/// have no `_`.
+pub fn grouped(digits: &str, by: usize) -> String {
+    if digits.len() <= 4 {
+        return digits.to_string();
+    }
+    let mut out = String::with_capacity(digits.len() + digits.len() / by);
+    for (k, ch) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k) % by == 0 {
+            out.push('_');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// A whole-number literal's digits as R105 writes them (`4_294_967_295`).
+pub fn show_int(digits: &str) -> String {
+    match digits.split_once('.') {
+        Some((whole, fraction)) => {
+            let rev: String = fraction.chars().rev().collect();
+            let fraction: String = grouped(&rev, 3).chars().rev().collect();
+            format!("{}.{fraction}", grouped(whole, 3))
+        }
+        None => grouped(digits, 3),
+    }
+}
+
+/// A bit pattern as R105 writes it in hex (`0xFFFF_FFFF`).
+pub fn show_hex(v: u64) -> String {
+    format!("0x{}", grouped(&format!("{v:x}"), 4))
+}
+
+/// L0107: a number grouped other than R105 says, with the form to write.
+fn grouping(span: Span, written: &str, wanted: &str, rule: &str) -> Diagnostic {
+    Diagnostic::error(
+        "L0107",
+        span,
+        format!("`{written}` is grouped wrongly: write `{wanted}`"),
+    )
+    .with_help(rule)
+}
+
 /// Tokenize `source`. Line numbers of `//` comments are appended to
 /// `comment_lines` (used to require explanations in empty `else` arms).
 pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u32>) -> Vec<Token> {
@@ -510,6 +555,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
 
         if b == b'0' && matches!(c.peek2(), Some(b'x') | Some(b'b')) {
             let hex = c.peek2() == Some(b'x');
+            let begin = c.pos;
             c.bump();
             c.bump();
             let start = c.pos;
@@ -519,10 +565,33 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             {
                 c.bump();
             }
-            let digits = &source[start..c.pos];
+            let written = &source[start..c.pos];
+            let digits = written.replace('_', "");
             let radix = if hex { 16 } else { 2 };
-            let tok = match u64::from_str_radix(digits, radix) {
-                Ok(v) if !digits.is_empty() => Tok::Bits(v),
+            let valid = !written.starts_with('_')
+                && !written.ends_with('_')
+                && !written.contains("__")
+                && u64::from_str_radix(&digits, radix).is_ok();
+            if valid {
+                let wanted = grouped(&digits, 4);
+                if written != wanted {
+                    let t = make(&c, Tok::Bits(0));
+                    let prefix = &source[begin..start];
+                    let rule = if digits.len() <= 4 {
+                        "a number of four or fewer digits has no `_` (R105)"
+                    } else {
+                        "a hex or binary number of more than four digits groups them by fours from the right, with `_` between (R105)"
+                    };
+                    diags.push(grouping(
+                        t.span,
+                        &format!("{prefix}{written}"),
+                        &format!("{prefix}{wanted}"),
+                        rule,
+                    ));
+                }
+            }
+            let tok = match u64::from_str_radix(&digits, radix) {
+                Ok(v) if valid && !digits.is_empty() => Tok::Bits(v),
                 _ => {
                     let t = make(&c, Tok::Bits(0));
                     diags.push(
@@ -545,9 +614,15 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
 
         if b.is_ascii_digit() {
             let start = c.pos;
-            while c.peek().is_some_and(|b| b.is_ascii_digit()) {
-                c.bump();
-            }
+            // Digits, and `_` between digits (R105).
+            let digits = |c: &mut Cursor| {
+                while c.peek().is_some_and(|b| b.is_ascii_digit())
+                    || (c.peek() == Some(b'_') && c.peek2().is_some_and(|b| b.is_ascii_digit()))
+                {
+                    c.bump();
+                }
+            };
+            digits(&mut c);
             let mut is_decimal = false;
             if c.peek() == Some(b'.') {
                 is_decimal = true;
@@ -560,9 +635,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         "a decimal point must be followed by digits",
                     ));
                 }
-                while c.peek().is_some_and(|b| b.is_ascii_digit()) {
-                    c.bump();
-                }
+                digits(&mut c);
             }
             // Letters or underscores glued to a number are an error (no suffixes).
             if c.peek()
@@ -581,7 +654,24 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     "numbers cannot have suffixes; names must start with a letter",
                 ));
             }
-            let text = source[start..c.pos].to_string();
+            let written = &source[start..c.pos];
+            // R105: five or more digits are grouped by threes from the
+            // right (and a fraction's from the point); four or fewer have
+            // no `_`.
+            let wanted = show_int(&written.replace('_', ""));
+            let suffix = c
+                .peek()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
+            if written != wanted && !suffix {
+                let t = make(&c, Tok::Int("0".into()));
+                let rule = if wanted.contains('_') {
+                    "a number of five or more digits groups them by threes from the right, with `_` between (`4_294_967_295`); a fraction's digits group by threes from the point (R105)"
+                } else {
+                    "a number of four or fewer digits has no `_` (R105)"
+                };
+                diags.push(grouping(t.span, written, &wanted, rule));
+            }
+            let text = written.replace('_', "");
             let tok = if is_decimal {
                 Tok::Decimal(text)
             } else {

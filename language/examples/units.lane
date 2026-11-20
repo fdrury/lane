@@ -6,26 +6,30 @@
 // an argument, a result, a record field, a queue item), by the recipe's
 // exact factor. A conversion that can't leave a fraction (nautical miles
 // to metres) is implicit; one that can says how to round, after the value:
-// `.round_down()` (toward negative infinity), `.round_up()` (toward
-// positive infinity), or `.round_nearest()` (ties to even). Arithmetic
-// never converts: `leg__kilometres_i + runway__metres_i` is an error that
-// says to store one side in the other's unit first.
+// `.round_toward_negative()`, `.round_toward_positive()`,
+// `.round_toward_zero()`, `.round_away_from_zero()`, or
+// `.round_nearest_even()` (ties to even). Division says how it rounds the
+// same way (R104). Arithmetic never converts: `leg__kilometres_i +
+// runway__metres_i` is an error that says to store one side in the other's
+// unit first.
 
 // Seconds (metres over metres per second) stored as minutes, rounded up:
-// a flight plan needs at least this long. A leg is at most halfway round
-// the Earth, and an airliner flies at 50 to 300 metres per second.
-function flight_time__minutes_i(distance__metres_i range 0 to 20000000, speed__metres_per_second_i range 50 to 300) range 0 to 7000 {
-    return (distance__metres_i / speed__metres_per_second_i).round_up();
+// a flight plan needs at least this long. The division rounds up to whole
+// seconds, then the conversion to minutes rounds up again. A leg is at
+// most halfway round the Earth, and an airliner flies at 50 to 300 metres
+// per second.
+function flight_time__minutes_i(distance__metres_i range 0 to 20_000_000, speed__metres_per_second_i range 50 to 300) range 0 to 7000 {
+    return (distance__metres_i / speed__metres_per_second_i).round_toward_positive().round_toward_positive();
 }
 
 procedure main(void) {
     constant LEG__NAUTICAL_MILES_I := 120;
     constant CRUISE__KNOTS_I := 240;
     constant RUNWAY__FEET_I := 9000;
-    variable leg__kilometres_i range ? := LEG__NAUTICAL_MILES_I.round_nearest();
-    variable cruise__metres_per_second_i range ? := CRUISE__KNOTS_I.round_nearest();
+    variable leg__kilometres_i range ? := LEG__NAUTICAL_MILES_I.round_nearest_even();
+    variable cruise__metres_per_second_i range ? := CRUISE__KNOTS_I.round_nearest_even();
     // A runway is never longer than it says.
-    variable runway__metres_i range ? := RUNWAY__FEET_I.round_down();
+    variable runway__metres_i range ? := RUNWAY__FEET_I.round_toward_negative();
     // 222.24 km.
     print(leg__kilometres_i);
     // 123.47 m/s.
