@@ -199,10 +199,10 @@ meaning.
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
-| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; being built |
-| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; being built |
+| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
+| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, and text |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; being built |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; implemented in stage 0 (13.1): `lane build --certified` and `lane check --certified --start` list each check the listing keeps (L0853), for a person or as JSON; no Advent of Code day or coreutils tool passes yet, mostly for overflow checks (LN-221) |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -592,8 +592,36 @@ constant VNE_AIRSPEED__KNOTS_Q := 250;
 variable indicated_airspeed__knots_q := 0;
 variable main__engine_state := STOPPED__ENGINE_STATE;
 ```
-- `constant` or `variable`, then the name, then `:=` and a mandatory
-  starting value.
+- `constant` or `variable`, then the name, then `:=` and a starting
+  value. A constant always has one (L0629), and so does a module-level
+  variable, which any procedure may read.
+- **A variable in a block may be declared with no value (R112,
+  implemented in stage 0):** `variable space__count_ni;`, with sizes, a
+  range, or a record type as usual. The compiler proves, along every
+  path in statement order, that it is assigned before anything reads it;
+  a read that may come first is L0628, which names the read and a path
+  on which nothing assigned it (no arm taken, a `leave` before the
+  assignment, a for-each with no items). The rule (`definite.rs`):
+  - only `x := ...;` or `x := { ... };` (R113) assigns `x`; writing an
+    element or a field (`x[first] := 1;`) needs `x` assigned whole first,
+    as reading it does, so a variable is never half assigned;
+  - every other use is a read: conditions, indices, `.length`, its own
+    right side;
+  - after a context, `x` is assigned only if every way out assigned it:
+    each `leave`, the way past it when no `if` arm is taken, and a
+    for-each with no items (or going past its last); `return` and
+    `restart` leave nothing for the lines after them;
+  - a context's body is checked once, from the state before it: a later
+    pass starts with at least as much assigned, so an assignment later in
+    the body never counts for a read earlier in it.
+  Compared: Java and C# have "definite assignment" over their flow
+  graphs (C# also tracks a struct's fields one by one); Rust has the
+  same rule for `let x;` and refuses a struct assigned only in part.
+  Lane takes Java's rule with Rust's whole-variable writes, the simplest
+  that is sound, so no invented value can ever be read. The VM and the
+  tree-walker give such a variable a starting value of its type that is
+  never read; native code reserves its storage and writes nothing there
+  (R100).
 - **Declarations come first in every block (R97, L0627):** a function
   or procedure body, a context arm, a for-each body, and an `on` branch
   list their declarations before any other statement. An initializer
@@ -601,9 +629,9 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
   collections, so a declaration carries its computation (`variable
   input__text[20_000] := read_file("input.txt");`; declared text is
   padded from any text, as an assignment pads it). A value that needs
-  earlier statements is declared first in a nested context, or as a
-  `variable` at the top that is assigned later. The error names the
-  line where the block's logic starts.
+  earlier statements is declared at the top with no value and assigned
+  after them (R112), or declared first in a nested context. The error
+  names the line where the block's logic starts.
 - Base types don't exist in user code (R2). Even a yes/no value has a
   declared type (`flag`).
 
@@ -1442,6 +1470,21 @@ constant LABEL__TEXT := "volts";
   or `constant SIZE__COUNT_I := CAPACITY__LITRES_I + 1;`. A step that
   divides by zero or leaves the 64-bit range is a compile error (L0625). The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
+- **A whole array is assigned in the same forms (R113, implemented in
+  stage 0, on every engine and natively):** `grid__count_i := { all 0 };`
+  refills every element, and a list (`row__count_i := { a, b, c, };`, one
+  item per line) gives each, checked as a declaration's are (L0601,
+  L0603, the items' units and ranges, R108's named numbers, and the
+  members of an array indexed by a choice, R102). The place is a
+  variable, a row of one (`grid__count_i[first + y] := { all 0 };`), a
+  record's array field, or text (`line__text := { all " " };`); its own
+  sizes are the declaration's. A list is built apart before it is
+  stored, so its items may read the place. A single value takes no
+  braces (L0616), and a collection changes through its methods.
+  Compared: C can't assign an array (`memset` or a loop); Ada assigns an
+  aggregate, `Grid := (others => (others => 0));`; Rust writes
+  `grid = [[0; 10]; 10];` or `grid.fill(0)`. Lane follows Ada: one
+  form, the declaration's, for both.
 - **A constant takes its size from its value (R109, implemented in
   stage 0, on every engine and natively).** A constant written without
   a size gets the size of its initializer when that is known when
@@ -1579,9 +1622,18 @@ constant LABEL__TEXT := "volts";
   on content.
 - Text compares only at equal lengths, whole (`a__text == b__text`) or
   through views (`line__text[first for 4] == "turn"`, 10.4).
-- Text and character literals have five escapes: `\\`, `\"`, `\n`,
-  `\t`, and `\r` (a carriage return, so a CRLF line break can be
-  named: `symbol__character == "\r"`); any other is L0103.
+- Text and character literals have ten escapes, each one character:
+  `\\`, `\"`, `\n` (10), `\t` (9), `\r` (13, so a CRLF line break can
+  be named: `symbol__character == "\r"`), and the control characters
+  `\a` (alert, 7), `\b` (backspace, 8), `\e` (escape, 27), `\f` (form
+  feed, 12), and `\v` (vertical tab, 11) (LN-211); any other is L0103.
+  C names the first nine; `\e` is a GCC and Clang extension that Bash,
+  GNU `echo -e`, Perl, and Ruby share, and Lane keeps it because 27
+  begins every terminal control sequence and has no other name. There
+  is no `\xHH`: Rust and Python write every byte that way, which gives a
+  second spelling for every character (`\x41` for `A`, `\x0a` for `\n`);
+  text is 7-bit ASCII, the control codes that remain are rare, and
+  `character_from_code(...)` with a named constant writes them.
 - A 1-character literal (`"("`) is a character; stored in text, or
 
   passed to a `name__text[]` or `name__character[]` parameter
@@ -1940,6 +1992,22 @@ interference need abstract cache models or measurement.
   IDs and debug info are still to come.
 - Dead code is a compile error. The compiler adds none either: no check
   that can't fail and no stop that can't be reached (R100).
+- **Certified builds (R115, implemented in stage 0).** A development
+  build keeps every run-time check it can't prove away. `lane build
+  --certified` refuses to build while one remains, and lists each: its
+  file, line, kind (range, bounds, overflow, division, length, file,
+  contract, ...), and why it couldn't be proven, as errors (L0853) for a
+  person or, with `--format json`, as JSON diagnostics; `lane check
+  --certified --start <procedure>` reports the same without building.
+  "Unproven" is exactly what the listing's catalogue counts as kept
+  (`CHK-...` failure paths, and `STOP-...` statements that stop every
+  time). A certified build that passes writes the same executable as a
+  development build (R110). Compared: Ada keeps its checks unless
+  `pragma Suppress` removes them unproven, and SPARK proves the absence
+  of run-time errors with GNATprove before they may go; Rust keeps
+  overflow checks in debug builds and drops them silently in release
+  ones. Lane never drops a check silently: a certified build is the
+  development build, accepted only when nothing is left to drop.
 - Targets, most popular first:
   1. x86-64 (host): Windows and Linux in stage 0 (13.7)
   2. ARM Thumb-2

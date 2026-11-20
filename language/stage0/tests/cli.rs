@@ -132,3 +132,63 @@ fn units_are_listed_and_checked() {
         "{check}"
     );
 }
+
+/// `--certified` (R115): `lane check` and `lane build` list each
+/// unproven run-time check (L0853) for a person or as JSON, and a build
+/// that has one writes no executable; a development build is unchanged.
+#[test]
+fn certified_builds_refuse_unproven_checks() {
+    let p = Program::new(
+        "certified",
+        "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    print(n__count_i);\n    return;\n}\n",
+    );
+    let check = stderr_of(&["check", &p.file(), "--certified", "--start", "main"]);
+    assert!(
+        check.contains("[L0853]: unproven range check (L1020)"),
+        "{check}"
+    );
+    assert!(check.contains("certified build refused: "), "{check}");
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args([
+            "check",
+            &p.file(),
+            "--certified",
+            "--start",
+            "main",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run lane");
+    let json = String::from_utf8(out.stdout).unwrap();
+    assert!(json.contains("\"code\":\"L0853\""), "{json}");
+    assert!(json.contains("\"line\":3"), "{json}");
+    assert_eq!(out.status.code(), Some(1));
+    let exe = p.0.join("certified.exe");
+    let exe_arg = exe.display().to_string();
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args([
+            "build",
+            &p.file(),
+            "--start",
+            "main",
+            "--certified",
+            "-o",
+            &exe_arg,
+        ])
+        .output()
+        .expect("run lane");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("[L0853]"), "{err}");
+    assert!(!exe.exists(), "a refused build writes nothing");
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["build", &p.file(), "--start", "main", "-o", &exe_arg])
+        .output()
+        .expect("run lane");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(exe.exists());
+    // Without `--start` there is nothing to certify.
+    let missing = stderr_of(&["check", &p.file(), "--certified"]);
+    assert!(missing.contains("needs `--start <procedure>`"), "{missing}");
+}

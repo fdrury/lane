@@ -1117,6 +1117,7 @@ impl<'p> Cg<'p> {
 
     /// Stop here with an error decided when compiling (`CErr::Trap`).
     fn emit_trap(&mut self, d: &Diagnostic) {
+        self.tracer.trace.stops.push((d.code, d.span));
         let old = self.tag(What::Inserted(Ins::Stop(d.code)), d.span);
         let record = self.record(d);
         self.a.lea(Rcx, Mem::Symbol(record, 0));
@@ -1675,6 +1676,7 @@ impl<'p> Cg<'p> {
         match &s.kind {
             StmtKind::Decl(d) => self.decl(d),
             StmtKind::Assign { target, value } => self.assign(target, value),
+            StmtKind::AssignList { target, init } => self.assign_list(target, init, s.span),
             StmtKind::Call(e) => {
                 let ExprKind::Call { callee, args } = &e.kind else {
                     return Err(unsupported(e.span, "expected a call"));
@@ -2529,9 +2531,53 @@ impl<'p> Cg<'p> {
         Ok(want)
     }
 
+    /// A variable declared with no value (R112): its storage, which
+    /// nothing writes here, since the checker proved it is assigned before
+    /// it is read (R100: no store of a value nobody reads). `false` for a
+    /// collection or a named text, which start as their lowered value says.
+    fn decl_no_value(&mut self, d: &'p Decl) -> CR<bool> {
+        let elem = match self.implied(&d.name, d.name.span)? {
+            Some(Implied::Coll(_)) | Some(Implied::Named(_)) => return Ok(false),
+            Some(Implied::Sc(s)) => s,
+            Some(Implied::Text) => Sc::Char,
+            None => Sc::Int,
+        };
+        let var = if d.dims.is_empty() {
+            if elem.is_agg() {
+                let loc = self.alloc(elem.size() as u64, 8, d.span)?;
+                Var::Obj(ObjRef {
+                    base: ABase::At(loc),
+                    sc: elem,
+                })
+            } else {
+                Var::Scalar(elem, self.alloc(8, 8, d.span)?)
+            }
+        } else {
+            let mut dims = Vec::new();
+            for dim in &d.dims {
+                dims.push(self.const_dim(dim)?);
+            }
+            Var::Array(self.alloc_array(elem, &dims, d.span)?)
+        };
+        let global = self.f.is_init;
+        self.declare(
+            &d.name,
+            VarInfo {
+                var,
+                global,
+                read_only: false,
+                konst: None,
+            },
+        );
+        Ok(true)
+    }
+
     fn decl(&mut self, d: &'p Decl) -> CR<()> {
+        if d.no_value && self.decl_no_value(d)? {
+            return Ok(());
+        }
         let konst = match (&d.init, d.is_const) {
-            (Init::Expr(e), true) => self.fold(e),
+            (Some(Init::Expr(e)), true) => self.fold(e),
             _ => None,
         };
         let global = self.f.is_init;
@@ -2545,7 +2591,7 @@ impl<'p> Cg<'p> {
             _ => {}
         }
         if d.dims.is_empty() {
-            let Init::Expr(e) = &d.init else {
+            let Init::Expr(e) = d.value() else {
                 return Err(unsupported(
                     d.span,
                     "only arrays take `{ ... }` initializers",
@@ -2611,7 +2657,7 @@ impl<'p> Cg<'p> {
         for dim in &d.dims {
             dims.push(self.const_dim(dim)?);
         }
-        let r = match &d.init {
+        let r = match d.value() {
             Init::Fill { value, .. } => {
                 let shape = self.shape(value)?;
                 let obj_ty = match (self.obj_named(&d.name)?, shape) {
@@ -2656,11 +2702,18 @@ impl<'p> Cg<'p> {
                     Some(Implied::Coll(_)) => {
                         return Err(unsupported(d.name.span, "a collection is not an array"))
                     }
-                    None => list_elem_guess(&d.init),
+                    None => list_elem_guess(d.value()),
                 };
                 let r = self.alloc_array(elem, &dims, d.span)?;
                 let mut index = 0u64;
-                self.init_list((&d.name, d.span), &d.init, &dims, elem, r.base, &mut index)?;
+                self.init_list(
+                    (&d.name, d.span),
+                    d.value(),
+                    &dims,
+                    elem,
+                    r.base,
+                    &mut index,
+                )?;
                 r
             }
             Init::Expr(e) => self.decl_array_expr(d, e, &dims)?,
@@ -3006,6 +3059,80 @@ impl<'p> Cg<'p> {
                 target.span,
                 "only a variable, an array element, or a field can be assigned",
             )),
+        }
+    }
+
+    /// `grid := { all 0 };` or `row := { a, b, };` (R113): into the
+    /// place's own storage, as a declaration fills its own. The place
+    /// first (a row's bounds check), then the value, as in the VM. A list
+    /// is built apart (its items may read the place), then copied in.
+    fn assign_list(&mut self, target: &'p Expr, init: &'p Init, span: Span) -> CR<()> {
+        let Some(name) = root(target) else {
+            return Err(unsupported(target.span, "an array is needed here"));
+        };
+        let dst = self.list_place(target)?;
+        let Some(dims) = dst.fixed_dims() else {
+            return Err(unsupported(
+                target.span,
+                "an array of known sizes is needed here",
+            ));
+        };
+        match init {
+            Init::Fill { value, .. } => {
+                if dst.elem.is_agg() {
+                    return self.fill_agg(&dst, value, span);
+                }
+                if self.shape(value)? != Shape::Scalar {
+                    return Err(unsupported(value.span, "fill values are single values"));
+                }
+                let v = self.expr(value)?;
+                self.store_check(dst.elem, v, span)?;
+                let count: u64 = dims.iter().product();
+                self.addr_of(Rdi, dst.base);
+                self.imm(Rcx, count as i64);
+                self.a.rep_stos(dst.elem.size());
+                Ok(())
+            }
+            _ => {
+                let tmp = self.alloc_array(dst.elem, &dims, span)?;
+                let mut index = 0u64;
+                self.init_list((name, span), init, &dims, dst.elem, tmp.base, &mut index)?;
+                let bytes = dims.iter().product::<u64>() * dst.elem.size() as u64;
+                self.copy_bytes(tmp.base, dst.base, bytes);
+                Ok(())
+            }
+        }
+    }
+
+    /// The array an R113 assignment fills: a variable, a row of one (its
+    /// bounds checked), or an array field.
+    fn list_place(&mut self, target: &'p Expr) -> CR<ArrRef> {
+        let not_array = || unsupported(target.span, "an array is needed here");
+        match &target.kind {
+            ExprKind::Name(n) => match self.var(n)?.var {
+                Var::Array(r) => Ok(r),
+                _ => Err(not_array()),
+            },
+            ExprKind::Index { base, indices } => {
+                let Var::Array(r) = self.var(base)?.var else {
+                    return Err(not_array());
+                };
+                if indices.len() >= r.dims.len() {
+                    return Err(not_array());
+                }
+                let idx = self.indices(indices)?;
+                self.index_addr(&r, &idx, target.span);
+                Ok(ArrRef {
+                    base: self.rax_base(),
+                    elem: r.elem,
+                    dims: r.dims[indices.len()..].to_vec(),
+                })
+            }
+            ExprKind::Field { .. } | ExprKind::Element { .. } => match self.place(target)? {
+                Place::Arr(a) => Ok(a),
+                Place::Elem(..) => Err(not_array()),
+            },
+            _ => Err(not_array()),
         }
     }
 
@@ -5739,8 +5866,11 @@ fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
     let e = |e: &Expr| expr_uses_restarts(e, ctx);
     let opt = |c: &Option<Expr>| c.as_ref().is_some_and(|c| expr_uses_restarts(c, ctx));
     stmts.iter().any(|s| match &s.kind {
-        StmtKind::Decl(d) => d.dims.iter().any(e) || init_uses_restarts(&d.init, ctx),
+        StmtKind::Decl(d) => {
+            d.dims.iter().any(e) || d.init.as_ref().is_some_and(|i| init_uses_restarts(i, ctx))
+        }
         StmtKind::Assign { target, value } => e(target) || e(value),
+        StmtKind::AssignList { target, init } => e(target) || init_uses_restarts(init, ctx),
         StmtKind::Call(x) | StmtKind::Discard(x) => e(x),
         StmtKind::Return { value, cond } => opt(value) || opt(cond),
         StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
@@ -5772,7 +5902,9 @@ fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
 /// Does any statement assign to `norm` (or an element or field of it)?
 fn assigns(stmts: &[Stmt], norm: &str) -> bool {
     stmts.iter().any(|s| match &s.kind {
-        StmtKind::Assign { target, .. } => root(target).is_some_and(|n| n.norm == norm),
+        StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
+            root(target).is_some_and(|n| n.norm == norm)
+        }
         StmtKind::Context { arms, default, .. } => {
             arms.iter().any(|a| assigns(&a.body.stmts, norm))
                 || default.as_ref().is_some_and(|d| assigns(&d.stmts, norm))

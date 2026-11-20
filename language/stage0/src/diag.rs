@@ -167,10 +167,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0103",
         "Invalid escape sequence",
         "Text and character literals support only these escapes: `\\\\` (a backslash), \
-      `\\\"` (a quote), `\\n` (a line break), `\\t` (a tab), and `\\r` (a carriage return). \
-      Each is one character, so `\"\\r\"` is a character: \
-      `leave context_x if symbol__character == \"\\r\";` skips the carriage return of a \
-      CRLF line break.\n\
+      `\\\"` (a quote), `\\n` (a line break, 10), `\\t` (a tab, 9), `\\r` (a carriage \
+      return, 13), `\\a` (alert, 7), `\\b` (backspace, 8), `\\e` (escape, 27), `\\f` (form \
+      feed, 12), and `\\v` (vertical tab, 11): the control characters C and the GNU tools \
+      name (`\\e` is GCC's and Bash's; ISO C has none for 27). Each is one character, so \
+      `\"\\r\"` is a character: `leave context_x if symbol__character == \"\\r\";` skips the \
+      carriage return of a CRLF line break. There is no `\\x` escape: every other \
+      character is written as itself, and a code with no escape comes from \
+      `character_from_code(...)` with a named constant (R108).\n\
       Fix: write one of these, or `\\\\` for a backslash itself.",
     ),
     (
@@ -528,9 +532,40 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - if its value needs the statements above it, start a nested context there and \
       declare it first inside: `start context_x { constant TOTAL__COUNT_I := ...; ... \
       leave context_x; } end context_x`;\n\
-      - or declare it as a `variable` at the top and assign it where it was.\n\
+      - or declare it at the top with no value (`variable total__count_i;`, R112) and \
+      assign it where it was: the compiler proves it is assigned before it is read \
+      (L0628).\n\
       Names stay scoped to their block, and a name may not reuse one from an \
       enclosing block in any case (L0607).",
+    ),
+    (
+        "L0628",
+        "Read before it is assigned",
+        "A variable declared with no value (`variable space__count_ni;`, R112) must be \
+      assigned on every path before anything reads it. The compiler follows the \
+      statements in order:\n\
+      - only `x := ...;` (or `x := { ... };`, R113) assigns `x`; writing an element or a \
+      field (`x[first] := 1;`) needs `x` assigned whole first, as reading it does;\n\
+      - every other use is a read, conditions and indices included;\n\
+      - after a context, `x` is assigned only if every way out of it assigned it: each \
+      `leave`, the way past it when no `if` arm is taken (no `else`), and a for-each \
+      with no items;\n\
+      - a loop's body counts only what it assigns before the read on every pass, the \
+      first included: an assignment later in the body doesn't help a read earlier in it.\n\
+      The message names the read and a path on which nothing assigned it. Java and C# \
+      call this definite assignment; Rust does the same, and also refuses a variable \
+      assigned only in part.\n\
+      Fix: assign it on that path (an `else` arm, or before the context), or give it \
+      its value where it is declared.",
+    ),
+    (
+        "L0629",
+        "Needs its value",
+        "A constant is its value, so it is always declared with one: `constant \
+      LIMIT__COUNT_I := 10;`. A module-level variable needs one too: any procedure may \
+      read it, so no path in statement order can show it assigned first. Only a \
+      variable in a block may be declared with no value (`variable space__count_ni;`, \
+      R112) and assigned later.",
     ),
     (
         "L0607",
@@ -593,7 +628,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0616",
         "Scalar initialized with a list",
-        "Only arrays take `{ ... }` initializers.",
+        "Only arrays take `{ ... }` initializers, in a declaration or an assignment \
+      (`grid := { all 0 };`, R113). A single value is assigned itself, and a collection \
+      changes through its methods or by assigning another collection.",
     ),
     (
         "L0617",
@@ -1507,6 +1544,24 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       give text, a view `for all`, and a function returning one of those; the message says \
       which. Fix: write the size, `constant HASH__TEXT[32] := ...;` (the most it holds), or \
       return an array declared with a size from the function.",
+    ),
+    (
+        "L0853",
+        "Unproven check in a certified build",
+        "A certified build (`lane build --certified`, or `lane check --certified --start \
+      <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
+      be proven never to fail, so it is left out of the code (R100). This one remains, so \
+      the build is refused and nothing is written. The message gives the check's kind \
+      (range, bounds, overflow, division, length, file, contract, ...), its code (L1020, \
+      L1001, L1009, ...), and why it couldn't be proven; for a range check, the stored \
+      value's interval against the declared range, as `lane ranges` shows it. A statement \
+      that stops every time it runs is listed too. A development build (without \
+      `--certified`) keeps these checks and runs as before; `lane build --listing` shows \
+      every check kept or left out. With `--format json` each is a JSON diagnostic.\n\
+      Fix: make the check provable (a range that proves the value fits, an index the \
+      compiler can prove inside the array, a divisor whose range excludes zero), or keep \
+      developing without `--certified`. Overflow checks stay until results are proven to \
+      fit from the operands' ranges (R86).",
     ),
     (
         "L0818",

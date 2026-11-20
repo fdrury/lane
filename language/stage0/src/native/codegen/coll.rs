@@ -54,8 +54,9 @@ fn stmts_mention(stmts: &[Stmt], norm: &str) -> bool {
     };
     let opt = |e: &Option<Expr>| e.as_ref().is_some_and(|e| mentions(e, norm));
     stmts.iter().any(|s| match &s.kind {
-        StmtKind::Decl(d) => init(&d.init) || d.dims.iter().any(|e| mentions(e, norm)),
+        StmtKind::Decl(d) => init(d.value()) || d.dims.iter().any(|e| mentions(e, norm)),
         StmtKind::Assign { target, value } => mentions(target, norm) || mentions(value, norm),
+        StmtKind::AssignList { target, init: i } => mentions(target, norm) || init(i),
         StmtKind::Call(e) | StmtKind::Discard(e) => mentions(e, norm),
         StmtKind::Return { value, cond } => opt(value) || opt(cond),
         StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
@@ -219,7 +220,11 @@ impl<'p> Cg<'p> {
         let mut full = dims.clone();
         full.push(n as u64);
         let r = self.alloc_array(Sc::Char, &full, d.span)?;
-        self.init_named_text(r.base, &dims, n, &d.init, d.span)?;
+        // Declared with no value (R112): assigned before it is read, so
+        // its storage is not written here.
+        if !d.no_value {
+            self.init_named_text(r.base, &dims, n, d.value(), d.span)?;
+        }
         let global = self.f.is_init;
         self.declare(
             &d.name,
@@ -813,7 +818,7 @@ impl<'p> Cg<'p> {
             ty: ct,
             cap: Some(cap),
         };
-        match &d.init {
+        match d.value() {
             Init::List { items, .. } => {
                 self.coll_clear(&c, cap);
                 for item in items {

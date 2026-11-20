@@ -65,7 +65,7 @@ syn match laneNumber      "\<0x[0-9A-Fa-f]\+\(_[0-9A-Fa-f]\+\)*\>"
 syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
 
 syn match  laneEscapeError +\\.+ contained
-syn match  laneEscape      +\\[\\"nt]+ contained
+syn match  laneEscape      +\\[\\"ntrabefv]+ contained
 syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError oneline
 
 " --- Operators -------------------------------------------------------------

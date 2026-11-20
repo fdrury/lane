@@ -295,7 +295,7 @@ fn escapes_in_text_and_characters() {
     assert!(codes(&main_with("    print(\"a\\tb\\r\");\n")).is_empty());
     assert_eq!(codes(&main_with("    print(\"\\q\");\n")), vec!["L0103"]);
     let help = crate::diag::explain("L0103").unwrap();
-    assert!(help.contains("`\\r` (a carriage return)"), "{help}");
+    assert!(help.contains("`\\r` (a carriage return, 13)"), "{help}");
 }
 
 #[test]

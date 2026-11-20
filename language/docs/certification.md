@@ -843,7 +843,13 @@ bound for never-ending contexts, open question 20, is not):
   CONTEXT-COUNTER, SKIP-NESTED; CHK-* per diagnostic code, STOP-*;
   CONVERT, REM-MOD, SHIFT-AMOUNT, MIN-MAX-ABS; SNAPSHOT;
   ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
-- the removals of 4.6, and L0834 in the checker.
+- the removals of 4.6, and L0834 in the checker;
+- `lane build --certified` and `lane check --certified --start <p>`
+  (R115, D3 (a)): a build refuses while any class C entry remains (every
+  CHK-* failure path and STOP-* statement), and lists each with its
+  file, line, kind, and why it couldn't be proven (L0853), for a person
+  or as JSON. A certified build that passes writes the development
+  build's executable.
 
 Still needed for full object-code verification (6.4.4.2.b):
 
@@ -868,9 +874,10 @@ Still needed for full object-code verification (6.4.4.2.b):
    memory map (6.3.5).
 6. **Hashes** of the sources and the toolchain in the listing's header
    (LN-158).
-7. **Remaining class C** (LN-145, LN-122): every check the prover can't yet discharge
-   stays (D3), and stops decided when compiling (L1011, L0620) should
-   become check errors.
+7. **Remaining class C** (LN-221, LN-122): every check the prover can't yet discharge
+   stays in a development build, so no certified build passes yet
+   (LN-221 has the counts), and stops decided when compiling (L1011,
+   L0620) should become check errors.
 
 ---
 
@@ -965,8 +972,11 @@ Recommendation: **(a)**. It follows from R100 and notes 12.1 level 0,
 removes class C from every certified build, and keeps the prover a gate.
 Needed for it: the prover (F12); `add` on a full collection either
 provably impossible or an outcome; validation of outside values at
-their entry (open question 18). Until then stage 0 builds are
-development builds, and the sequences in 4.6 go now.
+their entry (open question 18, LN-223).
+
+Decided (owner, 2026-11-20, R115): (a), with development builds keeping
+the checks not yet proven. Stage 0 builds `--certified`, which refuses
+to build while one remains and lists each (4.7).
 
 **D4. What is the source for traceability once modules are merged?** (LN-146)
 - (a) The files as written (`.lane`, `.liner`, `.recipe`), through the

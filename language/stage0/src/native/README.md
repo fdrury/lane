@@ -35,6 +35,7 @@ installed (otherwise those runs are skipped, with a note).
 | `x86.rs` | The x86-64 encoder; it records where each instruction starts, and its tag |
 | `disasm.rs` | A decoder for the forms the encoder writes, sharing no code with it, for the listing |
 | `listing.rs` | `--listing`: the code traced to its source, the catalogue of inserted code, the summary |
+| `certify.rs` | `--certified` (R115): the checks the listing keeps, as errors with their kind and why (L0853) |
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
 | `elf.rs` | The ELF64 executable writer (static, no interpreter, no sections) |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
@@ -65,6 +66,30 @@ load the executable anywhere.
 
 The Linux `write` keeps rsi and rdi, as kernel32's `WriteFile` does:
 `out` keeps its source pointer in rsi across a flush.
+
+## Certified builds (R115)
+
+`lane build ... --certified [--format json]` compiles as usual, then
+refuses to write the executable while any run-time check remains: every
+failure path in the code (`CHK-...` in the listing) and every statement
+that stops each time it runs (`STOP-...`). Each is an error, L0853, with
+its file, line, kind (range, bounds, overflow, division, length, file,
+...), and why it couldn't be proven: for a range check, the stored
+value's interval against the declared range (`lane ranges`); for the
+others, what stage 0 proves of that kind. `lane check --certified
+--start <procedure>` reports the same without building. A build with
+none writes the development build's executable, byte for byte (R110).
+
+## Declared with no value, and whole-array assignment (R112, R113)
+
+A variable declared with no value gets storage and no store where it is
+declared: the checker proved it is assigned before it is read
+(`definite.rs`), so a store there would write a value nobody reads
+(R100). A collection or a named text still starts as its type's empty
+value. `grid := { all 0 };` finds the place (a variable, a row after its
+bounds check, or a record's array field) and fills it with `rep stos`,
+or a record element by element; a list is built in a temporary first,
+since its items may read the place, then copied in.
 
 ## The process built-ins (provisional)
 

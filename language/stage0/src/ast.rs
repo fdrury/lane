@@ -466,8 +466,26 @@ pub struct Decl {
     pub range: Option<RangeSpec>,
     /// A set's `order (...)` (R103).
     pub order: Option<OrderSpec>,
-    pub init: Init,
+    /// The starting value; `None` for a variable declared with no value
+    /// (`variable space__count_ni;`, R112), which the checker proves is
+    /// assigned before anything reads it (`definite.rs`). Before the
+    /// engines run, `definite::lower` gives such a variable a starting
+    /// value of its type that is never read, and sets `no_value`.
+    pub init: Option<Init>,
+    /// Declared with no value (R112): the native back end reserves its
+    /// storage without writing it.
+    pub no_value: bool,
     pub span: Span,
+}
+
+impl Decl {
+    /// The starting value, for the engines: every declaration has one
+    /// after `definite::lower`.
+    pub fn value(&self) -> &Init {
+        self.init
+            .as_ref()
+            .expect("a variable with no value is given one by definite::lower")
+    }
 }
 
 /// Parameters are always passed by value and are read-only (R37).
@@ -509,6 +527,14 @@ pub enum StmtKind {
     Assign {
         target: Expr,
         value: Expr,
+    },
+    /// `grid := { all 0 };` or `row := { 1, 2, 3, };`: a whole array (a
+    /// variable, a record's array field, or a row) assigned in the form a
+    /// declaration uses (R113). `init` is a fill or a list, never a plain
+    /// expression (that is `Assign`).
+    AssignList {
+        target: Expr,
+        init: Init,
     },
     Call(Expr),
     /// `return;`, `return value;`, or a guard with a trailing condition:

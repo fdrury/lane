@@ -89,6 +89,9 @@ pub struct Trace {
     /// Failure paths: (offset in the code, diagnostic code, position).
     pub stubs: Vec<(usize, &'static str, Span)>,
     pub omitted: Vec<Omitted>,
+    /// Statements that stop every time they run, decided when compiling
+    /// (`STOP-...`): diagnostic code and position.
+    pub stops: Vec<(&'static str, Span)>,
 }
 
 /// Hands out tag numbers while compiling: equal tags share a number.

@@ -115,6 +115,10 @@ struct Sym {
     /// (`[Heading]`, R102), or `None` for a dimension indexed by position.
     /// Empty when no dimension is a choice.
     choice_dims: Vec<Option<String>>,
+    /// For a declared array: the size of each dimension (a named text
+    /// type's characters last), for `grid := { all 0 };` (R113). Empty if
+    /// not known.
+    sizes: Vec<usize>,
 }
 
 impl Sym {
@@ -131,6 +135,7 @@ impl Sym {
             nullable: false,
             unit: None,
             choice_dims: Vec::new(),
+            sizes: Vec::new(),
         }
     }
     fn callable(is_procedure: bool, arity: usize) -> Sym {
@@ -146,6 +151,7 @@ impl Sym {
             nullable: false,
             unit: None,
             choice_dims: Vec::new(),
+            sizes: Vec::new(),
         }
     }
     fn typed(mut self, (ty, nullable, unit): (Kind, bool, Option<String>)) -> Sym {
@@ -156,6 +162,10 @@ impl Sym {
     }
     fn indexed_by(mut self, choice_dims: Vec<Option<String>>) -> Sym {
         self.choice_dims = choice_dims;
+        self
+    }
+    fn sized(mut self, sizes: Vec<usize>) -> Sym {
+        self.sizes = sizes;
         self
     }
 }
@@ -1208,9 +1218,9 @@ impl Checker {
 
     /// The value of a constant whose initializer is constant arithmetic
     /// (`CAPACITY__LITRES_I + 1`), folded now; L0625 if it fails.
-    fn const_int(&mut self, init: &Init, is_const: bool) -> Option<i128> {
+    fn const_int(&mut self, init: &Option<Init>, is_const: bool) -> Option<i128> {
         match (init, is_const) {
-            (Init::Expr(e), true) => self.fold(e),
+            (Some(Init::Expr(e)), true) => self.fold(e),
             _ => None,
         }
     }
@@ -2150,7 +2160,10 @@ impl Checker {
                     // A module initializer has no caller, so its calls
                     // belong to no function of the call graph.
                     self.current = MODULE_INIT.to_string();
-                    self.check_decl_body(d);
+                    let sizes = self.check_decl_body(d);
+                    if let Some(sym) = self.globals.get_mut(&d.name.norm) {
+                        sym.sizes = sizes;
+                    }
                 }
                 Item::Function(f) => self.check_function(f),
                 Item::Record(_)
@@ -2187,7 +2200,9 @@ impl Checker {
             for e in &d.dims {
                 names_in_expr(e, &mut direct);
             }
-            names_in_init(&d.init, &mut direct);
+            if let Some(init) = &d.init {
+                names_in_init(init, &mut direct);
+            }
             // A breadth-first walk through the functions called, keeping
             // the first function through which each name was reached.
             let mut queue: Vec<(&Name, Option<&str>)> =
@@ -2275,11 +2290,13 @@ impl Checker {
         }
     }
 
-    fn check_decl_body(&mut self, d: &Decl) {
+    /// Check a declaration's sizes and value; returns the array's sizes
+    /// (empty for a single value, a collection, or a size not known).
+    fn check_decl_body(&mut self, d: &Decl) -> Vec<usize> {
         self.check_order(&d.name, &d.order);
         if let Some((kind, _)) = names::collection_of(&d.name.norm) {
             self.check_collection_decl(d, kind);
-            return;
+            return Vec::new();
         }
         let mut sizes = Vec::new();
         for dim in &d.dims {
@@ -2291,7 +2308,7 @@ impl Checker {
             self.expr(dim);
             match self.const_size(dim, "an array size") {
                 Some(n) => sizes.push(n),
-                None => return,
+                None => return Vec::new(),
             }
         }
         // A named text type is an array of its characters (R95).
@@ -2300,7 +2317,12 @@ impl Checker {
         }
         let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
         let choices = self.dim_choices(&d.dims);
-        self.check_init(&d.init, &sizes, &choices, &want, &d.name.text);
+        // A variable declared with no value (R112) is checked where it is
+        // assigned, and `definite.rs` proves it is before any read.
+        if let Some(init) = &d.init {
+            self.check_init(init, &sizes, &choices, &want, &d.name.text);
+        }
+        sizes
     }
 
     /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
@@ -2340,7 +2362,10 @@ impl Checker {
                 None
             }
         };
-        match &d.init {
+        let Some(init) = &d.init else {
+            return;
+        };
+        match init {
             Init::List {
                 items,
                 keys,
@@ -2949,8 +2974,9 @@ impl Checker {
                         d.name.text, first.line
                     ),
                     format!(
-                        "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare a `variable` at the top and assign it here",
+                        "move it up to the top of the block; if its value needs the statements above it, start a nested context here and declare it first inside (`start context_x {{ {} {} := ...; ... }} end context_x`), or declare it at the top with no value (`variable {};`, R112) and assign it here",
                         if d.is_const { "constant" } else { "variable" },
+                        d.name.text,
                         d.name.text
                     ),
                 ),
@@ -3086,7 +3112,7 @@ impl Checker {
                 continue;
             }
             let stores = match &s.kind {
-                StmtKind::Assign { target, .. } => {
+                StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
                     root_name(target).is_some_and(|n| n.norm == root)
                 }
                 _ => false,
@@ -3117,7 +3143,7 @@ impl Checker {
         match &s.kind {
             StmtKind::Decl(d) => {
                 self.check_value_name(&d.name, d.is_const);
-                self.check_decl_body(d);
+                let sizes = self.check_decl_body(d);
                 let const_value = self.const_int(&d.init, d.is_const);
                 let kind = if d.is_const {
                     SymKind::Constant
@@ -3131,9 +3157,11 @@ impl Checker {
                     const_value,
                 )
                 .typed(self.ordered(self.name_ty(&d.name.norm), &d.order))
-                .indexed_by(self.dim_choices(&d.dims));
+                .indexed_by(self.dim_choices(&d.dims))
+                .sized(sizes);
                 self.declare_local(&d.name, sym);
             }
+            StmtKind::AssignList { target, init } => self.assign_list(target, init),
             StmtKind::Assign { target, value } => {
                 self.place(target);
                 // A whole array may be assigned (`b := a;`), as from a call,
@@ -3644,6 +3672,85 @@ impl Checker {
 
     /// The type a value assigned to `target` must have. `m[key] := value;`
     /// stores a value, never null (R92).
+    /// `grid := { all 0 };` or `row := { a, b, c, };` (R113): the forms a
+    /// declaration takes, checked as a declaration checks them against
+    /// the place's own sizes.
+    fn assign_list(&mut self, target: &Expr, init: &Init) {
+        self.place(target);
+        let want = self.target_ty(target);
+        let what = target_text(target);
+        if matches!(want.kind, Kind::Collection(..)) {
+            self.err_help(
+                "L0616",
+                init.span(),
+                format!("`{what}` is a collection: `{{ ... }}` assigns an array"),
+                "a collection starts with `{ ... }` where it is declared; change it with its methods (`q := q.add(x);`) or assign another collection",
+            );
+            return;
+        }
+        let Some((sizes, choices)) = self.target_sizes(target) else {
+            if want.dims == Some(0) {
+                self.err_help(
+                    "L0616",
+                    init.span(),
+                    format!("`{what}` is a single value: only arrays take `{{ ... }}`"),
+                    "assign the value itself",
+                );
+            }
+            return;
+        };
+        let elem = Ty {
+            dims: Some(0),
+            ..want
+        };
+        self.check_init(init, &sizes, &choices, &elem, &what);
+    }
+
+    /// The sizes (and the choices that index them, R102) of the array an
+    /// assignment target names: a variable, a row of one, or an array
+    /// field. `None` for a single value or a size not known.
+    fn target_sizes(&self, target: &Expr) -> Option<(Vec<usize>, Vec<Option<String>>)> {
+        let skip = |sizes: &[usize], choices: &[Option<String>], n: usize| {
+            let sizes = sizes.get(n..).unwrap_or(&[]).to_vec();
+            let choices = choices.get(n..).unwrap_or(&[]).to_vec();
+            (!sizes.is_empty()).then_some((sizes, choices))
+        };
+        match &target.kind {
+            ExprKind::Name(n) => {
+                let sym = self.lookup(&n.norm)?;
+                skip(&sym.sizes, &sym.choice_dims, 0)
+            }
+            ExprKind::Index { base, indices } => {
+                let sym = self.lookup(&base.norm)?;
+                skip(&sym.sizes, &sym.choice_dims, indices.len())
+            }
+            ExprKind::Field { base, field } => {
+                let f = self.field_ty(base, field)?;
+                skip(&f.sizes, &f.choices, 0)
+            }
+            ExprKind::Element { base, indices } => match &base.kind {
+                ExprKind::Field { base, field } => {
+                    let f = self.field_ty(base, field)?;
+                    skip(&f.sizes, &f.choices, indices.len())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The declared field `field` of the record `base` holds.
+    fn field_ty(&self, base: &Expr, field: &Name) -> Option<FieldTy> {
+        let Kind::Record(r) = self.ty_of(base, false).kind else {
+            return None;
+        };
+        let rec = self.records.get(&r)?;
+        rec.fields
+            .iter()
+            .find(|f| f.name.norm == field.norm)
+            .cloned()
+    }
+
     fn target_ty(&self, target: &Expr) -> Ty {
         let t = self.ty_of(target, false);
         match &target.kind {
@@ -5336,11 +5443,17 @@ fn names_in_block<'a>(b: &'a Block, out: &mut Vec<&'a Name>) {
         match &s.kind {
             StmtKind::Decl(d) => {
                 d.dims.iter().for_each(|e| names_in_expr(e, out));
-                names_in_init(&d.init, out);
+                if let Some(init) = &d.init {
+                    names_in_init(init, out);
+                }
             }
             StmtKind::Assign { target, value } => {
                 names_in_expr(target, out);
                 names_in_expr(value, out);
+            }
+            StmtKind::AssignList { target, init } => {
+                names_in_expr(target, out);
+                names_in_init(init, out);
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => names_in_expr(e, out),
             StmtKind::Return { value, cond } => {
@@ -5605,7 +5718,9 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
 fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
     let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_assigns_root(s, root, global));
     match &s.kind {
-        StmtKind::Assign { target, .. } => root_name(target).is_some_and(|n| n.norm == root),
+        StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
+            root_name(target).is_some_and(|n| n.norm == root)
+        }
         StmtKind::Call(e) => {
             global
                 && !matches!(&e.kind, ExprKind::Call { callee, .. }
@@ -5680,7 +5795,9 @@ impl Lower {
 
     fn decl(&self, d: &mut Decl) {
         d.dims.iter_mut().for_each(|e| self.dim(e));
-        self.init(&mut d.init);
+        if let Some(init) = &mut d.init {
+            self.init(init);
+        }
     }
 
     fn init(&self, i: &mut Init) {
@@ -5763,6 +5880,10 @@ impl Lower {
                 StmtKind::Assign { target, value } => {
                     self.expr(target);
                     self.expr(value);
+                }
+                StmtKind::AssignList { target, init } => {
+                    self.expr(target);
+                    self.init(init);
                 }
                 StmtKind::Call(e) | StmtKind::Discard(e) => self.expr(e),
                 StmtKind::Return { value, cond } => {

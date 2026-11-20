@@ -140,7 +140,9 @@ fn folded(d: &Decl, members: &std::collections::HashMap<String, Value>) -> bool 
             Init::List { items, .. } => items.iter().all(|i| init(i, members)),
         }
     }
-    d.is_const && init(&d.init, members)
+    // A variable declared with no value (R112) is given one that is never
+    // read: like a folded constant, it is no statement of its own.
+    d.no_value || (d.is_const && init(d.value(), members))
 }
 
 /// The inserted check an instruction carries (certification.md 4.1).
@@ -169,7 +171,7 @@ fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         ) => CheckKind::Shift,
         Op::RangeCheck(_) => CheckKind::Range,
         Op::Check(_) => CheckKind::Contract,
-        Op::CheckParamLen(..) | Op::FitText(..) => CheckKind::Length,
+        Op::CheckParamLen(..) | Op::FitText(..) | Op::FitLike => CheckKind::Length,
         Op::Declare(_, info) | Op::Fit(info) if length(info) => CheckKind::Length,
         Op::MapStore(_) | Op::MakeCollection(..) | Op::CopyCollection(_) => {
             CheckKind::FullCollection
@@ -213,7 +215,7 @@ impl Compiler {
         let (what, place) = match &s.kind {
             StmtKind::Decl(d) => {
                 cov.place = "initializer";
-                cov.target = match &d.init {
+                cov.target = match d.value() {
                     Init::Expr(e) => Some((e.span, d.name.text.clone())),
                     _ => None,
                 };
@@ -229,6 +231,7 @@ impl Compiler {
                 };
                 ("assignment", "assignment")
             }
+            StmtKind::AssignList { .. } => ("assignment", "assignment"),
             StmtKind::Call(_) | StmtKind::Discard(_) => ("call", "argument"),
             StmtKind::Return { .. } => ("return", "returned value"),
             StmtKind::Leave { .. } => ("leave", "value"),
@@ -254,7 +257,7 @@ impl Compiler {
     pub(super) fn cov_global(&mut self, d: &Decl) {
         let Some(cov) = &mut self.cov else { return };
         cov.place = "initializer";
-        cov.target = match &d.init {
+        cov.target = match d.value() {
             Init::Expr(e) => Some((e.span, d.name.text.clone())),
             _ => None,
         };

@@ -9,6 +9,7 @@
 //! `lane build` drives it; `lane native-selftest` exercises the encoder
 //! and writer alone. See `README.md` in this folder for the design.
 
+pub mod certify;
 pub mod codegen;
 #[cfg(all(test, windows))]
 mod differential;
@@ -177,12 +178,43 @@ pub fn selftest_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Print diagnostics as `lane check` does: rendered for a person, or as
+/// one JSON document on standard output.
+pub fn report(sources: &crate::project::Sources, diags: &[crate::diag::Diagnostic], json: bool) {
+    if json {
+        let all: Vec<(String, crate::diag::Diagnostic)> = diags
+            .iter()
+            .map(|d| (sources.file_of(d).0.to_string(), d.clone()))
+            .collect();
+        println!("{}", crate::diag::render_json(&all));
+    } else {
+        for d in diags {
+            eprint!("{}", sources.render(d));
+        }
+    }
+}
+
+/// `--certified` (R115): the checks of a compiled program that remain
+/// unproven, as errors (L0853), and a one-line summary; `None` if none
+/// remains.
+pub fn certify_output(
+    built: &codegen::Output,
+    ranges: &crate::ranges::Report,
+) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
+    let list = certify::unproven(&built.listing.trace);
+    if list.is_empty() {
+        return None;
+    }
+    Some((certify::diagnostics(&list, ranges), certify::summary(&list)))
+}
+
 /// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
-/// [--listing <file> [--listing-format text|json]]`.
+/// [--listing <file> [--listing-format text|json]] [--certified [--format
+/// human|json]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]]"
+            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]] [--certified] [--format human|json]"
         );
         ExitCode::from(2)
     };
@@ -194,9 +226,21 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut target = target::Target::host();
     let mut listing_path = None;
     let mut listing_json = false;
+    let mut certified = false;
+    let mut json = false;
     let mut k = 1;
     while k < args.len() {
+        if args[k] == "--certified" {
+            certified = true;
+            k += 1;
+            continue;
+        }
         match (args[k].as_str(), args.get(k + 1)) {
+            ("--format", Some(f)) => match f.as_str() {
+                "human" => json = false,
+                "json" => json = true,
+                _ => return usage(),
+            },
             ("--start", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
             ("--listing", Some(l)) => listing_path = Some(std::path::PathBuf::from(l)),
@@ -245,14 +289,19 @@ pub fn build_command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    for d in &loaded.diags {
-        eprint!("{}", loaded.sources.render(d));
-    }
-    if loaded
+    let failed = loaded
         .diags
         .iter()
-        .any(|d| d.severity == crate::diag::Severity::Error)
-    {
+        .any(|d| d.severity == crate::diag::Severity::Error);
+    if json && (failed || certified) {
+        if failed {
+            report(&loaded.sources, &loaded.diags, true);
+            return ExitCode::from(1);
+        }
+    } else {
+        report(&loaded.sources, &loaded.diags, false);
+    }
+    if failed {
         return ExitCode::from(1);
     }
     let built = match codegen::build_files_for(
@@ -263,10 +312,25 @@ pub fn build_command(args: &[String]) -> ExitCode {
     ) {
         Ok(b) => b,
         Err(d) => {
-            eprint!("{}", loaded.sources.render(&d));
+            report(&loaded.sources, &[d], json && certified);
             return ExitCode::from(1);
         }
     };
+    // R115: a certified build refuses to build while a run-time check
+    // remains unproven; one that passes writes the same executable.
+    if certified {
+        match certify_output(&built, &loaded.program.ranges) {
+            Some((diags, summary)) => {
+                let mut all = loaded.diags.clone();
+                all.extend(diags);
+                report(&loaded.sources, &all, json);
+                eprintln!("certified build refused: {summary}");
+                return ExitCode::from(1);
+            }
+            None if json => report(&loaded.sources, &loaded.diags, true),
+            None => {}
+        }
+    }
     if let Err(e) = std::fs::write(&output, &built.exe) {
         eprintln!("error: cannot write {}: {e}", output.display());
         return ExitCode::from(1);
@@ -294,8 +358,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
         }
     }
     eprintln!(
-        "built {} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
+        "built {}{} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
         output.display(),
+        if certified {
+            ", certified: no run-time check remains"
+        } else {
+            ""
+        },
         built.exe.len(),
         built.code_bytes,
         built.functions,

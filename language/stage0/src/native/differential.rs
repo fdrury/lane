@@ -2642,3 +2642,124 @@ fn readings_named_numbers_and_constant_sizes_match_the_vm() {
         "i\n8\no\nell\n3\n3\nd\n",
     );
 }
+
+/// Variables declared with no value (R112), whole arrays refilled in a
+/// declaration's forms (R113), and the control escapes (LN-211) natively.
+#[test]
+fn no_value_refill_and_escapes_match_the_vm() {
+    use crate::tests_assignment as a;
+    recipes_ok(
+        "no_value_refill",
+        a::NO_VALUE_AND_REFILL,
+        &a::assignment_types(),
+        a::NO_VALUE_AND_REFILL_OUTPUT,
+    );
+    // A refilled row checks its index first, as the VM does.
+    let row = "constant SIZE__COUNT_I := 2;
+procedure main(void) {
+    variable grid__count_i[SIZE__COUNT_I][SIZE__COUNT_I] range 0 to 9;
+    variable at__count_i range ? := SIZE__COUNT_I;
+    grid__count_i := { all 0 };
+    grid__count_i[first + at__count_i] := { all 1 };
+    return;
+}
+";
+    fails("refill_row_bounds", row, &[], "L1001", 6);
+}
+
+/// The bytes of code a program compiles to.
+fn code_bytes(src: &str) -> usize {
+    let (program, diags) = crate::front_end(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.severity != crate::diag::Severity::Error),
+        "{diags:#?}"
+    );
+    let files = vec![(FILE.to_string(), src.to_string())];
+    super::codegen::build_files_for(&program, "main", files, Target::WindowsX64)
+        .unwrap()
+        .code_bytes
+}
+
+/// R112 natively: a variable declared with no value has its storage and
+/// no store where it is declared (R100: no value nobody reads), whatever
+/// its kind.
+#[test]
+fn a_variable_with_no_value_is_not_written_where_declared() {
+    let with = |decl: &str| {
+        format!(
+            "constant SIZE__COUNT_I := 100;\nprocedure main(void) {{\n    {decl}\n    x__count_i := {{ all 1 }};\n    print(x__count_i[last]);\n    return;\n}}\n"
+        )
+    };
+    let none = code_bytes(&with("variable x__count_i[SIZE__COUNT_I] range 0 to 9;"));
+    let zero = code_bytes(&with(
+        "variable x__count_i[SIZE__COUNT_I] range 0 to 9 := { all 0 };",
+    ));
+    assert!(
+        none < zero,
+        "{none} bytes with no value, {zero} with a zero fill"
+    );
+    let scalar = |decl: &str| {
+        code_bytes(&format!(
+            "procedure main(void) {{\n    {decl}\n    y__count_i := 1;\n    print(y__count_i);\n    return;\n}}\n"
+        ))
+    };
+    assert!(
+        scalar("variable y__count_i range 0 to 9;")
+            < scalar("variable y__count_i range 0 to 9 := 0;")
+    );
+}
+
+/// R115: the checks a certified build can't accept are the listing's kept
+/// ones, with their kinds; a program with none builds the same executable
+/// as a development build.
+#[test]
+fn a_certified_build_lists_every_unproven_check() {
+    use super::certify;
+    let src = "constant SIZE__COUNT_I := 4;
+function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 0 to 9 {
+    return xs__count_i[first + k__count_i];
+}
+procedure main(void) {
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all 1 };
+    variable total__count_i range 0 to 5;
+    total__count_i := at__count_i(XS__COUNT_I, SIZE__COUNT_I) * SIZE__COUNT_I;
+    print(total__count_i);
+    return;
+}
+";
+    let (program, diags) = crate::front_end(src);
+    assert!(diags
+        .iter()
+        .all(|d| d.severity != crate::diag::Severity::Error));
+    let files = vec![(FILE.to_string(), src.to_string())];
+    let built =
+        super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
+    let list = certify::unproven(&built.listing.trace);
+    let kinds: Vec<(&str, u32)> = list.iter().map(|u| (u.kind(), u.span.line)).collect();
+    assert!(kinds.contains(&("bounds", 3)), "{kinds:?}");
+    assert!(kinds.contains(&("overflow", 3)), "{kinds:?}");
+    assert!(kinds.contains(&("overflow", 8)), "{kinds:?}");
+    assert!(kinds.contains(&("range", 8)), "{kinds:?}");
+    let ds = certify::diagnostics(&list, &program.ranges);
+    assert!(ds.iter().all(|d| d.code == "L0853"));
+    let range = ds
+        .iter()
+        .find(|d| d.message.starts_with("unproven range check (L1020)"))
+        .expect("the range check");
+    assert!(
+        range.message.contains("`total__count_i` holds 0 to 5"),
+        "{}",
+        range.message
+    );
+    assert!(certify::summary(&list).contains("run-time check(s) remain unproven"));
+    // No check at all: certified, and the same bytes.
+    let clean = "procedure main(void) {\n    print(\"certified\");\n    return;\n}\n";
+    let (program, _) = crate::front_end(clean);
+    let files = vec![(FILE.to_string(), clean.to_string())];
+    let built =
+        super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
+    assert!(certify::unproven(&built.listing.trace).is_empty());
+    assert_eq!(built.exe, build(clean, "main").unwrap());
+}

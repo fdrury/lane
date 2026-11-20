@@ -85,8 +85,8 @@ impl Checker {
     fn decl(&mut self, d: &Decl) {
         // Sizes and ranges allow numbers; so does a constant's whole
         // initializer, which is where a number gets its name.
-        if !d.is_const {
-            self.init(&d.init, None);
+        if let (false, Some(init)) = (d.is_const, &d.init) {
+            self.init(init, None);
         }
     }
 
@@ -121,6 +121,10 @@ impl Checker {
             StmtKind::Assign { target, value } => {
                 self.expr(target, None);
                 self.expr(value, Some(target));
+            }
+            StmtKind::AssignList { target, init } => {
+                self.expr(target, None);
+                self.init(init, Some(target));
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => self.expr(e, None),
             StmtKind::Return { value, cond } => {

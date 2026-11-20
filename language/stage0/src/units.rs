@@ -509,7 +509,9 @@ fn apply_init(init: &mut Init, at: &HashMap<usize, &Implicit>) {
 
 fn apply_decl(d: &mut Decl, at: &HashMap<usize, &Implicit>) {
     d.dims.iter_mut().for_each(|e| apply_expr(e, at));
-    apply_init(&mut d.init, at);
+    if let Some(init) = &mut d.init {
+        apply_init(init, at);
+    }
 }
 
 fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
@@ -519,6 +521,10 @@ fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
             StmtKind::Assign { target, value } => {
                 apply_expr(target, at);
                 apply_expr(value, at);
+            }
+            StmtKind::AssignList { target, init } => {
+                apply_expr(target, at);
+                apply_init(init, at);
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => apply_expr(e, at),
             StmtKind::Return { value, cond } => {
@@ -2111,7 +2117,9 @@ impl UnitChecker {
             None => (format!("`{}`", d.name.text), Dest::Converts),
         };
         let target = collection.is_none().then_some(&target);
-        self.init(&d.init, &want, &dest, target, kind);
+        if let Some(init) = &d.init {
+            self.init(init, &want, &dest, target, kind);
+        }
         // Known from here on (the initializer can't see the name).
         if collection.is_none() && !d.dims.is_empty() {
             self.locals.insert(d.name.norm.clone(), d.dims.len());
@@ -2256,6 +2264,14 @@ impl UnitChecker {
                     Some(target),
                     Dest::Converts,
                 );
+            }
+            StmtKind::AssignList { target, init } => {
+                // R113: each item, or the fill value, as a declaration's.
+                let want = self.expr(target);
+                self.target = Some(show(target));
+                let dest = format!("`{}`", show(target));
+                self.init(init, &want, &dest, Some(target), Dest::Converts);
+                self.target = None;
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => {
                 self.expr(e);

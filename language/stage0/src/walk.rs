@@ -46,7 +46,9 @@ pub fn walk_decl<V: VisitMut + ?Sized>(v: &mut V, d: &mut Decl, module_level: bo
         v.expr(e);
     }
     walk_range(v, &mut d.range);
-    walk_init(v, &mut d.init);
+    if let Some(init) = &mut d.init {
+        walk_init(v, init);
+    }
 }
 
 /// The bounds of a declared range (R22).
@@ -81,6 +83,10 @@ pub fn walk_stmt<V: VisitMut + ?Sized>(v: &mut V, s: &mut Stmt) {
         StmtKind::Assign { target, value } => {
             v.expr(target);
             v.expr(value);
+        }
+        StmtKind::AssignList { target, init } => {
+            v.expr(target);
+            walk_init(v, init);
         }
         StmtKind::Call(e) | StmtKind::Discard(e) => v.expr(e),
         StmtKind::Return { value, cond } => {

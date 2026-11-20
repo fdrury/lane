@@ -36,7 +36,7 @@
           "end": "\"|$",
           "endCaptures": { "0": { "name": "punctuation.definition.string.end.lane" } },
           "patterns": [
-            { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"nt]" },
+            { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"ntrabefv]" },
             { "name": "invalid.illegal.escape.lane", "match": "\\\\." }
           ]
         }

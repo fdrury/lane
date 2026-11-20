@@ -144,6 +144,12 @@ enum Op {
     MakeList(u32),
     /// Pop the fill value and `n` sizes; push the filled array.
     MakeFill(u8),
+    /// Pop the fill value, then a place's value; push an array of the
+    /// place's sizes filled with it (R113).
+    FillLike,
+    /// Pop a list's value, then a place's value; push the list fitted to
+    /// the place's sizes (R113).
+    FitLike,
     Call(u32, u8),
     CallBuiltin(Builtin, u8),
     Return,
@@ -592,7 +598,7 @@ impl Compiler {
 
     fn decl(&mut self, d: &Decl, slot: Slot) {
         if let Some(spec) = self.spec(&d.name.norm, &d.order) {
-            self.collection_value(spec, &d.dims, &d.init, d.span);
+            self.collection_value(spec, &d.dims, d.value(), d.span);
             let info = DeclInfo {
                 sizes: 0,
                 pad_text: false,
@@ -608,7 +614,7 @@ impl Compiler {
             bits: bits_width(&d.name.norm),
             text: self.text_fit(&d.name.norm, d.dims.len()),
         };
-        match &d.init {
+        match d.value() {
             Init::Fill { value, span } => {
                 for dim in &d.dims {
                     self.expr(dim);
@@ -616,7 +622,7 @@ impl Compiler {
                 self.expr(value);
                 self.emit(Op::MakeFill(d.dims.len() as u8), *span);
             }
-            Init::List { .. } => self.init_list(&d.init, &d.dims),
+            init @ Init::List { .. } => self.init_list(init, &d.dims),
             Init::Expr(e) => {
                 if let Some(first) = d.dims.first() {
                     self.expr(first);
@@ -697,6 +703,23 @@ impl Compiler {
     fn add_path(&mut self, steps: Vec<PStep>) -> u32 {
         self.ir.paths.push(steps);
         (self.ir.paths.len() - 1) as u32
+    }
+
+    /// Push the value `grid := { all 0 };` or `row := { a, b, };` stores
+    /// (R113): the place's value now, then the fill value or the list,
+    /// fitted to the place's sizes as a declaration fits it.
+    fn list_value(&mut self, target: &Expr, init: &Init, span: Span) {
+        self.expr(target);
+        match init {
+            Init::Fill { value, span } => {
+                self.expr(value);
+                self.emit(Op::FillLike, *span);
+            }
+            _ => {
+                self.init_list(init, &[]);
+                self.emit(Op::FitLike, span);
+            }
+        }
     }
 
     /// Push the value of a list initializer for an array with sizes `dims`.
@@ -794,6 +817,32 @@ impl Compiler {
                     }
                 }
             }
+            StmtKind::AssignList { target, init } => match &target.kind {
+                ExprKind::Name(n) => {
+                    self.list_value(target, init, s.span);
+                    let slot = self.resolve(&n.norm);
+                    self.emit(Op::Store(slot), target.span);
+                }
+                ExprKind::Index { base, indices } => {
+                    // A row: the indices, the value, then the store.
+                    for i in indices {
+                        self.expr(i);
+                    }
+                    self.list_value(target, init, s.span);
+                    let slot = self.resolve(&base.norm);
+                    self.emit(Op::StoreIndex(slot, indices.len() as u8), target.span);
+                }
+                _ => {
+                    // An array field: the value, then the path's indices.
+                    self.list_value(target, init, s.span);
+                    let mut steps = Vec::new();
+                    let slot = self
+                        .path_parts(target, &mut steps)
+                        .expect("checked assignment target");
+                    let id = self.add_path(steps);
+                    self.emit(Op::StorePath(slot, id), target.span);
+                }
+            },
             StmtKind::Discard(e) => {
                 self.expr(e);
                 self.emit(Op::Pop, s.span);
@@ -1625,6 +1674,16 @@ impl<'a> Vm<'a> {
                         };
                     }
                     self.stack.push(Interp::filled(&v, &sizes));
+                }
+                Op::FillLike => {
+                    let fill = self.pop();
+                    let place = self.pop();
+                    self.stack.push(Interp::filled_like(&place, &fill, span)?);
+                }
+                Op::FitLike => {
+                    let list = self.pop();
+                    let place = self.pop();
+                    self.stack.push(Interp::fitted_like(&place, list, span)?);
                 }
                 Op::Call(f, argc) => {
                     let f = *f;

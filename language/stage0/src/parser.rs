@@ -868,11 +868,37 @@ impl<'a> Parser<'a> {
             return Err(());
         }
         let order = self.opt_order()?;
-        if !self.eat(&Tok::Assign) {
-            self.error_expected("`:=` (every constant and variable needs a starting value)");
-            return Err(());
-        }
-        let init = self.init()?;
+        // R112: a variable may be declared with no value; the checker
+        // proves it is assigned before it is read, and says where a
+        // constant or a module-level variable needs one (L0629).
+        let init = if *self.peek() == Tok::Semi {
+            if is_const {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0629",
+                        name.span.to(span),
+                        format!("constant `{}` needs its value", name.text),
+                    )
+                    .with_help(format!(
+                        "write `constant {} := ...;`; only a variable may be declared with no value and assigned later (R112)",
+                        name.text
+                    )),
+                );
+                return Err(());
+            }
+            None
+        } else {
+            if !self.eat(&Tok::Assign) {
+                self.error_expected(if is_const {
+                    "`:=` (a constant needs its value)"
+                } else {
+                    "`:=` and a value, or `;` for a variable assigned later"
+                });
+                return Err(());
+            }
+            Some(self.init()?)
+        };
         let end = self.expect(Tok::Semi, "`;`")?;
         Ok(Decl {
             is_const,
@@ -881,6 +907,7 @@ impl<'a> Parser<'a> {
             range,
             order,
             init,
+            no_value: false,
             span: start.to(end),
         })
     }
@@ -1497,6 +1524,19 @@ impl<'a> Parser<'a> {
                             place.span,
                             "only a variable, an array element, or a field can be assigned",
                         ));
+                    }
+                    if *self.peek() == Tok::LBrace {
+                        // R113: `grid := { all 0 };` or a list, as in a
+                        // declaration.
+                        let init = self.init()?;
+                        let end = self.expect(Tok::Semi, "`;`")?;
+                        return Ok(Stmt {
+                            kind: StmtKind::AssignList {
+                                target: place,
+                                init,
+                            },
+                            span: start.to(end),
+                        });
                     }
                     let value = self.expr()?;
                     let end = self.expect(Tok::Semi, "`;`")?;

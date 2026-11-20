@@ -40,7 +40,7 @@ Also coloured: keywords (by kind: declarations, control, word operators,
 contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
 reading scale among the declarations), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
-escapes (`\\ \" \n \t`; a bad escape such as `\q` shows as an error),
+escapes (`\\ \" \n \t \r \a \b \e \f \v`; a bad escape such as `\q` shows as an error),
 numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`:
 `4_294_967_295`, `0xFFFF_FFFF`), and operators. Things the compiler
 rejects show as errors: a lone `=`, `!` or `%`, and numbers with letters

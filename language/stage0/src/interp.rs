@@ -530,9 +530,9 @@ impl<'a> Interp<'a> {
             collections::spec_with_order(&d.name.norm, &d.order, &self.texts, &self.records)
         {
             let capacity = self.int(&d.dims[0])?;
-            return self.make_collection(spec, capacity, &d.init, d.span);
+            return self.make_collection(spec, capacity, d.value(), d.span);
         }
-        self.fitted(&d.name.norm, &d.dims, &d.init, d.span)
+        self.fitted(&d.name.norm, &d.dims, d.value(), d.span)
     }
 
     /// The starting value of a declaration or record field named `norm`.
@@ -677,6 +677,61 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::array(out))
             }
+        }
+    }
+
+    /// R113: what `{ all value }` gives the place that now holds
+    /// `template`: an array of the same sizes, every element `fill`, with
+    /// bit patterns sized as the place's are. Arrays are rectangular, so
+    /// one element is built and shared.
+    pub(crate) fn filled_like(template: &Value, fill: &Value, span: Span) -> R<Value> {
+        match template {
+            Value::Array(items) if !items.is_empty() => {
+                let first = Self::filled_like(&items[0], fill, span)?;
+                Ok(Value::array(vec![first; items.len()]))
+            }
+            Value::Bits { width, .. } => Self::size_bits(fill.clone(), *width, span),
+            _ => Ok(fill.clone().kept()),
+        }
+    }
+
+    /// R113: a list (`{ item, item, }`, nested for more dimensions) fitted
+    /// to the place that now holds `template`, as a declaration fits it:
+    /// text rows are padded with spaces, other arrays have every item, and
+    /// bit patterns take the place's width.
+    pub(crate) fn fitted_like(template: &Value, value: Value, span: Span) -> R<Value> {
+        let chars = |a: &[Value]| a.iter().all(|x| matches!(x, Value::Char(_)));
+        match (template, value) {
+            (Value::Array(t), Value::Char(c)) if !t.is_empty() && chars(t) => {
+                let mut row = vec![Value::Char(c)];
+                row.resize(t.len(), Value::Char(b' '));
+                Ok(Value::array(row))
+            }
+            (Value::Array(t), Value::Array(v)) => {
+                if !t.is_empty() && chars(t) && chars(&v) {
+                    if v.len() > t.len() {
+                        return Err(rt("L0620", span, "text is longer than the array"));
+                    }
+                    let mut row = v.into_vec();
+                    row.resize(t.len(), Value::Char(b' '));
+                    return Ok(Value::array(row));
+                }
+                if v.len() != t.len() {
+                    return Err(rt(
+                        "L1011",
+                        span,
+                        format!("{} items can't fill an array of {}", v.len(), t.len()),
+                    ));
+                }
+                let items = t
+                    .iter()
+                    .zip(v.into_vec())
+                    .map(|(t, v)| Self::fitted_like(t, v, span))
+                    .collect::<R<Vec<_>>>()?;
+                Ok(Value::array(items))
+            }
+            (Value::Bits { width, .. }, v) => Self::size_bits(v, *width, span),
+            (_, v) => Ok(v.kept()),
         }
     }
 
@@ -914,6 +969,23 @@ impl<'a> Interp<'a> {
                         return Ok(Flow::Normal);
                     }
                 }
+                let p = self.place(target)?;
+                self.write_place(&p, v)?;
+                Ok(Flow::Normal)
+            }
+            StmtKind::AssignList { target, init } => {
+                // R113: the place's own sizes are the declaration's.
+                let current = self.eval(target)?;
+                let v = match init {
+                    Init::Fill { value, .. } => {
+                        let fill = self.eval(value)?;
+                        Self::filled_like(&current, &fill, s.span)?
+                    }
+                    _ => {
+                        let raw = self.init_value(init, &[], false)?;
+                        Self::fitted_like(&current, raw, s.span)?
+                    }
+                };
                 let p = self.place(target)?;
                 self.write_place(&p, v)?;
                 Ok(Flow::Normal)

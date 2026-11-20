@@ -241,7 +241,7 @@ impl Pass {
     /// A declaration's value as later code sees it.
     fn decl_val(&self, d: &Decl) -> Val {
         let int = match (&d.init, d.is_const) {
-            (Init::Expr(e), true) if d.dims.is_empty() => self.int_of(e),
+            (Some(Init::Expr(e)), true) if d.dims.is_empty() => self.int_of(e),
             _ => None,
         };
         Val {
@@ -266,7 +266,10 @@ impl Pass {
         if !self.sizeless(d) {
             return;
         }
-        match self.init_shape(&d.init, is_text(&d.name.norm)) {
+        let Some(init) = &d.init else {
+            return;
+        };
+        match self.init_shape(init, is_text(&d.name.norm)) {
             Shape::Sized(dims) => d.dims = dims_exprs(&dims, d.name.span),
             Shape::Unsized(why, _) if self.sizing || self.scopes.is_empty() => {
                 self.diags.push(

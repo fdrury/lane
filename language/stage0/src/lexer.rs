@@ -692,6 +692,13 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         Some(b'n') => value.push('\n'),
                         Some(b't') => value.push('\t'),
                         Some(b'r') => value.push('\r'),
+                        // LN-211: the control characters C and the GNU
+                        // tools name; `\e` (escape) is GCC's and Bash's.
+                        Some(b'a') => value.push('\u{7}'),
+                        Some(b'b') => value.push('\u{8}'),
+                        Some(b'e') => value.push('\u{1b}'),
+                        Some(b'f') => value.push('\u{c}'),
+                        Some(b'v') => value.push('\u{b}'),
                         other => {
                             let span = Span {
                                 line: esc_line,

@@ -25,6 +25,10 @@ COMMANDS
       Checks names, contexts, arrays, and the other rules, and reports
       every problem it finds. `--format json` produces machine-readable
       output for editors, scripts, and AI assistants.
+      --certified --start <procedure>
+                     also compiles the program as `build --certified`
+                     would, and reports every run-time check that
+                     remains unproven (L0853), without building.
 
   run <file.lane> --start <procedure> [--engine vm|tree]
       Checks the program, then runs it. Lane has no implicit `main`: you
@@ -60,6 +64,16 @@ COMMANDS
                                the checks kept and left out, and why. The
                                executable is the same with or without it.
       --listing-format json    the listing as JSON (default: text)
+      --certified              a certified build: it refuses to build
+                               while any run-time check remains that the
+                               compiler can't prove never fails (a range,
+                               bounds, overflow, division, or file check,
+                               ...), and lists each one with its file,
+                               line, kind, and why (L0853). Without it,
+                               a development build keeps those checks.
+                               A certified build that passes is the
+                               same executable.
+      --format json            the certified build's report as JSON
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.
@@ -216,8 +230,17 @@ TWO RULES THAT SHAPE EVERY BLOCK
   statement, so its names are all at the top (L0627). An initializer can
   call functions, so a declaration carries its computation:
       variable input__text[20_000] := read_file("input_day01.txt");
-  If a value needs earlier statements, declare it first in a nested
-  context, or declare a `variable` at the top and assign it later.
+  If a value needs earlier statements, declare it at the top with no
+  value and assign it after them:
+      variable high__count_ni range ?;
+      return null if DASH__COUNT_NI is null;
+      high__count_ni := line__text[first + DASH__COUNT_NI + 1 for all].parse_integer();
+  Lane proves, along every path, that it is assigned before anything
+  reads it (L0628): every arm assigns it, or the ones that don't leave
+  or return. A constant always has its value. A whole array is refilled
+  in the form it is declared in: `grid__count_i := { all 0 };`, or a
+  list with one item per line.
+  Text escapes are \\ \" \n \t \r \a \b \e \f \v (L0103).
 
   No hidden changes. A line changes only what it assigns: a change is
   always written `x := ...;`. Methods never change their receiver, so

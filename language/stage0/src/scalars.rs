@@ -152,16 +152,18 @@ impl Pass {
     fn decl(&mut self, d: &Decl) {
         let named = unit_type(&d.name.norm);
         let value = match &d.init {
-            Init::Expr(e) | Init::Fill { value: e, .. } => Some((self.ty(e), e)),
-            Init::List { .. } => {
-                self.init_items(&d.init);
+            Some(Init::Expr(e) | Init::Fill { value: e, .. }) => Some((self.ty(e), e)),
+            Some(init @ Init::List { .. }) => {
+                self.init_items(init);
                 None
             }
+            // Declared with no value (R112).
+            None => None,
         };
         if let (Some((want, wd)), Some((t, e))) = (named, value) {
             // A single value, or the value that fills each item.
             let single = match d.init {
-                Init::Fill { .. } => true,
+                Some(Init::Fill { .. }) => true,
                 _ => d.dims.is_empty() && wd == 0,
             };
             if single {
@@ -246,6 +248,10 @@ impl Pass {
                 let want = self.ty(target);
                 let t = self.ty(value);
                 self.store(want, t, value, false);
+            }
+            StmtKind::AssignList { target, init } => {
+                self.ty(target);
+                self.init_items(init);
             }
             StmtKind::Call(e) | StmtKind::Discard(e) => {
                 self.ty(e);

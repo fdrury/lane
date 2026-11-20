@@ -14,6 +14,7 @@ mod ast;
 mod builtins;
 mod check;
 mod collections;
+mod definite;
 mod diag;
 mod help;
 mod interp;
@@ -30,6 +31,8 @@ mod scalars;
 mod sizes;
 mod span;
 mod taster;
+#[cfg(test)]
+mod tests_assignment;
 #[cfg(test)]
 mod tests_days_6_10;
 #[cfg(test)]
@@ -218,6 +221,8 @@ pub fn check_parsed(
     diags.extend(literals::check(&program.items));
     let mut c = check::Checker::new(comment_lines);
     c.check_program(&program);
+    // R112: a variable declared with no value is assigned before any read.
+    c.diags.extend(definite::check(&program));
     // Type errors certain from the program alone (L0834), once the rest
     // checks: the VM would stop at them every time (R100).
     if !diags
@@ -280,6 +285,9 @@ pub fn check_parsed(
         a.code == b.code && a.file == b.file && a.span == b.span && a.message == b.message
     });
     ranges::apply(&mut program, &range_plan);
+    // R112: the engines give a variable declared with no value a starting
+    // value nobody reads.
+    definite::lower(&mut program);
     (program, diags)
 }
 
@@ -386,7 +394,7 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--certified --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--certified]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -484,6 +492,8 @@ fn main() -> ExitCode {
         }
         "check" => {
             let mut json = false;
+            let mut certified = false;
+            let mut entry: Option<String> = None;
             let mut files = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -496,12 +506,26 @@ fn main() -> ExitCode {
                         }
                         i += 1;
                     }
+                    "--certified" => certified = true,
+                    "--start" => {
+                        let Some(e) = args.get(i + 1) else {
+                            return usage();
+                        };
+                        entry = Some(e.clone());
+                        i += 1;
+                    }
                     f => files.push(f.to_string()),
                 }
                 i += 1;
             }
             if files.is_empty() {
                 return usage();
+            }
+            if certified && entry.is_none() {
+                eprintln!(
+                    "lane check --certified needs `--start <procedure>`: a certified build compiles what that procedure reaches"
+                );
+                return ExitCode::from(2);
             }
             let mut all: Vec<(String, Diagnostic)> = Vec::new();
             let mut failed = false;
@@ -513,13 +537,36 @@ fn main() -> ExitCode {
                         return ExitCode::from(2);
                     }
                 };
-                let loaded = match project::load(std::path::Path::new(f), &source) {
+                let mut loaded = match project::load(std::path::Path::new(f), &source) {
                     Ok(l) => l,
                     Err(e) => {
                         eprintln!("{e}");
                         return ExitCode::from(2);
                     }
                 };
+                // R115: compile it as a certified build would, and report
+                // every run-time check that remains unproven (L0853).
+                let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
+                if let (true, true, Some(entry)) = (certified, clean, &entry) {
+                    match native::codegen::build_files_for(
+                        &loaded.program,
+                        entry,
+                        loaded.sources.file_table(),
+                        native::target::Target::host(),
+                    ) {
+                        Ok(built) => {
+                            if let Some((diags, summary)) =
+                                native::certify_output(&built, &loaded.program.ranges)
+                            {
+                                loaded.diags.extend(diags);
+                                if !json {
+                                    eprintln!("{f}: certified build refused: {summary}");
+                                }
+                            }
+                        }
+                        Err(d) => loaded.diags.push(d),
+                    }
+                }
                 for d in loaded.diags {
                     if d.severity == Severity::Error {
                         failed = true;

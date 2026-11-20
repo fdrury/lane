@@ -1123,15 +1123,17 @@ impl<'p, 'g> Fa<'p, 'g> {
         for dim in &d.dims {
             self.scan(dim, facts);
         }
-        self.scan_init(&d.init, facts);
+        if let Some(init) = &d.init {
+            self.scan_init(init, facts);
+        }
         let whole = holds_whole(&d.name.norm);
         let dims: Vec<Option<i128>> = d.dims.iter().map(|x| self.fold(x)).collect();
         let coll = is_coll(&d.name.norm);
         let what = format!("`{}`", d.name.text);
         if module_level {
-            if whole && !d.is_const {
+            if let (true, false, Some(init)) = (whole, d.is_const, &d.init) {
                 let iv = self.g.vars.get(&d.name.norm).and_then(|g| g.iv);
-                self.init_sites(&d.init, d.dims.len(), coll, facts, Dest::Fixed(iv), &what);
+                self.init_sites(init, d.dims.len(), coll, facts, Dest::Fixed(iv), &what);
             }
             return;
         }
@@ -1164,15 +1166,17 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.vars.push(var);
         self.r.push(None);
         self.frozen.push(false);
-        if whole {
-            self.init_sites(&d.init, d.dims.len(), coll, facts, Dest::Var(id), &what);
+        // A variable declared with no value (R112) gets its values from
+        // its assignments alone.
+        if let (true, Some(init)) = (whole, &d.init) {
+            self.init_sites(init, d.dims.len(), coll, facts, Dest::Var(id), &what);
         }
         self.scopes
             .last_mut()
             .expect("scope")
             .insert(d.name.norm.clone(), id);
         if d.is_const && d.dims.is_empty() {
-            if let Init::Expr(e) = &d.init {
+            if let Some(Init::Expr(e)) = &d.init {
                 if let Some(v) = self.fold(e) {
                     self.consts
                         .last_mut()
@@ -1204,7 +1208,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     fn stored_in(&self, stmts: &[Stmt], out: &mut HashSet<usize>) {
         for s in stmts {
             match &s.kind {
-                StmtKind::Assign { target, .. } => {
+                StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
                     if let Some(v) = self.root(target) {
                         out.insert(v);
                     }
@@ -1250,6 +1254,18 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.scan(target, facts);
                 self.scan(value, facts);
                 self.assign(target, value, facts);
+                if let Some(v) = self.root(target) {
+                    self.kill(v, facts);
+                }
+            }
+            StmtKind::AssignList { target, init } => {
+                // R113: each item, or the fill value, is stored into the
+                // place, as a declaration's are.
+                self.scan(target, facts);
+                self.scan_init(init, facts);
+                if let Some((dest, rank, what)) = self.list_dest(target) {
+                    self.init_sites(init, rank, false, facts, dest, &what);
+                }
                 if let Some(v) = self.root(target) {
                     self.kill(v, facts);
                 }
@@ -1561,6 +1577,47 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// The stores of an assignment.
+    /// Where `grid := { all 0 };` (R113) stores its items: the range of
+    /// the place's whole numbers, the place's rank, and its description.
+    /// `None` if it holds none.
+    fn list_dest(&self, target: &Expr) -> Option<(Dest, usize, String)> {
+        let (n, indices) = match &target.kind {
+            ExprKind::Name(n) => (n, 0),
+            ExprKind::Index { base, indices } => (base, indices.len()),
+            ExprKind::Field { base, field } => {
+                let sig = self.g.field(self.record_of(base).as_deref(), &field.norm)?;
+                let what = format!("the field `{}`", sig.text);
+                return sig
+                    .whole
+                    .then(|| (Dest::Fixed(sig.iv), sig.dims.len(), what));
+            }
+            ExprKind::Element { base, indices } => {
+                let ExprKind::Field { base: rb, field } = &base.kind else {
+                    return None;
+                };
+                let sig = self.g.field(self.record_of(rb).as_deref(), &field.norm)?;
+                let what = format!("the field `{}`", sig.text);
+                let rank = sig.dims.len().saturating_sub(indices.len());
+                return sig.whole.then(|| (Dest::Fixed(sig.iv), rank, what));
+            }
+            _ => return None,
+        };
+        let what = format!("`{}`", n.text);
+        match self.lookup(&n.norm) {
+            Some(v) => {
+                let var = &self.vars[v];
+                let whole = !matches!(var.kind, VarKind::Plain) && !var.coll;
+                let rank = var.rank.saturating_sub(indices);
+                whole.then(|| (Dest::Var(v), rank, what))
+            }
+            None => {
+                let g = self.g.vars.get(&n.norm)?;
+                let rank = g.dims.len().saturating_sub(indices);
+                (g.whole && !g.coll).then(|| (Dest::Fixed(g.iv), rank, what))
+            }
+        }
+    }
+
     fn assign(&mut self, target: &'p Expr, value: &'p Expr, facts: &[Fact<'p>]) {
         match &target.kind {
             ExprKind::Name(n) => {
@@ -2971,7 +3028,7 @@ impl Validator<'_> {
                 StmtKind::Decl(d) => {
                     self.decl(d, false);
                     if d.is_const && d.dims.is_empty() {
-                        if let Init::Expr(e) = &d.init {
+                        if let Some(Init::Expr(e)) = &d.init {
                             if let Some(v) = fold(e, &|n| self.const_of(n)) {
                                 self.local
                                     .last_mut()
@@ -3090,7 +3147,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     for item in &all {
         if let Item::Decl(d) = item {
             if d.is_const && d.dims.is_empty() {
-                if let Init::Expr(e) = &d.init {
+                if let Some(Init::Expr(e)) = &d.init {
                     if let Some(v) = fold(e, &|n| g.consts.get(n).copied()) {
                         g.consts.insert(d.name.norm.clone(), v);
                     }
@@ -3251,7 +3308,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         }
         let iv = {
             let fa = Fa::new(&g, String::new(), d.span, true);
-            init_iv(&fa, &d.init)
+            d.init.as_ref().and_then(|i| init_iv(&fa, i))
         };
         if let Some(gv) = g.vars.get_mut(&d.name.norm) {
             gv.iv = Some(iv.unwrap_or_else(Iv::full));
@@ -3499,7 +3556,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     {
         if let Item::Decl(d) = item {
             if d.is_const && d.dims.is_empty() {
-                if let Init::Expr(e) = &d.init {
+                if let Some(Init::Expr(e)) = &d.init {
                     if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
                         consts.insert(d.name.norm.clone(), v);
                     }
