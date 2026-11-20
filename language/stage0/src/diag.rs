@@ -291,7 +291,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Array parameters say so (R75): `name[]` takes an array of any length (its length \
       travels with it, available as `name.length`), and `name[32]` takes exactly 32 \
       elements. A parameter without brackets takes a single value. One exception, as \
-      when storing (R21): a single character (`\"Y\"`, `line__text[3]`) passed to a text \
+      when storing (R21): a single character (`\"Y\"`, `line__text[first + 3]`) passed to a text \
       parameter (`name__text[]`, `name__character[]`, or a named text type) is a text of one.",
     ),
     (
@@ -317,10 +317,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0907",
         "Counting back from the end by hand (warning)",
-        "`x[x.length - 1]` and `x[x.length - k]` count back from the end by hand, naming \
-      the array twice; a different array, or `.size()` for `.length`, is an easy slip. \
-      Write `x[last]` and `x[last - (k - 1)]` instead (R99): `last` is the last position \
-      of exactly what is indexed.",
+        "`x[first + (x.length - 1)]` and `x[first + (x.length - k)]` count back from the \
+      end by hand, naming the array twice; a different array, or `.size()` for `.length`, \
+      is an easy slip. Write `x[last]` and `x[last - (k - 1)]` instead (R99): `last` is \
+      the last position of exactly what is indexed. (Without `first +`, `x[x.length - k]` \
+      isn't anchored at all, which is L0827, with the same fix.)",
     ),
     (
         "L0407",
@@ -507,9 +508,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0609",
         "Wrong number of indices",
-        "Index an array with one index per dimension, e.g. `grid__each_i[2][3]`. A row \
-      (fewer indices, `grid__each_i[2]`) is a whole array: it can be assigned \
-      (`grid__each_i[2] := row__each_i;`, same length; text is padded) and read where an \
+        "Index an array with one index per dimension, e.g. `grid__each_i[first + 2][first + 3]`. A row \
+      (fewer indices, `grid__each_i[first + 2]`) is a whole array: it can be assigned \
+      (`grid__each_i[first + 2] := row__each_i;`, same length; text is padded) and read where an \
       array is read (a `name[]` parameter, `print`, `for`, the right of `:=`, `==`, a \
       text method, a view).",
     ),
@@ -743,8 +744,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1001",
         "Index out of bounds (run time)",
-        "An array index was outside the array, or a view (`line__text[6 for 7]`, R84) \
-      reached past its end: a view needs 0 <= start and start + length <= the array's \
+        "An array index was outside the array, or a view (`line__text[first + 6 for 7]`, R84) \
+      reached past its end: a view needs `first` <= start and start + length <= the array's \
       length. The prover will rule this out at compile time; stage 0 checks it while \
       running.",
     ),
@@ -872,7 +873,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "No such field",
         "`x.field` reads a field of a record. The value before the `.` must be a record \
       (its name's unit is a record type, as in `front__wheel_state`), and the field must be \
-      declared in that record. Arrays are indexed first: `wheels__wheel_state[0].speed__count_i`.",
+      declared in that record. Arrays are indexed first: `wheels__wheel_state[first].speed__count_i`.",
     ),
     (
         "L0808",
@@ -893,10 +894,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0810",
         "Not defined for records and choices",
-        "Choices only compare with `==` and `!=` against the same choice (R80): no arithmetic \
-      and no ordering, since members are names, not numbers. Records compare with `==` and \
-      `!=`, field by field, against the same record. Built-ins such as `minimum` work on \
-      numbers, characters, and bit patterns only.",
+        "Choices only compare with `==` and `!=` against the same choice (R80): no arithmetic, \
+      no ordering, and no use as an index, since members are names, not numbers. Records \
+      compare with `==` and `!=`, field by field, against the same record. Built-ins such \
+      as `minimum` work on numbers, characters, and bit patterns only.",
     ),
     (
         "L0811",
@@ -1025,8 +1026,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0823",
         "View misuse",
-        "A view (R84) is a read-only window into an array: `line__text[6 for 7]` is the 7 \
-      elements from position 6, and `line__text[6 for all]` runs to the end. It is read \
+        "A view (R84) is a read-only window into an array: `line__text[first + 6 for 7]` is the 7 \
+      elements from 6 after `first`, and `line__text[first + 6 for all]` runs to the end. It is read \
       where it is written: passed to a `name[]` parameter or a text method, looped over \
       with `for`, compared with `==` / `!=` (equal lengths), or copied into an array on \
       the right of `:=` (text is padded). It can't be stored, returned, assigned to, or \
@@ -1065,16 +1066,38 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0826",
-        "`last` outside an index",
-        "`last` is the last position of what is indexed (R99): `x[last]`, `x[last - 1]`, \
-      `grid[last][last - 2]` (each dimension its own), and a view's start, \
-      `line__text[last - 3 for 4]`. It is the length minus one, so on padded text it is \
-      the last slot, as `.length` is the capacity; `.size()` is the used part. It is \
-      written only inside the brackets it belongs to: it is a position, so it isn't a \
-      view's length (`x[i for all]` runs to the end), and a collection has no positions \
-      (its last item is `last()`, and a map is indexed by key). An index below 0 or \
-      past `last` is an error (L1001), never a wrap-around: there are no negative \
-      indices.",
+        "`first` or `last` outside an index",
+        "`first` and `last` are the first and last positions of what is indexed (R99): \
+      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[first + y][last]` (each \
+      dimension its own), and a view's start, `line__text[last - 3 for 4]`. `last` is the \
+      length minus one, so on padded text it is the last slot, as `.length` is the \
+      capacity; `.size()` is the used part. They are written only inside the brackets \
+      they belong to: they are positions, so neither is a view's length (`x[first + i for \
+      all]` runs to the end), and a collection has no positions (its first and last items \
+      are `first()` and `last()`, and a map is indexed by key). A position before \
+      `first` or after `last` is an error (L1001), never a wrap-around: there are no \
+      negative indices.",
+    ),
+    (
+        "L0827",
+        "A position is written from an anchor",
+        "Every index and every view's start is written relative to an anchor (R99), so \
+      there is no 0-or-1 question and the reader sees where counting starts:\n\
+      - `first`, the first position: `x[first]`, `x[first + i]`, `grid[first + y][first + \
+      x]`;\n\
+      - `last`, the last position: `x[last]`, `x[last - 1]`;\n\
+      - `name.size()` of an array or text, the end of its used part: \
+      `line__text[line__text.size()]`;\n\
+      - `context_x.restarts()`, a context's pass number: `x[context_walk.restarts()]`, \
+      `x[context_walk.restarts() + 1]`.\n\
+      After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
+      an operator of its own (R14): `x[first + (i - 1)]`; a chain of `+` needs none: \
+      `x[first + y + 1]`. A bare number or name is not a position: `x[0]` is \
+      `x[first]`, `x[i]` is `x[first + i]`, and `x[x.length - 1]` is `x[last]`. A view's \
+      start is anchored too, `line__text[first + 6 for 7]`, but its length is a count. \
+      An array's size (`variable x[10]`) is a capacity, and a map's key (`m[\"ab\"]`) is \
+      a key, so neither has an anchor. Positions that `find` and `index_of` give count \
+      from `first`: `line__text[first + COMMA__COUNT_I + 1 for all]`.",
     ),
     (
         "L0818",

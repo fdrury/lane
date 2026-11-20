@@ -35,8 +35,10 @@
 //! unary     := "-" primary | "not" primary | primary
 //! primary   := base ("." NAME ("(" args ")")? | bracket+)*
 //! bracket   := "[" expr "]" | "[" expr "for" (expr | "all") "]"   -- a view (R84)
+//!              -- the checker requires an anchor: `first`, `last`, `x.size()`,
+//!              -- or `context_x.restarts()`, then `+ term` or `- term` (R99)
 //! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
-//!            | "last"                       -- in an index or view start (R99)
+//!            | "first" | "last"             -- in an index or view start (R99)
 //!            | NAME ("(" args ")" | bracket+)?
 //!            | TYPE "{" (NAME ":=" init ",")+ "}"  -- record literal
 //!
@@ -59,7 +61,8 @@ pub struct Parser<'a> {
     no_record: bool,
     /// What `last` means here (R99), innermost last: inside an index or a
     /// view's start, the `.length` of what is indexed; inside a view's
-    /// length, `None` (`last` is a position, not a length).
+    /// length, `None` (`last` is a position, not a length). `first` is
+    /// allowed where `last` is.
     last_of: Vec<Option<Expr>>,
     pub diags: Vec<Diagnostic>,
 }
@@ -1439,13 +1442,19 @@ impl<'a> Parser<'a> {
                 break;
             }
             self.bump();
-            let member = if self.at_kw(Kw::Last) {
-                // `q.last()`, a collection's last item (R92): after `.` it
-                // is a method's name, not the position keyword.
+            let member = if self.at_kw(Kw::Last) || self.at_kw(Kw::First) {
+                // `q.first()` and `q.last()`, a collection's first and last
+                // items (R92): after `.` they are methods' names, not the
+                // position keywords (R99).
+                let word = if self.at_kw(Kw::First) {
+                    "first"
+                } else {
+                    "last"
+                };
                 let span = self.bump().span;
                 Name {
-                    text: "last".to_string(),
-                    norm: "last".to_string(),
+                    text: word.to_string(),
+                    norm: word.to_string(),
                     span,
                 }
             } else {
@@ -1664,6 +1673,41 @@ impl<'a> Parser<'a> {
                     span: start,
                 })
             }
+            Tok::Keyword(Kw::First) => {
+                self.bump();
+                match self.last_of.last() {
+                    Some(Some(_)) => Ok(Expr {
+                        kind: ExprKind::First,
+                        span: start,
+                    }),
+                    Some(None) => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0826",
+                                start,
+                                "`first` is a position, so it can't be a view's length",
+                            )
+                            .with_help(
+                                "use it in the view's start; the length is a count: `x[first + 6 for 7]`",
+                            ),
+                        );
+                        Err(())
+                    }
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0826",
+                                start,
+                                "`first` is used only inside an index or a view's start",
+                            )
+                            .with_help(
+                                "write it in the brackets of the array it belongs to, `x[first]` or `x[first + i]`; a collection's first item is `q.first()`",
+                            ),
+                        );
+                        Err(())
+                    }
+                }
+            }
             Tok::Keyword(Kw::Last) => {
                 self.bump();
                 match self.last_of.last() {
@@ -1681,7 +1725,7 @@ impl<'a> Parser<'a> {
                                 "`last` is a position, so it can't be a view's length",
                             )
                             .with_help(
-                                "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[i for all]`",
+                                "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[first + i for all]`",
                             ),
                         );
                         Err(())

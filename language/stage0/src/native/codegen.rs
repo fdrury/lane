@@ -4328,6 +4328,11 @@ impl<'p> Cg<'p> {
                 Ok(Val::of(Sc::Int))
             }
             ExprKind::Length { base, used } => self.length(base, *used, e.span),
+            // R99: the first position.
+            ExprKind::First => {
+                self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                Ok(Val::of(Sc::Int))
+            }
             // R99: the last position, the length of what is indexed less
             // one (a length is never negative, so this can't overflow).
             ExprKind::Last { length } => {

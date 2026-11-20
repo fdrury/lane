@@ -1114,6 +1114,8 @@ impl Compiler {
                     self.emit(Op::Not, e.span);
                 }
             }
+            // R99: the first position.
+            ExprKind::First => self.constant(Value::Int(0), e.span),
             // R99: the last position, the length of what is indexed less one.
             ExprKind::Last { length } => {
                 self.expr(length);

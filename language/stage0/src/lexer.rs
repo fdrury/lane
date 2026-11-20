@@ -37,7 +37,8 @@ pub enum Kw {
     On,
     Null,
     Is,
-    // The last position of an array, inside an index (R99).
+    // Anchors of an index (R99): the first and last positions.
+    First,
     Last,
     Record,
     Choice,
@@ -165,7 +166,10 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("requires", KeywordKind::Contract, Kw::Requires),
     current("ensures", KeywordKind::Contract, Kw::Ensures),
     current("all", KeywordKind::Other, Kw::All),
-    // `x[last]`, `x[last - 1]`: the last position of what is indexed (R99).
+    // Anchors of an index or a view's start (R99): `x[first + i]` and
+    // `x[last - 1]`. After `.` they are a collection's methods,
+    // `q.first()` and `q.last()` (R92).
+    current("first", KeywordKind::Other, Kw::First),
     current("last", KeywordKind::Other, Kw::Last),
     current("for", KeywordKind::Control, Kw::For),
     current("xor", KeywordKind::Operator, Kw::Xor),
@@ -779,7 +783,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 40] = [
+    const ALL_KW: [Kw; 41] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -820,6 +824,7 @@ mod tests {
         Kw::Map,
         Kw::Compare,
         Kw::Use,
+        Kw::First,
     ];
 
     fn position(k: Kw) -> usize {
@@ -864,6 +869,7 @@ mod tests {
             Kw::Map => 37,
             Kw::Compare => 38,
             Kw::Use => 39,
+            Kw::First => 40,
         }
     }
 

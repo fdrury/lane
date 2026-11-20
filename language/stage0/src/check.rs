@@ -521,6 +521,7 @@ impl Checker {
             },
             ExprKind::Restarts(_)
             | ExprKind::Length { .. }
+            | ExprKind::First
             | ExprKind::Last { .. }
             | ExprKind::Unary { .. }
             | ExprKind::Binary { .. }
@@ -801,6 +802,123 @@ impl Checker {
             ),
         }
         None
+    }
+
+    /// One index of `of` (what is indexed: an array, or a row of one): a
+    /// position, written from an anchor (R99).
+    fn index_at(&mut self, of: &Expr, i: &Expr) {
+        self.position(of, i, "");
+    }
+
+    /// A position in `of`; `tail` is the rest of the brackets for messages
+    /// (` for 7` after a view's start).
+    fn position(&mut self, of: &Expr, i: &Expr, tail: &str) {
+        self.value(i);
+        let t = self.ty_of(i, true);
+        if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
+            let desc = self.describe(&t);
+            self.err_help(
+                "L0810",
+                i.span,
+                format!("an index is a position, and this is a {desc}"),
+                "choices are names, not numbers; a position is written from an anchor: `x[first + i]` (R99)",
+            );
+            return;
+        }
+        self.anchored(of, i, tail);
+    }
+
+    /// R99: a position is written from an anchor, `first`, `last`,
+    /// `x.size()`, or `context_x.restarts()`, then optionally `+ term` or
+    /// `- term`. L0827 otherwise, with the anchored form to write; L0907
+    /// for `first + (x.length - k)`, which is `last - (k - 1)`.
+    fn anchored(&mut self, of: &Expr, i: &Expr, tail: &str) {
+        if self.is_anchored(i) {
+            if let ExprKind::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+            } = &i.kind
+            {
+                if matches!(lhs.kind, ExprKind::First) {
+                    self.lint_length_index(of, rhs, i.span);
+                }
+            }
+            return;
+        }
+        let shown = crate::units::show(of);
+        let written = crate::units::show(i);
+        let better = match self.from_last(of, i) {
+            Some(b) => b,
+            None => anchored_text(i),
+        };
+        self.err_help(
+            "L0827",
+            i.span,
+            format!(
+                "`{shown}[{written}{tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
+            ),
+            format!(
+                "write `{shown}[{better}{tail}]`; the anchors are `first`, `last`, `x.size()`, and `context_x.restarts()`, plus or minus a count"
+            ),
+        );
+    }
+
+    /// An anchor, or an anchor plus or minus a count (a chain of `+` counts
+    /// too: `first + y + 1`).
+    fn is_anchored(&self, e: &Expr) -> bool {
+        let is_anchor = |e: &Expr| match &e.kind {
+            ExprKind::First | ExprKind::Last { .. } | ExprKind::Restarts(_) => true,
+            // `x.size()` of an array or text, not of a collection.
+            ExprKind::Length { base, used: true } => {
+                !matches!(self.ty_of(base, true).kind, Kind::Collection(_))
+            }
+            _ => false,
+        };
+        fn chain(e: &Expr, is_anchor: &dyn Fn(&Expr) -> bool) -> bool {
+            match &e.kind {
+                ExprKind::Binary {
+                    op: BinOp::Add,
+                    lhs,
+                    ..
+                } => chain(lhs, is_anchor),
+                _ => is_anchor(e),
+            }
+        }
+        match &e.kind {
+            ExprKind::Binary {
+                op: BinOp::Sub,
+                lhs,
+                ..
+            } => is_anchor(lhs),
+            _ => chain(e, &is_anchor),
+        }
+    }
+
+    /// `x[x.length - k]` written from `last`: `x[last - (k - 1)]`.
+    fn from_last(&self, of: &Expr, index: &Expr) -> Option<String> {
+        let ExprKind::Binary {
+            op: BinOp::Sub,
+            lhs,
+            rhs,
+        } = &index.kind
+        else {
+            return None;
+        };
+        let ExprKind::Length { base, used: false } = &lhs.kind else {
+            return None;
+        };
+        if !same_place(base, of) {
+            return None;
+        }
+        Some(match &rhs.kind {
+            ExprKind::Int(k) if k == "1" => "last".to_string(),
+            ExprKind::Int(k) => match k.parse::<i64>() {
+                Ok(n) if n > 1 => format!("last - {}", n - 1),
+                _ => format!("last - ({k} - 1)"),
+            },
+            _ => format!("last - ({} - 1)", crate::units::show(rhs)),
+        })
     }
 
     // ----- recipes: records and choices --------------------------------------
@@ -1977,7 +2095,7 @@ impl Checker {
                             "a view is an array, and `{}` is a single value",
                             target_text(target)
                         ),
-                        "copy a view into an array or text, or index it: `line__text[6]`",
+                        "copy a view into an array or text, or index it: `line__text[first + 6]`",
                     );
                 }
             }
@@ -2430,6 +2548,19 @@ impl Checker {
         for i in indices {
             self.read(i);
             self.need_value(i);
+            // A key is not a position (R99): `first` and `last` belong to
+            // arrays.
+            if starts_with_first(i) {
+                self.err_help(
+                    "L0826",
+                    i.span,
+                    format!(
+                        "`first` is a position in an array, and `{}` is a collection",
+                        base.text
+                    ),
+                    "a map is indexed by key; a collection's first item is `first()` (R92)",
+                );
+            }
         }
         if kind != CollKind::Map {
             self.err_help(
@@ -2508,10 +2639,7 @@ impl Checker {
                 return;
             }
         };
-        for i in indices {
-            self.value(i);
-        }
-        self.lint_indices(name, indices);
+        self.name_indices(name, indices);
         let Some(sym) = self.lookup(&name.norm).cloned() else {
             self.err(
                 "L0605",
@@ -2595,8 +2723,9 @@ impl Checker {
         }
     }
 
-    /// An index: a present whole number (not a choice or record).
-    fn index(&mut self, i: &Expr) {
+    /// A count (a view's length): a present whole number, not a position,
+    /// so it has no anchor (R99), and not a choice or record.
+    fn count(&mut self, i: &Expr) {
         self.value(i);
         let t = self.ty_of(i, true);
         if matches!(t.kind, Kind::Record(_) | Kind::Choice(_)) {
@@ -2604,8 +2733,8 @@ impl Checker {
             self.err_help(
                 "L0810",
                 i.span,
-                format!("an index is a whole number, and this is a {desc}"),
-                "choices are names, not numbers",
+                format!("a view's length is a whole number, and this is a {desc}"),
+                "the length counts elements: `line__text[first + 6 for 7]`",
             );
         }
     }
@@ -2631,14 +2760,12 @@ impl Checker {
             return;
         };
         match &base.kind {
-            // A row of a multi-dimensional array: `grid__count_i[1][0 for 3]`.
+            // A row of a multi-dimensional array: `grid__count_i[first + 1][first for 3]`.
             ExprKind::Index {
                 base: array,
                 indices,
             } if !self.is_collection_name(&array.norm) => {
-                for i in indices {
-                    self.index(i);
-                }
+                self.name_indices(array, indices);
                 match self.lookup(&array.norm).cloned() {
                     None => self.err(
                         "L0605",
@@ -2672,18 +2799,22 @@ impl Checker {
                     "a view is a window into an array, and {} is a {desc}",
                     self.show(base)
                 ),
-                "view an array or text: `line__text[6 for 7]`",
+                "view an array or text: `line__text[first + 6 for 7]`",
             );
         }
-        self.index(start);
-        self.lint_length_index(base, start);
+        // A view's start is a position (R99); its length is a count.
+        let tail = match length {
+            Some(l) => format!(" for {}", crate::units::show(l)),
+            None => " for all".to_string(),
+        };
+        self.position(base, start, &tail);
         if let Some(l) = length {
-            self.index(l);
+            self.count(l);
         }
     }
 
-    /// L0907 for each index of `name[i][j]...`.
-    fn lint_indices(&mut self, name: &Name, indices: &[Expr]) {
+    /// Each index of `name[i][j]...`: an anchored position (R99).
+    fn name_indices(&mut self, name: &Name, indices: &[Expr]) {
         for (k, i) in indices.iter().enumerate() {
             let of = Expr {
                 span: name.span,
@@ -2695,7 +2826,25 @@ impl Checker {
                     },
                 },
             };
-            self.lint_length_index(&of, i);
+            self.index_at(&of, i);
+        }
+    }
+
+    /// Each index of `base[i][j]...`, where `base` is not a plain name (an
+    /// array field, a call's result).
+    fn element_indices(&mut self, base: &Expr, indices: &[Expr]) {
+        for (k, i) in indices.iter().enumerate() {
+            let of = match k {
+                0 => base.clone(),
+                _ => Expr {
+                    span: base.span,
+                    kind: ExprKind::Element {
+                        base: Box::new(base.clone()),
+                        indices: indices[..k].to_vec(),
+                    },
+                },
+            };
+            self.index_at(&of, i);
         }
     }
 
@@ -2711,7 +2860,7 @@ impl Checker {
         if t.kind == Kind::Unknown || t.dims.is_none() {
             return true;
         }
-        // A character, or one element of text (`line__text[3]`).
+        // A character, or one element of text (`line__text[first + 3]`).
         let character = t.dims == Some(0)
             && t.kind == Kind::Plain
             && t.unit
@@ -2746,7 +2895,7 @@ impl Checker {
                     "L0824",
                     method.span,
                     format!("`{}` works on text, and `{shown}` is a {desc}", m.name()),
-                    "call it on text, a named text type, or a view: `line__text[6 for all].find(\" \")`",
+                    "call it on text, a named text type, or a view: `line__text[first + 6 for all].find(\" \")`",
                 );
                 ok = false;
             }
@@ -3089,10 +3238,8 @@ impl Checker {
             }
         }
         if self.is_row(a) {
-            if let ExprKind::Index { indices, .. } = &a.kind {
-                for i in indices {
-                    self.index(i);
-                }
+            if let ExprKind::Index { base, indices } = &a.kind {
+                self.name_indices(base, indices);
             }
             return;
         }
@@ -3163,10 +3310,7 @@ impl Checker {
                 );
             }
             ExprKind::Index { base, indices } => {
-                for i in indices {
-                    self.index(i);
-                }
-                self.lint_indices(base, indices);
+                self.name_indices(base, indices);
                 match self.lookup(&base.norm).cloned() {
                     None => self.err(
                         "L0605",
@@ -3209,7 +3353,7 @@ impl Checker {
                                     self.show(base),
                                     field.text
                                 ),
-                                format!("e.g. `{}[0].{}`", expr_text(base), field.text),
+                                format!("e.g. `{}[first].{}`", expr_text(base), field.text),
                             );
                             return;
                         }
@@ -3250,22 +3394,7 @@ impl Checker {
             }
             ExprKind::Element { base, indices } => {
                 self.arg(base);
-                for i in indices {
-                    self.index(i);
-                }
-                for (k, i) in indices.iter().enumerate() {
-                    let of = match k {
-                        0 => (**base).clone(),
-                        _ => Expr {
-                            span: base.span,
-                            kind: ExprKind::Element {
-                                base: base.clone(),
-                                indices: indices[..k].to_vec(),
-                            },
-                        },
-                    };
-                    self.lint_length_index(&of, i);
-                }
+                self.element_indices(base, indices);
                 let b = self.ty_of(base, true);
                 if let Some(d) = b.dims {
                     if indices.len() > d {
@@ -3315,9 +3444,7 @@ impl Checker {
                 },
                 // A partly indexed array (a row of a grid) also has a length.
                 ExprKind::Index { base: arr, indices } => {
-                    for i in indices {
-                        self.index(i);
-                    }
+                    self.name_indices(arr, indices);
                     match self.lookup(&arr.norm).cloned() {
                         None => {
                             self.err("L0605", arr.span, format!("`{}` is not declared", arr.text))
@@ -3477,6 +3604,9 @@ impl Checker {
                     );
                 }
             }
+            // `first` is position 0 of whatever is indexed; a map's key
+            // is checked where the map is indexed.
+            ExprKind::First => {}
             ExprKind::Last { length } => self.last_position(length, e.span),
         }
     }
@@ -3505,48 +3635,21 @@ impl Checker {
         }
     }
 
-    /// Lint (L0907): `x[x.length - k]` counts back from the end by hand;
-    /// `x[last - (k - 1)]` says it directly and can't be off by one (R99).
-    /// `of` is what the index belongs to: the array, or a row of it.
-    fn lint_length_index(&mut self, of: &Expr, index: &Expr) {
-        let ExprKind::Binary {
-            op: BinOp::Sub,
-            lhs,
-            rhs,
-        } = &index.kind
-        else {
+    /// Lint (L0907): `x[first + (x.length - k)]` counts back from the end
+    /// by hand; `x[last - (k - 1)]` says it directly and can't be off by
+    /// one (R99). `of` is what the index belongs to: the array, or a row of
+    /// it; `inner` is the count after `first +`.
+    fn lint_length_index(&mut self, of: &Expr, inner: &Expr, at: Span) {
+        let Some(better) = self.from_last(of, inner) else {
             return;
         };
-        let ExprKind::Length { base, used: false } = &lhs.kind else {
-            return;
-        };
-        if !same_place(base, of) {
-            return;
-        }
-        let shown = match &of.kind {
-            ExprKind::Index { base, indices } => {
-                format!("{}{}", base.text, "[...]".repeat(indices.len()))
-            }
-            _ => expr_text(of),
-        };
-        let written = match &rhs.kind {
-            ExprKind::Int(k) => k.clone(),
-            ExprKind::Name(n) => n.text.clone(),
-            _ => "k".to_string(),
-        };
-        let better = match &rhs.kind {
-            ExprKind::Int(k) if k == "1" => "last".to_string(),
-            ExprKind::Int(k) => match k.parse::<i64>() {
-                Ok(n) if n > 1 => format!("last - {}", n - 1),
-                _ => format!("last - ({k} - 1)"),
-            },
-            _ => format!("last - ({written} - 1)"),
-        };
+        let shown = crate::units::show(of);
+        let written = crate::units::show(inner);
         self.diags.push(
             Diagnostic::warning(
                 "L0907",
-                index.span,
-                format!("`{shown}.length - {written}` counts back from the end by hand: write `{shown}[{better}]`"),
+                at,
+                format!("`{shown}[first + ({written})]` counts back from the end by hand: write `{shown}[{better}]`"),
             )
             .with_help(
                 "`last` is the last position of what is indexed (R99), so the index can't be off by one or name another array",
@@ -3749,6 +3852,7 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::Decimal(_)
         | ExprKind::Str(_)
         | ExprKind::Null
+        | ExprKind::First
         | ExprKind::Restarts(_) => {}
         ExprKind::Name(n) => out.push(n),
         ExprKind::Index { base, indices } => {
@@ -3896,12 +4000,68 @@ fn expr_text(e: &Expr) -> String {
     }
 }
 
+/// `first`, or a chain that starts with it (`first + i`).
+fn starts_with_first(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::First => true,
+        ExprKind::Binary { lhs, .. } => starts_with_first(lhs),
+        _ => false,
+    }
+}
+
+/// An unanchored index written from `first` (R99), for L0827's help: `0`
+/// is `first`, `-k` is `first - k`, a chain of `+` continues after
+/// `first +`, a chain that ends in an anchor starts with it, and anything
+/// else is grouped: `first + (i - 1)`.
+fn anchored_text(i: &Expr) -> String {
+    let show = crate::units::show;
+    match &i.kind {
+        ExprKind::Int(k) if k.parse::<i128>() == Ok(0) => "first".to_string(),
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => match &operand.kind {
+            ExprKind::Binary { .. } => format!("first - ({})", show(operand)),
+            _ => format!("first - {}", show(operand)),
+        },
+        ExprKind::Binary {
+            op: BinOp::Add,
+            lhs,
+            rhs,
+        } if matches!(
+            rhs.kind,
+            ExprKind::First | ExprKind::Last { .. } | ExprKind::Restarts(_)
+        ) =>
+        {
+            format!("{} + {}", show(rhs), show(lhs))
+        }
+        ExprKind::Binary { op: BinOp::Add, .. } => format!("first + {}", show(i)),
+        ExprKind::Binary { .. } => format!("first + ({})", show(i)),
+        _ => format!("first + {}", show(i)),
+    }
+}
+
 /// The same array, row, or field, written the same way (for L0907):
-/// names, fields, and indices that are names or whole-number literals.
+/// names, fields, and indices that are names, whole-number literals, or
+/// anchored positions.
 fn same_place(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Name(x), ExprKind::Name(y)) => x.norm == y.norm,
         (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
+        (ExprKind::First, ExprKind::First) => true,
+        (ExprKind::Restarts(x), ExprKind::Restarts(y)) => x.norm == y.norm,
+        (
+            ExprKind::Binary {
+                op: p,
+                lhs: pl,
+                rhs: pr,
+            },
+            ExprKind::Binary {
+                op: q,
+                lhs: ql,
+                rhs: qr,
+            },
+        ) => p == q && same_place(pl, ql) && same_place(pr, qr),
         (
             ExprKind::Index {
                 base: x,

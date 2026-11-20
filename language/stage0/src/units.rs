@@ -570,6 +570,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Null
+        | ExprKind::First
         | ExprKind::Restarts(_) => {}
         ExprKind::Index { indices, .. } => indices.iter_mut().for_each(|i| apply_expr(i, at)),
         ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| apply_expr(a, at)),
@@ -2396,7 +2397,7 @@ impl UnitChecker {
             }
             // R99: a position, counted like `.length`. What is indexed is
             // checked where it is indexed.
-            ExprKind::Last { .. } => count_u(),
+            ExprKind::First | ExprKind::Last { .. } => count_u(),
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
@@ -2993,6 +2994,7 @@ pub fn show(e: &Expr) -> String {
             operand(value, None),
             if *negated { "not " } else { "" }
         ),
+        ExprKind::First => "first".into(),
         ExprKind::Last { .. } => "last".into(),
         ExprKind::View {
             base,

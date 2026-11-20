@@ -1622,6 +1622,8 @@ impl<'a> Interp<'a> {
                 let v = self.eval(value)?;
                 Ok(Value::Bool((v == Value::Null) != *negated))
             }
+            // R99: the first position.
+            ExprKind::First => Ok(Value::Int(0)),
             // R99: the last position, the length of what is indexed less one.
             ExprKind::Last { length } => match self.eval(length)? {
                 Value::Int(n) => Ok(Value::Int(n - 1)),

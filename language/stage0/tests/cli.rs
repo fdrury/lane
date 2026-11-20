@@ -57,7 +57,7 @@ fn each_diagnostic_is_reported_once() {
         ),
         (
             "run_error",
-            "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    variable k__count_i := 2;\n    print(a__count_i[k__count_i]);\n    return;\n}\n",
+            "procedure main(void) {\n    variable a__count_i[2] := { all 0 };\n    variable k__count_i := 2;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
             "L1001",
         ),
     ];

@@ -126,12 +126,25 @@ VALUES THAT MAY BE MISSING
       leave context_lines if COMMA__COUNT_NI is null;
       return null if COMMA__COUNT_NI is null;   (in a function)
 
-THE LAST POSITION
-  Inside an index, `last` is the last position of what is indexed:
-  `x[last]`, `x[last - 1]`, `grid[last][last - 2]`, and a view's start,
-  `line__text[last - 3 for 4]`. On text it is the last slot (as
-  `.length` is the capacity). An index past either end is an error,
-  never a wrap-around.
+POSITIONS: ANCHORED INDICES
+  Every index, and every view's start, is written from an anchor, so
+  there is no 0-or-1 question:
+      x[first]            the first position
+      x[first + i]        i positions after it (`first + y + 1` chains)
+      x[last]             the last position; `x[last - 1]` before it
+      line__text[line__text.size()]      just after the used text
+      x[context_walk.restarts()]         the pass number of a context
+      line__text[first + 6 for 7]        a view: 7 elements from there
+  After the anchor comes `+` or `-` and a count, in parentheses if it
+  has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
+  dimension has its own anchor: `grid[first + y][first + x]`. A bare
+  number or name, `x[0]` or `x[i]`, is an error (L0827) that says what
+  to write. An array's size (`x[10]`) and a view's length (`for 7`) are
+  counts, not positions, and a map's key (`m["ab"]`) is a key. On text
+  `last` is the last slot (as `.length` is the capacity). Positions
+  that `find` and `index_of` give count from `first`:
+  `line__text[first + COMMA__COUNT_I + 1 for all]`. An index past either
+  end is an error, never a wrap-around.
 
 WHERE YOUR PROGRAM RUNS: TARGETS
   A "target" is the kind of machine a program is built for. Programs

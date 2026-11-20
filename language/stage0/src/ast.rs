@@ -155,6 +155,11 @@ pub enum ExprKind {
         value: Box<Expr>,
         negated: bool,
     },
+    /// `first` inside an index or a view's start (R99): the first
+    /// position, 0. Every index is written from an anchor (`first`,
+    /// `last`, `x.size()`, or `context_x.restarts()`), so the source never
+    /// shows a bare position.
+    First,
     /// `last` inside an index or a view's start (R99): the last position
     /// of the array (or of that dimension), its length minus one. The
     /// parser fills in `length`, the `.length` of what is indexed, so every

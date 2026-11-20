@@ -278,7 +278,7 @@ constant PRIMES__COUNT_I[4] := {
 };
 
 procedure add_to_totals(slot__count_i, amount__count_i) {
-    totals__count_i[slot__count_i] += amount__count_i;
+    totals__count_i[first + slot__count_i] += amount__count_i;
     return;
 }
 
@@ -294,7 +294,7 @@ function sum_all__count_i(values__count_i[]) {
 function reversed__count_i(values__count_i[]) {
     variable out__count_i[4] := { all 0 };
     start context_each for value__count_i in values__count_i {
-        out__count_i[3 - context_each.restarts()] := value__count_i;
+        out__count_i[first + (3 - context_each.restarts())] := value__count_i;
         restart context_each;
     } end context_each
     return out__count_i;
@@ -303,7 +303,7 @@ function reversed__count_i(values__count_i[]) {
 function shout__text(word__text[]) {
     variable out__text[8] := { all " " };
     out__text := word__text;
-    out__text[0] := "!";
+    out__text[first] := "!";
     return out__text;
 }
 
@@ -335,9 +335,9 @@ procedure main(void) {
     log__text := "go";
     print(log__text);
     print(shout__text("hey"));
-    flags__flag[1] := false;
+    flags__flag[first + 1] := false;
     print(flags__flag);
-    grid__character[1][0] := "y";
+    grid__character[first + 1][first] := "y";
     print(grid__character);
     print(empty__text);
     print("");
@@ -365,8 +365,8 @@ procedure main(void) {
     print(to_count(to_bits32(305419896)));
     print(0xff);
     print(masks__bits32);
-    print(masks__bits32[0] xor masks__bits32[1]);
-    print((masks__bits32[0] and 0x00ff00ff) == 0x000000ff);
+    print(masks__bits32[first] xor masks__bits32[first + 1]);
+    print((masks__bits32[first] and 0x00ff00ff) == 0x000000ff);
     print(true and (1 < 2));
     print(false or (2 <= 1));
     print(not (3 >= 4));
@@ -404,7 +404,7 @@ procedure main(void) {
     fails("to_bits", to_bits, &[], "L1017", 3);
     let shift = "procedure main(void) {\n    variable a__bits32 := 0x1;\n    variable n__count_i := -3;\n    print(a__bits32 << n__count_i);\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 4);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[2][3] := { all 0 };\n    variable i__count_i := -1;\n    print(grid__count_i[1][i__count_i]);\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[2][3] := { all 0 };\n    variable i__count_i := -1;\n    print(grid__count_i[first + 1][first + i__count_i]);\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     let compare = "procedure main(void) {\n    print(\"ab\" == \"ab\");\n    print(\"ab\" == \"abc\");\n    return;\n}\n";
     fails("text_compare", compare, &[], "L1011", 3);
@@ -687,21 +687,21 @@ procedure main(void) {
         constant SAME__POINT_N := farther__point_n(ORIGIN__POINT, ORIGIN__POINT);
         variable p__point := ORIGIN__POINT.moved__point(1, 1);
         print(corners__point);
-        corners__point[0] := corners__point[0].same_place__point().moved__point(7, 7);
-        print(corners__point[0]);
+        corners__point[first] := corners__point[first].same_place__point().moved__point(7, 7);
+        print(corners__point[first]);
         print(c__cell);
         c__cell.kind__gate := c__cell.kind__gate.next_gate__gate();
         print(c__cell.kind__gate);
         c__cell.best__count_ni := 7;
         c__cell.near__point_n := c__cell.at__point;
-        c__cell.grid__count_i[1][2] := 9;
-        c__cell.marks__count_ni[1] := 4;
-        c__cell.path__point[1].y__count_i := -4;
+        c__cell.grid__count_i[first + 1][first + 2] := 9;
+        c__cell.marks__count_ni[first + 1] := 4;
+        c__cell.path__point[first + 1].y__count_i := -4;
         c__cell.label__text := "ab";
         c__cell.mask__bits16 := c__cell.mask__bits16 <<% 4;
         c__cell.seen__flag := not c__cell.seen__flag;
         print(c__cell);
-        print(c__cell.grid__count_i[1]);
+        print(c__cell.grid__count_i[first + 1]);
         print(c__cell.label__text.size());
         print(c__cell.path__point);
         show_point(c__cell.near__point_n, ORIGIN__POINT);
@@ -726,28 +726,28 @@ procedure main(void) {
         show_count(q__count_ni, zero__count_i);
         show_point(last__point_n, ORIGIN__POINT);
         visit(p__point);
-        visit(c__cell.path__point[1]);
+        visit(c__cell.path__point[first + 1]);
         print(visits__count_i);
         show_point(last__point_n, ORIGIN__POINT);
         start context_cells {
             variable cells__cell[2] := { all c__cell };
-            cells__cell[0].at__point := ORIGIN__POINT;
-            print(cells__cell[0] == cells__cell[1]);
-            cells__cell[0] := cells__cell[1];
-            print(cells__cell[0] == cells__cell[1]);
+            cells__cell[first].at__point := ORIGIN__POINT;
+            print(cells__cell[first] == cells__cell[first + 1]);
+            cells__cell[first] := cells__cell[first + 1];
+            print(cells__cell[first] == cells__cell[first + 1]);
             start context_each for each__cell in cells__cell {
-                cells__cell[1].best__count_ni := null;
+                cells__cell[first + 1].best__count_ni := null;
                 show_count(each__cell.best__count_ni, -1);
                 restart context_each;
             } end context_each
-            show_count(cells__cell[1].best__count_ni, -1);
-            gates__gate_n[1] := OR__GATE;
-            show_gate(gates__gate_n[1], AND__GATE);
-            show_gate(gates__gate_n[2], NOT__GATE);
+            show_count(cells__cell[first + 1].best__count_ni, -1);
+            gates__gate_n[first + 1] := OR__GATE;
+            show_gate(gates__gate_n[first + 1], AND__GATE);
+            show_gate(gates__gate_n[first + 2], NOT__GATE);
             null := cell_at__cell(ORIGIN__POINT);
-            flags__flag_n[0] := null;
-            show_flag(flags__flag_n[0], false);
-            show_flag(flags__flag_n[1], false);
+            flags__flag_n[first] := null;
+            show_flag(flags__flag_n[first], false);
+            show_flag(flags__flag_n[first + 1], false);
             leave context_cells;
         } end context_cells
         leave context_rest;
@@ -788,12 +788,12 @@ fn record_errors_match_the_vm() {
         best__count_ni := null,
     };
     variable i__count_i := 3;
-    my__car.history__count_i[i__count_i] := 1;
+    my__car.history__count_i[first + i__count_i] := 1;
 ",
     );
     typed_fails("field_bounds", &wheel, "L1001", 13);
     let text = wheel.replace(
-        "my__car.history__count_i[i__count_i] := 1;",
+        "my__car.history__count_i[first + i__count_i] := 1;",
         "my__car.name__text := \"a long name\";",
     );
     let o = typed_fails("field_text", &text, "L1011", 13);
@@ -801,8 +801,8 @@ fn record_errors_match_the_vm() {
         .stderr
         .contains("cannot store 11 items into an array of 8"));
     let read = wheel.replace(
-        "my__car.history__count_i[i__count_i] := 1;",
-        "print(my__car.history__count_i[i__count_i]);",
+        "my__car.history__count_i[first + i__count_i] := 1;",
+        "print(my__car.history__count_i[first + i__count_i]);",
     );
     typed_fails("read_bounds", &read, "L1001", 13);
     let contract = format!(
@@ -1363,39 +1363,39 @@ procedure main(void) {
         "b",
     };
     variable counts__tag_to_count_i_map[3] := {};
-    variable word__text[8] := line__text[2 for 2];
-    grid__count_i[1][2] := 5;
-    grid__count_i[2][0] := 7;
-    print(row_total__count_i(grid__count_i[1][1 for 3]));
-    print(grid__count_i[1 for 2]);
-    start context_rows for row__count_i in grid__count_i[1 for all] {
+    variable word__text[8] := line__text[first + 2 for 2];
+    grid__count_i[first + 1][first + 2] := 5;
+    grid__count_i[first + 2][first] := 7;
+    print(row_total__count_i(grid__count_i[first + 1][first + 1 for 3]));
+    print(grid__count_i[first + 1 for 2]);
+    start context_rows for row__count_i in grid__count_i[first + 1 for all] {
         print(row_total__count_i(row__count_i));
         restart context_rows;
     } end context_rows
     print(word__text);
     print(word__text.size());
-    word__text := line__text[5 for 2];
+    word__text := line__text[first + 5 for 2];
     print(word__text);
-    print(line__text[2 for 2] == word__text[0 for 2]);
-    print(line__text[2 for 2] != "13");
-    show_count(line__text[2 for all].parse_integer(), 0);
-    show_count(line__text[5 for all].parse_integer(), 0);
-    show_count(line__text[12 for all].parse_integer(), 0);
-    print(line__text[8 for all].parse_integer() is null);
+    print(line__text[first + 2 for 2] == word__text[first for 2]);
+    print(line__text[first + 2 for 2] != "13");
+    show_count(line__text[first + 2 for all].parse_integer(), 0);
+    show_count(line__text[first + 5 for all].parse_integer(), 0);
+    show_count(line__text[first + 12 for all].parse_integer(), 0);
+    print(line__text[first + 8 for all].parse_integer() is null);
     print(line__text.parse_integer() is null);
-    print(line__text[5 for 1].parse_integer() is null);
+    print(line__text[first + 5 for 1].parse_integer() is null);
     show_count(line__text.find("  "), -1);
     show_count(line__text.find(" "), -1);
     show_count(line__text.find("abc"), -1);
     print(line__text.find("abcd") is null);
-    print(line__text[16 for all].find(" ") is null);
+    print(line__text[first + 16 for all].find(" ") is null);
     print(line__text.starts_with(" "));
-    print(line__text[2 for all].starts_with("12 -"));
-    print(line__text[2 for 1].starts_with("12"));
+    print(line__text[first + 2 for all].starts_with("12 -"));
+    print(line__text[first + 2 for 1].starts_with("12"));
     print(names__tag);
-    print(more__tag[1] == "z  ");
-    names__tag[0] := line__text[8 for 3];
-    print(names__tag[0]);
+    print(more__tag[first + 1] == "z  ");
+    names__tag[first] := line__text[first + 8 for 3];
+    print(names__tag[first]);
     print(first_or_default__tag(maybe__tag_n));
     maybe__tag_n := "xy";
     print(first_or_default__tag(maybe__tag_n));
@@ -1407,7 +1407,7 @@ procedure main(void) {
     print(tags__tag_set);
     show_count(tags__tag_set.index_of("ab"), -1);
     counts__tag_to_count_i_map["a"] := 1;
-    counts__tag_to_count_i_map[line__text[8 for 1]] := 2;
+    counts__tag_to_count_i_map[line__text[first + 8 for 1]] := 2;
     show_count(counts__tag_to_count_i_map["a  "], 0);
     print(counts__tag_to_count_i_map);
     start context_keys for key__tag in counts__tag_to_count_i_map {
@@ -1524,14 +1524,14 @@ fn text_and_collection_errors_match_the_vm() {
     for (name, body, code, at) in [
         (
             "fit_view",
-            format!("{line}    variable t__tag := line__text[0 for 5];\n    print(t__tag);\n"),
+            format!("{line}    variable t__tag := line__text[first for 5];\n    print(t__tag);\n"),
             "L1011",
             3,
         ),
         (
             "fit_field",
             format!(
-                "{line}    variable e__entry := Entry {{\n        name__tag := line__text[0 for 4],\n        \
+                "{line}    variable e__entry := Entry {{\n        name__tag := line__text[first for 4],\n        \
                  rank__count_ni := null,\n        marks__count_i := {{ all 0 }},\n    }};\n    print(e__entry);\n"
             ),
             "L1011",
@@ -1541,20 +1541,20 @@ fn text_and_collection_errors_match_the_vm() {
             "fit_key",
             format!(
                 "    variable m__tag_to_count_i_map[2] := {{}};\n{line}    \
-                 m__tag_to_count_i_map[line__text[0 for 4]] := 1;\n"
+                 m__tag_to_count_i_map[line__text[first for 4]] := 1;\n"
             ),
             "L1011",
             4,
         ),
         (
             "view_declared",
-            format!("{line}    variable w__text[2] := line__text[0 for 5];\n    print(w__text);\n"),
+            format!("{line}    variable w__text[2] := line__text[first for 5];\n    print(w__text);\n"),
             "L0620",
             3,
         ),
         (
             "view_compared",
-            format!("{line}    print(line__text[0 for 2] == line__text[0 for 3]);\n"),
+            format!("{line}    print(line__text[first for 2] == line__text[first for 3]);\n"),
             "L1011",
             3,
         ),
@@ -1633,6 +1633,24 @@ fn aoc_2016_fixes_match_the_vm() {
     for (k, (src, code, line)) in shared::row_errors().into_iter().enumerate() {
         fails(&format!("row_error{k}"), &src, &[], code, line);
     }
+}
+
+/// Every anchor of R99 natively (`first`, `last`, `x.size()`, and
+/// `restarts()`, with and without a count), and a position before `first`.
+#[test]
+fn anchored_positions_match_the_vm() {
+    recipes_ok(
+        "anchors",
+        &shared::anchors_program(),
+        &[],
+        shared::ANCHORS_OUTPUT,
+    );
+    let src = shared::main_with(
+        "    variable xs__count_i[2] := { all 0 };
+    print(xs__count_i[first - 1]);
+",
+    );
+    fails("before_first", &src, &[], "L1001", 3);
 }
 
 /// `last` (R99) and `return ... if` guards (R91) natively: indices, rows,

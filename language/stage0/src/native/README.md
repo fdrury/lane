@@ -127,7 +127,9 @@ register:
   bounds are checked when the view is made, with the VM's messages
   (L1001). A view declared into a text array is padded; longer stops
   with L0620, as in the VM.
-- **`last`** (R99) is the `.length` of what is indexed, less one: a
+- **Anchors** (R99): `first` is 0 (`xor eax, eax`); `x.size()` and
+  `restarts()` are compiled as everywhere else. `last` is the `.length`
+  of what is indexed, less one: a
   constant for a declared array, the length slot of a parameter or view.
   It is compiled as that `.length` expression, so a call's result is
   computed again for its length, as in the VM.

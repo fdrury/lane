@@ -25,7 +25,7 @@ syn keyword laneControl     in return start end leave restart if else for compar
 syn keyword laneOperator    and or not xor rem mod is
 syn keyword laneContract    requires ensures
 syn keyword laneLiteral     true false null
-syn keyword laneOther       out all last use
+syn keyword laneOther       out all first last use
 syn keyword laneCollection  queue set map
 " Planned keywords (not reserved by the compiler yet).
 syn keyword laneDeclaration outcome

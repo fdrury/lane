@@ -286,7 +286,7 @@ fn stores_need_the_destination_unit() {
         "    variable q__metres_i_set[2] := {};\n    print(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    print(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.
-        "    variable ts__seconds_i[2] := { all 0 };\n    variable g__metres_i[2][2] := { all 0 };\n    g__metres_i[1] := ts__seconds_i;\n",
+        "    variable ts__seconds_i[2] := { all 0 };\n    variable g__metres_i[2][2] := { all 0 };\n    g__metres_i[first + 1] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_ni := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2] := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
@@ -340,20 +340,24 @@ fn indices_and_sizes_are_counts() {
     let decls = "    variable d__metres_i := 1;\n    variable a__count_i[4] := { all 0 };\n    variable line__text[8] := \"abcdefgh\";\n";
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
-        "    a__count_i[2] := a__count_i[to_count(d__metres_i)];\n",
+        "    a__count_i[first + 2] := a__count_i[first + to_count(d__metres_i)];\n",
         "    a__count_i[last - 1] := a__count_i[last];\n",
         "    print(line__text[last - 3 for 2]);\n",
     ] {
         assert!(check(fine).is_empty(), "{fine}: {:?}", check(fine));
     }
+    // The arithmetic after an anchor (R99) is in counts.
     for bad in [
-        "    a__count_i[d__metres_i] := 1;\n",
-        "    print(line__text[d__metres_i]);\n",
-        "    print(line__text[d__metres_i for 2]);\n",
-        "    print(line__text[0 for d__metres_i]);\n",
+        "    a__count_i[first + d__metres_i] := 1;\n",
+        "    print(line__text[last - d__metres_i]);\n",
+        "    print(line__text[first + d__metres_i for 2]);\n",
     ] {
-        assert_eq!(check(bad), vec!["L0714"], "{bad}");
+        assert_eq!(check(bad), vec!["L0712"], "{bad}");
     }
+    assert_eq!(
+        check("    print(line__text[first for d__metres_i]);\n"),
+        vec!["L0714"]
+    );
     assert_eq!(
         codes("constant SIZE__METRES_I := 3;\nvariable a__count_i[SIZE__METRES_I] := { all 0 };\n"),
         vec!["L0714"]
