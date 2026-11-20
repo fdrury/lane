@@ -1,0 +1,13 @@
+// Readings and differences (R101) for the examples in this folder. A
+// reading is a point on a scale whose 0 is a choice (a temperature, a time
+// stamp); its difference unit, after `of`, measures how far apart two
+// readings are. The offset is where the reading's 0 is, in the difference
+// unit: 0 celsius is 273.15 kelvin above absolute zero.
+unit kelvin;
+unit rankine equals 5/9 kelvin;
+unit centikelvin equals 1/100 kelvin;
+unit celsius is point of kelvin offset 27315/100;
+unit fahrenheit is point of rankine offset 45967/100;
+unit absolute_centikelvin is point of centikelvin;
+// `seconds` is declared in units.recipe.
+unit timestamp_seconds is point of seconds;

@@ -889,21 +889,30 @@ fn units_are_compile_time_only() {
 }
 
 /// Unit conversions (R25): the same exact factors and the same rounding
-/// (ties to even) as the VM, through a 128-bit product.
+/// (down, up, and to nearest with ties to even) as the VM, through a
+/// 128-bit product.
 #[test]
 fn unit_conversions_match_the_vm() {
     let recipes = crate::units::tests::conversions();
     let (src, out) = crate::units::tests::conversion_program();
     recipes_ok("conversions", &src, &recipes, out);
     // The product needs more than 64 bits, the result doesn't; the
-    // smallest and largest whole numbers.
+    // smallest and largest whole numbers, in each direction.
     let wide = "procedure main(void) {
     variable f__feet_i := 9223372036854775807;
-    variable m__metres_i := f__feet_i;
+    variable m__metres_i := f__feet_i.round_nearest();
     variable k__kilometres_i := -9223372036854775;
     print(m__metres_i);
+    m__metres_i := f__feet_i.round_down();
+    print(m__metres_i);
+    m__metres_i := f__feet_i.round_up();
+    print(m__metres_i);
     f__feet_i := -9223372036854775807 - 1;
-    m__metres_i := f__feet_i;
+    m__metres_i := f__feet_i.round_nearest();
+    print(m__metres_i);
+    m__metres_i := f__feet_i.round_down();
+    print(m__metres_i);
+    m__metres_i := f__feet_i.round_up();
     print(m__metres_i);
     m__metres_i := k__kilometres_i;
     print(m__metres_i);
@@ -914,7 +923,74 @@ fn unit_conversions_match_the_vm() {
         "conversions_wide",
         wide,
         &recipes,
-        "2811283796833335666\n-2811283796833335666\n-9223372036854775000\n",
+        "2811283796833335666\n2811283796833335665\n2811283796833335666\n\
+         -2811283796833335666\n-2811283796833335667\n-2811283796833335666\n\
+         -9223372036854775000\n",
+    );
+}
+
+/// Readings and differences (R101): a reading converts by its scale and
+/// offset (a 128-bit product plus the offset), a difference by its scale,
+/// rounded as written, as on the VM.
+#[test]
+fn readings_match_the_vm() {
+    let recipes = crate::units::tests::readings();
+    let (src, out) = crate::units::tests::reading_program();
+    recipes_ok("readings", &src, &recipes, out);
+    // The product needs more than 64 bits; the offset is added to all 128.
+    let wide = "procedure main(void) {
+    variable c__celsius_i := 5000000000000000001;
+    variable f__fahrenheit_i := c__celsius_i.round_down();
+    print(f__fahrenheit_i);
+    f__fahrenheit_i := c__celsius_i.round_up();
+    print(f__fahrenheit_i);
+    c__celsius_i := -5000000000000000001;
+    f__fahrenheit_i := c__celsius_i.round_down();
+    print(f__fahrenheit_i);
+    f__fahrenheit_i := c__celsius_i.round_up();
+    print(f__fahrenheit_i);
+    f__fahrenheit_i := -9223372036854775807 - 1;
+    c__celsius_i := f__fahrenheit_i.round_down();
+    print(c__celsius_i);
+    c__celsius_i := f__fahrenheit_i.round_nearest();
+    print(c__celsius_i);
+    f__fahrenheit_i := 9223372036854775807;
+    c__celsius_i := f__fahrenheit_i.round_up();
+    print(c__celsius_i);
+    c__celsius_i := f__fahrenheit_i.round_nearest();
+    print(c__celsius_i);
+    return;
+}
+";
+    recipes_ok(
+        "readings_wide",
+        wide,
+        &recipes,
+        "9000000000000000033\n9000000000000000034\n\
+         -8999999999999999970\n-8999999999999999969\n\
+         -5124095576030431023\n-5124095576030431022\n\
+         5124095576030430987\n5124095576030430986\n",
+    );
+    // A converted reading beyond 64 bits stops with L1009, as on the VM
+    // beyond 128.
+    let src = "procedure main(void) {
+    variable c__celsius_i := 9000000000000000000;
+    variable f__fahrenheit_i := 0;
+    print(1);
+    f__fahrenheit_i := c__celsius_i.round_down();
+    print(f__fahrenheit_i);
+    return;
+}
+";
+    let dir = Dir::new("reading_overflow", &[]);
+    let o = native_with("reading_overflow", src, &recipes, "main", &dir.0);
+    assert_eq!(o.stdout, "1\n");
+    assert_eq!(error_at(&o), ("L1009".to_string(), 5), "{}", o.stderr);
+    assert!(
+        o.stderr
+            .contains("arithmetic overflow converting celsius to fahrenheit"),
+        "{}",
+        o.stderr
     );
 }
 
@@ -956,12 +1032,19 @@ fn conversions_beyond_64_bits_stop() {
     let src = "procedure main(void) {
     variable i__inches_i := 9223372036854775807;
     variable h__half_metres_i := 0;
-    h__half_metres_i := i__inches_i;
+    h__half_metres_i := i__inches_i.round_nearest();
+    print(h__half_metres_i);
+    h__half_metres_i := i__inches_i.round_down();
     print(h__half_metres_i);
     return;
 }
 ";
-    recipes_ok("conversion_fits", src, &recipes, "468547299472222611\n");
+    recipes_ok(
+        "conversion_fits",
+        src,
+        &recipes,
+        "468547299472222611\n468547299472222610\n",
+    );
 }
 
 /// The dual-engine tests of `main.rs` for these features, natively.

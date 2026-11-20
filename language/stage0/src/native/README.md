@@ -190,16 +190,19 @@ hands the caller's destination straight to `f`.
 ## Unit conversions
 
 Units are checked when compiling (R96); what reaches code generation is
-a conversion node (`ExprKind::Convert`, R25) around a whole number stored
-where a unit of the same dimension and another scale is wanted. It is
-compiled like the VM's `Interp::convert`: `imul` by the factor's
-numerator into the 128-bit rdx:rax, then the magnitude is divided by the
-denominator with an unsigned `div` (its high half is checked against the
-denominator first, so `div` can't fault), rounded to the nearest whole
-number with ties to even, and given its sign back. A result outside
-64 bits stops with L1009 ("arithmetic overflow converting feet to
-metres"), at the same point as the VM would, which stops only beyond
-128 bits.
+a conversion node (`ExprKind::Convert`, R25, R101) around a whole number
+stored where a unit of the same dimension and another scale (or, for a
+reading, another zero) is wanted: `(v × num + add) / den` with the
+rounding the program wrote. It is compiled like the VM's
+`Interp::convert`: `imul` by `num` into the 128-bit rdx:rax, a reading's
+offset added to all 128 bits (`add`, then `adc` of its sign), then the
+magnitude is divided by `den` with an unsigned `div` (its high half is
+checked against the divisor first, so `div` can't fault). The quotient
+is rounded by the remainder and the sign: to nearest with ties to even,
+down (a negative value with a remainder grows in magnitude), or up (a
+positive one does), then given its sign back. A result outside 64 bits
+stops with L1009 ("arithmetic overflow converting feet to metres"), at
+the same point as the VM would, which stops only beyond 128 bits.
 
 ## Code generation
 

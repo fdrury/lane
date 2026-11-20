@@ -228,9 +228,9 @@ pub struct Ir {
     label_sets: Vec<Vec<OnLabel>>,
     /// The kind of each collection made by `MakeCollection`.
     specs: Vec<Spec>,
-    /// Each unit conversion: the factor's numerator and denominator, and
-    /// the units, for messages.
-    conversions: Vec<(i64, i64, String, String)>,
+    /// Each unit conversion: `num`, `add`, `den`, the rounding, and the
+    /// units, for messages (`ExprKind::Convert`).
+    conversions: Vec<(i64, i64, i64, Rounding, String, String)>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -981,14 +981,16 @@ impl Compiler {
             ExprKind::Convert {
                 value,
                 num,
+                add,
                 den,
+                rounding,
                 from,
                 to,
             } => {
                 self.expr(value);
                 self.ir
                     .conversions
-                    .push((*num, *den, from.clone(), to.clone()));
+                    .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
                 let id = (self.ir.conversions.len() - 1) as u32;
                 self.emit(Op::Convert(id), e.span);
             }
@@ -1711,9 +1713,9 @@ impl<'a> Vm<'a> {
                     self.stack.push(Value::Array(items));
                 }
                 Op::Convert(id) => {
-                    let (num, den, from, to) = &self.ir.conversions[*id as usize];
+                    let (num, add, den, rounding, from, to) = &self.ir.conversions[*id as usize];
                     let v = self.pop();
-                    let v = Interp::convert(v, *num, *den, from, to, span)?;
+                    let v = Interp::convert(v, *num, *add, *den, *rounding, from, to, span)?;
                     self.stack.push(v);
                 }
             }

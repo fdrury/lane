@@ -1444,13 +1444,17 @@ impl<'a> Interp<'a> {
         Ok(Value::Bits { value, width })
     }
 
-    /// A unit conversion (R25), shared with the VM: `v * num / den`, computed
-    /// exactly and rounded once to the nearest whole number, ties to even
-    /// (unbiased, and the IEEE 754 default). `null` stays `null`.
+    /// A unit conversion (R25, R101), shared with the VM:
+    /// `(v * num + add) / den`, computed exactly and rounded once in the
+    /// direction the program wrote (down, up, or nearest with ties to even).
+    /// `null` stays `null`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn convert(
         v: Value,
         num: i64,
+        add: i64,
         den: i64,
+        rounding: Rounding,
         from: &str,
         to: &str,
         span: Span,
@@ -1473,17 +1477,11 @@ impl<'a> Interp<'a> {
                 format!("arithmetic overflow converting {from} to {to}"),
             )
         };
-        let p = x.checked_mul(num as i128).ok_or_else(overflow)?;
-        let den = den as i128;
-        let (q, r) = (p / den, (p % den).abs());
-        // `r` against `den - r`: below half, above half, or a tie.
-        let up = match r.cmp(&(den - r)) {
-            std::cmp::Ordering::Less => false,
-            std::cmp::Ordering::Greater => true,
-            std::cmp::Ordering::Equal => q % 2 != 0,
-        };
-        let q = if up { q + p.signum() } else { q };
-        Ok(Value::Int(q))
+        let p = x
+            .checked_mul(num as i128)
+            .and_then(|p| p.checked_add(add as i128))
+            .ok_or_else(overflow)?;
+        Ok(Value::Int(rounding.divide(p, den as i128)))
     }
 
     fn eval(&mut self, e: &Expr) -> R<Value> {
@@ -1491,12 +1489,14 @@ impl<'a> Interp<'a> {
             ExprKind::Convert {
                 value,
                 num,
+                add,
                 den,
+                rounding,
                 from,
                 to,
             } => {
                 let v = self.eval(value)?;
-                Self::convert(v, *num, *den, from, to, e.span)
+                Self::convert(v, *num, *add, *den, *rounding, from, to, e.span)
             }
             ExprKind::Int(s) => s
                 .parse::<i128>()

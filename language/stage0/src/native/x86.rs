@@ -100,6 +100,7 @@ pub enum Cond {
 pub enum Alu {
     Add = 0,
     Or = 1,
+    Adc = 2,
     And = 4,
     Sub = 5,
     Xor = 6,
@@ -519,7 +520,7 @@ impl Asm {
 
     // ----- arithmetic and logic -----
 
-    /// `op dst, src` for add, or, and, sub, xor, cmp.
+    /// `op dst, src` for add, or, adc, and, sub, xor, cmp.
     pub fn alu_rr(&mut self, op: Alu, w: Width, dst: Reg, src: Reg) {
         self.op_rr(
             w.rex_w(),
@@ -802,6 +803,8 @@ mod tests {
     #[test]
     fn alu_forms() {
         check!("48 01 D8", |a| a.alu_rr(Alu::Add, W64, Rax, Rbx));
+        check!("48 11 CA", |a| a.alu_rr(Alu::Adc, W64, Rdx, Rcx));
+        check!("48 83 D2 FF", |a| a.alu_ri(Alu::Adc, W64, Rdx, -1));
         check!("48 29 D8", |a| a.alu_rr(Alu::Sub, W64, Rax, Rbx));
         check!("48 21 D1", |a| a.alu_rr(Alu::And, W64, Rcx, Rdx));
         check!("48 09 C8", |a| a.alu_rr(Alu::Or, W64, Rax, Rcx));

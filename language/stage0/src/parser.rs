@@ -8,7 +8,10 @@
 //! record    := "record" TYPE "{" (NAME ("[" INT "]")* ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
-//! unit      := "unit" NAME ("is" expr | "equals" expr expr)? ";"  -- units, `*`, `/` (R96); factor (R25)
+//! unit      := "unit" NAME ("is" expr | "equals" expr expr
+//!                          | "is" "point" "of" NAME ("offset" expr)?)? ";"
+//!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101),
+//!              -- where `point`, `of`, and `offset` are contextual words
 //! item      := decl | function
 //! decl      := ("constant" | "variable") NAME ("[" expr "]")* ":=" init ";"
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
@@ -435,12 +438,30 @@ impl<'a> Parser<'a> {
     /// or `unit feet equals 381/1250 metres;` (R25). The definition and the
     /// factor are ordinary expressions, so `*`, `/`, and parentheses follow
     /// R14; the checker allows only units in a definition and an exact
-    /// positive number in a factor.
+    /// positive number in a factor. `unit celsius is point of kelvin offset
+    /// 27315/100;` declares a reading scale (R101); `point`, `of`, and
+    /// `offset` mean something only there, so they aren't reserved (a
+    /// record may still be called `Point`).
     fn unit_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `unit`
         let name = self.name("a unit name, such as `metres`")?;
         let mut factor = None;
-        let definition = if self.eat_kw(Kw::Is) {
+        let (mut point_of, mut offset) = (None, None);
+        let word = |t: &Tok, w: &str| matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case(w));
+        let definition = if self.at_kw(Kw::Is)
+            && word(self.peek_at(1), "point")
+            && word(self.peek_at(2), "of")
+        {
+            self.bump();
+            self.bump();
+            self.bump();
+            point_of = Some(self.name("the difference unit of the reading, such as `kelvin`")?);
+            if word(self.peek(), "offset") {
+                self.bump();
+                offset = Some(self.expr()?);
+            }
+            None
+        } else if self.eat_kw(Kw::Is) {
             Some(self.expr()?)
         } else if self.eat_kw(Kw::Equals) {
             factor = Some(self.expr()?);
@@ -455,12 +476,14 @@ impl<'a> Parser<'a> {
         };
         let end = self.expect(
             Tok::Semi,
-            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, or `unit feet equals 381/1250 metres;`)",
+            "`;` (a unit is `unit metres;`, `unit metres_per_second is metres / seconds;`, `unit feet equals 381/1250 metres;`, or `unit celsius is point of kelvin offset 27315/100;`)",
         )?;
         Ok(Item::Unit(UnitDecl {
             name,
             definition,
             factor,
+            point_of,
+            offset,
             file: None,
             span: start.to(end),
         }))

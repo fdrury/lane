@@ -50,7 +50,7 @@ fn shared_keywords() -> Vec<Keyword> {
             let field = |name| item.get(name).and_then(Json::as_str).unwrap().to_string();
             let status = field("status");
             assert!(
-                status == "current" || status == "planned",
+                status == "current" || status == "planned" || status == "contextual",
                 "bad status {status}"
             );
             Keyword {
@@ -65,6 +65,8 @@ fn shared_keywords() -> Vec<Keyword> {
     // There is no null default (R91).
     assert!(!keywords.iter().any(|k| k.word == "otherwise"));
     assert!(keywords.iter().any(|k| k.word == "outcome" && k.planned));
+    // A reading scale's words (R101) are in use but not reserved.
+    assert!(keywords.iter().any(|k| k.word == "point" && !k.planned));
     keywords
 }
 

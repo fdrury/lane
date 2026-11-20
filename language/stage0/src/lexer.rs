@@ -90,18 +90,24 @@ impl KeywordKind {
 }
 
 /// One entry of the shared keyword list. `token` is the lexer's keyword for
-/// a current keyword, and `None` for a planned one. Planned keywords are not
-/// reserved yet, so they still lex as names.
+/// a current keyword, and `None` for a planned or contextual one. Planned
+/// keywords are not reserved yet, so they still lex as names. Contextual
+/// ones are in use, but mean something only in one construct, which the
+/// parser recognizes (`point`, `of`, and `offset` in a reading scale,
+/// R101), so they aren't reserved either: a record may be called `Point`.
 pub struct KeywordEntry {
     pub word: &'static str,
     pub kind: KeywordKind,
     pub token: Option<Kw>,
+    pub contextual: bool,
 }
 
 impl KeywordEntry {
     pub fn status(&self) -> &'static str {
         if self.token.is_some() {
             "current"
+        } else if self.contextual {
+            "contextual"
         } else {
             "planned"
         }
@@ -113,6 +119,7 @@ const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEnt
         word,
         kind,
         token: Some(token),
+        contextual: false,
     }
 }
 
@@ -121,6 +128,16 @@ const fn planned(word: &'static str, kind: KeywordKind) -> KeywordEntry {
         word,
         kind,
         token: None,
+        contextual: false,
+    }
+}
+
+const fn contextual(word: &'static str, kind: KeywordKind) -> KeywordEntry {
+    KeywordEntry {
+        word,
+        kind,
+        token: None,
+        contextual: true,
     }
 }
 
@@ -174,6 +191,11 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("unit", KeywordKind::Declaration, Kw::Unit),
     // A unit's conversion (R25): `unit feet equals 381/1250 metres;`.
     current("equals", KeywordKind::Declaration, Kw::Equals),
+    // A reading scale (R101): `unit celsius is point of kelvin offset
+    // 27315/100;`. Words only there, so not reserved.
+    contextual("point", KeywordKind::Declaration),
+    contextual("of", KeywordKind::Declaration),
+    contextual("offset", KeywordKind::Declaration),
     current("queue", KeywordKind::Collection, Kw::Queue),
     current("set", KeywordKind::Collection, Kw::Set),
     current("map", KeywordKind::Collection, Kw::Map),

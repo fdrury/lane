@@ -1,0 +1,49 @@
+// Readings and differences (R101), with the units in readings.recipe:
+//   lane run temperature.lane --start main
+//   lane units temperature.lane      (lists each conversion, and how it rounds)
+//
+// A temperature or a time stamp is a reading: a point on a scale whose 0
+// is a choice. Reading minus reading is a difference (kelvin, seconds);
+// reading plus or minus a difference is a reading; adding two readings,
+// or multiplying, dividing, or negating one, is an error. A reading
+// converts by the scale and the offset (celsius to fahrenheit is times
+// 9/5, then plus 32); a difference by the scale only (kelvin to rankine is
+// times 9/5). A conversion that can leave a fraction says how to round
+// (R25).
+
+// How much warmer it got: the difference of two readings.
+function warming__kelvin_i(morning__celsius_i, noon__celsius_i) {
+    return noon__celsius_i - morning__celsius_i;
+}
+
+procedure main(void) {
+    constant MORNING__CELSIUS_I := -3;
+    constant NOON__CELSIUS_I := 12;
+    variable rise__kelvin_i := warming__kelvin_i(MORNING__CELSIUS_I, NOON__CELSIUS_I);
+    // A difference converts by the scale only: 15 kelvin is 27 rankine.
+    variable rise__rankine_i := rise__kelvin_i.round_nearest();
+    // A reading converts by the scale and the offset: -3 celsius is 26.6
+    // fahrenheit, rounded down to 26 and up to 27.
+    variable low__fahrenheit_i := MORNING__CELSIUS_I.round_down();
+    variable high__fahrenheit_i := MORNING__CELSIUS_I.round_up();
+    // 26 fahrenheit is -3.33 celsius: down (toward negative infinity) is -4.
+    variable back__celsius_i := low__fahrenheit_i.round_down();
+    // Exact, so implicit: -3 celsius is 270.15 kelvin above absolute zero,
+    // or 27015 hundredths.
+    variable morning__absolute_centikelvin_i := MORNING__CELSIUS_I;
+    // A reading minus a difference is a reading again.
+    variable evening__celsius_i := NOON__CELSIUS_I - rise__kelvin_i;
+    // Time stamps are readings too: their difference is a duration.
+    variable takeoff__timestamp_seconds_i := 36000;
+    variable landing__timestamp_seconds_i := takeoff__timestamp_seconds_i + 9000;
+    variable flight__seconds_i := landing__timestamp_seconds_i - takeoff__timestamp_seconds_i;
+    print(rise__kelvin_i);
+    print(rise__rankine_i);
+    print(low__fahrenheit_i);
+    print(high__fahrenheit_i);
+    print(back__celsius_i);
+    print(morning__absolute_centikelvin_i);
+    print(evening__celsius_i);
+    print(flight__seconds_i);
+    return;
+}

@@ -19,6 +19,8 @@ syn case match
 
 " --- Keywords --------------------------------------------------------------
 syn keyword laneDeclaration constant variable function procedure void record choice type unit equals
+" Contextual keywords: words only in a reading scale (R101), not reserved.
+syn keyword laneDeclaration point of offset
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is
 syn keyword laneContract    requires ensures

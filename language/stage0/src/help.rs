@@ -48,29 +48,39 @@ COMMANDS
   RECIPES: check, run, and build first read every `.recipe` file in the
       program's folder. A recipe declares the records (grouped values),
       choices (named alternatives), and units that the programs in its
-      folder share. Lane ships no units: `unit metres;` declares one, and
+      folder share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
-      and `unit feet equals 381/1250 metres;` one that converts.
-      A value's unit is in its name (`speed__metres_per_second_i`), and
-      the checker makes sure the arithmetic agrees with it. A value
-      stored where another unit of the same kind is wanted (feet into
-      metres) is converted there, by the exact factor, rounded once to
-      the nearest whole number (ties to even); `+`, `-`, and comparisons
-      never convert, so store one side first.
+      `unit feet equals 381/1250 metres;` one that converts, and
+      `unit celsius is point of kelvin offset 27315/100;` a scale of
+      readings (points such as temperatures or time stamps), whose
+      differences are kelvin. A value's unit is in its name
+      (`speed__metres_per_second_i`), and the checker makes sure the
+      arithmetic agrees with it: a reading minus a reading is a
+      difference, a reading plus a difference is a reading, and adding
+      two readings is an error. A value stored where another unit of the
+      same kind is wanted (feet into metres) is converted there, by the
+      exact factor (and a reading's offset). An exact conversion is
+      implicit; one that can round says how, after the value:
+          variable d__metres_i := distance__feet_i.round_down();
+      or `.round_up()`, or `.round_nearest()` (ties to even). Down is
+      toward negative infinity, so -2.5 becomes -3. `+`, `-`, and
+      comparisons never convert, so store one side first.
 
   units <file.lane>
-      Lists the units the program's recipes declare, every place a value
-      is converted to another unit (with the exact factor, and whether it
-      can round), and every place the program deliberately strips a unit
-      with `to_count(...)`.
+      Lists the units the program's recipes declare (readings with their
+      offset), every place a value is converted to another unit (with
+      the exact arithmetic, and whether it is exact or how it rounds),
+      and every place the program deliberately strips a unit with
+      `to_count(...)`.
 
   explain <CODE>
       Full explanation of an error code, with how to fix it.
 
   keywords [--json]
-      Lists every keyword with its kind, marked current or planned
-      (planned ones are not reserved yet). Editor syntax colouring in
-      editors/ is checked against this list.
+      Lists every keyword with its kind, marked current, contextual, or
+      planned (contextual ones mean something in one construct only, and
+      neither they nor planned ones are reserved). Editor syntax colouring
+      in editors/ is checked against this list.
 
   preheat
       Checks your installation and explains anything that is wrong.

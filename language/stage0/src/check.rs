@@ -480,6 +480,10 @@ impl Checker {
             } if Method::find(&method.norm).is_some() => {
                 self.lang_method_ty(receiver, Method::find(&method.norm).expect("checked"))
             }
+            // `x.round_down()`: `x`, rounded where it converts (R25).
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if Rounding::from_method(&method.norm).is_some() => self.ty_of(receiver, proofs),
             ExprKind::View { base, .. } => Ty {
                 nullable: false,
                 ..self.ty_of(base, proofs)
@@ -662,7 +666,10 @@ impl Checker {
     }
 
     fn declare_global(&mut self, name: &Name, sym: Sym) {
-        if builtins::find(&name.norm).is_some() || Method::find(&name.norm).is_some() {
+        if builtins::find(&name.norm).is_some()
+            || Method::find(&name.norm).is_some()
+            || Rounding::from_method(&name.norm).is_some()
+        {
             self.err(
                 "L0604",
                 name.span,
@@ -2838,6 +2845,28 @@ impl Checker {
     ) {
         if let Some(m) = Method::find(&method.norm) {
             self.lang_method(receiver, m, method, args, span);
+            return;
+        }
+        if Rounding::from_method(&method.norm).is_some() {
+            // How a conversion rounds (R25); the unit checker decides
+            // whether there is a conversion to round.
+            self.read(receiver);
+            self.need_value(receiver);
+            for a in args {
+                self.read(a);
+            }
+            if !args.is_empty() {
+                self.err_help(
+                    "L0808",
+                    method.span,
+                    format!("`{}` takes no arguments", method.text),
+                    format!(
+                        "write the rounding after the value that converts: `{}.{}()`",
+                        expr_text(receiver),
+                        method.text
+                    ),
+                );
+            }
             return;
         }
         if self.lookup(&method.norm).is_none() {

@@ -67,7 +67,9 @@ with a VM, a tree-walking interpreter, and a first native back end
 - **Nothing hidden.** No operator precedence, no untraceable optimisations,
   and no representation changes behind the programmer's back.
   Conversions between units, declared once in `.recipe` files, are the
-  one deliberate implicit step (R25), and every one is reported.
+  one deliberate implicit step, and only when the compiler proves them
+  exact; one that can round says how, after the value (R25). Every one
+  is reported.
 - **Explicit, reviewable control flow.** Every loop and conditional is a
   named context with explicit exits.
 - **English keywords**, each with one meaning and no false friends
@@ -108,7 +110,7 @@ meaning.
 | R22 | Integers declare only a range. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; review concerns open |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_down()`, `.round_up()`, or `.round_nearest()` (ties to even). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implicit rounding implemented, rounding methods being built |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_down()`, `.round_up()`, or `.round_nearest()` (ties to even). Rounding is written nowhere else. Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5), on every engine and natively |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists. | Decided in principle; syntax open |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -148,7 +150,7 @@ meaning.
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
-| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented |
+| R65 | `/` on whole numbers truncates toward zero (confirmed by the owner), silently, as in C, Ada, Java, and Rust (`-7 / 2` is -3). Division by zero must be proven impossible. Proposed lint: warn on `(a / b) * c`, which loses precision ("divide last"). | Decided; implemented. Open: whether `/` should name its rounding, as a conversion does (R25; Open questions, 11) |
 | R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. Procedures carry no unit. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned |
@@ -184,7 +186,7 @@ meaning.
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; needs recipe ranges (R22, R86) first |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. | Decided; `last` implemented, anchors being built |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided |
-| R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; being built |
+| R101 | Readings and differences are distinct units. A recipe declares a reading scale as a point on a difference unit, optionally with an offset: `unit kelvin;`, `unit celsius is point of kelvin offset 27315/100;`, `unit timestamp_seconds is point of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; being built |
 | R103 | A set's sort order is chosen per collection, not per record type: `order (count__count_i descending, letter__character)` after the capacity in its declaration, naming every field once with an optional `descending`. Without it, fields sort ascending in declaration order. The order decides which items are equal (so the list must be complete) and is part of the collection's type. | Proposed |
 
@@ -248,9 +250,11 @@ published as examples to copy, outside the language.
 A recipe declares:
 - **Units:** a base unit is its own dimension (`unit metres;`), a
   compound unit is a product and quotient of declared units
-  (`unit metres_per_second is metres / seconds;`), and a scaled unit has
+  (`unit metres_per_second is metres / seconds;`), a scaled unit has
   an exact rational conversion factor (`unit feet equals 381/1250
-  metres;`, R25). Later: a complete LaTeX rendering for display.
+  metres;`, R25), and a reading scale is a point of a difference unit
+  with an exact offset (`unit celsius is point of kelvin offset
+  27315/100;`, R101). Later: a complete LaTeX rendering for display.
   Nothing is generated from unit structure or from how a name reads.
 - **Quantity kinds:** speed is length per time. Torque and energy are
   distinct kinds even though they share a dimension.
@@ -258,15 +262,18 @@ A recipe declares:
 - **Declared operations** (R4).
 - **Records and choices** (section 8).
 
-Sketch (the `unit ...;`, `unit ... is ...;`, and `unit ... equals ...;`
-lines are implemented; renderings, quantities, types, and operations are
-provisional):
+Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
+`unit ... is point of ...;` lines are implemented; renderings,
+quantities, types, and operations are provisional):
 ```
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
 unit feet equals 381/1250 metres;
 unit knots equals 1852/3600 metres_per_second;
+unit kelvin;
+unit celsius is point of kelvin offset 27315/100;
+unit timestamp_seconds is point of seconds;
 
 unit feet {
     render "\mathrm{ft}";
@@ -302,14 +309,24 @@ which recipes apply.
   381/1250 metres;` declares a scaled unit (R25, 4.5): an exact positive
   factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
   exactly), then the units it applies to, which may be compound
-  (`unit knots equals 1852/3600 metres_per_second;`). Every recipe in
-  the folder shares the units, and order doesn't matter. L0711 rejects a
-  unit declared twice (names ignore case), a component that isn't a
-  declared unit, a unit defined as one other unit (a second spelling,
-  R74; also with a factor of 1), a dimensionless one (that is `count`),
-  a cycle, a factor of zero or below, an offset (`equals 1 kelvins +
-  273`), and a name that is built in, is a record, choice, or named text
-  type, or ends like a representation letter or collection kind.
+  (`unit knots equals 1852/3600 metres_per_second;`). `unit celsius is
+  point of kelvin offset 27315/100;` declares a reading scale (R101):
+  its readings are points on the scale of its difference unit, the unit
+  after `of`, and the offset is where its 0 is, in that unit (an exact
+  number of either sign, as for factors; absent is 0, as in `unit
+  timestamp_seconds is point of seconds;`). `point`, `of`, and `offset`
+  are contextual keywords: words only there, not reserved, so a record
+  may still be called `Point`. Every recipe in the folder shares the
+  units, and order doesn't matter. L0711 rejects a unit declared twice
+  (names ignore case), a component that isn't a declared unit, a unit
+  defined as one other unit (a second spelling, R74; also with a factor
+  of 1), a dimensionless one (that is `count`), a cycle, a factor of zero
+  or below, an offset after `equals` (`equals 1 kelvin + 273`, whose
+  help shows the reading scale to write), a reading scale of `count`, of
+  an undeclared unit, or of another reading, an offset that isn't an
+  exact number, a reading used in another unit's definition, and a name
+  that is built in, is a record, choice, or named text type, or ends
+  like a representation letter or collection kind.
 - **A value's unit comes from its name**: the part between `__` and the
   representation letter (`kilometres_per_second` in
   `speed__kilometres_per_second_i`). `count` is dimensionless. Flags,
@@ -326,7 +343,10 @@ which recipes apply.
   `unit hours equals 3600 seconds;`) is metres per second at 5/18. A
   compound unit built from scaled units gets its scale from them.
   `feet` and `metres` have the same dimension and different scales:
-  they convert where a value is stored (4.5), and nowhere else.
+  they convert where a value is stored (4.5), and nowhere else. A
+  reading's unit also has a zero, in base units: `celsius` has kelvin's
+  dimension and scale, and its 0 is 273.15 kelvin; `fahrenheit` has
+  rankine's (5/9 kelvin), and its 0 is 459.67 rankine.
 - **Rules.** `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`,
   `maximum`, `+=`, and `-=` need the same unit on both sides,
   dimension and scale (L0712; a mismatch of scale only says how to
@@ -341,6 +361,25 @@ which recipes apply.
   items, and map keys take the destination's unit (L0713), converting
   where 4.5 allows. Array indices,
   sizes, capacities, and a view's start and length are `count` (L0714).
+- **Readings and differences (R101).** Reading minus reading (the same
+  reading unit) is its difference unit: `b__celsius_i - a__celsius_i`
+  is kelvin, `landing__timestamp_seconds_i - takeoff__timestamp_seconds_i`
+  is seconds. Reading plus or minus a difference, and a difference plus
+  a reading, is the reading; the difference must be in the reading's
+  difference unit (another scale is L0712, saying to convert it first by
+  storing it). A literal is a difference beside a reading (`t + 5`) and
+  a reading when a reading is taken from it (`100 - t` is a difference).
+  Comparisons, `minimum`, and `maximum` of readings of the same unit are
+  fine. All L0716: adding two readings ("`a__celsius_i + b__celsius_i`
+  adds two readings; subtract them for a difference (kelvin), or add a
+  difference to a reading"), subtracting a reading from a difference,
+  `*`, `/`, `rem`, and `mod` with a reading on either side, negating a
+  reading or taking its `absolute_value` (each would depend on where the
+  scale puts 0), comparing a reading with a difference, and storing a
+  reading where a difference is wanted or the other way round. Readings
+  of different units (`celsius`, `fahrenheit`) don't mix in an operation
+  either: store one first (L0712). `to_count` strips a reading too, and
+  a reading is never an index.
 - **Literals are unit-flexible:** `3` takes the unit its context needs
   (`distance__metres_i + 5`); in `*` and `/` it scales (`5 * distance`
   is metres). So is a number parsed from text (`parse_integer()`), whose
@@ -385,7 +424,8 @@ accuracy convert exactly, so the same `airspeed` type can be held in
   `speed / distance gives velocity` is rejected, because speed ÷ distance
   is 1/time.
 - **Absolute vs. relative quantities** are distinct (timestamp vs.
-  duration, absolute vs. delta temperature, position vs. displacement).
+  duration, absolute vs. delta temperature, position vs. displacement):
+  readings and differences (R101, implemented in stage 0, 4.3).
   `timestamp - timestamp` is a duration, while `timestamp + timestamp` is
   an error.
 - **Reference frames** (body, NED, ECEF) are part of vector and rotation
@@ -394,63 +434,104 @@ accuracy convert exactly, so the same `airspeed` type can be held in
   unit (`count * metres` is metres) while `count + metres` is an error.
   There is no standard recipe (R96).
 
-### 4.5 Unit conversion (R25)
+### 4.5 Unit conversion (R25, R101)
 
-Conversions declared in recipes apply implicitly, under these rules:
+Conversions declared in recipes apply where a value is stored, under
+these rules:
 - **Same quantity kind only.** ft ↔ m converts. Torque ↔ energy never
   does.
-- **Exact factors.** Factors are exact rationals, and exact intermediate
-  semantics make the conversion exact. Rounding happens once, at the
-  destination, and the error tracker includes it.
+- **Exact factors.** Factors and offsets are exact rationals, and exact
+  intermediate semantics make the conversion exact. Rounding happens
+  once, at the destination, and the error tracker includes it.
+- **Implicit only when exact.** A conversion the compiler proves can
+  never leave a fraction for its source and destination (kilometres to
+  metres for whole numbers) is implicit. One that can round is an error
+  unless the value is followed by its rounding direction, written as an
+  afterthought on the converted value:
+  `variable d__metres_i := distance__feet_i.round_down();`,
+  `.round_up()`, or `.round_nearest()`. Rounding is written nowhere
+  else.
 - **The destination's unit wins** (assignment target, parameter, or the
   declared result of an operation).
-- **Affine conversions** (°C ↔ °F) apply offsets only to absolute values;
-  differences convert by scale only.
-- **Every implicit conversion appears in the compiler report**, and the
-  editor can highlight it.
+- **Readings and differences** (R101): a reading converts by its scale
+  and its offset (celsius to fahrenheit is × 9/5 + 32), a difference by
+  its scale only (kelvin to rankine is × 9/5).
+- **Every conversion appears in the compiler report**, as exact or with
+  its rounding, and the editor can highlight it.
 
-**Stage 0 (implemented, scale factors only):** a unit is a dimension
-and an exact rational scale (4.3). Conversions happen only at
-**destinations**: an assignment, an initializer, an argument to a
-parameter, `return`, a record field, and a queue item.
+**Stage 0 (implemented, on every engine and natively):** a unit is a
+dimension and an exact rational scale, and a reading also a zero
+(4.3). Conversions happen only at **destinations**: an assignment, an
+initializer, an argument to a parameter, `return`, a record field, and a
+queue item.
 - A value whose unit has the destination's dimension but another scale
-  is multiplied by the exact factor (the ratio of the scales, in lowest
-  terms) and **rounded once**, at the destination, to the nearest whole
-  number, **ties to even**: unbiased, so rounding errors don't drift one
-  way over many conversions, and the IEEE 754 default, so the result
-  matches what most other tools would compute. `-2.5` rounds to `-2`,
-  `3.5` to `4`.
+  (or, between readings, another zero) is converted exactly: multiplied
+  by the factor (the ratio of the scales) and, for a reading, shifted by
+  the offset between the zeros, `w = v × gs/ws + (gz − wz)/ws`. A
+  difference converts by the factor alone.
+- **Exact or written rounding (L0715).** The conversion is exact when
+  the factor and the offset are both whole numbers in lowest terms
+  (kilometres to metres, × 1000; celsius to hundredths of a kelvin above
+  absolute zero, × 100 + 27315); stage 0 has no ranges, so that is the
+  whole proof. Otherwise it needs its rounding method, and the message
+  says so: "`distance__feet_i` converted to metres can round
+  (× 381/1250); say how: `distance__feet_i.round_down()`,
+  `.round_up()`, or `.round_nearest()`". The method goes right after the
+  whole value that is stored (`(a__feet_i + b__feet_i).round_up()`);
+  written where nothing converts, where the conversion is exact, or
+  where the value isn't stored (`print(x.round_down())`, `x.round_down()
+  + 1`), it has nothing to round (L0715). The rounding names are
+  built-in methods, not keywords, and no procedure may take them.
+- **Rounding follows the mathematical value.** Down is toward negative
+  infinity, up toward positive infinity, and nearest takes the nearer
+  whole number with **ties to even** (unbiased, so rounding errors don't
+  drift one way over many conversions, and the IEEE 754 default):
+
+  | value | `round_down()` | `round_up()` | `round_nearest()` |
+  |---|---|---|---|
+  | 2.5 | 2 | 3 | 2 |
+  | 3.5 | 3 | 4 | 4 |
+  | -0.5 | -1 | 0 | 0 |
+  | -2.5 | -3 | -2 | -2 |
+  | -2.78 (27 °F in °C) | -3 | -2 | -3 |
+
 - **Never into a key:** a set item or a map key is never converted (and
   neither is a lookup with `contains` or `index_of`), because two keys
-  could become one. That is L0713, as is a whole array (convert item by
+  could become one, so a reading can't become a key of another reading
+  unit either. That is L0713, as is a whole array (convert item by
   item), a for-each item, a built-in's argument, a value that may be
-  null stored into a nullable one, and a factor whose numerator or
-  denominator needs more than 64 bits.
+  null stored into a nullable one, and a conversion whose numerator,
+  offset, or denominator needs more than 64 bits.
 - **Operations never convert:** `+ - == != < <= > >= minimum maximum
   += -= rem mod` need the same scale, and a mismatch of scale
   only gets a targeted L0712: "`a__feet_i + b__metres_i` mixes feet and
   metres; convert one first by storing it, e.g. `variable a__metres_i :=
-  a__feet_i;`". `*` and `/` multiply scales, so `kilometres_per_hour *
-  seconds` is metres at 5/18, converted where it is stored.
-- **Reported:** `lane units <file>` lists every implicit conversion: the
-  location, the value and its destination, from and to, the exact
-  factor, and whether it can round (any factor that isn't a whole
-  number can).
-- **Run time:** the VM and the tree-walker multiply by the numerator in
-  their exact 128-bit intermediates, then divide by the denominator with
-  ties-to-even rounding; native code does the same with a 128-bit
-  `imul` and an unsigned `div` of the magnitude. A result that doesn't
-  fit is L1009 ("arithmetic overflow converting feet to metres"; 64 bits
-  natively, as for all whole numbers). Only `_i` values run today.
+  a__feet_i.round_nearest();`" (the example has a rounding method only
+  when the conversion can round). `*` and `/` multiply scales, so
+  `kilometres_per_hour * seconds` is metres at 5/18, converted where it
+  is stored.
+- **Reported:** `lane units <file>` lists the reading scales with their
+  offsets, and every conversion: the location, the value and its
+  destination, from and to, the exact arithmetic (`× 381/1250`,
+  `+ 273.15`, `× 9/5 + 32`), and "exact" or its rounding ("rounds down,
+  toward negative infinity").
+- **Run time:** the checker turns each conversion into `(v × num + add) /
+  den` over one denominator, with its rounding, in a conversion node
+  (`ExprKind::Convert`) that replaces the rounding method. The VM and
+  the tree-walker compute it in their exact 128-bit intermediates and
+  divide with the written rounding; native code does the same with a
+  128-bit `imul`, a 128-bit add of the offset (`add`/`adc`), an unsigned
+  `div` of the magnitude, and the rounding applied to the magnitude by
+  the remainder and the sign. A result that doesn't fit is L1009
+  ("arithmetic overflow converting feet to metres"; 64 bits natively, as
+  for all whole numbers). Only `_i` values run today.
 - **Not yet:** quantity kinds (torque and energy share a dimension, so
-  they would convert today if declared that way), SI prefixes, and
-  affine units such as °C and °F: an offset in a recipe is L0711.
+  they would convert today if declared that way), and SI prefixes.
 
-**Open:** the review proposed allowing implicit conversion only when it
-is exact, requiring an explicit `as unit` with a stated rounding
-otherwise; `lane units` already marks each conversion that can round.
-Where there is no destination (`compare`, `==`), stage 0 doesn't
-convert.
+**Open:** integer division `/` still truncates toward zero (R65), while
+a conversion names how it rounds; whether `/` should name its rounding
+too is a related open question (Open questions, 11). Where there is no
+destination (`compare`, `==`), stage 0 doesn't convert.
 
 ### 4.6 Rendering (Icing)
 
@@ -1362,7 +1443,8 @@ finish before the other half fills.
 
 Built from recipes:
 - seconds, milliseconds, ..., hertz;
-- instant vs. duration (affine);
+- instant vs. duration: readings and differences (R101), e.g.
+  `unit timestamp_seconds is point of seconds;`;
 - distinct time scales (monotonic, UTC, TAI, GPS) with declared
   conversions, including leap seconds;
 - wrapping hardware counters as `bits` types.
@@ -1573,14 +1655,17 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
   in any unit, deliberately stripping its unit); the text helpers
   `starts_with`, `find`, `find_last`, and `parse_integer` (10.6).
-- **Units** (R96, R25, sections 4.3 and 4.5): declared in recipes
+- **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
-  `unit feet equals 381/1250 metres;`) and checked as dimensions and
-  scales when compiling (L0710-L0714); a value stored where a unit of
-  the same dimension and another scale is wanted converts there, exactly
-  and rounded once (ties to even), on every engine and natively.
-  `lane units` lists the units, every implicit conversion, and every
-  `to_count`.
+  `unit feet equals 381/1250 metres;`, `unit celsius is point of kelvin
+  offset 27315/100;`) and checked as dimensions, scales, and readings
+  versus differences when compiling (L0710-L0716); a value stored where
+  a unit of the same dimension and another scale (or zero) is wanted
+  converts there, exactly, implicitly only when the conversion is exact
+  and otherwise rounded once as written (`.round_down()`, `.round_up()`,
+  `.round_nearest()`), on every engine and natively. `lane units` lists
+  the units, every conversion, and every `to_count`. Examples:
+  `language/examples/units.lane` and `temperature.lane`.
 - **Records, choices, nullable values, `on`, guards, and methods**
   (R79-R85, R91, R94; section 8): in the checker, the tree-walker, and
   the VM, with
@@ -1600,7 +1685,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   Arrays, records, and collections are shared when copied (`Rc`, copied
   on the first change while shared), so arguments and loads cost a
   reference count (R37, 7.2).
-- **Not yet:** quantity kinds, affine units, and domain types in
+- **Not yet:** quantity kinds and domain types in
   recipes, fixed point, outcomes, `compare`, imports, and the prover.
 - **Speed:** a release build is about 5× faster than debug.
 
@@ -1756,17 +1841,14 @@ design", to be addressed together):
    inheritance. A type word is then needed only where a unit is shared
    by several kinds:
    - torque vs. energy (both N·m; SI writes joule for energy);
-   - temperature vs. temperature change (both °C). The owner likes
-     separating absolute values from differences and is still thinking
-     about a clean way to integrate it;
-   - instant vs. duration (both seconds);
    - angle vs. plain ratio (radian is dimensionless);
    - frame (body vs. NED velocity);
    - same unit, different range or accuracy (airspeed vs. wind speed,
      both knots).
-   Open: distinct unit spellings vs. an optional type word, and whether
-   ranges then move to individual declarations (which the reviewers also
-   recommend).
+   Temperature vs. temperature change and instant vs. duration are
+   settled as readings and differences (R101). Open: distinct unit
+   spellings vs. an optional type word, and whether ranges then move to
+   individual declarations (which the reviewers also recommend).
 4. **Prefixed units:** whether units with SI prefixes need explicit
    renderings (unit names themselves are plural, R74).
 6. Syntax for outcomes, `compare` labels, array operations, variants,
@@ -1778,7 +1860,9 @@ design", to be addressed together):
 
 9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`.
 10. **Error tracking redesign** for feedback loops (5.4).
-11. **Implicit conversion only when exact** (4.5).
+11. **Integer division and rounding:** a conversion names how it rounds
+    (R25), but `/` on whole numbers still truncates toward zero (R65).
+    Open: whether `/` should name its rounding direction too (4.5).
 12. Modular (wrapping) arithmetic for angles in turns (bit patterns cover hashes; angles may want a wrapping fixed-point kind).
 13. Units of intermediate results in expressions.
 13a. **Array sizes on results:** parameters take any length (R75), but a

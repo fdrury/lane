@@ -170,18 +170,87 @@ pub enum ExprKind {
         start: Box<Expr>,
         length: Option<Box<Expr>>,
     },
-    /// A unit conversion (R25), never written: the unit checker wraps a
-    /// value stored where a unit of the same dimension but another scale is
-    /// wanted. The value is multiplied by `num / den` exactly and rounded
-    /// once, to the nearest whole number with ties to even.
+    /// A unit conversion (R25, R101), never written: the unit checker wraps
+    /// a value stored where a unit of the same dimension but another scale
+    /// (or, for a reading, another offset) is wanted, replacing the
+    /// rounding method written after it, if any. The result is
+    /// `(value * num + add) / den`, computed exactly and rounded once in
+    /// the direction written; an exact conversion has `den` 1.
     Convert {
         value: Box<Expr>,
         num: i64,
+        add: i64,
         den: i64,
+        rounding: Rounding,
         /// The units converted from and to, for messages.
         from: String,
         to: String,
     },
+}
+
+/// How a conversion rounds (R25). Rounding follows the mathematical value:
+/// down is toward negative infinity (-2.5 becomes -3), up toward positive
+/// infinity (-2.5 becomes -2), and nearest takes the nearer whole number,
+/// with ties to even (-2.5 becomes -2, 3.5 becomes 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rounding {
+    /// The checker proved the conversion never leaves a fraction.
+    Exact,
+    Down,
+    Up,
+    Nearest,
+}
+
+impl Rounding {
+    /// The rounding a method names: `x.round_down()`, `x.round_up()`, or
+    /// `x.round_nearest()`, written after a value whose conversion can
+    /// round. They are built-in methods, not keywords.
+    pub fn from_method(norm: &str) -> Option<Rounding> {
+        match norm {
+            "round_down" => Some(Rounding::Down),
+            "round_up" => Some(Rounding::Up),
+            "round_nearest" => Some(Rounding::Nearest),
+            _ => None,
+        }
+    }
+
+    /// The method that asks for this rounding (empty for `Exact`).
+    pub fn method(self) -> &'static str {
+        match self {
+            Rounding::Exact => "",
+            Rounding::Down => "round_down",
+            Rounding::Up => "round_up",
+            Rounding::Nearest => "round_nearest",
+        }
+    }
+
+    /// `p / den` (`den` positive), rounded this way. `Exact` divides
+    /// without a remainder whenever the checker's proof holds.
+    pub fn divide(self, p: i128, den: i128) -> i128 {
+        let (q, r) = (p / den, p % den);
+        if r == 0 {
+            return q;
+        }
+        match self {
+            Rounding::Down if p < 0 => q - 1,
+            Rounding::Up if p > 0 => q + 1,
+            Rounding::Down | Rounding::Up => q,
+            Rounding::Exact | Rounding::Nearest => {
+                // `|r|` against `den - |r|`: below half, above half, or a tie.
+                let r = r.abs();
+                let away = match r.cmp(&(den - r)) {
+                    std::cmp::Ordering::Less => false,
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Equal => q % 2 != 0,
+                };
+                if away {
+                    q + p.signum()
+                } else {
+                    q
+                }
+            }
+        }
+    }
 }
 
 /// One `field := value,` line of a record literal.
@@ -393,9 +462,10 @@ pub struct TextTypeDecl {
 }
 
 /// `unit metres;` (a base unit, its own dimension),
-/// `unit metres_per_second is metres / seconds;` (a compound unit), or
-/// `unit feet equals 381/1250 metres;` (a scaled unit, R25), declared in a
-/// recipe (R96).
+/// `unit metres_per_second is metres / seconds;` (a compound unit),
+/// `unit feet equals 381/1250 metres;` (a scaled unit, R25), or
+/// `unit celsius is point of kelvin offset 27315/100;` (a reading scale,
+/// R101), declared in a recipe (R96).
 #[derive(Debug, Clone)]
 pub struct UnitDecl {
     pub name: Name,
@@ -404,6 +474,11 @@ pub struct UnitDecl {
     /// For a scaled unit (`equals`): the exact factor before the units
     /// (`381/1250`, `1000`, `0.3048`).
     pub factor: Option<Expr>,
+    /// For a reading scale (`is point of kelvin`): its difference unit.
+    pub point_of: Option<Name>,
+    /// A reading scale's offset (`offset 27315/100`): where the reading's
+    /// zero is, in its difference unit. Absent is 0.
+    pub offset: Option<Expr>,
     pub file: Option<String>,
     pub span: Span,
 }

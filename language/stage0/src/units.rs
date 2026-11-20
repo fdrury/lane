@@ -1,23 +1,35 @@
-//! Unit checking and conversions (R3, R4, R25, R44, R96). Checking is
-//! compile time only; the one thing that reaches the engines and native
+//! Unit checking and conversions (R3, R4, R25, R44, R96, R101). Checking
+//! is compile time only; the one thing that reaches the engines and native
 //! code is a conversion (`ExprKind::Convert`), wrapped around a value by
 //! `apply` where it is stored.
 //!
 //! Every unit is declared in a recipe (Lane ships none): `unit metres;` is
 //! a base unit, its own dimension, `unit metres_per_second is metres /
-//! seconds;` a compound unit, a product and quotient of declared units, and
-//! `unit feet equals 381/1250 metres;` a scaled unit (R25). `count` is built
-//! in and dimensionless. Each unit is a dimension (each base unit's power)
-//! and an exact rational scale relative to the base units, so
-//! `metres / seconds` is `metres_per_second`, and `kilometres / hours` is
-//! `metres / seconds` at a scale of 5/18.
+//! seconds;` a compound unit, a product and quotient of declared units,
+//! `unit feet equals 381/1250 metres;` a scaled unit (R25), and
+//! `unit celsius is point of kelvin offset 27315/100;` a reading scale
+//! (R101). `count` is built in and dimensionless. Each unit is a dimension
+//! (each base unit's power) and an exact rational scale relative to the
+//! base units, so `metres / seconds` is `metres_per_second`, and
+//! `kilometres / hours` is `metres / seconds` at a scale of 5/18. A reading
+//! also has a zero: where its 0 is, in base units (`celsius` is a reading
+//! in kelvin whose 0 is at 273.15). Its difference unit is the unit after
+//! `of`.
 //!
 //! A value stored where a unit of the same dimension but another scale is
 //! wanted (an assignment, an initializer, an argument, a result, a record
 //! field, a collection item) is converted there: multiplied by the exact
-//! factor and rounded once, to the nearest whole number with ties to even.
-//! Never into a set item or a map key (two keys could become one), and
-//! never inside an operation: `+`, `-`, and comparisons need the same scale.
+//! factor (a reading: and shifted by the exact offset between the zeros).
+//! A conversion the checker proves exact is implicit; one that can round
+//! needs its direction written after the value, `x.round_down()`,
+//! `x.round_up()`, or `x.round_nearest()` (L0715). Never into a set item or
+//! a map key (two keys could become one), and never inside an operation:
+//! `+`, `-`, and comparisons need the same scale.
+//!
+//! Readings and differences (R101): reading minus reading is a difference,
+//! reading plus or minus a difference is a reading, and adding two
+//! readings, scaling, multiplying, dividing, or negating a reading, or
+//! mixing a reading with a difference in a comparison or a store, is L0716.
 //!
 //! A value's unit comes from its name (`distance__metres_i`): the part
 //! between `__` and the representation letter. Values that aren't numbers
@@ -27,13 +39,15 @@
 //!
 //! The rules:
 //! - `+`, `-`, comparisons, `minimum`, `maximum`, `+=`, and
-//!   `-=` need the same unit on both sides (L0712);
+//!   `-=` need the same unit on both sides (L0712), except that a reading
+//!   moves by a difference and two readings subtract to one (R101);
 //! - `*` and `/` multiply and divide dimensions; `count` is dimensionless,
 //!   so it only scales; `rem` and `mod` keep the left side's unit, and the
 //!   right side has that unit or is `count` (L0712);
 //! - a literal, or a number parsed from text (`parse_integer()`), takes
 //!   whatever unit its context needs (in `*` and `/` it scales);
-//! - negation and `absolute_value` keep the unit;
+//! - negation and `absolute_value` keep the unit (of a difference: a
+//!   reading is L0716);
 //! - stores (assignment, initializers, arguments, results, record fields,
 //!   for-each items, collection items) need the destination's unit (L0713);
 //! - array indices, sizes, and view bounds are `count` (L0714);
@@ -66,8 +80,10 @@ fn combine(a: &Dim, b: &Dim, sign: i32) -> Dim {
     out
 }
 
-/// An exact positive rational: a unit's scale relative to the base units,
-/// or a conversion factor. Always in lowest terms.
+/// An exact rational: a unit's scale relative to the base units or a
+/// conversion factor (both positive), or a reading's zero or a conversion's
+/// offset (either sign). Always in lowest terms, with a positive
+/// denominator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ratio {
     pub num: i128,
@@ -106,10 +122,22 @@ impl Ratio {
     }
 
     fn div(self, o: Ratio) -> Option<Ratio> {
+        if o.num == 0 {
+            return None;
+        }
         self.mul(Ratio {
-            num: o.den,
-            den: o.num,
+            num: o.den * o.num.signum(),
+            den: o.num.abs(),
         })
+    }
+
+    /// The difference, or `None` if it is too large to keep exactly.
+    fn sub(self, o: Ratio) -> Option<Ratio> {
+        let g = gcd(self.den, o.den).max(1);
+        let den = (self.den / g).checked_mul(o.den)?;
+        let a = self.num.checked_mul(den / self.den)?;
+        let b = o.num.checked_mul(den / o.den)?;
+        Ratio::new(a.checked_sub(b)?, den)
     }
 
     /// `381/1250`, or `1000` for a whole number.
@@ -119,6 +147,33 @@ impl Ratio {
         } else {
             format!("{}/{}", self.num, self.den)
         }
+    }
+
+    /// `273.15` when the decimal ends (in up to 18 places), else `show`.
+    pub fn show_decimal(self) -> String {
+        let mut places = 0u32;
+        let mut scale: i128 = 1;
+        while scale % self.den != 0 {
+            if places == 18 {
+                return self.show();
+            }
+            places += 1;
+            scale *= 10;
+        }
+        let Some(digits) = self.num.checked_mul(scale / self.den) else {
+            return self.show();
+        };
+        if places == 0 {
+            return digits.to_string();
+        }
+        let magnitude = format!(
+            "{:0>width$}",
+            digits.unsigned_abs(),
+            width = places as usize + 1
+        );
+        let (whole, frac) = magnitude.split_at(magnitude.len() - places as usize);
+        let sign = if digits < 0 { "-" } else { "" };
+        format!("{sign}{whole}.{frac}")
     }
 }
 
@@ -131,11 +186,13 @@ enum U {
     /// A literal or a parsed number: it takes the unit its context needs.
     Flex,
     /// A measurement: its dimension, its scale relative to the base units,
-    /// how its unit was worked out (`kilometres_per_second × seconds`), for
-    /// messages, and whether it may be null (a nullable name, a lookup).
+    /// for a reading (R101) where its zero is in base units, how its unit
+    /// was worked out (`kilometres_per_second × seconds`), for messages,
+    /// and whether it may be null (a nullable name, a lookup).
     Dim {
         dim: Dim,
         scale: Ratio,
+        zero: Option<Ratio>,
         how: String,
         null: bool,
     },
@@ -145,8 +202,16 @@ fn count_u() -> U {
     U::Dim {
         dim: Dim::new(),
         scale: Ratio::ONE,
+        zero: None,
         how: "count".into(),
         null: false,
+    }
+}
+
+impl U {
+    /// Whether this is a reading (R101).
+    fn reading(&self) -> bool {
+        matches!(self, U::Dim { zero: Some(_), .. })
     }
 }
 
@@ -172,7 +237,18 @@ struct Declared {
     /// The definition of a compound or scaled unit, as written
     /// (`metres / seconds`, `381/1250 metres`).
     definition: Option<String>,
+    /// A reading scale (R101): its difference unit and offset as written,
+    /// and its zero in base units (`dim` and `scale` are the difference
+    /// unit's).
+    point: Option<Point>,
     file: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Point {
+    of: String,
+    offset: Ratio,
+    zero: Ratio,
 }
 
 /// A deliberate conversion (`to_count`), for `lane units`.
@@ -183,12 +259,12 @@ pub struct Conversion {
     pub from: String,
 }
 
-/// An implicit conversion (R25): a value stored where a unit of the same
-/// dimension but another scale is wanted.
+/// A conversion (R25): a value stored where a unit of the same dimension
+/// but another scale (a reading: or another zero, R101) is wanted.
 #[derive(Debug, Clone)]
 pub struct Implicit {
     pub span: Span,
-    /// The value, as written.
+    /// The value, as written (without its rounding method).
     pub text: String,
     /// Where it goes ("`total__metres_i`", "parameter `x` of `f`").
     pub dest: String,
@@ -196,8 +272,53 @@ pub struct Implicit {
     pub to: String,
     /// The exact factor: the value is multiplied by it.
     pub factor: Ratio,
-    /// The value's node, to wrap in `ExprKind::Convert` (its address).
+    /// Then this is added (a reading's change of zero; else 0).
+    pub offset: Ratio,
+    /// `Exact` when no fraction can arise, else the direction written.
+    pub rounding: Rounding,
+    /// What the engines compute: `(value * num + add) / den`.
+    num: i64,
+    add: i64,
+    den: i64,
+    /// The value's node, to wrap in `ExprKind::Convert` (its address); a
+    /// rounding method's node is replaced by the conversion of its receiver.
     at: usize,
+}
+
+impl Implicit {
+    /// `× 381/1250`, `+ 273.15`, or `× 9/5 + 32`.
+    pub fn arithmetic(&self) -> String {
+        arithmetic(self.factor, self.offset)
+    }
+}
+
+/// How a conversion computes: `× 381/1250`, `+ 273.15`, `× 9/5 + 32`.
+fn arithmetic(factor: Ratio, offset: Ratio) -> String {
+    let shift = match offset.num.signum() {
+        0 => String::new(),
+        1 => format!("+ {}", offset.show_decimal()),
+        _ => format!(
+            "- {}",
+            Ratio {
+                num: -offset.num,
+                den: offset.den
+            }
+            .show_decimal()
+        ),
+    };
+    match (factor == Ratio::ONE, shift.is_empty()) {
+        (true, false) => shift,
+        (_, true) => format!("× {}", factor.show()),
+        (false, false) => format!("× {} {shift}", factor.show()),
+    }
+}
+
+/// A rounding method waiting for the conversion it rounds (L0715 if none).
+#[derive(Debug, Clone)]
+struct Pending {
+    at: usize,
+    span: Span,
+    text: String,
 }
 
 /// What `units::check` found, beyond its diagnostics.
@@ -240,6 +361,8 @@ struct UnitChecker {
     /// The target of the assignment being checked, as written: in
     /// `total := total + x` (and `total += x`), `x` is the one to convert.
     target: Option<String>,
+    /// Rounding methods not yet matched with a conversion.
+    pending: Vec<Pending>,
 }
 
 /// Check the units of a whole program (recipe items included).
@@ -258,6 +381,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         locals: HashMap::new(),
         array_fns: HashSet::new(),
         target: None,
+        pending: Vec::new(),
     };
     c.find_arrays(program);
     for item in &program.items {
@@ -304,17 +428,44 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             _ => {}
         }
     }
+    // A rounding method no conversion took (R25).
+    for p in std::mem::take(&mut c.pending) {
+        c.err(
+            "L0715",
+            p.span,
+            format!(
+                "`{}` has nothing to round: the value isn't stored where it converts to another unit",
+                p.text
+            ),
+            "a rounding method goes right after a value stored where its unit converts and the conversion can round (`variable d__metres_i := distance__feet_i.round_down();`); remove it".into(),
+        );
+    }
     let report = Report {
         units: c
             .declared
             .iter()
-            .map(|d| {
-                (
+            .map(|d| match &d.point {
+                Some(p) => {
+                    let offset = if p.offset.num == 0 {
+                        String::new()
+                    } else {
+                        format!(" offset {}", p.offset.show_decimal())
+                    };
+                    let what = format!(
+                        "a reading: point of {}{offset}, so 0 {} is {} {}",
+                        p.of,
+                        d.name,
+                        p.zero.show_decimal(),
+                        c.base_formula(&d.dim)
+                    );
+                    (d.name.clone(), what.clone(), Some(what), d.file.clone())
+                }
+                None => (
                     d.name.clone(),
                     c.scaled_formula(&d.dim, d.scale),
                     d.definition.clone(),
                     d.file.clone(),
-                )
+                ),
             })
             .collect(),
         conversions: c.conversions,
@@ -464,12 +615,18 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
                 span,
             },
         );
+        // `x.round_down()` becomes the conversion of `x`.
+        let value = match value.kind {
+            ExprKind::MethodCall { receiver, .. } if c.rounding != Rounding::Exact => *receiver,
+            kind => Expr { kind, span },
+        };
         *e = Expr {
             kind: ExprKind::Convert {
                 value: Box::new(value),
-                // `check` only records factors that fit 64 bits.
-                num: c.factor.num as i64,
-                den: c.factor.den as i64,
+                num: c.num,
+                add: c.add,
+                den: c.den,
+                rounding: c.rounding,
                 from: c.from.clone(),
                 to: c.to.clone(),
             },
@@ -501,26 +658,27 @@ pub fn listing(program: &Program, file: &str) -> String {
         }
     }
     if report.implicit.is_empty() {
-        out.push_str("No implicit conversions.\n");
+        out.push_str("No conversions.\n");
     } else {
-        out.push_str("Implicit conversions (R25), each computed exactly and rounded once where the value is stored, to the nearest whole number with ties to even:\n");
+        out.push_str("Conversions (R25), each computed exactly where the value is stored; an exact one is implicit, and one that can round is rounded once, as written:\n");
         let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
         implicit.sort_by_key(|c| (c.span.line, c.span.col));
         for c in implicit {
-            let rounding = if c.factor.den == 1 {
-                "exact"
-            } else {
-                "can round"
+            let rounding = match c.rounding {
+                Rounding::Exact => "exact",
+                Rounding::Down => "rounds down, toward negative infinity",
+                Rounding::Up => "rounds up, toward positive infinity",
+                Rounding::Nearest => "rounds to nearest, ties to even",
             };
             out.push_str(&format!(
-                "  {file}:{}:{}  {} into {}: {} -> {}, × {} ({rounding})\n",
+                "  {file}:{}:{}  {} into {}: {} -> {}, {} ({rounding})\n",
                 c.span.line,
                 c.span.col,
                 c.text,
                 c.dest,
                 c.from,
                 c.to,
-                c.factor.show()
+                c.arithmetic()
             ));
         }
     }
@@ -588,6 +746,7 @@ impl UnitChecker {
                         dim: Dim::new(),
                         scale: Ratio::ONE,
                         definition,
+                        point: None,
                         file: u.file.clone(),
                     });
                     valid.push(u);
@@ -710,6 +869,19 @@ impl UnitChecker {
             done.insert(name.to_string(), None);
             return None;
         }
+        if let Some(of) = &u.point_of {
+            let start = self.diags.len();
+            path.push(name.to_string());
+            let dim = self.point(u, of, defs, done, path);
+            path.pop();
+            for d in &mut self.diags[start..] {
+                if d.file.is_none() {
+                    d.file.clone_from(&u.file);
+                }
+            }
+            done.insert(name.to_string(), dim.clone());
+            return dim;
+        }
         let start = self.diags.len();
         // A scaled unit's factor (R25).
         let factor = match &u.factor {
@@ -820,6 +992,19 @@ impl UnitChecker {
     ) -> Option<(Dim, Ratio)> {
         match &e.kind {
             ExprKind::Name(n) if n.norm == "count" => Some((Dim::new(), Ratio::ONE)),
+            ExprKind::Name(n) if defs.get(&n.norm).is_some_and(|d| d.point_of.is_some()) => {
+                let of = &defs[&n.norm].point_of.as_ref().expect("checked").norm;
+                self.err(
+                    "L0711",
+                    n.span,
+                    format!(
+                        "`{}` is a reading (R101), so it can't be part of another unit",
+                        n.text
+                    ),
+                    format!("build units from its difference unit, `{of}`"),
+                );
+                None
+            }
             ExprKind::Name(n) if defs.contains_key(&n.norm) => {
                 self.resolve(&n.norm, defs, done, path)
             }
@@ -863,6 +1048,84 @@ impl UnitChecker {
                 None
             }
         }
+    }
+
+    /// A reading scale (R101), `unit celsius is point of kelvin offset
+    /// 27315/100;`: the difference unit's dimension and scale, with the
+    /// reading's zero recorded. `None` (reported) if it is broken.
+    fn point(
+        &mut self,
+        u: &UnitDecl,
+        of: &Name,
+        defs: &HashMap<String, &UnitDecl>,
+        done: &mut HashMap<String, Option<(Dim, Ratio)>>,
+        path: &mut Vec<String>,
+    ) -> Option<(Dim, Ratio)> {
+        let example = "e.g. `unit celsius is point of kelvin offset 27315/100;` or `unit timestamp_seconds is point of seconds;`";
+        let problem = if of.norm == "count" {
+            Some(format!(
+                "a reading is a point on a measured scale, and `count` has no unit; declare one: `unit {};`",
+                u.name.norm
+            ))
+        } else {
+            match defs.get(&of.norm) {
+                None => Some(format!(
+                    "`{}` is not a declared unit; declare its difference unit first: `unit {};`",
+                    of.text, of.norm
+                )),
+                Some(d) if d.point_of.is_some() => Some(format!(
+                    "`{}` is a reading itself; a reading is a point of a difference unit, such as `{}`",
+                    of.text,
+                    d.point_of.as_ref().expect("checked").norm
+                )),
+                Some(_) => None,
+            }
+        };
+        if let Some(msg) = problem {
+            self.err("L0711", of.span, msg, example.into());
+            return None;
+        }
+        let (dim, scale) = self.resolve(&of.norm, defs, done, path)?;
+        let offset = match &u.offset {
+            None => Ratio { num: 0, den: 1 },
+            Some(e) => match exact_number(e) {
+                Some(Some(r)) => r,
+                Some(None) => {
+                    self.err(
+                        "L0711",
+                        e.span,
+                        format!("the offset `{}` is too large to keep exactly", show(e)),
+                        "use a difference unit closer in size".into(),
+                    );
+                    return None;
+                }
+                None => {
+                    self.err(
+                        "L0711",
+                        e.span,
+                        format!(
+                            "the offset `{}` is not an exact number; it is where 0 {} is, in {}",
+                            show(e),
+                            u.name.norm,
+                            of.norm
+                        ),
+                        example.into(),
+                    );
+                    return None;
+                }
+            },
+        };
+        let Some(zero) = offset.mul(scale) else {
+            self.too_fine(&u.name, u.span);
+            return None;
+        };
+        let k = self.by_name[&u.name.norm];
+        self.declared[k].point = Some(Point {
+            of: of.norm.clone(),
+            offset,
+            zero,
+        });
+        Some((dim, scale))
     }
 
     /// The exact positive factor of a scaled unit (R25): `1000`, `381/1250`,
@@ -943,17 +1206,20 @@ impl UnitChecker {
         }
     }
 
-    /// L0711 for an offset in a unit's conversion (an affine unit such as
-    /// degrees Celsius or Fahrenheit).
+    /// L0711 for an offset in a scaled unit's factor: a scale with an
+    /// offset is a reading scale (R101).
     fn offset_error(&mut self, name: &Name, span: Span) {
         self.err(
             "L0711",
             span,
             format!(
-                "unit `{}` has an offset: a conversion is a factor only, so units with offsets (degrees Celsius or Fahrenheit) are not supported yet",
+                "unit `{}` has an offset, but `equals` takes a factor only",
                 name.text
             ),
-            "declare such a unit as a base unit of its own (`unit degrees_celsius;`) and convert explicitly; differences in kelvins and degrees Celsius share a scale".into(),
+            format!(
+                "a scale with an offset measures readings (R101): declare it as a point of its difference unit, e.g. `unit {} is point of kelvin offset 27315/100;`",
+                name.norm
+            ),
         );
     }
 
@@ -981,6 +1247,7 @@ impl UnitChecker {
             return U::Dim {
                 dim: Dim::new(),
                 scale: Ratio::ONE,
+                zero: None,
                 how: "count".into(),
                 null,
             };
@@ -989,6 +1256,7 @@ impl UnitChecker {
             Some(&k) if !self.types.contains(word) => U::Dim {
                 dim: self.declared[k].dim.clone(),
                 scale: self.declared[k].scale,
+                zero: self.declared[k].point.as_ref().map(|p| p.zero),
                 how: word.to_string(),
                 null,
             },
@@ -1115,25 +1383,47 @@ impl UnitChecker {
         }
     }
 
-    /// The declared unit with this dimension and scale, if any.
-    fn unit_named(&self, dim: &Dim, scale: Ratio) -> Option<String> {
-        if dim.is_empty() && scale == Ratio::ONE {
+    /// The declared unit with this dimension and scale (a reading: and
+    /// zero), if any.
+    fn unit_named(&self, dim: &Dim, scale: Ratio, zero: Option<Ratio>) -> Option<String> {
+        if dim.is_empty() && scale == Ratio::ONE && zero.is_none() {
             return Some("count".into());
         }
         self.declared
             .iter()
-            .find(|d| d.dim == *dim && d.scale == scale)
+            .find(|d| d.dim == *dim && d.scale == scale && d.point.as_ref().map(|p| p.zero) == zero)
             .map(|d| d.name.clone())
     }
 
-    fn name_of(&self, dim: &Dim, scale: Ratio) -> String {
-        self.unit_named(dim, scale)
-            .unwrap_or_else(|| self.scaled_formula(dim, scale).replace(" * ", " × "))
+    fn name_of(&self, dim: &Dim, scale: Ratio, zero: Option<Ratio>) -> String {
+        self.unit_named(dim, scale, zero).unwrap_or_else(|| {
+            let formula = self.scaled_formula(dim, scale).replace(" * ", " × ");
+            match zero {
+                Some(z) => format!(
+                    "a reading in {formula} whose 0 is {} {}",
+                    z.show_decimal(),
+                    self.base_formula(dim)
+                ),
+                None => formula,
+            }
+        })
+    }
+
+    /// The difference unit of a reading's scale (`kelvin` for `celsius`).
+    fn difference_of(&self, dim: &Dim, scale: Ratio) -> String {
+        self.name_of(dim, scale, None)
     }
 
     /// "`a * b` is kilometres (kilometres_per_second × seconds)".
-    fn describe(&self, e: &Expr, dim: &Dim, scale: Ratio, how: &str) -> String {
-        let Some(name) = self.unit_named(dim, scale) else {
+    fn describe(
+        &self,
+        e: &Expr,
+        dim: &Dim,
+        scale: Ratio,
+        zero: Option<Ratio>,
+        how: &str,
+    ) -> String {
+        let Some(name) = self.unit_named(dim, scale, zero) else {
             // No declared unit has this dimension: show how it arose.
             return format!("`{}` is {how}", show(e));
         };
@@ -1145,8 +1435,13 @@ impl UnitChecker {
     }
 
     /// Help for a value whose unit isn't what is wanted.
-    fn mismatch_help(&self, got: (&Dim, Ratio), want: &Dim, dest: Option<&Expr>) -> String {
-        if self.unit_named(got.0, got.1).is_none() {
+    fn mismatch_help(
+        &self,
+        got: (&Dim, Ratio, Option<Ratio>),
+        want: &Dim,
+        dest: Option<&Expr>,
+    ) -> String {
+        if self.unit_named(got.0, got.1, got.2).is_none() {
             return format!(
                 "its unit has no name: if that is what you mean, declare one in a recipe (`unit name is {};`) and name the destination after it; otherwise fix a name or the arithmetic",
                 self.base_formula(got.0)
@@ -1156,10 +1451,10 @@ impl UnitChecker {
             ExprKind::Name(n) => Some(n),
             _ => None,
         }) {
-            Some(n) => match renamed(n, &self.name_of(got.0, got.1)) {
+            Some(n) => match renamed(n, &self.name_of(got.0, got.1, got.2)) {
                 Some(suggested) => format!(
                     "if it really holds {}, name it `{suggested}`; ",
-                    self.name_of(got.0, got.1)
+                    self.name_of(got.0, got.1, got.2)
                 ),
                 None => String::new(),
             },
@@ -1177,8 +1472,12 @@ impl UnitChecker {
 
     /// A value stored where `want` is expected (L0713). `dest` names the
     /// destination, e.g. "`distance__metres_i`". A unit of the same
-    /// dimension but another scale is converted where `kind` allows it
-    /// (R25), and the conversion is recorded.
+    /// dimension but another scale (a reading: or another zero) converts
+    /// where `kind` allows it (R25, R101), and the conversion is recorded.
+    /// One that can round needs its direction written after the value
+    /// (`x.round_down()`), and a rounding method needs a conversion that
+    /// can round (L0715). A reading never goes where a difference is
+    /// wanted, nor the other way round (L0716).
     fn store(
         &mut self,
         want: &U,
@@ -1188,37 +1487,130 @@ impl UnitChecker {
         target: Option<&Expr>,
         kind: Dest,
     ) {
+        // `x.round_down()` (or, once applied, its conversion): `x`, and how
+        // to round it.
+        let (shown, rounding) = match &value.kind {
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } => match Rounding::from_method(&method.norm) {
+                Some(r) => (&**receiver, Some(r)),
+                None => (value, None),
+            },
+            ExprKind::Convert {
+                value: inner,
+                rounding,
+                ..
+            } if *rounding != Rounding::Exact => (&**inner, Some(*rounding)),
+            _ => (value, None),
+        };
+        let at = value as *const Expr as usize;
+        if rounding.is_some() {
+            self.pending.retain(|p| p.at != at);
+        }
+        let outcome = self.convert_into(want, got, (shown, at), dest, target, kind, rounding);
+        let Some(r) = rounding else { return };
+        let why = match outcome {
+            Stored::Reported | Stored::Rounds => return,
+            Stored::Same => format!("it goes into {dest} without converting"),
+            Stored::Exact(how) => how,
+        };
+        self.err(
+            "L0715",
+            value.span,
+            format!(
+                "`{}` has nothing to round: {why}",
+                rounded_text(shown, r.method())
+            ),
+            format!(
+                "remove `.{}()`: only a conversion that can round says how to round (R25)",
+                r.method()
+            ),
+        );
+    }
+
+    /// The checks and the conversion of `store`, on the value without its
+    /// rounding method (`value.1` is the address to convert).
+    #[allow(clippy::too_many_arguments)]
+    fn convert_into(
+        &mut self,
+        want: &U,
+        got: &U,
+        (value, at): (&Expr, usize),
+        dest: &str,
+        target: Option<&Expr>,
+        kind: Dest,
+        rounding: Option<Rounding>,
+    ) -> Stored {
         let (
             U::Dim {
                 dim: w,
                 scale: ws,
+                zero: wz,
                 null: wnull,
                 ..
             },
             U::Dim {
                 dim: g,
                 scale: gs,
+                zero: gz,
                 how,
                 null: gnull,
             },
         ) = (want, got)
         else {
-            return;
+            return Stored::Same;
         };
-        if w == g && ws == gs {
-            return;
+        if w == g && ws == gs && wz == gz {
+            return Stored::Same;
         }
-        let (from, to) = (self.name_of(g, *gs), self.name_of(w, *ws));
-        let msg = format!("{}, but {dest} is {to}", self.describe(value, g, *gs, how),);
+        let (from, to) = (self.name_of(g, *gs, *gz), self.name_of(w, *ws, *wz));
         if w != g {
-            let help = self.mismatch_help((g, *gs), w, target);
+            let msg = format!(
+                "{}, but {dest} is {to}",
+                self.describe(value, g, *gs, *gz, how)
+            );
+            let help = self.mismatch_help((g, *gs, *gz), w, target);
             self.err("L0713", value.span, msg, help);
-            return;
+            return Stored::Reported;
         }
-        // The same dimension at another scale: a conversion (R25).
-        let factor = gs
-            .div(*ws)
-            .filter(|f| i64::try_from(f.num).is_ok() && i64::try_from(f.den).is_ok());
+        if gz.is_some() != wz.is_some() {
+            // A reading where a difference is wanted, or the other way round
+            // (R101).
+            let (gk, wk) = if gz.is_some() {
+                ("a reading", "a difference")
+            } else {
+                ("a difference", "a reading")
+            };
+            let msg = format!(
+                "`{}` is {gk} ({from}), but {dest} is {wk} ({to})",
+                show(value)
+            );
+            let help = if gz.is_some() {
+                format!(
+                    "a difference is one reading minus another (`{} - start__{from}_i` is {to}); if the destination holds a reading, name it in a reading unit",
+                    show(value)
+                )
+            } else {
+                format!(
+                    "a reading plus a difference is a reading (`start__{to}_i + {}`); if the destination holds a difference, name it in a difference unit",
+                    show(value)
+                )
+            };
+            self.err("L0716", value.span, msg, help);
+            return Stored::Reported;
+        }
+        let msg = format!(
+            "{}, but {dest} is {to}",
+            self.describe(value, g, *gs, *gz, how)
+        );
+        // The same dimension at another scale or zero: a conversion (R25,
+        // R101). A reading's zero moves too: `w = v * gs/ws + (gz - wz)/ws`.
+        let factor = gs.div(*ws);
+        let offset = match (gz, wz) {
+            (Some(a), Some(b)) => a.sub(*b).and_then(|d| d.div(*ws)),
+            _ => Some(Ratio { num: 0, den: 1 }),
+        };
+        let run = factor.zip(offset).and_then(|(f, o)| runnable(f, o));
         let problem = match kind {
             Dest::Key => Some((
                 format!("{msg}; a key is never converted, because two keys could become one"),
@@ -1236,75 +1628,127 @@ impl UnitChecker {
                 format!("{msg}; a value that may be null is never converted"),
                 "convert it where it is known to be present (inside `on x { ... not null { ... } }`, or after `leave ... if x is null;`)".into(),
             )),
-            Dest::Converts if factor.is_none() => Some((
-                format!("{msg}; the factor from {from} to {to} is too large to run"),
+            Dest::Converts if run.is_none() => Some((
+                format!("{msg}; the conversion from {from} to {to} is too large to run"),
                 "convert in steps, through units closer in size".into(),
             )),
             Dest::Converts => None,
         };
         if let Some((msg, help)) = problem {
             self.err("L0713", value.span, msg, help);
-            return;
+            return Stored::Reported;
         }
+        let (factor, offset) = (
+            factor.expect("checked above"),
+            offset.expect("checked above"),
+        );
+        let (num, add, den) = run.expect("checked above");
+        let arithmetic = arithmetic(factor, offset);
+        let rounding = match rounding {
+            _ if den == 1 => {
+                if rounding.is_some() {
+                    return Stored::Exact(format!(
+                        "{from} converts to {to} exactly ({arithmetic})"
+                    ));
+                }
+                Rounding::Exact
+            }
+            Some(r) => r,
+            None => {
+                let x = show(value);
+                self.err(
+                    "L0715",
+                    value.span,
+                    format!(
+                        "`{x}` converted to {to} can round ({arithmetic}); say how: `{}`, `.round_up()`, or `.round_nearest()`",
+                        rounded_text(value, "round_down")
+                    ),
+                    "write the direction after the value, where it is stored: down is toward negative infinity (-2.5 becomes -3), up toward positive infinity (-2.5 becomes -2), and nearest takes the nearer whole number, ties to even (-2.5 becomes -2, 3.5 becomes 4); `lane units` lists every conversion".into(),
+                );
+                return Stored::Reported;
+            }
+        };
         self.implicit.push(Implicit {
             span: value.span,
             text: format!("`{}`", show(value)),
             dest: dest.to_string(),
             from,
             to,
-            factor: factor.expect("checked above"),
-            at: value as *const Expr as usize,
+            factor,
+            offset,
+            rounding,
+            num,
+            add,
+            den,
+            at,
         });
+        if rounding == Rounding::Exact {
+            Stored::Same
+        } else {
+            Stored::Rounds
+        }
     }
 
     /// Both sides of `op` need the same unit (L0712); the result's unit.
-    /// `whole` is the operation, for messages.
+    /// `whole` is the operation, for messages. Two readings of the same
+    /// unit are fine (a comparison, `minimum`, `maximum`); a reading and a
+    /// difference are not (L0716).
     fn same(&mut self, what: &str, whole: &Expr, l: (&Expr, U), r: (&Expr, U)) -> U {
         let span = whole.span;
         match (l.1, r.1) {
             (U::Skip, _) | (_, U::Skip) => U::Skip,
             (U::Flex, x) => x,
-            (x, U::Flex) => match x {
-                U::Dim {
-                    dim, scale, how, ..
-                } => U::Dim {
-                    dim,
-                    scale,
-                    how,
-                    null: false,
-                },
-                x => x,
-            },
+            (x, U::Flex) => not_null(x),
             (
                 U::Dim {
                     dim: a,
                     scale: sa,
+                    zero: za,
                     how: ha,
                     ..
                 },
                 U::Dim {
                     dim: b,
                     scale: sb,
+                    zero: zb,
                     how: hb,
                     null,
                 },
             ) => {
-                if a == b && sa == sb {
+                if a == b && sa == sb && za == zb {
                     return U::Dim {
                         dim: a,
                         scale: sa,
+                        zero: za,
                         how: ha,
                         null,
                     };
                 }
+                if a == b && za.is_some() != zb.is_some() {
+                    let (reading, difference) = if za.is_some() {
+                        (self.name_of(&a, sa, za), self.name_of(&b, sb, zb))
+                    } else {
+                        (self.name_of(&b, sb, zb), self.name_of(&a, sa, za))
+                    };
+                    self.err(
+                        "L0716",
+                        span,
+                        format!(
+                            "`{}` mixes a reading ({reading}) and a difference ({difference})",
+                            show(whole)
+                        ),
+                        "compare and combine readings with readings and differences with differences; a reading minus a reading is a difference (R101)".into(),
+                    );
+                    return U::Skip;
+                }
                 if a == b {
-                    self.mixed_scales(whole, (l.0, &a, sa), (r.0, &b, sb));
+                    self.mixed_scales(whole, (l.0, &a, sa, za), (r.0, &b, sb, zb));
                     return U::Skip;
                 }
                 let msg = format!(
                     "{what} needs the same unit on both sides: {}, but {}",
-                    self.describe(l.0, &a, sa, &ha),
-                    self.describe(r.0, &b, sb, &hb)
+                    self.describe(l.0, &a, sa, za, &ha),
+                    self.describe(r.0, &b, sb, zb, &hb)
                 );
                 let help = if a.is_empty() || b.is_empty() {
                     "`count` only scales other units (with `*` and `/`); fix a name, multiply by a value that carries the unit, or strip the unit deliberately with `to_count(...)`".to_string()
@@ -1317,13 +1761,247 @@ impl UnitChecker {
         }
     }
 
+    /// `+` and `-` (R101): reading minus reading is a difference, reading
+    /// plus or minus a difference is a reading, a difference plus a
+    /// reading is a reading; adding two readings and taking a reading from
+    /// a difference are L0716. Without readings, both sides need the same
+    /// unit (`same`).
+    fn add_sub(&mut self, op: BinOp, whole: &Expr, l: (&Expr, U), r: (&Expr, U)) -> U {
+        let what = format!("`{}`", op.symbol());
+        if matches!((&l.1, &r.1), (U::Skip, _) | (_, U::Skip)) || (!l.1.reading() && !r.1.reading())
+        {
+            return self.same(&what, whole, l, r);
+        }
+        let add = op == BinOp::Add;
+        match (l.1.reading(), r.1.reading()) {
+            (true, true) if add => {
+                let difference = self.difference_name(&l.1);
+                self.err(
+                    "L0716",
+                    whole.span,
+                    format!(
+                        "`{}` adds two readings; subtract them for a difference ({difference}), or add a difference to a reading",
+                        show(whole)
+                    ),
+                    "a reading is a point on a scale whose 0 is a choice (R101): only its distance from another reading means something on its own".into(),
+                );
+                U::Skip
+            }
+            // A difference, if both are readings of the same unit.
+            (true, true) => {
+                let how = match &l.1 {
+                    U::Dim { how, .. } => format!("{how} - {}", group(how)),
+                    _ => String::new(),
+                };
+                match self.same(&what, whole, l, r) {
+                    U::Dim {
+                        dim, scale, null, ..
+                    } => U::Dim {
+                        dim,
+                        scale,
+                        zero: None,
+                        how,
+                        null,
+                    },
+                    u => u,
+                }
+            }
+            (true, false) => self.shift(whole, l, r),
+            (false, true) if add => self.shift(whole, r, l),
+            // `100 - t__celsius_i`: the literal is a reading too, so this is
+            // a difference.
+            (false, true) if matches!(l.1, U::Flex) => match r.1 {
+                U::Dim {
+                    dim,
+                    scale,
+                    how,
+                    null,
+                    ..
+                } => U::Dim {
+                    dim,
+                    scale,
+                    zero: None,
+                    how: format!("{how} - {how}"),
+                    null,
+                },
+                u => u,
+            },
+            (false, _) => {
+                let reading = self.unit_text(&r.1);
+                let difference = self.unit_text(&l.1);
+                self.err(
+                    "L0716",
+                    whole.span,
+                    format!(
+                        "`{}` subtracts a reading ({reading}) from a difference ({difference})",
+                        show(whole)
+                    ),
+                    "a reading minus a reading is a difference, and a reading plus or minus a difference is a reading (R101)".into(),
+                );
+                U::Skip
+            }
+        }
+    }
+
+    /// A reading moved by a difference (or a literal): the reading, if the
+    /// difference is in the reading's difference unit.
+    fn shift(&mut self, whole: &Expr, reading: (&Expr, U), by: (&Expr, U)) -> U {
+        let (
+            U::Dim {
+                dim,
+                scale,
+                zero,
+                how,
+                null,
+            },
+            by_u,
+        ) = (reading.1, by.1)
+        else {
+            return U::Skip;
+        };
+        let (bd, bs, bhow, bnull) = match by_u {
+            U::Dim {
+                dim,
+                scale,
+                how,
+                null,
+                ..
+            } => (dim, scale, how, null),
+            // A literal is a difference here.
+            _ => {
+                return U::Dim {
+                    dim,
+                    scale,
+                    zero,
+                    how,
+                    null: false,
+                }
+            }
+        };
+        if bd == dim && bs == scale {
+            return U::Dim {
+                dim,
+                scale,
+                zero,
+                how,
+                null: null || bnull,
+            };
+        }
+        let rname = self.name_of(&dim, scale, zero);
+        let difference = self.difference_of(&dim, scale);
+        let bname = self.name_of(&bd, bs, None);
+        if bd == dim {
+            // The difference is in another scale: convert it first.
+            let example = match &by.0.kind {
+                ExprKind::Name(n) => match renamed(n, &difference) {
+                    Some(s) => {
+                        let rounding = if self.exact((bs, None), (scale, None)) {
+                            ""
+                        } else {
+                            ".round_nearest()"
+                        };
+                        format!(
+                            ", e.g. `variable {} := {}{rounding};`",
+                            s.to_ascii_lowercase(),
+                            n.text
+                        )
+                    }
+                    None => String::new(),
+                },
+                _ => String::new(),
+            };
+            self.err(
+                "L0712",
+                whole.span,
+                format!(
+                    "`{}` mixes {rname} and {bname}: a reading in {rname} moves by differences in {difference}; convert the difference first by storing it{example}",
+                    show(whole)
+                ),
+                "units convert only where a value is stored (R25), so each conversion and its rounding happen in one visible place".into(),
+            );
+            return U::Skip;
+        }
+        self.err(
+            "L0712",
+            whole.span,
+            format!(
+                "`{}` moves a reading in {rname} by {}, but its differences are {difference}",
+                show(whole),
+                if bhow == bname {
+                    bname.clone()
+                } else {
+                    format!("{bname} ({bhow})")
+                }
+            ),
+            "fix a name or the arithmetic".into(),
+        );
+        U::Skip
+    }
+
+    /// A unit's name, for messages about readings.
+    fn unit_text(&self, u: &U) -> String {
+        match u {
+            U::Dim {
+                dim, scale, zero, ..
+            } => self.name_of(dim, *scale, *zero),
+            _ => "a number".into(),
+        }
+    }
+
+    /// The difference unit of a reading (`kelvin` for `celsius`).
+    fn difference_name(&self, u: &U) -> String {
+        match u {
+            U::Dim { dim, scale, .. } => self.difference_of(dim, *scale),
+            _ => "a number".into(),
+        }
+    }
+
+    /// L0716 for scaling, multiplying, dividing, or negating a reading
+    /// (R101); `doing` is ("multiplies", "multiplied"), ...
+    fn reading_operand(&mut self, whole: &Expr, doing: (&str, &str), u: &U) {
+        let reading = self.unit_text(u);
+        let difference = self.difference_name(u);
+        self.err(
+            "L0716",
+            whole.span,
+            format!(
+                "`{}` {} a reading ({reading}); only a difference ({difference}) can be {}",
+                show(whole),
+                doing.0,
+                doing.1
+            ),
+            format!(
+                "a reading's 0 is a choice of scale (R101), so this would depend on it; subtract a reading first for a difference in {difference}"
+            ),
+        );
+    }
+
+    /// Whether a value in one scale (and zero) converts exactly into
+    /// another.
+    fn exact(&self, from: (Ratio, Option<Ratio>), to: (Ratio, Option<Ratio>)) -> bool {
+        let factor = from.0.div(to.0);
+        let offset = match (from.1, to.1) {
+            (Some(a), Some(b)) => a.sub(b).and_then(|d| d.div(to.0)),
+            _ => Some(Ratio { num: 0, den: 1 }),
+        };
+        factor
+            .zip(offset)
+            .is_some_and(|(f, o)| f.den == 1 && o.den == 1)
+    }
+
     /// L0712 for an operation on the same dimension at two scales (`feet +
-    /// metres`): units convert only where a value is stored (R25).
-    fn mixed_scales(&mut self, whole: &Expr, l: (&Expr, &Dim, Ratio), r: (&Expr, &Dim, Ratio)) {
-        let (lu, ru) = (self.name_of(l.1, l.2), self.name_of(r.1, r.2));
+    /// metres`, or readings with two zeros): units convert only where a
+    /// value is stored (R25).
+    fn mixed_scales(
+        &mut self,
+        whole: &Expr,
+        l: (&Expr, &Dim, Ratio, Option<Ratio>),
+        r: (&Expr, &Dim, Ratio, Option<Ratio>),
+    ) {
+        let (lu, ru) = (self.name_of(l.1, l.2, l.3), self.name_of(r.1, r.2, r.3));
         let mut sides = [
-            (l.0, self.unit_named(r.1, r.2)),
-            (r.0, self.unit_named(l.1, l.2)),
+            (l.0, self.unit_named(r.1, r.2, r.3), (l.2, l.3), (r.2, r.3)),
+            (r.0, self.unit_named(l.1, l.2, l.3), (r.2, r.3), (l.2, l.3)),
         ];
         if self.target.as_deref() == Some(show(l.0).as_str()) {
             // `total += x`: convert `x`, not the total.
@@ -1331,12 +2009,20 @@ impl UnitChecker {
         }
         let example = sides
             .into_iter()
-            .find_map(|(e, other)| {
+            .find_map(|(e, other, from, to)| {
                 let ExprKind::Name(n) = &e.kind else {
                     return None;
                 };
                 let suggested = renamed(n, &other?)?.to_ascii_lowercase();
-                Some(format!("e.g. `variable {suggested} := {};`", n.text))
+                let rounding = if self.exact(from, to) {
+                    ""
+                } else {
+                    ".round_nearest()"
+                };
+                Some(format!(
+                    "e.g. `variable {suggested} := {}{rounding};`",
+                    n.text
+                ))
             })
             .unwrap_or_else(|| format!("in a variable named in {ru} or {lu}"));
         let msg = format!(
@@ -1355,13 +2041,17 @@ impl UnitChecker {
     fn index(&mut self, e: &Expr, what: &str) {
         let u = self.expr(e);
         if let U::Dim {
-            dim, scale, how, ..
+            dim,
+            scale,
+            zero,
+            how,
+            ..
         } = &u
         {
-            if !dim.is_empty() || *scale != Ratio::ONE {
+            if !dim.is_empty() || *scale != Ratio::ONE || zero.is_some() {
                 let msg = format!(
                     "{what} counts positions, so it is `count`, but {}",
-                    self.describe(e, dim, *scale, how)
+                    self.describe(e, dim, *scale, *zero, how)
                 );
                 self.err(
                     "L0714",
@@ -1668,6 +2358,24 @@ impl UnitChecker {
                 let all: Vec<&Expr> = args.iter().collect();
                 self.call(callee, &all, e)
             }
+            // `x.round_down()`: `x`, rounded where it is stored, which
+            // `store` checks (R25).
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if Rounding::from_method(&method.norm).is_some() => {
+                for a in args {
+                    self.expr(a);
+                }
+                let u = self.expr(receiver);
+                self.pending.push(Pending {
+                    at: e as *const Expr as usize,
+                    span: e.span,
+                    text: rounded_text(receiver, &method.text),
+                });
+                u
+            }
             ExprKind::MethodCall {
                 receiver,
                 method,
@@ -1692,7 +2400,14 @@ impl UnitChecker {
             ExprKind::Unary {
                 op: UnOp::Neg,
                 operand,
-            } => self.expr(operand),
+            } => {
+                let u = self.expr(operand);
+                if u.reading() {
+                    self.reading_operand(e, ("negates", "negated"), &u);
+                    return U::Skip;
+                }
+                u
+            }
             ExprKind::Unary {
                 op: UnOp::Not,
                 operand,
@@ -1745,8 +2460,21 @@ impl UnitChecker {
         let l = self.expr(lhs);
         let r = self.expr(rhs);
         let what = format!("`{}`", op.symbol());
+        // A reading only moves by differences and compares (R101).
+        if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod)
+            && (l.reading() || r.reading())
+        {
+            let doing = match op {
+                BinOp::Mul => ("multiplies", "multiplied"),
+                BinOp::Div => ("divides", "divided"),
+                _ => ("takes the remainder of", "divided"),
+            };
+            let u = if l.reading() { &l } else { &r };
+            self.reading_operand(whole, doing, u);
+            return U::Skip;
+        }
         match op {
-            BinOp::Add | BinOp::Sub => self.same(&what, whole, (lhs, l), (rhs, r)),
+            BinOp::Add | BinOp::Sub => self.add_sub(op, whole, (lhs, l), (rhs, r)),
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 self.same(&what, whole, (lhs, l), (rhs, r));
                 U::Skip
@@ -1757,28 +2485,8 @@ impl UnitChecker {
                 match (l, r) {
                     (U::Skip, _) | (_, U::Skip) => U::Skip,
                     (U::Flex, U::Flex) => U::Flex,
-                    (
-                        U::Dim {
-                            dim, scale, how, ..
-                        },
-                        U::Flex,
-                    ) => U::Dim {
-                        dim,
-                        scale,
-                        how,
-                        null: false,
-                    },
-                    (
-                        U::Flex,
-                        U::Dim {
-                            dim, scale, how, ..
-                        },
-                    ) if sign == 1 => U::Dim {
-                        dim,
-                        scale,
-                        how,
-                        null: false,
-                    },
+                    (x @ U::Dim { .. }, U::Flex) => not_null(x),
+                    (U::Flex, x @ U::Dim { .. }) if sign == 1 => not_null(x),
                     (
                         U::Flex,
                         U::Dim {
@@ -1790,6 +2498,7 @@ impl UnitChecker {
                             num: scale.den,
                             den: scale.num,
                         },
+                        zero: None,
                         how: format!("count / {}", group(&how)),
                         null: false,
                     },
@@ -1815,6 +2524,7 @@ impl UnitChecker {
                         U::Dim {
                             dim: combine(&a, &b, sign),
                             scale,
+                            zero: None,
                             how: format!(
                                 "{} {symbol} {}",
                                 if sign == 1 && !ha.contains('/') {
@@ -1851,18 +2561,19 @@ impl UnitChecker {
                         return U::Dim {
                             dim: a,
                             scale: sa,
+                            zero: None,
                             how: ha,
                             null: false,
                         };
                     }
                     if a == b {
-                        self.mixed_scales(whole, (lhs, &a, sa), (rhs, &b, sb));
+                        self.mixed_scales(whole, (lhs, &a, sa, None), (rhs, &b, sb, None));
                         return U::Skip;
                     }
                     let msg = format!(
                         "the right side of {what} has the left side's unit or is `count`: {}, but {}",
-                        self.describe(lhs, &a, sa, &ha),
-                        self.describe(rhs, &b, sb, &hb)
+                        self.describe(lhs, &a, sa, None, &ha),
+                        self.describe(rhs, &b, sb, None, &hb)
                     );
                     self.err(
                         "L0712",
@@ -1935,14 +2646,26 @@ impl UnitChecker {
                 (args[0], arg(0)),
                 (args[1], arg(1)),
             ),
+            "absolute_value" if arg(0).reading() => {
+                self.reading_operand(
+                    call,
+                    ("takes the absolute value of", "made absolute"),
+                    &arg(0),
+                );
+                U::Skip
+            }
             "absolute_value" => arg(0),
             "to_count" => {
                 if let U::Dim {
-                    dim, scale, how, ..
+                    dim,
+                    scale,
+                    zero,
+                    how,
+                    ..
                 } = arg(0)
                 {
-                    if !dim.is_empty() || scale != Ratio::ONE {
-                        let name = self.name_of(&dim, scale);
+                    if !dim.is_empty() || scale != Ratio::ONE || zero.is_some() {
+                        let name = self.name_of(&dim, scale, zero);
                         let from = if how == name {
                             how
                         } else {
@@ -2016,16 +2739,109 @@ impl UnitChecker {
 
 /// The same unit, as something that may be null (a lookup's result).
 fn may_be_null(u: U) -> U {
+    with_null(u, true)
+}
+
+/// The same unit, known not to be null.
+fn not_null(u: U) -> U {
+    with_null(u, false)
+}
+
+fn with_null(u: U, null: bool) -> U {
     match u {
         U::Dim {
-            dim, scale, how, ..
+            dim,
+            scale,
+            zero,
+            how,
+            ..
         } => U::Dim {
             dim,
             scale,
+            zero,
             how,
-            null: true,
+            null,
         },
         u => u,
+    }
+}
+
+/// Where a conversion stands after the checks (R25).
+enum Stored {
+    /// No conversion: the same unit, or not a measurement.
+    Same,
+    /// An exact conversion, described for a rounding method that has
+    /// nothing to round.
+    Exact(String),
+    /// A conversion rounded as written.
+    Rounds,
+    /// An error was reported.
+    Reported,
+}
+
+/// What the engines compute for a conversion by `factor` then `offset`:
+/// `(value * num + add) / den`, over the least common denominator, if
+/// each fits 64 bits.
+fn runnable(factor: Ratio, offset: Ratio) -> Option<(i64, i64, i64)> {
+    let den = (factor.den / gcd(factor.den, offset.den).max(1)).checked_mul(offset.den)?;
+    let num = factor.num.checked_mul(den / factor.den)?;
+    let add = offset.num.checked_mul(den / offset.den)?;
+    Some((
+        i64::try_from(num).ok()?,
+        i64::try_from(add).ok()?,
+        i64::try_from(den).ok()?,
+    ))
+}
+
+/// `x.round_down()`, with parentheses around an operation:
+/// `(a__feet_i + b__feet_i).round_down()`.
+fn rounded_text(x: &Expr, method: &str) -> String {
+    match &x.kind {
+        ExprKind::Binary { .. } | ExprKind::Unary { .. } | ExprKind::IsNull { .. } => {
+            format!("({}).{method}()", show(x))
+        }
+        _ => format!("{}.{method}()", show(x)),
+    }
+}
+
+/// A number as a recipe writes it: a whole number, a decimal, or `a / b`
+/// of those, either sign. `None` if it isn't one; `Some(None)` if it is
+/// too large to keep exactly.
+fn exact_number(e: &Expr) -> Option<Option<Ratio>> {
+    match &e.kind {
+        ExprKind::Int(s) => Some(
+            s.replace('_', "")
+                .parse::<i128>()
+                .ok()
+                .and_then(|n| Ratio::new(n, 1)),
+        ),
+        ExprKind::Decimal(s) => {
+            let s = s.replace('_', "");
+            let (whole, frac) = s.split_once('.').unwrap_or((&s, ""));
+            let den = 10i128.checked_pow(frac.len() as u32);
+            let num = format!("{whole}{frac}").parse::<i128>().ok();
+            Some(num.zip(den).and_then(|(n, d)| Ratio::new(n, d)))
+        }
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => Some(exact_number(operand)?.map(|r| Ratio {
+            num: -r.num,
+            den: r.den,
+        })),
+        ExprKind::Binary {
+            op: BinOp::Div,
+            lhs,
+            rhs,
+        } => {
+            let (a, b) = (exact_number(lhs)?, exact_number(rhs)?);
+            match (a, b) {
+                (Some(_), Some(b)) if b.num == 0 => None,
+                (Some(a), Some(b)) => Some(a.div(b)),
+                _ => Some(None),
+            }
+        }
+        _ => None,
     }
 }
 

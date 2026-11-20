@@ -4171,7 +4171,9 @@ impl<'p> Cg<'p> {
             ExprKind::Convert {
                 value,
                 num,
+                add,
                 den,
+                rounding,
                 from,
                 to,
             } => {
@@ -4183,7 +4185,7 @@ impl<'p> Cg<'p> {
                         format!("only numbers convert, found a {}", v.sc.kind()),
                     ));
                 }
-                self.convert(*num, *den, from, to, e.span);
+                self.convert((*num, *add, *den, *rounding), from, to, e.span);
                 Ok(Val::of(Sc::Int))
             }
             ExprKind::Int(s) => match s.parse::<i64>() {
@@ -4579,7 +4581,15 @@ impl<'p> Cg<'p> {
     /// magnitude is divided unsigned (so `div` can't fault: its high half is
     /// checked first) and the sign put back, since ties to even is
     /// symmetric.
-    fn convert(&mut self, num: i64, den: i64, from: &str, to: &str, span: Span) {
+    /// rax = rax converted (R25, R101): `(rax * num + add) / den`, computed
+    /// in 128 bits and rounded as the program wrote, as `Interp::convert`.
+    fn convert(
+        &mut self,
+        (num, add, den, rounding): (i64, i64, i64, Rounding),
+        from: &str,
+        to: &str,
+        span: Span,
+    ) {
         let overflow = self.fail_stub(
             "L1009",
             span,
@@ -4595,7 +4605,15 @@ impl<'p> Cg<'p> {
         );
         self.imm(Rcx, num);
         self.a.imul_wide(W64, Rcx);
-        // r8 keeps the product's sign; rdx:rax becomes its magnitude.
+        if add != 0 {
+            // A reading's offset, sign-extended to 128 bits. The product
+            // is below 2^126 in size, so the sum can't overflow.
+            self.imm(Rcx, add);
+            self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
+            self.a
+                .alu_ri(Alu::Adc, W64, Rdx, if add < 0 { -1 } else { 0 });
+        }
+        // r8 keeps the sum's sign; rdx:rax becomes its magnitude.
         self.a.mov_rr(W64, R8, Rdx);
         self.a.test_rr(W64, Rdx, Rdx);
         self.a.jcc(Cond::Ns, magnitude);
@@ -4609,15 +4627,32 @@ impl<'p> Cg<'p> {
         self.a.cmp_rr(W64, Rdx, Rcx);
         self.a.jcc(Cond::Ae, overflow);
         self.a.div(W64, Rcx);
-        // Round: the remainder against what is left of the divisor.
-        self.a.mov_rr(W64, R9, Rcx);
-        self.a.alu_rr(Alu::Sub, W64, R9, Rdx);
-        self.a.cmp_rr(W64, Rdx, R9);
-        self.a.jcc(Cond::B, keep);
-        self.a.jcc(Cond::A, up);
-        // A tie goes to the even neighbour.
-        self.a.test_ri(W32, Rax, 1);
-        self.a.jcc(Cond::E, keep);
+        match rounding {
+            Rounding::Exact | Rounding::Nearest => {
+                // The remainder against what is left of the divisor.
+                self.a.mov_rr(W64, R9, Rcx);
+                self.a.alu_rr(Alu::Sub, W64, R9, Rdx);
+                self.a.cmp_rr(W64, Rdx, R9);
+                self.a.jcc(Cond::B, keep);
+                self.a.jcc(Cond::A, up);
+                // A tie goes to the even neighbour.
+                self.a.test_ri(W32, Rax, 1);
+                self.a.jcc(Cond::E, keep);
+            }
+            // Down is toward negative infinity: a negative value with a
+            // remainder grows in magnitude; up is the mirror image.
+            Rounding::Down | Rounding::Up => {
+                self.a.test_rr(W64, Rdx, Rdx);
+                self.a.jcc(Cond::E, keep);
+                self.a.test_rr(W64, R8, R8);
+                let toward_zero = if rounding == Rounding::Down {
+                    Cond::Ns
+                } else {
+                    Cond::S
+                };
+                self.a.jcc(toward_zero, keep);
+            }
+        }
         self.a.bind(up);
         self.a.alu_ri(Alu::Add, W64, Rax, 1);
         self.a.jcc(Cond::B, overflow);

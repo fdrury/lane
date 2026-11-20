@@ -616,7 +616,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bad unit declaration",
         "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
       `unit metres_per_second is metres / seconds;` (a compound unit), or \
-      `unit feet equals 381/1250 metres;` (a scaled unit, R25). A compound unit \
+      `unit feet equals 381/1250 metres;` (a scaled unit, R25), or \
+      `unit celsius is point of kelvin offset 27315/100;` (a reading scale, R101). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
       `unit metres_per_second_squared is metres / (seconds * seconds);`. A unit can't be \
@@ -627,8 +628,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `_set`). A scaled unit's factor is an exact positive number (`1000`, `381/1250`, or \
       `0.3048`, read exactly) followed by the units it applies to, which may be compound \
       (`unit knots equals 1852/3600 metres_per_second;`); a factor of 1 would be a second \
-      spelling. A factor of zero or below, and an offset, are errors: units with offsets \
-      (degrees Celsius or Fahrenheit) are not supported yet.",
+      spelling. A factor of zero or below, and an offset after `equals`, are errors: a \
+      scale with an offset measures readings. A reading scale is a point of its \
+      difference unit, which is declared and is not a reading or `count`; its offset, \
+      where its 0 is in the difference unit, is an exact number of either sign, and \
+      absent is 0 (`unit timestamp_seconds is point of seconds;`). A reading can't be \
+      part of another unit: build units from its difference unit.",
     ),
     (
         "L0712",
@@ -644,8 +649,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix a name, fix the arithmetic, or strip a unit deliberately with `to_count(x)`, \
       which `lane units` lists. Units with the same dimension but different scales (`feet` \
       and `metres`) are different here too: units convert only where a value is stored \
-      (R25), so store one side first (`variable a__metres_i := a__feet_i;`) and the \
-      conversion and its rounding happen in one visible place.",
+      (R25), so store one side first (`variable a__metres_i := a__feet_i.round_nearest();`) \
+      and the conversion and its rounding happen in one visible place. Readings and \
+      differences (R101) have their own rules (L0716); a reading moves only by \
+      differences in its own difference unit.",
     ),
     (
         "L0713",
@@ -660,10 +667,44 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`steps__count_i * ONE__FEET_I`); a unit is stripped deliberately with \
       `to_count(x)`, which `lane units` lists. A unit of the same dimension at another \
       scale (`feet` stored in `metres`) converts (R25): by the exact factor from the \
-      recipes, rounded once to the nearest whole number with ties to even, and `lane units` \
-      lists every such conversion. It never converts into a set item or a map key (two \
-      keys could become one), a for-each item, or a built-in's argument, never a whole \
-      array, and never a value that may be null into a nullable one.",
+      recipes (a reading: and the exact offset between the zeros, R101), rounded once as \
+      written if it can round (L0715), and `lane units` lists every such conversion. It \
+      never converts into a set item or a map key (two keys could become one), a \
+      for-each item, or a built-in's argument, never a whole array, and never a value \
+      that may be null into a nullable one.",
+    ),
+    (
+        "L0715",
+        "Say how a conversion rounds, and only there",
+        "A conversion (R25) the checker proves exact for its source and destination is \
+      implicit: kilometres into metres, or celsius into hundredths of a kelvin above \
+      absolute zero, can't leave a fraction for a whole number. One that can (feet into \
+      metres, × 381/1250) is an error unless the value is followed by its rounding \
+      direction, a method on the converted value: \
+      `variable d__metres_i := distance__feet_i.round_down();`, `.round_up()`, or \
+      `.round_nearest()`. Rounding follows the mathematical value: down is toward \
+      negative infinity (-2.5 becomes -3), up toward positive infinity (-2.5 becomes -2), \
+      and nearest takes the nearer whole number with ties to even (-2.5 becomes -2, 3.5 \
+      becomes 4, 2.5 becomes 2). The method applies to the conversion where the value is \
+      stored, so it goes right after the whole value (`(a__feet_i + b__feet_i).round_up()`); \
+      written where nothing converts, or where the conversion is exact, it has nothing \
+      to round and is an error too. `lane units` lists every conversion as exact or with \
+      its rounding. Integer division `/` still truncates toward zero (an open question).",
+    ),
+    (
+        "L0716",
+        "Readings and differences",
+        "A reading is a point on a scale whose 0 is a choice: a temperature in celsius, a \
+      time stamp (R101). A recipe declares a reading scale as a point of its difference \
+      unit: `unit celsius is point of kelvin offset 27315/100;`. Reading minus reading \
+      (the same unit) is a difference (kelvin); reading plus or minus a difference is a \
+      reading, and so is a difference plus a reading. Adding two readings, subtracting a \
+      reading from a difference, multiplying, dividing, negating, or taking the absolute \
+      value of a reading are errors, since each would depend on where the scale puts 0. \
+      Readings compare with readings, and `minimum` and `maximum` of readings are \
+      readings; a reading never compares with, or is stored as, a difference, nor the \
+      other way round. A reading converts by its scale and offset (celsius into \
+      fahrenheit is × 9/5 + 32), a difference by its scale only.",
     ),
     (
         "L0714",

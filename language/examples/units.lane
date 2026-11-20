@@ -1,30 +1,36 @@
 // Unit conversions (R25), with the units in units.recipe:
 //   lane run units.lane --start main
-//   lane units units.lane      (lists every conversion, and whether it rounds)
+//   lane units units.lane      (lists every conversion, and how it rounds)
 //
 // A value converts only where it is stored (a declaration, an assignment,
 // an argument, a result, a record field, a queue item), by the recipe's
-// exact factor, rounded once to the nearest whole number (ties to even).
-// Arithmetic never converts: `leg__kilometres_i + runway__metres_i` is an
-// error that says to store one side in the other's unit first.
+// exact factor. A conversion that can't leave a fraction (nautical miles
+// to metres) is implicit; one that can says how to round, after the value:
+// `.round_down()` (toward negative infinity), `.round_up()` (toward
+// positive infinity), or `.round_nearest()` (ties to even). Arithmetic
+// never converts: `leg__kilometres_i + runway__metres_i` is an error that
+// says to store one side in the other's unit first.
 
-// Seconds (metres over metres per second) stored as minutes: rounded once.
+// Seconds (metres over metres per second) stored as minutes, rounded up:
+// a flight plan needs at least this long.
 function flight_time__minutes_i(distance__metres_i, speed__metres_per_second_i) {
-    return distance__metres_i / speed__metres_per_second_i;
+    return (distance__metres_i / speed__metres_per_second_i).round_up();
 }
 
 procedure main(void) {
     constant LEG__NAUTICAL_MILES_I := 120;
     constant CRUISE__KNOTS_I := 240;
     constant RUNWAY__FEET_I := 9000;
-    variable leg__kilometres_i := LEG__NAUTICAL_MILES_I;
-    variable cruise__metres_per_second_i := CRUISE__KNOTS_I;
-    variable runway__metres_i := RUNWAY__FEET_I;
+    variable leg__kilometres_i := LEG__NAUTICAL_MILES_I.round_nearest();
+    variable cruise__metres_per_second_i := CRUISE__KNOTS_I.round_nearest();
+    // A runway is never longer than it says.
+    variable runway__metres_i := RUNWAY__FEET_I.round_down();
     // 222.24 km.
     print(leg__kilometres_i);
     // 123.47 m/s.
     print(cruise__metres_per_second_i);
-    // The nautical miles convert exactly into the metres parameter.
+    // The nautical miles convert exactly into the metres parameter; the
+    // 30.1 minutes round up.
     print(flight_time__minutes_i(LEG__NAUTICAL_MILES_I, cruise__metres_per_second_i));
     // 2743.2 m.
     print(runway__metres_i);
