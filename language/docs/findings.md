@@ -918,7 +918,7 @@ shown or not, and what happens when the result doesn't fit the target's
 capacity (an outcome, or a compile error when it can be known).
 
 #### LN-197: The start procedure returns the exit status
-- Status: fixed (R37, a7066e0): the start procedure's result is the exit status; a start that gives nothing exits 0; a function can't be the start (L0623); `set_exit_status` is removed (L0632). Since 47c0cad the result is a status choice the program declares, with an encoding to exit codes (LN-255, R122)
+- Status: fixed (R37, a7066e0): the start procedure's result is the exit status; a start that gives nothing exits 0; a function can't be the start (L0623); `set_exit_status` is removed (L0632). Since c120c6f the result is a status choice the program declares, with an encoding to exit codes (LN-255, R122)
 - Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
 - Rules: R37
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 3; decisions LN-238 and LN-239
@@ -1148,7 +1148,7 @@ work this way, and helpers can give back failures instead of setting a
 program-wide status.
 
 #### LN-239: Exit status values
-- Status: decision needed (exit codes in 0 to 255, checked in the status's encoding when compiling, 47c0cad, and 0 for a start that gives nothing, a7066e0, are built; a run-time stop still exits with 1)
+- Status: decision needed (exit codes in 0 to 255, checked in the status's encoding when compiling, c120c6f, and 0 for a start that gives nothing, a7066e0, are built; a run-time stop still exits with 1)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.3, 3.6
 - Rules: R22, R103, R115
 
@@ -1327,7 +1327,7 @@ LN-150. `false` failed on one check alone, `set_exit_status`'s range
 result, `range 1 to 1` (LN-197), it passes too.
 
 #### LN-222: A collection can't be emptied with `{}` by assignment
-- Status: fixed (R121, 47c0cad): `q := {};` empties a queue, set, or map, which keeps its capacity, on every engine and natively; a fill or a list in an assignment is still refused (L0616)
+- Status: fixed (R121, c120c6f): `q := {};` empties a queue, set, or map, which keeps its capacity, on every engine and natively; a fill or a list in an assignment is still refused (L0616)
 - Source: R113 build
 - Rules: R92, R113
 
@@ -1357,7 +1357,7 @@ allowed. Recommendation: (a), which keeps "certified" meaning no
 inserted stop at all.
 
 #### LN-260: The start's name changes with its result
-- Status: fixed (47c0cad): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery naming each start (R45) is still to come. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
+- Status: fixed (c120c6f): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery naming each start (R45) is still to come. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
 - Source: LN-197 build (`projects/coreutils/tests/compare.sh`)
 - Rules: R37, R45, R66; LN-249
 
@@ -1415,14 +1415,14 @@ characters and text. Bytes have no default format: a byte in a hole must
 name a bakery format. Other kinds get defaults only if the owner adds them.
 
 #### LN-254: `[all]` for a whole dimension of a view
-- Status: fixed (R84, 47c0cad): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same
+- Status: fixed (R84, c120c6f): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same
 - Source: owner, 2026-11-20
 - Rules: R84
 
 `grid[all][first + x]` is a column; `[first for all]` is no longer written.
 
 #### LN-255: Exit status as a choice each program declares
-- Status: fixed (R122, 47c0cad): the built-in `exit_status` unit is gone; a recipe declares the status choice and `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }` (provisional syntax, LN-301), covering every member once, each in 0 to 255 (L0836); a start whose result isn't such a choice is L0631; every coreutils tool declares its own (`projects/coreutils/status.recipe`), with GNU's exit codes
+- Status: fixed (R122, c120c6f): the built-in `exit_status` unit is gone; a recipe declares the status choice and `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }` (provisional syntax, LN-301), covering every member once, each in 0 to 255 (L0836); a start whose result isn't such a choice is L0631; every coreutils tool declares its own (`projects/coreutils/status.recipe`), with GNU's exit codes
 - Source: owner, 2026-11-20; related LN-197, LN-239
 - Rules: R37, R80
 
