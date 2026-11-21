@@ -1874,7 +1874,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 #### LN-206: Formal-methods lines set apart from code
-- Status: decided in principle (owner, 2026-11-21): proof lines (variants, and possibly requires and ensures) carry a line prefix different from `//`, and every compiler uses them; this is not a comment. Open: the prefix, and which proof lines take it
+- Status: decided (owner, 2026-11-21): proof lines start with `-- `, and loop variants, `requires` and `ensures` all take it; every compiler uses them; to be built with the grammar change
 - Source: owner, 2026-11-20; related LN-311
 - Rules: R13
 
@@ -2271,11 +2271,30 @@ A real nesting level (parentheses, blocks) beyond the limit means split the expr
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: decided in part (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; back-references are the one feature that needs backtracking, so using one is a compile error that points to an explicit, step-bounded backtracking function (to design)
+- Status: decided (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; a back-reference is a compile error pointing to an explicit backtracking function with a step budget that returns an outcome when the budget runs out; to be built
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
 Needed for `expr :`, and later `grep` and `sed`. Safety constraints: a non-backtracking matcher (no exponential time) with memory bounded by the pattern, patterns known when compiling checked then. Owner to choose the comparison semantics. Options: POSIX basic and extended syntax (GNU compatibility), or a smaller Lane-own pattern syntax.
+
+#### LN-480: One-page Lane reference card
+- Status: decided (owner, 2026-11-21); queued
+- Source: owner, 2026-11-21; related LN-472, LN-314
+- Rules: R27
+
+A single page: the few rules, one worked example per construct, and the
+common errors with their fixes. For people, and as the first thing any AI
+model reads before writing Lane. Also the base for trying cheaper models on
+the showcase programs.
+
+#### LN-481: A small model that writes Lane programs
+- Status: open (idea from the owner, 2026-11-21)
+- Source: owner, 2026-11-21
+- Rules: R110
+
+Train or tune a small language model to solve algorithm tasks in Lane. It
+needs a corpus of correct programs, and the compiler, `lane taste` and the
+random program generator can check its output.
 
 ## Compiler and checker
 
