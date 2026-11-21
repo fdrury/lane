@@ -1103,7 +1103,7 @@ that joins text. Recommended: (a); `+` stays arithmetic, and holes join
 values.
 
 #### LN-235: Holes in text literals
-- Status: fixed (this change): option (a), with `{{` and `}}` for braces (the owner's brief, 2026-11-20); design notes 10.3
+- Status: fixed (b19e94e): option (a), with `{{` and `}}` for braces (the owner's brief, 2026-11-20); design notes 10.3
 - Source: [proposal](proposals/text-formatting-and-programs.md) 2.2; related LN-196
 - Rules: R13, R97
 
@@ -1203,7 +1203,7 @@ kept for messages that quote it; (b) each program writes its own.
 Recommended: (a).
 
 #### LN-244: Writing to standard output and standard error
-- Status: decided in part (owner, 2026-11-20): `print` is removed (it added a newline); output goes through `write_output`. The `print` part is fixed (this change): `print` is L0862, which names `write_output("{x}\n");`; the number form stays for now (LN-292)
+- Status: decided in part (owner, 2026-11-20): `print` is removed (it added a newline); output goes through `write_output`. The `print` part is fixed (b19e94e): `print` is L0862, which names `write_output("{x}\n");`; the number form stays for now (LN-292)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.1; related LN-166
 - Rules: R72
 
@@ -1452,7 +1452,7 @@ it when the program runs. Proposed: compare the element units of array
 arguments, results, and stores in the checker, as single values are.
 
 #### LN-262: A byte prints as a bit pattern
-- Status: fixed (this change): there is no `print` (R120), and a byte in a hole is L0860 (no default format, LN-253); `write_output(b)` writes the byte itself
+- Status: fixed (b19e94e): there is no `print` (R120), and a byte in a hole is L0860 (no default format, LN-253); `write_output(b)` writes the byte itself
 - Source: LN-246 build
 - Rules: R21, R63
 
@@ -1476,7 +1476,7 @@ call, into one buffer sized from the command line (at most 32_767 UTF-16
 units, so 96 KiB of UTF-8).
 
 #### LN-253: Plain holes and default formats
-- Status: fixed (this change): holes in every text literal (L0115), with defaults for whole numbers, characters and text only; anything else is L0860, which says a bakery format will be needed; on every engine and natively (design notes 10.3)
+- Status: fixed (b19e94e): holes in every text literal (L0115), with defaults for whole numbers, characters and text only; anything else is L0860, which says a bakery format will be needed; on every engine and natively (design notes 10.3)
 - Source: owner, 2026-11-20; related LN-235, LN-237
 - Rules: R21, R85
 
