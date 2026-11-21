@@ -1673,6 +1673,72 @@ Examples become 500-character lines or chains of `with_line__text` (2015 day 13)
 
 Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `compare.sh` on Linux.
 
+#### LN-350: The VM uses 128-bit whole numbers, native 64-bit; a checked program crashes the VM
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: R86; related LN-324
+
+`interp.rs:26`, `vm.rs:2293`, `native/codegen.rs:5537`. `(a*a*b) rem c` with `range ?` values near the 64-bit minimum passes `lane check`, panics the VM and tree-walker ("remainder with overflow"), and stops natively with L1009. `differential.rs:585` pins a divergence as expected. Fix: one 64-bit arithmetic module, checked against 64-bit bounds, used by every engine and constant folding.
+
+#### LN-351: Deep nesting overflows the compiler's own stack
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: R5
+
+`lane check` crashes (exit 127) on 500 nested parentheses or a 1,000-term sum; the parser and later passes recurse with no depth limit. Fix: a nesting limit with a diagnostic (about 128), plus a large-stack thread as a backstop; the limit also gives the self-hosted compiler its static bound.
+
+#### LN-352: The VM refuses arrays of more than 8 dimensions; other engines accept them
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+
+`vm.rs:32` `MAX_INDICES = 8`; the checker has no limit. Fix: one limit enforced by the checker, or no fixed buffer.
+
+#### LN-353: Array sizes have no upper bound when checking
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: R5
+
+A `[N][N][N]` array with N = 2^32 checks clean, then the VM aborts on allocation and native reports a misleading message. Fix: a checker diagnostic for the total element count against one shared limit.
+
+#### LN-354: A single value initializing an array passes `lane check`
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+
+`variable g__count_i[2][2][2] … := ZERO__COUNT_I;` checks clean, then every VM run stops with L1010 and native refuses to build. Fix: the shape check at check time (L0834).
+
+#### LN-355: The tree-walker and VM have drifted, and the tests can't see it
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: related LN-324
+
+Both implement every built-in separately; a `file_length` error points at different columns. The dual-engine tests compare only error codes, and the engines share `Interp::binary`, so LN-350 isn't caught. Fix: one built-in table; compare rendered diagnostics.
+
+#### LN-356: The compiler's own overflow checks are off in release builds
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+
+`Cargo.toml` has no `overflow-checks = true` for release; arithmetic like `pe.rs:186` (u32) and `project.rs:175` (`as u16`) can wrap silently. Fix: enable overflow checks; use `checked_add` and `try_from`.
+
+#### LN-357: Native infers types by evaluating one sample value
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: related LN-320
+
+`native/codegen.rs:108` and `:5278-5310` decide types from what `Interp::binary` returns on sample values, so build errors depend on sample choice; the checker's types are discarded. Fix: a typed IR from the checker (LN-320, LN-322).
+
+#### LN-358: Smaller compiler issues from the code review
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+
+VM fields are looked up by name on every access, and a header comment wrongly says native consumes the VM's IR; cascade suppression is a hard-coded list (`print('é')` reports a wrong argument-count error before the lexer error); compile errors, run-time errors and a program status of 1 all exit 1; dead code and 12 clippy warnings; Taster measures VM instructions, not native code; tests read files outside the crate and skip Linux silently without WSL. Files over 6,000 lines (`check.rs`, `native/codegen.rs`) and functions over 400 lines should be split.
+
+#### LN-359: Prepare the Rust compiler's structure for self-hosting
+- Status: open
+- Source: Rust compiler code review, 2026-11-20
+- Rules: R5, R16
+
+Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
