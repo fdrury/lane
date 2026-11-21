@@ -172,7 +172,7 @@ pub fn command(args: &[String]) -> ExitCode {
             text: f.source.clone(),
         })
         .collect();
-    let (ir, model) = crate::vm::compile_covered(&loaded.program);
+    let (ir, model) = crate::ir::lower_covered(&loaded.program);
     let mut hits = Hits::new(&model);
     for f in &o.load {
         match load(f, &model, &files) {

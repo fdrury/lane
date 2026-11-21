@@ -13,7 +13,7 @@ fn taste(src: &str, entries: &[&str]) -> (Model, Hits, Vec<Source>) {
         .filter(|d| d.severity == crate::diag::Severity::Error)
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
-    let (ir, model) = crate::vm::compile_covered(&program);
+    let (ir, model) = crate::ir::lower_covered(&program);
     let mut hits = Hits::new(&model);
     for entry in entries {
         let mut covered = Vec::new();
@@ -425,7 +425,7 @@ fn on_branches_and_members() {
     let run = |entries: &[&str]| {
         let (program, diags) = crate::front_end_with(GEAR, std::slice::from_ref(&recipe));
         assert!(diags.is_empty(), "{diags:#?}");
-        let (ir, model) = crate::vm::compile_covered(&program);
+        let (ir, model) = crate::ir::lower_covered(&program);
         let mut hits = Hits::new(&model);
         for e in entries {
             let mut out = Vec::new();

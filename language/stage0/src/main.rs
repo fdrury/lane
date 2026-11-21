@@ -387,7 +387,8 @@ pub fn run_process(
         Ok(f) => process.exit_codes = start::exit_codes(&program, f).unwrap_or_default(),
         Err(d) => return Err(vec![d]),
     }
-    let ir = vm::compile(&program);
+    let ir = ir::lower(&program);
+    debug_assert_eq!(ir.validate(), Ok(()));
     let mut machine = vm::Vm::new(&ir, base_dir, out);
     machine.process = process;
     match machine.run_entry(entry) {
