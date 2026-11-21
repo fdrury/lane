@@ -1624,7 +1624,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 Concurrency, real-time and calibration are only proposed; bit packing is deferred though interface records (CAN signals) need it; there are no representation clauses; the main safety claim depends on a prover not built yet, while R100 already removes defensive checks.
 
 #### LN-320: No fully typed tree: four places decide types
-- Status: fixed in part (adf08bd, 6c72b5d): the typing rules are written (notes 4.8); after lowering, `typed.rs` records every expression's and declaration's static type in a table keyed by node, complete for every checked program (tested on every test program and every project program); the operators', storing's and built-ins' rules are pure functions (`types.rs`), tested against the VM's operators; `scalars.rs` applies them with no sample values, and `check.rs` has no `Kind::Plain`; the range checker, the VM and native code read the table. Open: certain type errors outside the units-and-literals policy still wait for run time (LN-380); native code still carries machine types while emitting (LN-382)
+- Status: fixed in part (ae6875a, c07f9e4): the typing rules are written (notes 4.8); after lowering, `typed.rs` records every expression's and declaration's static type in a table keyed by node, complete for every checked program (tested on every test program and every project program); the operators', storing's and built-ins' rules are pure functions (`types.rs`), tested against the VM's operators; `scalars.rs` applies them with no sample values, and `check.rs` has no `Kind::Plain`; the range checker, the VM and native code read the table. Open: certain type errors outside the units-and-literals policy still wait for run time (LN-380); native code still carries machine types while emitting (LN-382)
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-080, LN-187
 
@@ -1659,7 +1659,7 @@ Translation validation (Pnueli et al. 1998; Necula 2000). Patterns like `mov rax
 Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native code, uses 128-bit integers against native 64-bit, and gets starting values for unassigned variables, so some bugs can't show. Recommendation: a Lane program generator (easier than Csmith: no undefined behaviour), VM integers matching the target, a poison value for unassigned reads, and mutation testing of the checker.
 
 #### LN-325: Lowering passes share one tree; names resolved about six times
-- Status: fixed in part (adf08bd, 6c72b5d): one pass after lowering (`typed::analyse`) gives every declaration a symbol and every use its symbol; the range checker (no more file, line and column), the VM compiler, native code, and `scalars.rs` read it. Open: the passes on the program as written keep their own scopes (LN-381), and the table is rebuilt after late lowerings and after merging modules (LN-383)
+- Status: fixed in part (ae6875a, c07f9e4): one pass after lowering (`typed::analyse`) gives every declaration a symbol and every use its symbol; the range checker (no more file, line and column), the VM compiler, native code, and `scalars.rs` read it. Open: the passes on the program as written keep their own scopes (LN-381), and the table is rebuilt after late lowerings and after merging modules (LN-383)
 - Source: compiler-construction review (literature), 2026-11-20
 
 Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
@@ -1831,7 +1831,7 @@ Both implement every built-in separately; a `file_length` error points at differ
 `Cargo.toml` has no `overflow-checks = true` for release; arithmetic like `pe.rs:186` (u32) and `project.rs:175` (`as u16`) can wrap silently. Fix: enable overflow checks; use `checked_add` and `try_from`.
 
 #### LN-357: Native infers types by evaluating one sample value
-- Status: fixed (6c72b5d): native code asks the pure typing rules (`types.rs`) and evaluates no sample value; a declaration's type comes from the type table (`typed.rs`); what it refuses once checked is listed in LN-382
+- Status: fixed (c07f9e4): native code asks the pure typing rules (`types.rs`) and evaluates no sample value; a declaration's type comes from the type table (`typed.rs`); what it refuses once checked is listed in LN-382
 - Source: Rust compiler code review, 2026-11-20
 - Rules: related LN-320
 
