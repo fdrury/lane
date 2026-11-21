@@ -1261,13 +1261,19 @@ The owner doesn't like the current bakery syntax (formats, versions,
 the start). Revisit it as a whole before it grows further.
 
 #### LN-250: Views on every array
-- Status: decided (owner, 2026-11-20); to be built
+- Status: fixed (3985a2b)
 - Source: owner, 2026-11-20
-- Rules: R84
+- Rules: R84, R113
 
-Views work today on one-dimensional arrays, text and a row of a grid.
-Allow them on every array, including blocks of a grid
-(`grid[first + 2 for 3][first + 4 for 5]`), which needs strides.
+Views worked on one-dimensional arrays, text and a row of a grid. Now
+each bracket is one dimension: an index drops it, a range keeps it, and
+dimensions not written are whole, so `grid[first + 2 for 3][first + 4
+for 5]` is a block and `grid[first for all][first + 2]` a column (as in
+Fortran, NumPy and Rust's ndarray; design notes 10.4). Blocks pass to
+parameters of as many dimensions, loop row by row, copy, compare, and
+are places of `:=`. Natively a view is a pointer, a length and a step
+per dimension; checks a constant or the ranges prove are left out.
+Open parts: LN-270, LN-271, LN-272.
 
 #### LN-251: Infinity allowed, guarded like null
 - Status: decision needed (proposal)
