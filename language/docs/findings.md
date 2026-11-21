@@ -1201,7 +1201,7 @@ kept for messages that quote it; (b) each program writes its own.
 Recommended: (a).
 
 #### LN-244: Writing to standard output and standard error
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-20): `print` is removed (it added a newline); output goes through `write_output`; being built
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.1; related LN-166
 - Rules: R72
 
@@ -1325,7 +1325,7 @@ LN-150. `false` failed on one check alone, `set_exit_status`'s range
 result, `range 1 to 1` (LN-197), it passes too.
 
 #### LN-222: A collection can't be emptied with `{}` by assignment
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): `q := {}` empties a collection, the one way to do it; being built
 - Source: R113 build
 - Rules: R92, R113
 
@@ -1402,6 +1402,53 @@ of zeroed memory. On Linux the view could point into `argv` itself; on
 Windows the arguments could be converted from UTF-16 once, at the first
 call, into one buffer sized from the command line (at most 32_767 UTF-16
 units, so 96 KiB of UTF-8).
+
+#### LN-253: Plain holes and default formats
+- Status: decided (owner, 2026-11-20); being built
+- Source: owner, 2026-11-20; related LN-235, LN-237
+- Rules: R21, R85
+
+A plain hole `{x}` with no format is allowed for whole numbers (decimal),
+characters and text. Bytes have no default format: a byte in a hole must
+name a bakery format. Other kinds get defaults only if the owner adds them.
+
+#### LN-254: `[all]` for a whole dimension of a view
+- Status: decided (owner, 2026-11-20); being built
+- Source: owner, 2026-11-20
+- Rules: R84
+
+`grid[all][first + x]` is a column; `[first for all]` is no longer written.
+
+#### LN-255: Exit status as a choice each program declares
+- Status: decided (owner, 2026-11-20); being built; replaces the built-in `exit_status` unit
+- Source: owner, 2026-11-20; related LN-197, LN-239
+- Rules: R37, R80
+
+The start procedure's result is a choice the program declares, saying what
+each status means (`SUCCESS__HEAD_STATUS`, `MISSING_FILE__HEAD_STATUS`),
+with an explicit encoding to process exit codes at the boundary (R80:
+outside encodings are declared separately). Programs that never exit, such
+as embedded tasks, declare none.
+
+#### LN-256: The proof flag's name: `--certified` overstates it
+- Status: decision needed
+- Source: owner, 2026-11-20
+- Rules: R115
+
+DO-178C tools say "certifiable", never "certified": certification belongs to
+a whole system. Candidates: `--proven`, `--certifiable`, `--no-runtime-checks`,
+`--strict`. (`--pedantic` means strict standard warnings in GCC.)
+
+#### LN-257: Escapes are part of every text literal, not configurable
+- Status: decision needed (recommended: keep fixed)
+- Source: owner, 2026-11-20
+- Rules: R21, R105
+
+`
+`, `	`, `` and the rest work in every Lane text literal, as in C. A
+per-project escape table in the bakery would make the same literal mean
+different things in different projects. `echo -e` reading backslashes in
+its *input* is the tool's own job, separate from Lane's literals.
 
 ## Compiler and checker
 

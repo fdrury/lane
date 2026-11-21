@@ -207,6 +207,10 @@ meaning.
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
+| R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a newline is written as `"
+"`. | Decided; being built |
+| R121 | A collection is emptied with `q := {}`. | Decided; being built |
+| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80). There is no built-in exit-status unit. | Decided; being built |
 
 ---
 
