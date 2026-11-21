@@ -247,7 +247,7 @@ pub fn keywords_command(args: &[String]) -> std::process::ExitCode {
         [flag] if flag == "--json" => true,
         _ => {
             eprintln!("usage: lane keywords [--json]");
-            return std::process::ExitCode::from(2);
+            return std::process::ExitCode::from(crate::diag::exit::USAGE);
         }
     };
     if json {

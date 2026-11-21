@@ -27,6 +27,9 @@ pub struct Diagnostic {
     pub help: Option<String>,
     /// The recipe file the problem is in; `None` for the program itself.
     pub file: Option<String>,
+    /// Found while the program ran (a failed run-time check), not when
+    /// checking: it decides `lane run`'s exit status (`exit`).
+    pub run_time: bool,
 }
 
 impl Diagnostic {
@@ -38,6 +41,7 @@ impl Diagnostic {
             span,
             help: None,
             file: None,
+            run_time: false,
         }
     }
 
@@ -49,11 +53,18 @@ impl Diagnostic {
             span,
             help: None,
             file: None,
+            run_time: false,
         }
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    /// The same, found while the program ran.
+    pub fn at_run_time(mut self) -> Self {
+        self.run_time = true;
         self
     }
 }
@@ -146,6 +157,44 @@ pub fn render_json(items: &[(String, Diagnostic)]) -> String {
     }
     out.push_str("]}");
     out
+}
+
+/// The exit statuses of `lane` itself (LN-358), from BSD's `sysexits.h`
+/// where one fits, so a script can tell what went wrong, and so none is a
+/// status a Lane program commonly sets for itself (0, 1, 2, as GNU tools
+/// do). A program run by `lane run`, or built by `lane build`, exits with
+/// the status it sets (R122), 0 by default, or `CHECK_FAILED`.
+///
+/// How others do it: GCC, Clang, rustc and javac exit 1 on a compile
+/// error; a Rust panic exits 101, a Go panic 2, an uncaught Python
+/// exception or Java exception 1, C's `abort` dies by SIGABRT (134 in a
+/// shell). `go run` and `cargo run` fold the program's status into their
+/// own. Lane keeps the three apart.
+pub mod exit {
+    /// The command line is wrong (`EX_USAGE`).
+    pub const USAGE: u8 = 64;
+    /// The program has compile errors: it was not run or built
+    /// (`EX_DATAERR`: the input is incorrect).
+    pub const COMPILE: u8 = 65;
+    /// A source file can't be read (`EX_NOINPUT`).
+    pub const NO_INPUT: u8 = 66;
+    /// A run-time check failed (L10xx) on any engine or natively
+    /// (`EX_SOFTWARE`: an internal software error).
+    pub const CHECK_FAILED: u8 = 70;
+    /// An output file can't be written (`EX_CANTCREAT`).
+    pub const CANT_CREATE: u8 = 73;
+    /// The compiler itself failed (a panic): as Rust's panics.
+    pub const INTERNAL: u8 = 101;
+
+    /// The status for a program that didn't finish: a run-time check
+    /// failed, or it didn't start.
+    pub fn of_failure(diags: &[super::Diagnostic]) -> u8 {
+        if diags.iter().any(|d| d.run_time) {
+            CHECK_FAILED
+        } else {
+            COMPILE
+        }
+    }
 }
 
 /// Registry for `lane explain`: (code, title, explanation).
@@ -309,6 +358,20 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bit patterns have an exact width (`__bits8/16/32/64`). Literals take the width of \
       where they are used and must fit; patterns of different widths can't be combined \
       without an explicit conversion.",
+    ),
+    (
+        "L0120",
+        "Nested too deeply",
+        "A program may nest at most 256 levels deep (LN-351): each pair of parentheses or \
+      brackets, each call's arguments, each operator in a chain (`a + b + c` nests two \
+      levels), each step of `a.f.g` or `x[i][j]`, each list literal, and each block of a \
+      context or function is a level. The limit bounds how deeply every pass of the \
+      compiler recurses, so no program can make it run out of stack, and gives the \
+      self-hosted compiler, which has no recursion (R5), a fixed size for its work \
+      stacks. C11 requires compilers to accept at least 63 levels of parentheses and 127 \
+      of blocks; C++ recommends 256; Clang stops at 256 brackets.\n\
+      Fix: give an inner part its own name (a local constant or variable), split a long \
+      chain into named partial results, or move a deeply nested block into a procedure.",
     ),
     (
         "L0116",
@@ -978,9 +1041,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1009",
         "Arithmetic overflow (run time)",
-        "A result exceeded the stage 0 interpreter's 128-bit range (64-bit in a program \
-      built with `lane build`). Range proofs will rule \
-      this out at compile time.",
+        "A result doesn't fit a whole number: every whole number, and every intermediate \
+      result of `+ - * / rem mod`, negation, and `absolute_value`, is a 64-bit signed \
+      number (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807), on the VM, the \
+      tree-walker, and natively alike (LN-350). Only `MIN / -1`, `-MIN`, and \
+      `absolute_value(MIN)` overflow a quotient, a negation, or an absolute value; `rem` and \
+      `mod` always fit. A unit conversion is one operation: only its rounded result must \
+      fit. Where the operands' ranges prove a result fits, native code has no check \
+      (design notes 5.2a); `lane ranges` lists each overflow check with its proof or why \
+      it couldn't be proved. Narrow the ranges of the operands, or compute in smaller \
+      steps.",
     ),
     (
         "L1010",
@@ -1519,8 +1589,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A type error certain from the program",
         "The operands of this operator, this condition, or this stored value have types that \
       can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
-      (`if 5`), `+` on bit patterns (they use `+%`), or a bit-pattern literal too wide for \
-      its name. `lane run` would stop here with L1010 or L1017 every time it got here, and a \
+      (`if 5`), `+` on bit patterns (they use `+%`), a bit-pattern literal too wide for \
+      its name, or a single value as an array's starting value (`variable g__count_i[2][2] \
+      range ? := ZERO__COUNT_I;`: write `{ all ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \
       when checking (R100: no code that can never run). The types come from the names' units \
       and the literals; an expression whose type isn't certain (a name without a unit, a \
@@ -1641,8 +1712,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0853",
-        "Unproven check in a certified build",
-        "A certified build (`lane build --certified`, or `lane check --certified --start \
+        "Unproven check in a proven build",
+        "A proven build (`lane build --proven`, or `lane check --proven --start \
       <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
       be proven never to fail, so it is left out of the code (R100). This one remains, so \
       the build is refused and nothing is written. The message gives the check's kind \
@@ -1650,11 +1721,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       L1001, L1009, ...), and why it couldn't be proven; for a range check, the stored \
       value's interval against the declared range, as `lane ranges` shows it. A statement \
       that stops every time it runs is listed too. A development build (without \
-      `--certified`) keeps these checks and runs as before; `lane build --listing` shows \
+      `--proven`) keeps these checks and runs as before; `lane build --listing` shows \
       every check kept or left out. With `--format json` each is a JSON diagnostic.\n\
       Fix: make the check provable (a range that proves the value fits, an index the \
       compiler can prove inside the array, a divisor whose range excludes zero), or keep \
-      developing without `--certified`. Overflow checks stay until results are proven to \
+      developing without `--proven`. Overflow checks stay until results are proven to \
       fit from the operands' ranges (R86).",
     ),
     (
@@ -1704,6 +1775,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       write to standard output, and the line break is visible where it is written. A \
       value that isn't a name (a call, an expression) is named first with a constant, \
       since a hole holds only a name (L0115).",
+    ),
+    (
+        "L0870",
+        "Too many array dimensions",
+        "An array has at most 8 dimensions, a named text type's characters included \
+      (LN-352). The checker, the VM, the tree-walker, and native code share the limit \
+      (`limits.rs`), so a program the checker accepts runs on every engine. C requires \
+      compilers to accept at least 12 declarators on a type, Fortran 2008 allows 15 ranks; \
+      no program here uses more than 3.\n\
+      Fix: combine two dimensions into one of their product, or keep part of the data in \
+      a record.",
+    ),
+    (
+        "L0871",
+        "Array too large",
+        "An array holds at most 134_217_728 (2^27) elements in all, the product of its sizes, \
+      and a queue, set, or map at most that many items (LN-353): 1 GiB of 8-byte elements, \
+      within what the native back end can place, and checked when compiling so no engine \
+      fails later (the VM by running out of memory, native code with a different \
+      message). The message gives the element count and the sizes it came from.\n\
+      Fix: make it smaller, for example by keeping only the part of the data the program \
+      needs at once.",
     ),
     (
         "L0818",

@@ -1872,7 +1872,13 @@ impl Checker {
         let mut fields: Vec<FieldTy> = Vec::new();
         for f in &r.fields {
             self.check_value_name(&f.name, false);
+            let mut sizes = Vec::new();
             for dim in &f.dims {
+                if let ExprKind::Int(s) = &dim.kind {
+                    sizes.extend(s.parse::<usize>().ok());
+                } else if let Some(c) = self.dim_choice(dim) {
+                    sizes.push(self.choices.get(&c).map_or(1, |c| c.members.len().max(1)));
+                }
                 let ok = matches!(&dim.kind, ExprKind::Int(s) if s.parse::<i128>().is_ok_and(|v| v > 0))
                     || self.dim_choice(dim).is_some();
                 if !ok {
@@ -1884,6 +1890,10 @@ impl Checker {
                     );
                 }
             }
+            if let Some(n) = self.text_size(&f.name.norm) {
+                sizes.push(n);
+            }
+            self.within_limits(&f.name, &sizes);
             if fields.iter().any(|g| g.name.norm == f.name.norm) {
                 self.err(
                     "L0604",
@@ -2479,6 +2489,9 @@ impl Checker {
         if let Some(n) = self.text_size(&d.name.norm) {
             sizes.push(n);
         }
+        if !self.within_limits(&d.name, &sizes) {
+            return Vec::new();
+        }
         let want = self.ordered_ty(self.name_full_ty(&d.name.norm, 0), &d.order);
         let choices = self.dim_choices(&d.dims);
         // A variable declared with no value (R112) is checked where it is
@@ -2487,6 +2500,51 @@ impl Checker {
             self.check_init(init, &sizes, &choices, &want, &d.name.text);
         }
         sizes
+    }
+
+    /// An array's sizes against the limits every engine shares
+    /// (`limits.rs`): at most `MAX_DIMENSIONS` dimensions (L0860) and
+    /// `MAX_ELEMENTS` elements in all (L0861).
+    fn within_limits(&mut self, name: &Name, sizes: &[usize]) -> bool {
+        use crate::limits::{MAX_DIMENSIONS, MAX_ELEMENTS};
+        if sizes.len() > MAX_DIMENSIONS {
+            self.err_help(
+                "L0860",
+                name.span,
+                format!(
+                    "`{}` has {} dimensions; an array has at most {MAX_DIMENSIONS}",
+                    name.text,
+                    sizes.len()
+                ),
+                "index fewer dimensions, for example by combining two into one of their product",
+            );
+            return false;
+        }
+        let total = sizes
+            .iter()
+            .try_fold(1u64, |acc, &n| acc.checked_mul(n as u64));
+        if total.is_none_or(|t| t > MAX_ELEMENTS) {
+            let shown = sizes
+                .iter()
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join(" x ");
+            let count = match total {
+                Some(t) => format!("{t} elements"),
+                None => "more than 2^64 elements".to_string(),
+            };
+            self.err_help(
+                "L0861",
+                name.span,
+                format!(
+                    "`{}` has {count} ({shown}); an array holds at most {MAX_ELEMENTS} (2^27)",
+                    name.text
+                ),
+                "make it smaller: no engine could hold it",
+            );
+            return false;
+        }
+        true
     }
 
     /// `variable todo__point_queue[256] := {};` (R83, R92): one capacity,
@@ -2507,7 +2565,9 @@ impl Checker {
             self.expr(dim);
         }
         let capacity = match d.dims.as_slice() {
-            [dim] => self.const_size(dim, "a collection's capacity"),
+            [dim] => self
+                .const_size(dim, "a collection's capacity")
+                .filter(|&c| self.within_limits(&d.name, &[c])),
             _ => {
                 self.err_help(
                     "L0820",
@@ -2688,6 +2748,23 @@ impl Checker {
                 self.read(e);
                 // A view is copied into an array of its shape (R84).
                 self.view_dims(Some(sizes.len()), e, what);
+                // A single value can't be an array (LN-354): every engine
+                // would stop here (R100). A character is a text of one.
+                let got = self.ty_of(e, true);
+                let character = sizes.len() == 1 && got.unit.as_deref() == Some("character");
+                if got.dims == Some(0) && got.kind != Kind::Null && !character {
+                    self.err_help(
+                        "L0834",
+                        e.span,
+                        format!(
+                            "{} is a single value, but `{what}` is an array of {} dimension(s)",
+                            self.show(e),
+                            sizes.len()
+                        ),
+                        "fill every element with it: `{ all ... }`",
+                    );
+                    return;
+                }
                 self.check_store(want, e, what, true);
             }
             (Init::Expr(e), Some(_)) => {

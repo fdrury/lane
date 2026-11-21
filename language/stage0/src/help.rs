@@ -25,8 +25,8 @@ COMMANDS
       Checks names, contexts, arrays, and the other rules, and reports
       every problem it finds. `--format json` produces machine-readable
       output for editors, scripts, and AI assistants.
-      --certified --start <procedure>
-                     also compiles the program as `build --certified`
+      --proven --start <procedure>
+                     also compiles the program as `build --proven`
                      would, and reports every run-time check that
                      remains unproven (L0853), without building.
 
@@ -74,16 +74,16 @@ COMMANDS
                                the checks kept and left out, and why. The
                                executable is the same with or without it.
       --listing-format json    the listing as JSON (default: text)
-      --certified              a certified build: it refuses to build
+      --proven                 a proven build: it refuses to build
                                while any run-time check remains that the
                                compiler can't prove never fails (a range,
                                bounds, overflow, division, or file check,
                                ...), and lists each one with its file,
                                line, kind, and why (L0853). Without it,
                                a development build keeps those checks.
-                               A certified build that passes is the
+                               A proven build that passes is the
                                same executable.
-      --format json            the certified build's report as JSON
+      --format json            the proven build's report as JSON
       A native program contains no code that can never run (R100): no
       check that can't fail (an index by a choice, `x[first]` on a
       declared array), no stop after an `on` that covers every case.

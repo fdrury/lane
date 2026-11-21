@@ -587,7 +587,7 @@ impl Ctx<'_> {
 
     /// Kept checks: each failure path and the jumps to it.
     /// Why a kept check couldn't be proven, in plain words (as
-    /// `--certified` says it).
+    /// `--proven` says it).
     fn kept_why(&self, code: &'static str, span: Span) -> String {
         let u = super::certify::Unproven {
             code,

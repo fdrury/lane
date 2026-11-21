@@ -165,7 +165,7 @@ fn a_program_with_a_module_runs_on_every_engine() {
     );
     assert_eq!(vm, tree);
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
-    assert_eq!(vm.2, 1);
+    assert_eq!(vm.2, 70);
     assert!(vm.1.contains("[L1013]"), "{}", vm.1);
     let module = format!("common{}parsing.lane:7:10", std::path::MAIN_SEPARATOR);
     assert!(vm.1.contains(&module), "{}", vm.1);
@@ -357,7 +357,7 @@ fn the_body_matches_its_spec() {
     );
     // Checking the body on its own reads its spec too.
     let (_, err, code) = p.lane("common", &["check", "parsing.lane"]);
-    assert!(code == 1 && err.contains("[L0848]"), "{err}");
+    assert!(code == 65 && err.contains("[L0848]"), "{err}");
     let p = project("body_alone", MAIN);
     let (_, err, code) = p.lane("common", &["check", "parsing.lane"]);
     assert_eq!(code, 0, "{err}");

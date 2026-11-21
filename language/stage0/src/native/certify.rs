@@ -1,4 +1,4 @@
-//! `--certified` (R115): a certified build refuses to build while any
+//! `--proven` (R115): a proven build refuses to build while any
 //! run-time check remains unproven, and lists each one.
 //!
 //! "Unproven" is what the listing's catalogue counts as kept: every
@@ -6,7 +6,7 @@
 //! overflow, division, conversion, length, contract, or file check), and
 //! every statement that stops the program each time it runs. The checks
 //! the back end left out (R100) are proven and don't count. A development
-//! build is unchanged, and a certified build that passes writes the same
+//! build is unchanged, and a proven build that passes writes the same
 //! executable as a development build (R110: proofs change no code).
 //!
 //! Each unproven check becomes an error, L0853, with its file, line, kind,
@@ -18,7 +18,7 @@ use crate::diag::Diagnostic;
 use crate::ranges::{CheckEntry, Iv, Obligation, Report};
 use crate::span::Span;
 
-/// One check a certified build can't accept.
+/// One check a proven build can't accept.
 #[derive(Debug, Clone)]
 pub struct Unproven {
     pub code: &'static str,
@@ -174,7 +174,7 @@ fn fix(u: &Unproven) -> &'static str {
         "L1009" => "declare ranges on the values it is computed from, narrow them with a condition or guard, or bound the loop that changes them (R86)",
         "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
         "L1008" => "read the file with `open_file` and handle its outcome (LN-223)",
-        _ => "make the check provable, or build without `--certified` while developing",
+        _ => "make the check provable, or build without `--proven` while developing",
     }
 }
 
@@ -186,14 +186,14 @@ pub fn diagnostics(list: &[Unproven], ranges: &Report) -> Vec<Diagnostic> {
                 "L0853",
                 u.span,
                 format!(
-                    "unproven {} check ({}) in a certified build: {}",
+                    "unproven {} check ({}) in a proven build: {}",
                     u.kind(),
                     u.code,
                     why(u, ranges)
                 ),
             )
             .with_help(format!(
-                "{}; a certified build keeps no run-time check (R115)",
+                "{}; a proven build keeps no run-time check (R115)",
                 fix(u)
             ))
         })

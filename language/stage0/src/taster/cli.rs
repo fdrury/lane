@@ -16,7 +16,7 @@ const USAGE: &str = "usage:
 
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
-    ExitCode::from(2)
+    ExitCode::from(crate::diag::exit::USAGE)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub fn command(args: &[String]) -> ExitCode {
         eprintln!(
             "stage 0 programs read no command-line arguments (`lane run` passes none either)"
         );
-        return ExitCode::from(2);
+        return ExitCode::from(crate::diag::exit::USAGE);
     }
     let program = if merging {
         if o.files.is_empty() || o.start.is_some() {
@@ -114,14 +114,14 @@ pub fn command(args: &[String]) -> ExitCode {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("cannot read `{}`: {e}", o.files[0]);
-                return ExitCode::from(2);
+                return ExitCode::from(crate::diag::exit::NO_INPUT);
             }
         };
         let (shown, at) = match store::program_of(&first) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("{}: {e}", o.files[0]);
-                return ExitCode::from(2);
+                return ExitCode::from(crate::diag::exit::NO_INPUT);
             }
         };
         let mut load = std::mem::take(&mut o.files);
@@ -140,20 +140,20 @@ pub fn command(args: &[String]) -> ExitCode {
     };
     if o.start.is_none() && o.load.is_empty() {
         eprintln!("lane taste needs `--start <procedure>` to run the program, or `--load <file.taste>` to report on earlier runs");
-        return ExitCode::from(2);
+        return ExitCode::from(crate::diag::exit::USAGE);
     }
     let source = match std::fs::read_to_string(&program) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("cannot read `{program}`: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::diag::exit::NO_INPUT);
         }
     };
     let loaded = match project::load(std::path::Path::new(&program), &source) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::diag::exit::NO_INPUT);
         }
     };
     if loaded.diags.iter().any(|d| d.severity == Severity::Error) {
@@ -161,7 +161,7 @@ pub fn command(args: &[String]) -> ExitCode {
         for d in &loaded.diags {
             eprint!("{}", loaded.sources.render(d));
         }
-        return ExitCode::from(1);
+        return ExitCode::from(crate::diag::exit::COMPILE);
     }
     let files: Vec<Source> = loaded
         .sources
@@ -179,7 +179,7 @@ pub fn command(args: &[String]) -> ExitCode {
             Ok(h) => hits.merge(&h),
             Err(e) => {
                 eprintln!("{e}");
-                return ExitCode::from(2);
+                return ExitCode::from(crate::diag::exit::NO_INPUT);
             }
         }
     }
@@ -211,7 +211,7 @@ pub fn command(args: &[String]) -> ExitCode {
                 loaded.diags.clone()
             }
             Err(e) => {
-                code = ExitCode::from(1);
+                code = ExitCode::from(crate::diag::exit::CHECK_FAILED);
                 vec![e]
             }
         };
@@ -230,12 +230,12 @@ pub fn command(args: &[String]) -> ExitCode {
         let text = store::save(&model, &hits, &files, &program, &at);
         if let Err(e) = std::fs::write(path, text) {
             eprintln!("cannot write `{path}`: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::diag::exit::CANT_CREATE);
         }
     }
     if let Err(e) = report(&o, &program, &model, &hits, &files) {
         eprintln!("{e}");
-        return ExitCode::from(2);
+        return ExitCode::from(crate::diag::exit::NO_INPUT);
     }
     code
 }

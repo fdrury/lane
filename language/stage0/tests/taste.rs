@@ -226,11 +226,11 @@ fn coverage_accumulates_across_runs() {
     // A changed program can't take old coverage.
     std::fs::write(d.join("main.lane"), format!("{PROGRAM}\n")).unwrap();
     let (_, err, code) = lane(d, &["taste", "merge", "t1.taste", "t2.taste"]);
-    assert_eq!(code, 2);
+    assert_eq!(code, 66);
     assert!(err.contains("`main.lane` has changed"), "{err}");
     // Stage 0 programs take no arguments.
     let (_, _, code) = lane(d, &["taste", "main.lane", "--start", "t1", "--", "x"]);
-    assert_eq!(code, 2);
+    assert_eq!(code, 64);
 }
 
 #[test]
@@ -257,7 +257,7 @@ procedure main(void) {
         &["taste", "main.lane", "--start", "main", "--output", "r.txt"],
     );
     assert_eq!(run, taste);
-    assert_eq!(run.2, 1);
+    assert_eq!(run.2, 70);
     let report = std::fs::read_to_string(d.join("r.txt")).unwrap();
     assert!(report.contains("failed: main.lane:6:"), "{report}");
     assert!(report.contains("#####      return;"), "{report}");

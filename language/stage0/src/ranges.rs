@@ -62,7 +62,7 @@
 //! module's public ones), and a relational bound, `e <= length(a) + c`,
 //! from facts such as `i < xs.length` and `x + 4 <= xs.length`. A check
 //! the ranges can't prove keeps a reason in plain words, which
-//! `--certified` and the native listing show. `lane run --audit-checks`
+//! `--proven` and the native listing show. `lane run --audit-checks`
 //! evaluates every left-out check on the VM (L1090).
 
 use std::cell::RefCell;

@@ -133,26 +133,26 @@ fn units_are_listed_and_checked() {
     );
 }
 
-/// `--certified` (R115): `lane check` and `lane build` list each
+/// `--proven` (R115): `lane check` and `lane build` list each
 /// unproven run-time check (L0853) for a person or as JSON, and a build
 /// that has one writes no executable; a development build is unchanged.
 #[test]
-fn certified_builds_refuse_unproven_checks() {
+fn proven_builds_refuse_unproven_checks() {
     let p = Program::new(
-        "certified",
+        "proven",
         "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
     );
-    let check = stderr_of(&["check", &p.file(), "--certified", "--start", "main"]);
+    let check = stderr_of(&["check", &p.file(), "--proven", "--start", "main"]);
     assert!(
         check.contains("[L0853]: unproven range check (L1020)"),
         "{check}"
     );
-    assert!(check.contains("certified build refused: "), "{check}");
+    assert!(check.contains("proven build refused: "), "{check}");
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
         .args([
             "check",
             &p.file(),
-            "--certified",
+            "--proven",
             "--start",
             "main",
             "--format",
@@ -163,8 +163,8 @@ fn certified_builds_refuse_unproven_checks() {
     let json = String::from_utf8(out.stdout).unwrap();
     assert!(json.contains("\"code\":\"L0853\""), "{json}");
     assert!(json.contains("\"line\":3"), "{json}");
-    assert_eq!(out.status.code(), Some(1));
-    let exe = p.0.join("certified.exe");
+    assert_eq!(out.status.code(), Some(65));
+    let exe = p.0.join("proven.exe");
     let exe_arg = exe.display().to_string();
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
         .args([
@@ -172,14 +172,14 @@ fn certified_builds_refuse_unproven_checks() {
             &p.file(),
             "--start",
             "main",
-            "--certified",
+            "--proven",
             "-o",
             &exe_arg,
         ])
         .output()
         .expect("run lane");
     let err = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert_eq!(out.status.code(), Some(65), "{err}");
     assert!(err.contains("[L0853]"), "{err}");
     assert!(!exe.exists(), "a refused build writes nothing");
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
@@ -189,6 +189,70 @@ fn certified_builds_refuse_unproven_checks() {
     assert_eq!(out.status.code(), Some(0));
     assert!(exe.exists());
     // Without `--start` there is nothing to certify.
-    let missing = stderr_of(&["check", &p.file(), "--certified"]);
+    let missing = stderr_of(&["check", &p.file(), "--proven"]);
     assert!(missing.contains("needs `--start <procedure>`"), "{missing}");
+}
+
+/// Exit status of `lane <args>`.
+fn status_of(args: &[&str]) -> Option<i32> {
+    Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(args)
+        .output()
+        .expect("run lane")
+        .status
+        .code()
+}
+
+/// LN-351: 1,000 nested parentheses are one diagnostic (L0120), not a
+/// crash of the compiler's stack.
+#[test]
+fn deep_nesting_is_reported_not_a_crash() {
+    let parens = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
+    let p = Program::new(
+        "deep",
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := {parens};\n    print(x__count_i);\n    return;\n}}\n"),
+    );
+    let file = p.file();
+    let check = stderr_of(&["check", &file]);
+    assert_eq!(count(&check, "L0120"), 1, "{check}");
+    assert!(check.contains("1 error(s)"), "{check}");
+    assert_eq!(status_of(&["check", &file]), Some(65));
+    for engine in ["vm", "tree"] {
+        let run = stderr_of(&["run", &file, "--start", "main", "--engine", engine]);
+        assert_eq!(count(&run, "L0120"), 1, "{run}");
+    }
+}
+
+/// LN-358: `lane` exits with 64 for a wrong command line, 65 for compile
+/// errors, 66 for a file it can't read, 70 when a run-time check fails,
+/// and otherwise with the status the program set.
+#[test]
+fn exit_statuses_tell_what_happened() {
+    let compile = Program::new(
+        "status_compile",
+        "procedure main(void) {\n    print(missing__count_i);\n    return;\n}\n",
+    );
+    let run = Program::new(
+        "status_run",
+        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
+    );
+    let fine = Program::new(
+        "status_fine",
+        "procedure main(void) {\n    print(1);\n    return;\n}\n",
+    );
+    assert_eq!(status_of(&["check", &compile.file()]), Some(65));
+    assert_eq!(status_of(&["check", &run.file()]), Some(0));
+    for engine in ["vm", "tree"] {
+        let go = |p: &Program| {
+            let file = p.file();
+            status_of(&["run", &file, "--start", "main", "--engine", engine])
+        };
+        assert_eq!(go(&compile), Some(65), "{engine}");
+        assert_eq!(go(&run), Some(70), "{engine}");
+        assert_eq!(go(&fine), Some(0), "{engine}");
+    }
+    assert_eq!(status_of(&["run", &fine.file()]), Some(64));
+    assert_eq!(status_of(&["frobnicate"]), Some(64));
+    assert_eq!(status_of(&["check", "no-such-file.lane"]), Some(66));
+    assert_eq!(status_of(&["explain", "L9999"]), Some(64));
 }

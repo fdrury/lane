@@ -69,6 +69,8 @@ use crate::diag::{renamed_rounding, Diagnostic};
 use crate::lexer::{Kw, LexPart, Tok, Token};
 use crate::span::Span;
 
+use crate::limits::MAX_NESTING;
+
 pub struct Parser<'a> {
     toks: &'a [Token],
     /// The source text, when known, for fix-its that quote the code.
@@ -81,6 +83,13 @@ pub struct Parser<'a> {
     /// length, `None` (`last` is a position, not a length). `first` is
     /// allowed where `last` is.
     last_of: Vec<Option<Expr>>,
+    /// The nesting level being parsed, the deepest the tree reached in
+    /// the part being measured, the limit (`MAX_NESTING`), and whether
+    /// L0120 was reported (once per file).
+    depth: usize,
+    peak: usize,
+    max_nesting: usize,
+    too_deep: bool,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -94,8 +103,70 @@ impl<'a> Parser<'a> {
             pos: 0,
             no_record: false,
             last_of: Vec::new(),
+            depth: 0,
+            peak: 0,
+            max_nesting: MAX_NESTING,
+            too_deep: false,
             diags: Vec::new(),
         }
+    }
+
+    /// Allow nesting `levels` deep instead of `MAX_NESTING` (for a project
+    /// that raises the limit, once the bakery can say so).
+    #[allow(dead_code)]
+    pub fn with_max_nesting(mut self, levels: usize) -> Self {
+        self.max_nesting = levels;
+        self
+    }
+
+    /// The tree reaches `level` here: past the limit, L0120 (reported
+    /// once) and the construct is abandoned, before anything recurses
+    /// deeper.
+    fn reach(&mut self, level: usize) -> PResult<()> {
+        self.peak = self.peak.max(level);
+        if level <= self.max_nesting {
+            return Ok(());
+        }
+        if !self.too_deep {
+            self.too_deep = true;
+            let span = self.span();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0120",
+                    span,
+                    format!(
+                        "this nests more than {} levels deep",
+                        self.max_nesting
+                    ),
+                )
+                .with_help(
+                    "each pair of parentheses or brackets, call, operator in a chain, list, and block is a level: give an inner part its own name (a local constant or variable), or move a block into a procedure",
+                ),
+            );
+        }
+        Err(())
+    }
+
+    /// Parse one level deeper with `f`.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        self.depth += 1;
+        let r = match self.reach(self.depth) {
+            Ok(()) => f(self),
+            Err(()) => Err(()),
+        };
+        self.depth -= 1;
+        r
+    }
+
+    /// Parse with `f`, giving its result and how many levels the tree it
+    /// built rises above the current level.
+    fn measured<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<(T, usize)> {
+        let saved = self.peak;
+        self.peak = self.depth;
+        let r = f(self);
+        let height = self.peak - self.depth;
+        self.peak = saved.max(self.peak);
+        r.map(|v| (v, height))
     }
 
     /// Quote the source in fix-its.
@@ -1086,6 +1157,11 @@ impl<'a> Parser<'a> {
         if *self.peek() != Tok::LBrace {
             return Ok(Init::Expr(self.expr()?));
         }
+        self.nested(Self::init_list)
+    }
+
+    /// `{ all value }` or `{ item, item, }`.
+    fn init_list(&mut self) -> PResult<Init> {
         let open = self.bump().span;
         if self.eat_kw(Kw::All) {
             let value = self.expr()?;
@@ -1333,6 +1409,10 @@ impl<'a> Parser<'a> {
     }
 
     fn block(&mut self) -> PResult<Block> {
+        self.nested(Self::block_inner)
+    }
+
+    fn block_inner(&mut self) -> PResult<Block> {
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut stmts: Vec<Stmt> = Vec::new();
         let mut prev_end_line = open.line;
@@ -1736,7 +1816,15 @@ impl<'a> Parser<'a> {
     /// Expressions have no precedence (R14): a chain may repeat only one
     /// associative operator. Anything else needs parentheses.
     pub fn expr(&mut self) -> PResult<Expr> {
-        let first = self.operand()?;
+        self.nested(Self::chain)
+    }
+
+    /// Operands joined by operators. A chain of n operands builds a tree
+    /// leaning left: the first operand sits n - 1 levels down, the k-th
+    /// (k >= 2) n - k + 1, which counts toward the nesting (L0120).
+    fn chain(&mut self) -> PResult<Expr> {
+        let (first, height) = self.measured(Self::operand)?;
+        let mut heights = vec![height];
         self.no_null_default(&first)?;
         let mut operands = vec![first];
         let mut ops: Vec<(BinOp, Span)> = Vec::new();
@@ -1755,8 +1843,20 @@ impl<'a> Parser<'a> {
         while let Some(op) = self.binop() {
             let span = self.bump().span;
             ops.push((op, span));
-            operands.push(self.operand()?);
+            // Stop a chain too long to nest before it grows further.
+            self.reach(self.depth + ops.len())?;
+            let (operand, height) = self.measured(Self::operand)?;
+            heights.push(height);
+            operands.push(operand);
         }
+        let n = operands.len();
+        let height = heights
+            .iter()
+            .enumerate()
+            .map(|(k, h)| h + if k == 0 { n - 1 } else { n - k })
+            .max()
+            .unwrap_or(0);
+        self.reach(self.depth + height)?;
         if let Some(last) = operands.last() {
             self.no_null_default(last)?;
         }
@@ -1864,10 +1964,11 @@ impl<'a> Parser<'a> {
     /// A unary expression, optionally tested with `is null` or
     /// `is not null` (R94).
     fn operand(&mut self) -> PResult<Expr> {
-        let value = self.unary()?;
+        let (value, height) = self.measured(Self::unary)?;
         if !self.eat_kw(Kw::Is) {
             return Ok(value);
         }
+        self.reach(self.depth + height + 1)?;
         let negated = self.eat_kw(Kw::Not);
         let end = self.expect_kw(Kw::Null, "`null` (the test is `is null` or `is not null`)")?;
         let span = value.span.to(end);
@@ -1941,7 +2042,8 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.bump();
-            let operand = self.primary()?;
+            let (operand, height) = self.measured(Self::primary)?;
+            self.reach(self.depth + height + 1)?;
             let span = start.to(operand.span);
             return Ok(Expr {
                 kind: ExprKind::Unary {
@@ -1958,8 +2060,13 @@ impl<'a> Parser<'a> {
     /// `.length` is the fixed capacity (no parentheses: it never changes),
     /// `.size()` is how much is currently in it (used length of text).
     fn primary(&mut self) -> PResult<Expr> {
-        let mut e = self.primary_base()?;
+        let (mut e, mut height) = self.measured(Self::primary_base)?;
         loop {
+            // Each step (`[i]`, `.f`, `.m()`) wraps what came before.
+            if matches!(self.peek(), Tok::LBracket | Tok::Dot) {
+                height += 1;
+                self.reach(self.depth + height)?;
+            }
             if *self.peek() == Tok::LBracket {
                 // An element of an array that is not a plain name, such
                 // as an array field (`cities.names__character[3]`).

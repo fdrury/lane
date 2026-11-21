@@ -29,7 +29,8 @@ use crate::span::Span;
 
 mod probes;
 
-const MAX_INDICES: usize = 8;
+/// The checker allows no more dimensions (L0860).
+const MAX_INDICES: usize = crate::limits::MAX_DIMENSIONS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {

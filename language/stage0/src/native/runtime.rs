@@ -12,7 +12,8 @@
 //!
 //! Standard output goes through a 64 KiB buffer, flushed at exit and
 //! before an error message. Errors are written to standard error from a
-//! failure record (see [`encode_record`]), then the process exits with 1.
+//! failure record (see [`encode_record`]), then the process exits with 70
+//! (`diag::exit::CHECK_FAILED`, as `lane run`).
 
 use super::linux::Linux;
 use super::pe::Image;
@@ -474,7 +475,7 @@ impl Runtime {
         a.call(rt.write);
         a.jmp(top);
         a.bind(end);
-        a.mov_ri(W32, Rcx, 1);
+        a.mov_ri(W32, Rcx, i32::from(crate::diag::exit::CHECK_FAILED));
         rt.os.emit_exit(a);
 
         // read_file(rcx = path, rdx = path length, r8 = destination,

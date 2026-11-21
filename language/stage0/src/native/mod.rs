@@ -167,13 +167,13 @@ pub fn selftest_exe() -> Vec<u8> {
 pub fn selftest_command(args: &[String]) -> ExitCode {
     let [path] = args else {
         eprintln!("usage: lane native-selftest <out.exe>");
-        return ExitCode::from(2);
+        return ExitCode::from(crate::diag::exit::USAGE);
     };
     match std::fs::write(path, selftest_exe()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: cannot write {path}: {e}");
-            ExitCode::from(1)
+            ExitCode::from(crate::diag::exit::CANT_CREATE)
         }
     }
 }
@@ -194,7 +194,7 @@ pub fn report(sources: &crate::project::Sources, diags: &[crate::diag::Diagnosti
     }
 }
 
-/// `--certified` (R115): the checks of a compiled program that remain
+/// `--proven` (R115): the checks of a compiled program that remain
 /// unproven, as errors (L0853), and a one-line summary; `None` if none
 /// remains.
 pub fn certify_output(
@@ -209,14 +209,14 @@ pub fn certify_output(
 }
 
 /// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
-/// [--listing <file> [--listing-format text|json]] [--certified [--format
+/// [--listing <file> [--listing-format text|json]] [--proven [--format
 /// human|json]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]] [--certified] [--format human|json]"
+            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
         );
-        ExitCode::from(2)
+        ExitCode::from(crate::diag::exit::USAGE)
     };
     let Some(file) = args.first() else {
         return usage();
@@ -226,12 +226,12 @@ pub fn build_command(args: &[String]) -> ExitCode {
     let mut target = target::Target::host();
     let mut listing_path = None;
     let mut listing_json = false;
-    let mut certified = false;
+    let mut proven = false;
     let mut json = false;
     let mut k = 1;
     while k < args.len() {
-        if args[k] == "--certified" {
-            certified = true;
+        if args[k] == "--proven" {
+            proven = true;
             k += 1;
             continue;
         }
@@ -249,7 +249,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 "json" => listing_json = true,
                 _ => {
                     eprintln!("unknown listing format `{f}`: the formats are text and json");
-                    return ExitCode::from(2);
+                    return ExitCode::from(crate::diag::exit::USAGE);
                 }
             },
             ("--target", Some(t)) => match target::Target::parse(t) {
@@ -257,7 +257,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 None => {
                     let names: Vec<&str> = target::ALL.iter().map(|t| t.name()).collect();
                     eprintln!("unknown target `{t}`: the targets are {}", names.join(", "));
-                    return ExitCode::from(2);
+                    return ExitCode::from(crate::diag::exit::USAGE);
                 }
             },
             _ => return usage(),
@@ -266,13 +266,13 @@ pub fn build_command(args: &[String]) -> ExitCode {
     }
     let Some(entry) = entry else {
         eprintln!("lane build needs `--start <procedure>` (there is no implicit `main`)");
-        return ExitCode::from(2);
+        return ExitCode::from(crate::diag::exit::USAGE);
     };
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("cannot read `{file}`: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::diag::exit::NO_INPUT);
         }
     };
     // By default the executable goes next to the source, where the files
@@ -286,23 +286,23 @@ pub fn build_command(args: &[String]) -> ExitCode {
         Ok(l) => l,
         Err(e) => {
             eprintln!("{e}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::diag::exit::NO_INPUT);
         }
     };
     let failed = loaded
         .diags
         .iter()
         .any(|d| d.severity == crate::diag::Severity::Error);
-    if json && (failed || certified) {
+    if json && (failed || proven) {
         if failed {
             report(&loaded.sources, &loaded.diags, true);
-            return ExitCode::from(1);
+            return ExitCode::from(crate::diag::exit::COMPILE);
         }
     } else {
         report(&loaded.sources, &loaded.diags, false);
     }
     if failed {
-        return ExitCode::from(1);
+        return ExitCode::from(crate::diag::exit::COMPILE);
     }
     let built = match codegen::build_files_for(
         &loaded.program,
@@ -312,20 +312,20 @@ pub fn build_command(args: &[String]) -> ExitCode {
     ) {
         Ok(b) => b,
         Err(d) => {
-            report(&loaded.sources, &[d], json && certified);
-            return ExitCode::from(1);
+            report(&loaded.sources, &[d], json && proven);
+            return ExitCode::from(crate::diag::exit::COMPILE);
         }
     };
-    // R115: a certified build refuses to build while a run-time check
+    // R115: a proven build refuses to build while a run-time check
     // remains unproven; one that passes writes the same executable.
-    if certified {
+    if proven {
         match certify_output(&built, &loaded.program.ranges) {
             Some((diags, summary)) => {
                 let mut all = loaded.diags.clone();
                 all.extend(diags);
                 report(&loaded.sources, &all, json);
-                eprintln!("certified build refused: {summary}");
-                return ExitCode::from(1);
+                eprintln!("proven build refused: {summary}");
+                return ExitCode::from(crate::diag::exit::COMPILE);
             }
             None if json => report(&loaded.sources, &loaded.diags, true),
             None => {}
@@ -333,7 +333,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     }
     if let Err(e) = std::fs::write(&output, &built.exe) {
         eprintln!("error: cannot write {}: {e}", output.display());
-        return ExitCode::from(1);
+        return ExitCode::from(crate::diag::exit::CANT_CREATE);
     }
     if let Some(path) = listing_path {
         let name = output
@@ -349,19 +349,19 @@ pub fn build_command(args: &[String]) -> ExitCode {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("error: cannot write the listing: {e}");
-                return ExitCode::from(1);
+                return ExitCode::from(crate::diag::exit::CANT_CREATE);
             }
         };
         if let Err(e) = std::fs::write(&path, text) {
             eprintln!("error: cannot write {}: {e}", path.display());
-            return ExitCode::from(1);
+            return ExitCode::from(crate::diag::exit::CANT_CREATE);
         }
     }
     eprintln!(
         "built {}{} ({} bytes: {} bytes of code, {} function(s); stack {} KiB)",
         output.display(),
-        if certified {
-            ", certified: no run-time check remains"
+        if proven {
+            ", proven: no run-time check remains"
         } else {
             ""
         },

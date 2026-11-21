@@ -19,6 +19,7 @@ mod diag;
 mod help;
 mod interp;
 mod lexer;
+mod limits;
 mod literals;
 mod names;
 mod native;
@@ -41,6 +42,8 @@ mod tests_days_6_10;
 mod tests_findings_2016;
 #[cfg(test)]
 mod tests_holes;
+#[cfg(test)]
+mod tests_limits;
 #[cfg(test)]
 mod tests_literals;
 #[cfg(test)]
@@ -389,7 +392,7 @@ pub fn run_process(
         machine.process = process;
         return match machine.run_entry(entry) {
             Ok(()) => Ok((diags, machine.process.exit_status)),
-            Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e)]),
+            Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e).at_run_time()]),
         };
     }
     let mut it = match interp::Interp::new(&program, base_dir, out) {
@@ -399,7 +402,7 @@ pub fn run_process(
     it.process = process;
     match it.run_entry(entry) {
         Ok(()) => Ok((diags, it.process.exit_status)),
-        Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e)]),
+        Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e).at_run_time()]),
     }
 }
 
@@ -410,12 +413,34 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--certified --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--certified]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
-    ExitCode::from(2)
+    ExitCode::from(diag::exit::USAGE)
 }
 
+/// The stack the compiler works on (LN-351). The nesting limit
+/// (`parser::MAX_NESTING`, L0120) bounds how deeply every pass recurses;
+/// this is the backstop, far above what that limit needs, as rustc runs
+/// on a thread with a large stack rather than the main thread's (1 MiB on
+/// Windows, 8 MiB on Linux). Only touched pages are committed.
+const COMPILER_STACK: usize = 256 * 1024 * 1024;
+
 fn main() -> ExitCode {
+    let worker = std::thread::Builder::new()
+        .name("lane".into())
+        .stack_size(COMPILER_STACK)
+        .spawn(command);
+    match worker.map(|w| w.join()) {
+        Ok(Ok(code)) => code,
+        // A panic is a bug in the compiler; Rust has already printed it.
+        _ => {
+            eprintln!("error: internal compiler error: please report it");
+            ExitCode::from(diag::exit::INTERNAL)
+        }
+    }
+}
+
+fn command() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
         return usage();
@@ -437,7 +462,7 @@ fn main() -> ExitCode {
                 }
                 None => {
                     eprintln!("unknown error code `{code}`");
-                    ExitCode::from(2)
+                    ExitCode::from(diag::exit::USAGE)
                 }
             }
         }
@@ -471,13 +496,13 @@ fn main() -> ExitCode {
             }
             let Some(entry) = entry else {
                 eprintln!("lane run needs `--start <procedure>` (there is no implicit `main`)");
-                return ExitCode::from(2);
+                return ExitCode::from(diag::exit::USAGE);
             };
             let source = match std::fs::read_to_string(file) {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!("cannot read `{file}`: {e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             let base = std::path::Path::new(file)
@@ -488,7 +513,7 @@ fn main() -> ExitCode {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             let stdout = std::io::stdout();
@@ -506,7 +531,10 @@ fn main() -> ExitCode {
             drop(out);
             let (diags, code) = match result {
                 Ok((w, status)) => (w, ExitCode::from(status)),
-                Err(e) => (e, ExitCode::from(1)),
+                Err(e) => {
+                    let status = diag::exit::of_failure(&e);
+                    (e, ExitCode::from(status))
+                }
             };
             for d in &diags {
                 eprint!("{}", loaded.sources.render(d));
@@ -515,7 +543,7 @@ fn main() -> ExitCode {
         }
         "check" => {
             let mut json = false;
-            let mut certified = false;
+            let mut proven = false;
             let mut entry: Option<String> = None;
             let mut files = Vec::new();
             let mut i = 1;
@@ -529,7 +557,7 @@ fn main() -> ExitCode {
                         }
                         i += 1;
                     }
-                    "--certified" => certified = true,
+                    "--proven" => proven = true,
                     "--start" => {
                         let Some(e) = args.get(i + 1) else {
                             return usage();
@@ -544,11 +572,11 @@ fn main() -> ExitCode {
             if files.is_empty() {
                 return usage();
             }
-            if certified && entry.is_none() {
+            if proven && entry.is_none() {
                 eprintln!(
-                    "lane check --certified needs `--start <procedure>`: a certified build compiles what that procedure reaches"
+                    "lane check --proven needs `--start <procedure>`: a proven build compiles what that procedure reaches"
                 );
-                return ExitCode::from(2);
+                return ExitCode::from(diag::exit::USAGE);
             }
             let mut all: Vec<(String, Diagnostic)> = Vec::new();
             let mut failed = false;
@@ -557,20 +585,20 @@ fn main() -> ExitCode {
                     Ok(s) => s,
                     Err(e) => {
                         eprintln!("cannot read `{f}`: {e}");
-                        return ExitCode::from(2);
+                        return ExitCode::from(diag::exit::NO_INPUT);
                     }
                 };
                 let mut loaded = match project::load(std::path::Path::new(f), &source) {
                     Ok(l) => l,
                     Err(e) => {
                         eprintln!("{e}");
-                        return ExitCode::from(2);
+                        return ExitCode::from(diag::exit::NO_INPUT);
                     }
                 };
-                // R115: compile it as a certified build would, and report
+                // R115: compile it as a proven build would, and report
                 // every run-time check that remains unproven (L0853).
                 let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
-                if let (true, true, Some(entry)) = (certified, clean, &entry) {
+                if let (true, true, Some(entry)) = (proven, clean, &entry) {
                     match native::codegen::build_files_for(
                         &loaded.program,
                         entry,
@@ -583,7 +611,7 @@ fn main() -> ExitCode {
                             {
                                 loaded.diags.extend(diags);
                                 if !json {
-                                    eprintln!("{f}: certified build refused: {summary}");
+                                    eprintln!("{f}: proven build refused: {summary}");
                                 }
                             }
                         }
@@ -615,7 +643,7 @@ fn main() -> ExitCode {
                 );
             }
             if failed {
-                ExitCode::from(1)
+                ExitCode::from(diag::exit::COMPILE)
             } else {
                 ExitCode::SUCCESS
             }
@@ -634,14 +662,14 @@ fn main() -> ExitCode {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!("cannot read `{file}`: {e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             let loaded = match project::load(std::path::Path::new(file), &source) {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             print!("{}", units::listing(&loaded.program, file));
@@ -656,7 +684,7 @@ fn main() -> ExitCode {
             if errors.is_empty() {
                 ExitCode::SUCCESS
             } else {
-                ExitCode::from(1)
+                ExitCode::from(diag::exit::COMPILE)
             }
         }
         "ranges" => {
@@ -669,14 +697,14 @@ fn main() -> ExitCode {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!("cannot read `{file}`: {e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             let loaded = match project::load(std::path::Path::new(file), &source) {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
-                    return ExitCode::from(2);
+                    return ExitCode::from(diag::exit::NO_INPUT);
                 }
             };
             let file_of = |s: span::Span| {
@@ -698,7 +726,7 @@ fn main() -> ExitCode {
             if errors.is_empty() {
                 ExitCode::SUCCESS
             } else {
-                ExitCode::from(1)
+                ExitCode::from(diag::exit::COMPILE)
             }
         }
         _ => usage(),

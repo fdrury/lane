@@ -1,0 +1,155 @@
+//! The limits every engine shares (`limits.rs`): nesting (L0120, LN-351),
+//! array dimensions (L0860, LN-352) and elements (L0861, LN-353), and a
+//! single value as an array's starting value (L0834, LN-354), all found
+//! when checking, not while running.
+
+use crate::diag::Diagnostic;
+
+fn diags(src: &str) -> Vec<Diagnostic> {
+    crate::front_end(src).1
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    diags(src).iter().map(|d| d.code).collect()
+}
+
+/// Run `f` on a thread with a stack as large as `lane`'s own (main.rs),
+/// so a deep program tests the nesting limit, not the test thread's stack.
+fn on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn program_with(value: &str) -> String {
+    format!(
+        "procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {value};\n    print(y__count_i);\n    return;\n}}\n"
+    )
+}
+
+#[test]
+fn deep_nesting_is_one_diagnostic_not_a_crash() {
+    on_compiler_stack(|| {
+        let parens = format!("{}x__count_i{}", "(".repeat(1000), ")".repeat(1000));
+        let d = diags(&program_with(&parens));
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].code, "L0120");
+        assert_eq!(d[0].span.line, 3);
+        assert!(
+            d[0].message.contains("more than 256 levels"),
+            "{}",
+            d[0].message
+        );
+        // A long chain nests one level per operator.
+        let sum = vec!["x__count_i"; 1000].join(" + ");
+        assert_eq!(codes(&program_with(&sum)), vec!["L0120"]);
+        // Blocks nest too.
+        let mut body = String::new();
+        for k in 0..300 {
+            body.push_str(&format!("start context_n{k} {{\n"));
+        }
+        body.push_str("return;\n");
+        for k in (0..300).rev() {
+            body.push_str(&format!("}} end context_n{k}\n"));
+        }
+        let blocks = format!("procedure main(void) {{\n{body}}}\n");
+        assert_eq!(codes(&blocks), vec!["L0120"]);
+        // So do postfix steps and calls.
+        let calls = format!(
+            "{}x__count_i{}",
+            "absolute_value(".repeat(300),
+            ")".repeat(300)
+        );
+        assert_eq!(codes(&program_with(&calls)), vec!["L0120"]);
+    });
+}
+
+#[test]
+fn nesting_within_the_limit_runs_on_both_engines() {
+    let out = on_compiler_stack(|| {
+        let parens = format!("{}x__count_i{}", "(".repeat(250), ")".repeat(250));
+        let sum = vec!["x__count_i"; 200].join(" + ");
+        let src = program_with(&parens).replace(
+            "    print(y__count_i);\n",
+            &format!("    print(y__count_i);\n    print({sum});\n"),
+        );
+        crate::tests::run_in(&[], &src, "main", std::path::PathBuf::from("."))
+    });
+    assert_eq!(out.unwrap(), "1\n200\n");
+}
+
+#[test]
+fn arrays_have_at_most_8_dimensions() {
+    let dims = |n: usize| {
+        format!(
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all 0 }};\n    print(g__count_i.length);\n    return;\n}}\n",
+            "[2]".repeat(n)
+        )
+    };
+    assert!(codes(&dims(8)).is_empty(), "{:?}", codes(&dims(8)));
+    let d = diags(&dims(9));
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0860");
+    assert_eq!(
+        d[0].message,
+        "`g__count_i` has 9 dimensions; an array has at most 8"
+    );
+    let recipe = crate::Recipe {
+        file: "deep.recipe".into(),
+        source: "record Deep {\n    cells__count_i[2][2][2][2][2][2][2][2][2] range 0 to 9;\n}\n"
+            .into(),
+    };
+    let d = crate::front_end_with("", &[recipe]).1;
+    let found: Vec<&str> = d.iter().map(|d| d.code).collect();
+    assert_eq!(found, vec!["L0860"]);
+}
+
+#[test]
+fn arrays_have_at_most_2_to_the_27_elements() {
+    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[N__COUNT_I][N__COUNT_I][N__COUNT_I] range ? := { all 0 };\n    print(g__count_i.length);\n    return;\n}\n";
+    let d = diags(src);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0861");
+    assert!(
+        d[0].message
+            .contains("more than 2^64 elements (4294967296 x 4294967296 x 4294967296)"),
+        "{}",
+        d[0].message
+    );
+    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[N__COUNT_I][N__COUNT_I] range ? := { all 0 };\n    print(g__count_i.length);\n    return;\n}\n";
+    let d = diags(big);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(
+        d[0].message,
+        "`g__count_i` has 4294967296 elements (65536 x 65536); an array holds at most 134217728 (2^27)"
+    );
+    // The largest allowed is accepted.
+    let fits = big.replace("65_536;", "11_585;");
+    assert!(codes(&fits).is_empty(), "{:?}", codes(&fits));
+    let queue = "constant N__COUNT_I := 134_217_729;\nprocedure main(void) {\n    variable q__count_i_queue[N__COUNT_I] range 0 to 9 := {};\n    print(q__count_i_queue.size());\n    return;\n}\n";
+    assert_eq!(codes(queue), vec!["L0861"]);
+}
+
+#[test]
+fn a_single_value_is_not_an_array() {
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[2][2][2] range 0 to 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    print(g__count_i[first][first][first]);\n    return;\n}\n";
+    let d = diags(src);
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0834");
+    assert_eq!(d[0].span.line, 2);
+    assert!(
+        d[0].message.contains(
+            "`ZERO__COUNT_I` is a single value, but `g__count_i` is an array of 3 dimension(s)"
+        ),
+        "{}",
+        d[0].message
+    );
+    // Filled, it is fine; and a character is a text of one (R21).
+    let filled = src.replace(":= ZERO__COUNT_I;", ":= { all ZERO__COUNT_I };");
+    assert!(codes(&filled).is_empty(), "{:?}", codes(&filled));
+    let text = "constant DASH__CHARACTER := \"-\";\nprocedure main(void) {\n    variable t__text[4] := DASH__CHARACTER;\n    print(t__text);\n    return;\n}\n";
+    assert!(codes(text).is_empty(), "{:?}", codes(text));
+}

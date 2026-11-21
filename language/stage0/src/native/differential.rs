@@ -68,7 +68,7 @@ fn on_engine_with(
         Ok(_) => (String::new(), 0),
         Err(diags) => (
             diags.iter().map(|d| render_human(d, FILE, src)).collect(),
-            1,
+            i32::from(crate::diag::exit::of_failure(&diags)),
         ),
     };
     Outcome {
@@ -215,7 +215,7 @@ fn typed_ok(name: &str, src: &str, stdout: &str) {
 /// A program using `shared::TYPES` that stops with `code` at `line`.
 fn typed_fails(name: &str, src: &str, code: &str, line: u32) -> Outcome {
     let o = same_with(name, src, &shared::types(), "main", &[]);
-    assert_eq!(o.exit, 1, "{name}");
+    assert_eq!(o.exit, 70, "{name}");
     assert_eq!(
         error_at(&o),
         (code.to_string(), line),
@@ -257,7 +257,7 @@ fn check_fails(src: &str, line: u32) {
 
 fn fails(name: &str, src: &str, files: &[(&str, &[u8])], code: &str, line: u32) -> Outcome {
     let o = same(name, src, "main", files);
-    assert_eq!(o.exit, 1, "{name}");
+    assert_eq!(o.exit, 70, "{name}");
     assert_eq!(
         error_at(&o),
         (code.to_string(), line),
@@ -1413,7 +1413,7 @@ fn recipes_ok(name: &str, src: &str, recipes: &[Recipe], stdout: &str) {
 /// A program using `recipes` that stops with `code` at `line`.
 fn recipes_fail(name: &str, src: &str, recipes: &[Recipe], code: &str, line: u32) {
     let o = same_with(name, src, recipes, "main", &[]);
-    assert_eq!(o.exit, 1, "{name}");
+    assert_eq!(o.exit, 70, "{name}");
     assert_eq!(
         error_at(&o),
         (code.to_string(), line),
@@ -3036,7 +3036,10 @@ fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
     );
     let (stderr, exit) = match result {
         Ok(_) => (String::new(), 0),
-        Err(diags) => (diags.iter().map(|d| loaded.sources.render(d)).collect(), 1),
+        Err(diags) => (
+            diags.iter().map(|d| loaded.sources.render(d)).collect(),
+            i32::from(crate::diag::exit::of_failure(&diags)),
+        ),
     };
     let vm = Outcome {
         stdout: String::from_utf8(out).unwrap(),
@@ -3208,7 +3211,7 @@ fn range_checks_match_the_vm() {
     for (k, (input, says)) in FAILURES.iter().enumerate() {
         let name = format!("ranges_fail{k}");
         let o = same_with(&name, &failing_store(*input), &types(), "main", &[]);
-        assert_eq!(o.exit, 1, "{input}");
+        assert_eq!(o.exit, 70, "{input}");
         assert!(o.stderr.contains(says), "{input}: {}", o.stderr);
         assert!(o.stderr.contains("[L1020]"), "{}", o.stderr);
     }
@@ -3312,7 +3315,7 @@ fn process_run(
             Ok((_, status)) => (String::new(), status as i32),
             Err(diags) => (
                 diags.iter().map(|d| render_human(d, FILE, src)).collect(),
-                1,
+                i32::from(crate::diag::exit::of_failure(&diags)),
             ),
         };
         err.extend_from_slice(report.as_bytes());
@@ -3605,10 +3608,10 @@ fn every_status_leaves_as_its_exit_code() {
         let o = process_same_with(&format!("status_{k}"), src, &recipes, &args, b"", &dir.0);
         assert_eq!((o.err().as_str(), o.exit), ("", *code), "member {k}");
     }
-    // A run-time error still exits with 1, whatever the status would be.
+    // A run-time error exits with 70 (`diag::exit::CHECK_FAILED`), whatever the status would be.
     let args = vec!["x"; 6];
     let o = process_same_with("status_stop", src, &recipes, &args, b"", &dir.0);
-    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1001", 1));
+    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1001", 70));
     // A start that gives nothing exits with 0.
     let quiet = "procedure main(void) {\n    write_output(argument_count());\n    return;\n}\n";
     let o = process_same_with("status_none", quiet, &recipes, &["x"], b"", &dir.0);
@@ -3977,7 +3980,7 @@ fn process_errors_match_the_vm() {
 }
 ";
     let o = process_same("missing_argument", missing, &["a"], b"", &dir.0);
-    assert_eq!((o.error_at(), o.exit), (("L1001".to_string(), 3), 1));
+    assert_eq!((o.error_at(), o.exit), (("L1001".to_string(), 3), 70));
     assert!(o
         .err()
         .contains("argument 2 doesn't exist: the program has 1 argument(s)"));
@@ -3997,7 +4000,7 @@ procedure main__main_status(void) {
 ";
     let recipes = status_recipe();
     let o = process_same_with("bad_status", status, &recipes, &["a"], b"", &dir.0);
-    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1020", 1));
+    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1020", 70));
     let ok = process_same_with("good_status", status, &recipes, &[], b"", &dir.0);
     assert_eq!((ok.err().as_str(), ok.exit), ("", 3));
     // A byte from a number beyond 255 stops, as `to_bits8` does.
@@ -4012,7 +4015,7 @@ procedure main__main_status(void) {
     assert_eq!((o.stdout.as_slice(), o.exit), (&b"200\n"[..], 0));
     let args = ["a"; 56];
     let o = process_same("byte_too_big", byte, &args, b"", &dir.0);
-    assert_eq!((o.error_at(), o.exit), (("L1017".to_string(), 3), 1));
+    assert_eq!((o.error_at(), o.exit), (("L1017".to_string(), 3), 70));
 }
 
 /// R25's five rounding methods on conversions and R104's on division: the
@@ -4173,11 +4176,11 @@ fn a_variable_with_no_value_is_not_written_where_declared() {
     );
 }
 
-/// R115: the checks a certified build can't accept are the listing's kept
+/// R115: the checks a proven build can't accept are the listing's kept
 /// ones, with their kinds; a program with none builds the same executable
 /// as a development build.
 #[test]
-fn a_certified_build_lists_every_unproven_check() {
+fn a_proven_build_lists_every_unproven_check() {
     use super::certify;
     let src = "constant SIZE__COUNT_I := 4;
 function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 0 to 9 {
@@ -4219,8 +4222,8 @@ constant BIG__COUNT_I := 4_611_686_018_427_387_904;
         range.message
     );
     assert!(certify::summary(&list).contains("run-time check(s) remain unproven"));
-    // No check at all: certified, and the same bytes.
-    let clean = "procedure main(void) {\n    write_output(\"certified\\n\");\n    return;\n}\n";
+    // No check at all: proven, and the same bytes.
+    let clean = "procedure main(void) {\n    write_output(\"proven\\n\");\n    return;\n}\n";
     let (program, _) = crate::front_end(clean);
     let files = vec![(FILE.to_string(), clean.to_string())];
     let built =
@@ -4246,7 +4249,7 @@ fn on_tree(src: &str, dir: &Path) -> Outcome {
         Ok(_) => (String::new(), 0),
         Err(diags) => (
             diags.iter().map(|d| render_human(d, FILE, src)).collect(),
-            1,
+            i32::from(crate::diag::exit::of_failure(&diags)),
         ),
     };
     Outcome {
@@ -4256,7 +4259,7 @@ fn on_tree(src: &str, dir: &Path) -> Outcome {
     }
 }
 
-/// The kinds and lines of the checks a certified build of `src` keeps.
+/// The kinds and lines of the checks a proven build of `src` keeps.
 fn kept_checks(src: &str) -> Vec<(&'static str, u32)> {
     let (program, diags) = crate::front_end(src);
     assert!(
