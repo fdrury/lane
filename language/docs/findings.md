@@ -1444,8 +1444,7 @@ a whole system. Candidates: `--proven`, `--certifiable`, `--no-runtime-checks`,
 - Source: owner, 2026-11-20
 - Rules: R21, R105
 
-`
-`, `	`, `` and the rest work in every Lane text literal, as in C. A
+`\n`, `\t`, `\a` and the rest work in every Lane text literal, as in C. A
 per-project escape table in the bakery would make the same literal mean
 different things in different projects. `echo -e` reading backslashes in
 its *input* is the tool's own job, separate from Lane's literals.
