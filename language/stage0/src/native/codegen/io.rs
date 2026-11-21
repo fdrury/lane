@@ -353,6 +353,7 @@ impl<'p> Cg<'p> {
             base: ABase::At(Loc::Sym(buffer, 0)),
             elem: Sc::Bits(8),
             dims: vec![DimV::At(length)],
+            steps: None,
         })
     }
 }
