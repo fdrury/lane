@@ -1261,7 +1261,7 @@ The owner doesn't like the current bakery syntax (formats, versions,
 the start). Revisit it as a whole before it grows further.
 
 #### LN-250: Views on every array
-- Status: fixed (3985a2b)
+- Status: fixed (f9d0330)
 - Source: owner, 2026-11-20
 - Rules: R84, R113
 
