@@ -5,6 +5,11 @@ is a problem, a gap, or an open choice, found by writing Lane programs, by
 a review, or while designing. Each source keeps its own text and
 numbering, and shows the register ID beside each finding.
 
+- **The owner's decision sheet** is [decision-sheet.md](decision-sheet.md):
+  every `decision needed` item grouped, with a recommendation each, the
+  build list for what is decided, and the decisions to make first. Its
+  Part 1 replaces the "Decisions needed, by impact" list below, which is
+  out of date.
 - **IDs** are `LN-001`, `LN-002`, and so on, in one series. An ID is never
   reused or renumbered. Entries are grouped by area, but a new finding
   takes the next free number, whatever its area.
