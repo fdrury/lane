@@ -2515,6 +2515,44 @@ Only reading the clock is built in. Timing budgets
 - Generated input vectors (from declared ranges, using the solver) serve
   gap analysis and robustness testing. Expected results come from the
   requirements, entered without seeing the code's output.
+- **Random programs (LN-324, implemented in stage 0).** A generator in
+  the test suite (`stage0/src/fuzz/`, in the spirit of Csmith and EMI)
+  makes a valid Lane program and its recipe from a seed: declarations
+  with ranges (some near the range limits and the 64-bit boundaries,
+  and some `range ?`), arithmetic and comparisons with R14's
+  parentheses, rounded divisions, `rem` and `mod`, contexts with
+  `if`/`else if`/`else`, loops bounded by `restarts() <` a constant,
+  guards, for-each over arrays and views, one- and two-dimensional
+  arrays with anchored indices and views, records, choices with `on`,
+  nullables with guards and `on`, bit patterns, text, functions and
+  procedures (a routine calls only routines made before it, so there is
+  no recursion), and `write_output` with holes. Every loop is bounded and
+  the work is budgeted, so every program ends. Lane has no undefined
+  behaviour and every run-time stop is a coded error, so the engines
+  must agree exactly: each program runs on the VM, on the VM with
+  `--audit-checks` (which must never give L1090), natively on Windows,
+  and natively on Linux in WSL, and the standard output, the rendered
+  error, and the exit status must match. A disagreement is reduced by
+  delta reduction (drop routines, statements, arms, and constants;
+  replace expressions by their parts or by `0`, `1`, `false`, `true`)
+  while it persists, and saved with its seed in `target/lane-fuzz/`.
+  A program the checker rejects is reduced and saved the same way: a
+  generator bug, fixed in the generator, or a checker false rejection,
+  a finding. The checker's intervals are sharper than the generator's
+  in places, so a store it finds always outside its range (L0724) is
+  clamped (`minimum(maximum(e, LO), HI)`) and counted, not reported.
+  `cargo test` runs 200 seeds; `LANE_FUZZ_SEEDS=10000` (and
+  `LANE_FUZZ_START`) runs more. Known disagreements are listed with
+  their register entries and counted, not failed. The oracle isn't
+  independent where the engines share code (certification.md 5). On
+  10,000 seeds (about 940,000 lines, 8 minutes with 8 threads), every
+  program checks cleanly (3,340 stores clamped in 2,567 programs), 52%
+  run to their end and the rest stop at a run-time check (L1020 2,101,
+  L1002 1,606, L1001 637, L1009 316, L1017 122, L1015 39, L1010 16), the
+  audit finds no soundness failure, and 39 programs disagree, all known:
+  LN-410 (16), LN-430 (18), and LN-433 (5). 216 programs aren't built
+  natively (L0701): a nullable proven present (LN-408, 175), a for-each
+  over a view its body changes (40), and LN-431 (1).
 - **Test doubles** substitute alternative bodies at the `.liner`
   boundary through a test variant in the bakery. The kind is declared
   and enforced:

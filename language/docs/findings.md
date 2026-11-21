@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **129** | **87** | **26** | **96** | **4** | **342** |
+| **Total** | | **133** | **87** | **26** | **96** | **4** | **346** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1652,7 +1652,7 @@ Cooper & Torczon ch. 5; CompCert's chain of intermediate languages. The VM has i
 Translation validation (Pnueli et al. 1998; Necula 2000). Patterns like `mov rax,[rbp-X]` accept any X, so a wrong slot or jump target passes; inserted code without its own tag falls into class S. Recommendation: lift machine code back to IR and compare with the compiler's IR dump using slot and label maps; tags produced by each template; cross-check the decoder against XED or llvm-mc in tests (one author, one manual is weak independence).
 
 #### LN-324: Test oracles aren't independent; no random programs
-- Status: open
+- Status: open in part: a random program generator and differential oracle are built (`stage0/src/fuzz/`, design notes 12.2; findings from LN-430); the oracles still share code (certification.md 5), and the poison value and mutation testing are open
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-080
 
@@ -3262,6 +3262,12 @@ the store, but `lane build` gives L0701 ("can't hold this value").
 Suggested fix: narrow a value proven present natively, as the checker
 does.
 
+The random programs (LN-430 on) meet it in every form: a variable or a
+constant initialized from a nullable proven present by a guard or an
+`on` branch, a list item (L0701, "array items are single values"), and a
+fill (`{ all n__count_ni }`, "fill values are single values"); 175 of
+10,000 programs aren't built natively for these.
+
 #### LN-409: A choice's outside names are written twice, with nothing to keep them in step
 - Status: open
 - Source: coreutils third chunk (`md5sum`, `sort`, `uniq`)
@@ -3289,6 +3295,127 @@ with L1010, "cannot store a bit pattern where a array is held" (exit
 way, so every `od` run on the VM stopped; it now pads only a padding of
 some bytes. Suggested fix: a fill of an empty view stores nothing on
 every engine, and a differential test for it.
+
+The random programs (LN-430 on) find it too, as a VM stop where native
+code goes on (16 of 10,000 programs, among them seeds 135, 958 and
+961):
+`g__count_i[row: first for 3, col: first for 0] := { all 0 };`.
+
+---
+
+## Random programs
+
+Found by the program generator (`stage0/src/fuzz/`, design notes 12.2),
+which runs each generated program on the VM, on the VM with
+`--audit-checks`, and natively on Windows and on Linux. Each entry gives
+a reduced program, the engines that disagree, and the behaviour
+expected. Source: "random programs, seed N".
+
+#### LN-430: With `last` in a later dimension, the VM checks an earlier position too soon, at the wrong place
+- Status: open
+- Source: random programs, 18 of 10,000, among them seeds 66, 136, 428 and 462
+- Rules: R56, R99; related LN-119
+
+```
+constant FIVE__COUNT_I := 5;
+procedure main(void) {
+    variable g__count_i[row: 3, col: 2] range 0 to 9 := { all 0 };
+    variable at__count_i range 0 to 9 := FIVE__COUNT_I;
+    variable zero__count_i range 0 to 9 := 0;
+    g__count_i[row: first + at__count_i, col: last] := 1 rem zero__count_i;
+    return;
+}
+```
+
+The VM stops with L1001, "index 5 is outside 0..2", at `col` (columns
+42 to 44, the later dimension's name), before it computes the value.
+Native code on Windows and Linux computes the value first and stops
+with L1002 (division by zero) at `1 rem zero__count_i`; with a value
+that doesn't stop, it reports the L1001 at the whole bracket (column 5).
+With `col: first` instead of `col: last`, the VM agrees with native code
+on both. Expected: one order and one place on every engine; the VM
+seems to check the earlier positions while it works out `last`. A read,
+`write_output(g__count_i[row: first + at__count_i, col: last]);`, shows
+the same place mismatch. The oracle counts this entry rather than
+failing on it (`known_one` in `fuzz/mod.rs`).
+
+#### LN-431: A view's constant length past its array checks cleanly; natively its for-each won't build
+- Status: open
+- Source: random programs, seed 474
+- Rules: R84, R100; related LN-119
+
+```
+constant LONG__COUNT_I := 2_147_483_647;
+procedure main(void) {
+    variable xs__count_i[2] range 0 to 9 := { all 1 };
+    start context_each for item__count_i in xs__count_i[first for LONG__COUNT_I] {
+        xs__count_i[first] := item__count_i;
+        restart context_each;
+    } end context_each
+    return;
+}
+```
+
+`lane check` accepts it; the VM stops with L1001, "the view [0 for
+2147483647] goes past the end of an array of 2"; `lane build` refuses
+it with L0701, "this function's locals are too large for the native
+back end", because a for-each whose body changes the array copies the
+view, sized by its length. Without the store in the body it builds and
+stops as the VM does. Expected: a view whose constant start and length
+are past a declared array is certain to stop, so a check error (as
+L0724 is for a store); and natively, the same stop as on the VM rather
+than a refused build.
+
+#### LN-432: L0823's two messages on a whole one-dimensional view point at each other
+- Status: open
+- Source: random programs (a generator bug, found as a check error)
+- Rules: R84; related LN-010
+
+For a parameter `values__count_i[]`, the argument
+`xs__count_i[first for all]` gets two L0823 errors: "a whole dimension
+of a view is written `[all]`, not `[first for all]`" and "a whole
+dimension at the end of a view adds nothing". Following the first gives
+`xs__count_i[all]`, which gets the second. Expected: one error, whose
+help says to pass `xs__count_i` itself (a view of every whole dimension
+is the array, as the two-dimensional message, "every dimension is
+whole: this is the array itself", already says).
+
+#### LN-433: A grid parameter with no rows loses its columns
+- Status: open
+- Source: random programs, 5 of 10,000, among them seeds 1051 and 9691
+- Rules: R56, R58, R84; related LN-119, LN-410
+
+```
+constant THREE__COUNT_I := 3;
+function count__count_i(column__count_i[] range 0 to 9) range 0 to 9 {
+    return column__count_i.length;
+}
+function columns__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+    return grid__count_i.col.length;
+}
+function column_count__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+    return count__count_i(grid__count_i[row: all, col: first]);
+}
+procedure main(void) {
+    variable g__count_i[row: 3, col: 2] range 0 to 9 := { all 1 };
+    write_output(column_count__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
+    write_output(columns__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
+    return;
+}
+```
+
+The argument is a view of no rows and two columns. Taking its first
+column (`[row: all, col: first]`, an empty column) stops the VM with
+L1001, "index 0 is outside an empty array"; native code on Windows and
+Linux gives the empty column, and the first call writes `0`. The same
+column of the local view, `g__count_i[row: first + THREE__COUNT_I for
+all, col: first]`, works on every engine. `grid__count_i.col.length`
+stops every engine with the same L1001, the VM marking the whole
+`grid__count_i.col.length` and native code only `grid__count_i`, so the
+reports differ too. Expected: a grid with no rows keeps its column
+count: `.col.length` is 2 and the column is empty, on every engine, as
+for a view of a local array. Because the stop is shared, the oracle sees
+only its place; a bug in shared code passes it (certification.md 5).
 
 ---
 

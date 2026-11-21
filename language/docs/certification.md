@@ -929,6 +929,22 @@ Points that shape the plan:
 - **The VM is not an independent oracle.** It shares the front end and
   `Interp::binary` with native code generation, so differential tests
   are a development aid, not verification of the compiler.
+- **Random programs widen the differential tests, with the same
+  limit.** The program generator (design notes 12.2, LN-324) makes valid
+  programs from seeds and requires the VM, the VM with
+  `--audit-checks`, and native code on Windows and Linux to agree
+  exactly; each disagreement is reduced, saved with its seed, and
+  entered in the register (LN-430 on). It finds bugs no hand-written
+  test was aimed at, and the audit finds checks left out on a wrong
+  proof. It is not independent: the engines share the front end, the
+  lowering passes, the ranges (whose proofs decide which checks
+  native code keeps), and `semantics.rs` (64-bit arithmetic, division,
+  and constant folding); Windows and Linux share one code generator
+  and differ only in the runtime and the executable format. A bug in
+  shared code gives the same wrong answer on every engine and passes.
+  The generator also produces only what the checker accepts, so it
+  can't show the checker accepting a wrong program. It is evidence for
+  the development process, not credit toward verifying the compiler.
 
 ---
 
