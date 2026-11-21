@@ -326,6 +326,10 @@ pub enum Tok {
     WrapSub,
     WrapMul,
     Bits(u64),
+    /// A character that is not part of Lane (L0101, already reported):
+    /// the statement holding it is dropped without further diagnostics,
+    /// so one bad character is one error (LN-358).
+    Error,
     Eof,
 }
 
@@ -370,6 +374,7 @@ impl Tok {
             Tok::WrapSub => "`-%`".into(),
             Tok::WrapMul => "`*%`".into(),
             Tok::Bits(v) => format!("bit pattern `0x{v:x}`"),
+            Tok::Error => "an invalid character".into(),
             Tok::Eof => "end of file".into(),
         }
     }
@@ -435,7 +440,7 @@ pub fn grouped(digits: &str, by: usize) -> String {
     }
     let mut out = String::with_capacity(digits.len() + digits.len() / by);
     for (k, ch) in digits.chars().enumerate() {
-        if k > 0 && (digits.len() - k) % by == 0 {
+        if k > 0 && (digits.len() - k).is_multiple_of(by) {
             out.push('_');
         }
         out.push(ch);
@@ -483,8 +488,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
 
     // Report non-ASCII characters once per occurrence, with char-accurate columns.
     for (lineno, text) in source.lines().enumerate() {
-        let mut col = 1u32;
-        for ch in text.chars() {
+        for (col, ch) in (1u32..).zip(text.chars()) {
             let bad = !ch.is_ascii() || (ch.is_ascii_control() && ch != '\t' && ch != '\r');
             if bad {
                 let span = Span {
@@ -499,7 +503,6 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         .with_help("Lane source is 7-bit ASCII"),
                 );
             }
-            col += 1;
         }
     }
 
@@ -1013,14 +1016,20 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             b';' => Tok::Semi,
             b'?' => Tok::Question,
             _ => {
-                // Non-ASCII bytes were reported above; skip continuation bytes quietly.
+                // Non-ASCII characters and control characters were
+                // reported above; each becomes one error token (its
+                // continuation bytes add none), which poisons its
+                // statement in the parser.
                 if b.is_ascii() && !b.is_ascii_control() {
-                    let t = make(&c, Tok::Semi);
+                    let t = make(&c, Tok::Error);
                     diags.push(Diagnostic::error(
                         "L0101",
                         t.span,
                         format!("unexpected character `{}`", b as char),
                     ));
+                    out.push(t);
+                } else if !(0x80..0xC0).contains(&b) {
+                    out.push(make(&c, Tok::Error));
                 }
                 continue;
             }

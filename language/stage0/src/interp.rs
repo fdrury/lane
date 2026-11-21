@@ -1421,101 +1421,30 @@ impl<'a> Interp<'a> {
         Ok(value)
     }
 
+    /// A built-in: its arguments evaluated left to right, then the one
+    /// implementation the VM shares (`builtins::run`).
     fn call_builtin(&mut self, name: &str, args: &[Expr], span: Span) -> R<Option<Value>> {
-        let int_arg = |it: &mut Self, i: usize| -> R<i64> { it.int(&args[i]) };
-        if crate::process::NAMES.contains(&name) {
-            let mut values = Vec::new();
-            for a in args {
-                // Text with holes is written exactly (LN-253).
-                values.push(match &a.kind {
-                    ExprKind::Holes { parts, .. } => self.holes(parts, None)?,
-                    _ => self.arg_value(a)?,
-                });
-            }
-            let records = &self.records;
-            let find = |n: &str| records.get(&n.to_ascii_lowercase()).cloned();
-            return self.process.call(name, values, self.out, &find, span);
+        let Some(id) = builtins::Id::from_name(name) else {
+            return Err(rt("L0605", span, format!("unknown built-in `{name}`")));
+        };
+        let process = matches!(id, builtins::Id::Process(_));
+        let mut values = Vec::with_capacity(args.len());
+        for a in args {
+            // Text with holes is written exactly (LN-253).
+            values.push(match &a.kind {
+                ExprKind::Holes { parts, .. } if process => self.holes(parts, None)?,
+                _ => self.arg_value(a)?,
+            });
         }
-        match name {
-            "read_file" | "file_length" => {
-                let path = self.arg_value(&args[0])?.display();
-                let full = self.base_dir.join(&path);
-                let bytes = std::fs::read(&full).map_err(|e| {
-                    rt(
-                        "L1008",
-                        args[0].span,
-                        format!("cannot read `{}`: {e}", full.display()),
-                    )
-                })?;
-                if let Some(pos) = bytes.iter().position(|b| !b.is_ascii()) {
-                    return Err(rt(
-                        "L1008",
-                        args[0].span,
-                        format!("`{path}` is not ASCII (byte {pos})"),
-                    ));
-                }
-                if name == "file_length" {
-                    return Ok(Some(Value::Int(bytes.len() as i64)));
-                }
-                Ok(Some(Value::array(
-                    bytes.into_iter().map(Value::Char).collect(),
-                )))
-            }
-            "character_code" => match self.eval(&args[0])? {
-                Value::Char(c) => Ok(Some(Value::Int(c as i64))),
-                v => Err(rt(
-                    "L1010",
-                    args[0].span,
-                    format!("expected a character, found a {}", v.kind()),
-                )),
-            },
-            "character_from_code" => {
-                let n = int_arg(self, 0)?;
-                collections::character_from_code(n, args[0].span).map(Some)
-            }
-            "minimum" | "maximum" => {
-                let a = self.eval(&args[0])?;
-                let b = self.eval(&args[1])?;
-                let less = Self::less(&a, &b, span)?;
-                Ok(Some(if (name == "minimum") == less { a } else { b }))
-            }
-            "to_bits8" | "to_bits16" | "to_bits32" | "to_bits64" => {
-                let n = int_arg(self, 0)?;
-                let width: u8 = name[7..].parse().unwrap_or(64);
-                if n < 0 || (n as u128) > mask(width) as u128 {
-                    return Err(rt(
-                        "L1017",
-                        args[0].span,
-                        format!("{n} does not fit in {width} bits"),
-                    ));
-                }
-                Ok(Some(Value::Bits {
-                    value: n as u64,
-                    width,
-                }))
-            }
-            "to_byte" => {
-                let v = self.eval(&args[0])?;
-                Ok(Some(to_byte(v, args[0].span)?))
-            }
-            "to_count" => match self.eval(&args[0])? {
-                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i64))),
-                // A whole number in any unit: the same number, as a count.
-                Value::Int(n) => Ok(Some(Value::Int(n))),
-                v => Err(rt(
-                    "L1010",
-                    args[0].span,
-                    format!("expected a bit pattern or a number, found a {}", v.kind()),
-                )),
-            },
-            "absolute_value" => {
-                let a = int_arg(self, 0)?;
-                crate::semantics::absolute(a)
-                    .map(|v| Some(Value::Int(v)))
-                    .map_err(|f| rt(f.code(), span, f.message()))
-            }
-            _ => Err(rt("L0605", span, format!("unknown built-in `{name}`"))),
-        }
+        let records = &self.records;
+        let find = |n: &str| records.get(&n.to_ascii_lowercase()).cloned();
+        let world = builtins::World {
+            out: self.out,
+            base_dir: &self.base_dir,
+            process: &mut self.process,
+            records: &find,
+        };
+        builtins::run(id, values, world, span)
     }
 
     // ----- expressions -----------------------------------------------------
@@ -1758,7 +1687,7 @@ impl<'a> Interp<'a> {
     /// (L1020). `null` passes.
     pub(crate) fn range_check(v: Value, low: i64, high: i64, dest: &str, span: Span) -> R<Value> {
         if let Value::Int(n) = v {
-            if n < i64::from(low) || n > i64::from(high) {
+            if n < low || n > high {
                 return Err(rt(
                     "L1020",
                     span,

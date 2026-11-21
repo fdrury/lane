@@ -461,6 +461,7 @@ impl Init {
 /// only). For an array it is each element's range; for a collection, the
 /// range of every whole number it holds.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // one per declaration; boxing buys nothing
 pub enum RangeSpec {
     Bounds { low: Expr, high: Expr, span: Span },
     Calculated { span: Span },

@@ -25,15 +25,17 @@ fn errors(src: &str) -> Vec<(&'static str, String, u32)> {
     let go = |engine| {
         let mut out = Vec::new();
         let r = crate::run_program(engine, src, &[], "main", ".".into(), &mut out);
-        r.err()
-            .unwrap_or_default()
+        let errors = r.err().unwrap_or_default();
+        let shown = crate::tests::rendered(&errors, src, &[]);
+        let errors = errors
             .iter()
             .map(|d| (d.code, d.message.clone(), d.span.line))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (errors, shown)
     };
     let vm = go(crate::Engine::Vm);
     assert_eq!(vm, go(crate::Engine::Tree), "VM and tree-walker disagree");
-    vm
+    vm.0
 }
 
 /// Blocks, columns, and rows of two and three dimensions: printed, passed

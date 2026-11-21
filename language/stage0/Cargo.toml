@@ -9,3 +9,9 @@ publish = false
 # Deliberately zero dependencies: smaller supply-chain surface and less to
 # qualify. Keep it that way unless there is a strong reason.
 [dependencies]
+
+# The compiler's own arithmetic stops on overflow in every build (LN-356),
+# as in debug builds: a wrapped size or offset would be a wrong program,
+# not a slower one.
+[profile.release]
+overflow-checks = true

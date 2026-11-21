@@ -210,7 +210,7 @@ fn deep_nesting_is_reported_not_a_crash() {
     let parens = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
     let p = Program::new(
         "deep",
-        &format!("procedure main(void) {{\n    variable x__count_i range ? := {parens};\n    print(x__count_i);\n    return;\n}}\n"),
+        &format!("procedure main(void) {{\n    variable x__count_i range ? := {parens};\n    write_output(x__count_i);\n    return;\n}}\n"),
     );
     let file = p.file();
     let check = stderr_of(&["check", &file]);
@@ -230,15 +230,15 @@ fn deep_nesting_is_reported_not_a_crash() {
 fn exit_statuses_tell_what_happened() {
     let compile = Program::new(
         "status_compile",
-        "procedure main(void) {\n    print(missing__count_i);\n    return;\n}\n",
+        "procedure main(void) {\n    write_output(missing__count_i);\n    return;\n}\n",
     );
     let run = Program::new(
         "status_run",
-        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
+        "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(a__count_i[first + k__count_i]);\n    return;\n}\n",
     );
     let fine = Program::new(
         "status_fine",
-        "procedure main(void) {\n    print(1);\n    return;\n}\n",
+        "procedure main(void) {\n    write_output(\"1\\n\");\n    return;\n}\n",
     );
     assert_eq!(status_of(&["check", &compile.file()]), Some(65));
     assert_eq!(status_of(&["check", &run.file()]), Some(0));

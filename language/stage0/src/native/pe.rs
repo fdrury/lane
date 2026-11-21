@@ -92,6 +92,9 @@ pub struct Image {
     rdata: Vec<u8>,
     data: Vec<u8>,
     bss_size: u32,
+    /// An offset or a size passed 4 GiB: the image can't be written
+    /// (`PeError::TooLarge`), which `write` reports instead of wrapping.
+    too_large: bool,
     symbols: Vec<Place>,
     dlls: Vec<Dll>,
     stack_reserve: u64,
@@ -144,6 +147,7 @@ impl Image {
             rdata: Vec::new(),
             data: Vec::new(),
             bss_size: 0,
+            too_large: false,
             symbols: Vec::new(),
             dlls: Vec::new(),
             stack_reserve: 0x10_0000,
@@ -161,13 +165,31 @@ impl Image {
 
     fn symbol(&mut self, place: Place) -> Symbol {
         self.symbols.push(place);
-        Symbol((self.symbols.len() - 1) as u32)
+        Symbol(self.fit(self.symbols.len() - 1))
+    }
+
+    /// `n` as a 32-bit offset; past 4 GiB the image is too large (reported
+    /// by `write`).
+    fn fit(&mut self, n: usize) -> u32 {
+        u32::try_from(n).unwrap_or_else(|_| {
+            self.too_large = true;
+            u32::MAX
+        })
+    }
+
+    /// `PeError::TooLarge` if an offset passed 4 GiB while building.
+    pub fn check_size(&self) -> Result<(), PeError> {
+        if self.too_large {
+            Err(PeError::TooLarge)
+        } else {
+            Ok(())
+        }
     }
 
     /// Add read-only bytes, aligned to `align` (a power of two).
     pub fn rdata(&mut self, bytes: &[u8], align: usize) -> Symbol {
         pad_to(&mut self.rdata, align);
-        let at = self.rdata.len() as u32;
+        let at = self.fit(self.rdata.len());
         self.rdata.extend_from_slice(bytes);
         self.symbol(Place::Rdata(at))
     }
@@ -175,16 +197,27 @@ impl Image {
     /// Add initialised writable bytes, aligned to `align`.
     pub fn data(&mut self, bytes: &[u8], align: usize) -> Symbol {
         pad_to(&mut self.data, align);
-        let at = self.data.len() as u32;
+        let at = self.fit(self.data.len());
         self.data.extend_from_slice(bytes);
         self.symbol(Place::Data(at))
     }
 
     /// Reserve `size` zeroed writable bytes, aligned to `align`.
     pub fn bss(&mut self, size: u32, align: u32) -> Symbol {
-        let at = align_up(self.bss_size, align);
-        self.bss_size = at + size;
-        self.symbol(Place::Bss(at))
+        let end = u64::from(self.bss_size)
+            .div_ceil(u64::from(align))
+            .checked_mul(u64::from(align))
+            .map(|at| (at, at + u64::from(size)));
+        match end.filter(|&(_, end)| end <= u64::from(u32::MAX)) {
+            Some((at, end)) => {
+                self.bss_size = end as u32;
+                self.symbol(Place::Bss(at as u32))
+            }
+            None => {
+                self.too_large = true;
+                self.symbol(Place::Bss(u32::MAX))
+            }
+        }
     }
 
     /// The import slot of `dll!function`, for `call [rip + slot]`. Asking
@@ -303,6 +336,7 @@ impl Image {
     /// Link `code` with this image's data and imports into an .exe whose
     /// entry point is at offset `entry` of the code.
     pub fn write(&self, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeError> {
+        self.check_size()?;
         if self.stack_commit > self.stack_reserve {
             return Err(PeError::StackCommitExceedsReserve);
         }
@@ -711,5 +745,22 @@ mod tests {
         );
         let img = Image::new();
         assert_eq!(img.write(&code, 1).unwrap_err(), PeError::EntryOutsideCode);
+    }
+
+    /// LN-356: zeroed data past 4 GiB is an error from both writers, not
+    /// an offset that wraps (or a panic, with overflow checks on).
+    #[test]
+    fn an_image_past_4_gib_is_an_error() {
+        let mut a = Asm::new();
+        a.ret();
+        let code = a.finish().unwrap();
+        let mut img = Image::new();
+        img.bss(u32::MAX - 16, 16);
+        img.bss(64, 16);
+        assert_eq!(img.write(&code, 0).unwrap_err(), PeError::TooLarge);
+        assert_eq!(
+            super::super::elf::write(&img, &code, 0).unwrap_err(),
+            PeError::TooLarge
+        );
     }
 }

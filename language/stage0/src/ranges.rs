@@ -168,7 +168,7 @@ impl Iv {
     }
 
     pub fn fits64(self) -> bool {
-        self.lo >= i128::from(semantics::MIN) && self.hi <= i128::from(semantics::MAX)
+        semantics::fits(self.lo) && semantics::fits(self.hi)
     }
 
     fn add(self, o: Iv) -> Iv {
@@ -1988,7 +1988,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 if is_coll(&base.norm) {
                     return false;
                 }
-                self.dims_of(e).len() > 0 && {
+                !self.dims_of(e).is_empty() && {
                     let _ = indices;
                     true
                 }
@@ -2031,7 +2031,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let what = format!("the field `{}`", sig.text);
                 return sig
                     .whole
-                    .then(|| (Dest::Fixed(sig.iv), sig.dims.len(), what));
+                    .then_some((Dest::Fixed(sig.iv), sig.dims.len(), what));
             }
             ExprKind::Element { base, indices } => {
                 let ExprKind::Field { base: rb, field } = &base.kind else {
@@ -2040,7 +2040,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let sig = self.g.field(self.record_of(rb).as_deref(), &field.norm)?;
                 let what = format!("the field `{}`", sig.text);
                 let rank = sig.dims.len().saturating_sub(indices.len());
-                return sig.whole.then(|| (Dest::Fixed(sig.iv), rank, what));
+                return sig.whole.then_some((Dest::Fixed(sig.iv), rank, what));
             }
             _ => return None,
         };
@@ -2050,12 +2050,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let var = &self.vars[v];
                 let whole = !matches!(var.kind, VarKind::Plain) && !var.coll;
                 let rank = var.rank.saturating_sub(indices);
-                whole.then(|| (Dest::Var(v), rank, what))
+                whole.then_some((Dest::Var(v), rank, what))
             }
             None => {
                 let g = self.g.vars.get(&n.norm)?;
                 let rank = g.dims.len().saturating_sub(indices);
-                (g.whole && !g.coll).then(|| (Dest::Fixed(g.iv), rank, what))
+                (g.whole && !g.coll).then_some((Dest::Fixed(g.iv), rank, what))
             }
         }
     }
@@ -4721,9 +4721,11 @@ pub fn apply(program: &mut Program, plan: &Plan) {
     if plan.at.is_empty() && !(audit && !plan.proved.is_empty()) {
         return;
     }
+    /// A proved range check: low, high, destination, and the proof.
+    type Proved = (i64, i64, String, String);
     struct Wrap<'a> {
         at: &'a HashMap<usize, (i64, i64, String)>,
-        proved: Option<&'a HashMap<usize, (i64, i64, String, String)>>,
+        proved: Option<&'a HashMap<usize, Proved>>,
     }
     impl crate::walk::VisitMut for Wrap<'_> {
         fn expr(&mut self, e: &mut Expr) {

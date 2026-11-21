@@ -804,9 +804,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
     ] {
         assert!(check(line).is_empty(), "{line}: {:?}", check(line));
     }
-    let d = conversion_diags(&crate::tests::main_with(&format!(
-        "    variable distance__feet_i range ? := 1;\n    variable d__metres_i range ? := distance__feet_i;\n"
-    )));
+    let d = conversion_diags(&crate::tests::main_with("    variable distance__feet_i range ? := 1;\n    variable d__metres_i range ? := distance__feet_i;\n"));
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!((d[0].code, d[0].span.line), ("L0715", 3));
     assert_eq!(

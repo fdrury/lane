@@ -199,13 +199,17 @@ pub fn report(sources: &crate::project::Sources, diags: &[crate::diag::Diagnosti
 /// remains.
 pub fn certify_output(
     built: &codegen::Output,
-    ranges: &crate::ranges::Report,
+    program: &crate::ast::Program,
 ) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
-    let list = certify::unproven(&built.listing.trace);
-    if list.is_empty() {
+    let calls = certify::stopping_calls(program);
+    let (list, refused) = certify::unproven(&built.listing.trace, &calls);
+    if list.is_empty() && refused.is_empty() {
         return None;
     }
-    Some((certify::diagnostics(&list, ranges), certify::summary(&list)))
+    let mut diags = certify::diagnostics(&list, &program.ranges);
+    diags.extend(certify::refusals(&refused));
+    diags.sort_by_key(|d| (d.span.file, d.span.line, d.span.col));
+    Some((diags, certify::summary(&list, &refused)))
 }
 
 /// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
@@ -319,7 +323,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // R115: a proven build refuses to build while a run-time check
     // remains unproven; one that passes writes the same executable.
     if proven {
-        match certify_output(&built, &loaded.program.ranges) {
+        match certify_output(&built, &loaded.program) {
             Some((diags, summary)) => {
                 let mut all = loaded.diags.clone();
                 all.extend(diags);

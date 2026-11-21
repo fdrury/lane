@@ -129,6 +129,12 @@ pub fn absolute(a: i64) -> Result<i64, Fault> {
     a.checked_abs().ok_or(Fault::Overflow)
 }
 
+/// `to_count(pattern)`: a bit pattern's value as a whole number; a 64-bit
+/// pattern with its top bit set doesn't fit.
+pub fn from_bits(value: u64) -> Result<i64, Fault> {
+    i64::try_from(value).map_err(|_| Fault::Overflow)
+}
+
 /// A whole-number operator (`+ - * / rem mod`) on two whole numbers.
 /// `None` for an operator that isn't arithmetic.
 pub fn binary(op: BinOp, a: i64, b: i64) -> Option<Result<i64, Fault>> {

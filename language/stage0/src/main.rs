@@ -282,7 +282,7 @@ pub fn check_parsed(
         })
         .filter(|(a, b)| syntax_lines.iter().any(|l| l >= a && l <= b))
         .collect();
-    const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605"];
+    const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605", "L0860"];
     diags.extend(c.diags.into_iter().filter(|d| {
         !(d.file.is_none()
             && CASCADE.contains(&d.code)
@@ -607,7 +607,7 @@ fn command() -> ExitCode {
                     ) {
                         Ok(built) => {
                             if let Some((diags, summary)) =
-                                native::certify_output(&built, &loaded.program.ranges)
+                                native::certify_output(&built, &loaded.program)
                             {
                                 loaded.diags.extend(diags);
                                 if !json {
@@ -1277,13 +1277,26 @@ procedure scan(void) {
         assert!(codes("/* nope */\n").contains(&"L0108"));
     }
 
+    /// LN-358: a character that isn't Lane poisons its statement, so the
+    /// lexer's error is the only one (no wrong argument count after it).
+    #[test]
+    fn a_bad_character_is_reported_once() {
+        let src = "procedure main(void) {\n    write_output('\u{e9}');\n    return;\n}\n";
+        let d = super::front_end_with(src, &test_units()).1;
+        assert!(!d.is_empty());
+        assert!(d.iter().all(|d| d.code == "L0101"), "{d:#?}");
+        let ascii = "procedure main(void) {\n    write_output(1 $ 2);\n    return;\n}\n";
+        assert_eq!(codes(ascii), vec!["L0101"]);
+    }
+
     /// Run on both engines; they must agree exactly.
     fn run(src: &str) -> Result<String, Vec<&'static str>> {
         run_in(&[], src, "main", std::path::PathBuf::from("."))
     }
 
     /// Run with these recipes, entry point, and folder on both engines;
-    /// they must agree exactly.
+    /// they must agree exactly: the output, and every diagnostic as a
+    /// person sees it (code, message, line, column, help; LN-355).
     pub(crate) fn run_in(
         recipes: &[super::Recipe],
         src: &str,
@@ -1293,8 +1306,13 @@ procedure scan(void) {
         let go = |engine| {
             let mut out = Vec::new();
             let r = super::run_program(engine, src, recipes, entry, dir.clone(), &mut out);
+            let shown = match &r {
+                Ok(warnings) => rendered(warnings, src, recipes),
+                Err(errors) => rendered(errors, src, recipes),
+            };
             (
                 String::from_utf8(out).unwrap(),
+                shown,
                 r.map(|_| ())
                     .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>()),
             )
@@ -1302,10 +1320,22 @@ procedure scan(void) {
         let vm = go(super::Engine::Vm);
         let tree = go(super::Engine::Tree);
         assert_eq!(vm, tree, "VM and tree-walker disagree");
-        match vm.1 {
+        match vm.2 {
             Ok(()) => Ok(vm.0),
             Err(codes) => Err(codes),
         }
+    }
+
+    /// Diagnostics as `lane run` shows them.
+    pub(crate) fn rendered(
+        diags: &[crate::diag::Diagnostic],
+        src: &str,
+        recipes: &[super::Recipe],
+    ) -> String {
+        diags
+            .iter()
+            .map(|d| super::render(d, "main.lane", src, recipes))
+            .collect()
     }
 
     #[test]
@@ -1700,10 +1730,12 @@ procedure main(void) {
             for (i, _) in text.match_indices("\"L") {
                 let code = &text[i + 1..(i + 6).min(text.len())];
                 let quoted = text[i + 6..].starts_with('"');
-                if quoted && code[1..].bytes().all(|b| b.is_ascii_digit()) {
-                    if crate::diag::explain(code).is_none() && !missing.contains(&code) {
-                        missing.push(code);
-                    }
+                if quoted
+                    && code[1..].bytes().all(|b| b.is_ascii_digit())
+                    && crate::diag::explain(code).is_none()
+                    && !missing.contains(&code)
+                {
+                    missing.push(code);
                 }
             }
         }
@@ -3766,14 +3798,16 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
             let mut out = Vec::new();
             let r = super::run_program(engine, src, recipes, "main", ".".into(), &mut out);
             let errors = r.err().unwrap_or_default();
-            errors
+            let shown = rendered(&errors, src, recipes);
+            let errors = errors
                 .iter()
                 .map(|d| (d.code, d.message.clone(), d.span.line, d.span.col))
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (errors, shown)
         };
         let vm = go(super::Engine::Vm);
         assert_eq!(vm, go(super::Engine::Tree), "VM and tree-walker disagree");
-        vm
+        vm.0
     }
 
     #[test]

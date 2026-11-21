@@ -12,8 +12,21 @@
 //! Each unproven check becomes an error, L0853, with its file, line, kind,
 //! and why it couldn't be proven, so `--format json` gives them as JSON
 //! diagnostics like every other error.
+//!
+//! A failure that comes from the world outside the program (a file that
+//! can't be opened, read, or written) is not a check: a built-in that
+//! gives an outcome (`open_file`, `read_chunk`, `write_file`) hands it to
+//! the program, which handles it, so it doesn't count (R100: validation
+//! where a value enters is live code). A built-in that stops the program
+//! on such a failure instead (`read_file` on a missing file) can't be
+//! proven not to: a proven build doesn't allow it (L0872), and the error
+//! names the built-in that gives an outcome instead (LN-223). SPARK
+//! likewise keeps input validation as ordinary code with its own proof
+//! obligations, and DO-178C asks for robustness to abnormal inputs, not
+//! for a run-time stop.
 
 use super::listing::Trace;
+use crate::ast::{Expr, ExprKind, Program};
 use crate::diag::Diagnostic;
 use crate::ranges::{CheckEntry, Iv, Obligation, Report};
 use crate::span::Span;
@@ -58,25 +71,106 @@ pub fn kind(code: &str) -> &'static str {
     }
 }
 
+/// The built-ins that stop the program when the outside world fails them
+/// (LN-223): the name, the code of that stop, and what to use instead.
+const STOPPING: &[(&str, &str, &str)] = &[
+    (
+        "read_file",
+        "L1008",
+        "read the file with `open_file` and `read_chunk`, whose outcomes (`FAILED__OPEN_RESULT`, `FAILED__READ_RESULT`) the program handles",
+    ),
+    (
+        "file_length",
+        "L1008",
+        "open the file with `open_file` and add up the sizes `read_chunk` gives, handling their outcomes",
+    ),
+    (
+        "argument",
+        "L1011",
+        "no built-in gives an argument longer than 65,536 bytes as an outcome yet (LN-360)",
+    ),
+];
+
+/// A call of a built-in a proven build doesn't allow (L0872).
+#[derive(Debug, Clone)]
+pub struct NotAllowed {
+    pub builtin: &'static str,
+    pub span: Span,
+}
+
+/// Every call of a built-in in `STOPPING`, by position.
+pub fn stopping_calls(program: &Program) -> Vec<NotAllowed> {
+    struct Find(Vec<NotAllowed>);
+    impl crate::walk::VisitMut for Find {
+        fn expr(&mut self, e: &mut Expr) {
+            if let ExprKind::Call { callee, .. } = &e.kind {
+                if let Some((name, _, _)) = STOPPING.iter().find(|s| s.0 == callee.norm) {
+                    self.0.push(NotAllowed {
+                        builtin: name,
+                        span: e.span,
+                    });
+                }
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
+    let mut find = Find(Vec::new());
+    crate::walk::walk_items(&mut find, &mut program.items.clone());
+    find.0
+}
+
 /// Every check kept in the code, in the order the code holds them, and
-/// every stop decided when compiling.
-pub fn unproven(trace: &Trace) -> Vec<Unproven> {
-    let mut out: Vec<Unproven> = trace
-        .stubs
-        .iter()
-        .map(|&(_, code, span)| Unproven {
-            code,
-            span,
-            stop: false,
-        })
-        .collect();
+/// every stop decided when compiling; and apart, the calls of built-ins
+/// that stop on an outside failure (each once), whose stops these are.
+pub fn unproven(trace: &Trace, calls: &[NotAllowed]) -> (Vec<Unproven>, Vec<NotAllowed>) {
+    let mut refused: Vec<NotAllowed> = Vec::new();
+    let mut out: Vec<Unproven> = Vec::new();
+    for &(_, code, span) in &trace.stubs {
+        let call = calls
+            .iter()
+            .find(|c| c.span == span && STOPPING.iter().any(|s| s.0 == c.builtin && s.1 == code));
+        match call {
+            Some(c) => {
+                if !refused.iter().any(|r| r.span == c.span) {
+                    refused.push(c.clone());
+                }
+            }
+            None => out.push(Unproven {
+                code,
+                span,
+                stop: false,
+            }),
+        }
+    }
+    refused.sort_by_key(|r| (r.span.file, r.span.line, r.span.col));
     out.extend(trace.stops.iter().map(|&(code, span)| Unproven {
         code,
         span,
         stop: true,
     }));
     out.sort_by_key(|u| (u.span.file, u.span.line, u.span.col, u.code));
-    out
+    (out, refused)
+}
+
+/// The calls a proven build doesn't allow, as errors (L0872).
+pub fn refusals(list: &[NotAllowed]) -> Vec<Diagnostic> {
+    list.iter()
+        .map(|r| {
+            let (_, code, instead) = STOPPING
+                .iter()
+                .find(|s| s.0 == r.builtin)
+                .expect("a stopping built-in");
+            Diagnostic::error(
+                "L0872",
+                r.span,
+                format!(
+                    "`{}` stops the program ({code}) when the world outside fails it, so a proven build doesn't allow it",
+                    r.builtin
+                ),
+            )
+            .with_help(format!("{instead} (LN-223)"))
+        })
+        .collect()
 }
 
 /// Why the check couldn't be proven: for a range check, the stored
@@ -173,7 +267,7 @@ fn fix(u: &Unproven) -> &'static str {
         "L1001" => "bound the index by the array's size: a declared range, a condition or guard before it (`if i < SIZE`, `leave ... if i >= SIZE`), or a for-each over the array",
         "L1009" => "declare ranges on the values it is computed from, narrow them with a condition or guard, or bound the loop that changes them (R86)",
         "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
-        "L1008" => "read the file with `open_file` and handle its outcome (LN-223)",
+        "L1008" => "read the file with `open_file` and `read_chunk` and handle their outcomes (LN-223)",
         _ => "make the check provable, or build without `--proven` while developing",
     }
 }
@@ -200,8 +294,34 @@ pub fn diagnostics(list: &[Unproven], ranges: &Report) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// `N run-time check(s) remain unproven (overflow 12, bounds 3, ...)`.
-pub fn summary(list: &[Unproven]) -> String {
+/// `N run-time check(s) remain unproven (overflow 12, bounds 3, ...)`,
+/// and the calls not allowed (`read_file` 1, ...).
+pub fn summary(list: &[Unproven], refused: &[NotAllowed]) -> String {
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
+    for r in refused {
+        match counts.iter_mut().find(|c| c.0 == r.builtin) {
+            Some(c) => c.1 += 1,
+            None => counts.push((r.builtin, 1)),
+        }
+    }
+    let parts: Vec<String> = counts.iter().map(|(k, n)| format!("`{k}` {n}")).collect();
+    let checks = checks_summary(list);
+    match (refused.is_empty(), list.is_empty()) {
+        (true, _) => checks,
+        (false, true) => format!(
+            "{} call(s) of built-ins that stop on an outside failure ({})",
+            refused.len(),
+            parts.join(", ")
+        ),
+        (false, false) => format!(
+            "{checks}; {} call(s) of built-ins that stop on an outside failure ({})",
+            refused.len(),
+            parts.join(", ")
+        ),
+    }
+}
+
+fn checks_summary(list: &[Unproven]) -> String {
     let mut counts: Vec<(&'static str, usize)> = Vec::new();
     for u in list {
         match counts.iter_mut().find(|c| c.0 == u.kind()) {

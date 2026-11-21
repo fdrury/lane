@@ -247,6 +247,11 @@ impl<'a> Parser<'a> {
     }
 
     fn error_expected(&mut self, what: &str) {
+        // The lexer reported the bad character; its statement is dropped
+        // without a second error (LN-358).
+        if *self.peek() == Tok::Error {
+            return;
+        }
         let found = self.peek().describe();
         let span = self.span();
         self.diags.push(Diagnostic::error(

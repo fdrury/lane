@@ -102,6 +102,12 @@ pub struct Loaded {
 }
 
 /// L0841: a `use` line in a program without a project root.
+/// The number of the next source file: spans hold it in 16 bits (LN-356).
+fn file_id(count: usize) -> Result<u16, String> {
+    u16::try_from(count)
+        .map_err(|_| format!("a program can read at most {} source files", u16::MAX))
+}
+
 pub fn no_root(span: Span) -> Diagnostic {
     Diagnostic::error(
         "L0841",
@@ -172,7 +178,7 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
     if spec_path.is_file() {
         let spec_text = std::fs::read_to_string(&spec_path)
             .map_err(|e| format!("cannot read `{}`: {e}", spec_path.display()))?;
-        let spec_id = ld.sources.files.len() as u16;
+        let spec_id = file_id(ld.sources.files.len())?;
         ld.sources.files.push(SourceFile {
             path: spec_path.display().to_string(),
             source: spec_text.clone(),
@@ -539,12 +545,12 @@ impl Loader {
         };
         let body_text = read(&body_path)?;
         let spec_text = read(&spec_path)?;
-        let body_id = self.sources.files.len() as u16;
+        let body_id = file_id(self.sources.files.len())?;
         self.sources.files.push(SourceFile {
             path: body_shown,
             source: body_text.clone(),
         });
-        let spec_id = self.sources.files.len() as u16;
+        let spec_id = file_id(self.sources.files.len())?;
         self.sources.files.push(SourceFile {
             path: spec_shown,
             source: spec_text.clone(),

@@ -4,11 +4,14 @@
 //! instructions (the Lane IR). Every name is resolved to a numbered slot at
 //! compile time, so running a program never looks names up. Contexts become
 //! jumps: `restart` jumps back to the context's arms, `leave` jumps past its
-//! end. The same IR is the input for the planned native back ends.
+//! end, and a record field is reached by its position, found when
+//! compiling. Only the VM runs this IR: the native back end compiles the
+//! checked syntax tree itself (`native/codegen.rs`).
 //!
-//! Semantics are shared with the tree-walking interpreter (`interp.rs`)
-//! through its value helpers, and the tests run every program on both
-//! engines and compare the results.
+//! Semantics are shared with the tree-walking interpreter (`interp.rs`):
+//! arithmetic through `semantics.rs`, built-ins through `builtins::run`,
+//! and the value helpers; the tests run every program on both engines
+//! and compare the output and the rendered diagnostics.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -24,12 +27,12 @@ use crate::interp::{
     RecordInfo, RecordValue, Step, Value, R,
 };
 use crate::names;
-use crate::process::{self, Process};
+use crate::process::Process;
 use crate::span::Span;
 
 mod probes;
 
-/// The checker allows no more dimensions (L0860).
+/// The checker allows no more dimensions (L0870).
 const MAX_INDICES: usize = crate::limits::MAX_DIMENSIONS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,42 +41,7 @@ enum Slot {
     Global(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Builtin {
-    ReadFile,
-    FileLength,
-    CharacterCode,
-    CharacterFromCode,
-    Minimum,
-    Maximum,
-    ToBits(u8),
-    ToCount,
-    ToByte,
-    AbsoluteValue,
-    /// A process built-in: its position in `process::NAMES`.
-    Process(u8),
-}
-
-impl Builtin {
-    fn from_name(name: &str) -> Option<Builtin> {
-        Some(match name {
-            "read_file" => Builtin::ReadFile,
-            "file_length" => Builtin::FileLength,
-            "character_code" => Builtin::CharacterCode,
-            "character_from_code" => Builtin::CharacterFromCode,
-            "minimum" => Builtin::Minimum,
-            "maximum" => Builtin::Maximum,
-            "to_bits8" => Builtin::ToBits(8),
-            "to_bits16" => Builtin::ToBits(16),
-            "to_bits32" => Builtin::ToBits(32),
-            "to_bits64" => Builtin::ToBits(64),
-            "to_count" => Builtin::ToCount,
-            "to_byte" => Builtin::ToByte,
-            "absolute_value" => Builtin::AbsoluteValue,
-            _ => Builtin::Process(process::NAMES.iter().position(|n| *n == name)? as u8),
-        })
-    }
-}
+use crate::builtins::Id as Builtin;
 
 /// How a declaration stores its starting value.
 #[derive(Debug, Clone, Copy)]
@@ -97,11 +65,14 @@ enum CutKind {
     Count,
 }
 
-/// One step of a path: `n` indices (popped from the stack), or a field.
+/// One step of a path: `n` indices (popped from the stack), or a field:
+/// its name, and its position in every record type that has a field of
+/// that name, when they agree (`Compiler::field_positions`), so running
+/// never compares names (LN-358).
 #[derive(Debug, Clone)]
 enum PStep {
     Index(usize),
-    Field(String),
+    Field(String, Option<u32>),
 }
 
 /// One Lane IR instruction.
@@ -249,7 +220,6 @@ struct Failure {
 }
 
 struct FuncInfo {
-    name: String,
     entry: u32,
     slots: u32,
     params: u8,
@@ -294,12 +264,6 @@ pub struct Ir {
     init_entry: u32,
 }
 
-impl Ir {
-    pub fn instruction_count(&self) -> usize {
-        self.code.len()
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Compiler: syntax tree to Lane IR, resolving every name to a slot.
 // ---------------------------------------------------------------------------
@@ -333,6 +297,9 @@ struct Compiler {
     cov: Option<probes::Cover>,
     /// Record types by name, for the fields a set's order names (R103).
     record_infos: HashMap<String, Rc<RecordInfo>>,
+    /// Each field name's position, if every record type that has a field
+    /// of that name has it at the same position (`None` if they differ).
+    field_positions: HashMap<String, Option<u32>>,
 }
 
 pub fn compile(program: &Program) -> Ir {
@@ -381,6 +348,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
         members: types.members,
         texts: types.texts,
         cov,
+        field_positions: field_positions(&record_infos),
         record_infos: record_infos.clone(),
     };
     for item in &program.items {
@@ -397,7 +365,6 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             let index = c.ir.funcs.len() as u32;
             c.ir.func_index.insert(f.name.norm.clone(), index);
             c.ir.funcs.push(FuncInfo {
-                name: f.name.text.clone(),
                 entry: 0,
                 slots: 0,
                 params: f.params.len() as u8,
@@ -714,7 +681,8 @@ impl Compiler {
             }
             ExprKind::Field { base, field } => {
                 let root = self.path_parts(base, steps);
-                steps.push(PStep::Field(field.norm.clone()));
+                let at = self.field_positions.get(&field.norm).copied().flatten();
+                steps.push(PStep::Field(field.norm.clone(), at));
                 root
             }
             ExprKind::Element { base, indices } => {
@@ -1169,7 +1137,7 @@ impl Compiler {
         if let Some(r) = receiver {
             self.expr(r);
         }
-        let process = receiver.is_none() && process::NAMES.contains(&callee.norm.as_str());
+        let process = receiver.is_none() && crate::process::NAMES.contains(&callee.norm.as_str());
         for a in args {
             match &a.kind {
                 // Text with holes is written exactly (LN-253).
@@ -2122,7 +2090,7 @@ impl<'a> Vm<'a> {
             .iter()
             .map(|s| match s {
                 PStep::Index(n) => *n,
-                PStep::Field(_) => 0,
+                PStep::Field(..) => 0,
             })
             .sum();
         let mut idx = vec![0i64; n];
@@ -2156,122 +2124,21 @@ impl<'a> Vm<'a> {
 
     /// Run a built-in whose `argc` arguments are on top of the stack.
     fn builtin(&mut self, b: Builtin, argc: usize, span: Span) -> R<Option<Value>> {
-        let start = self.stack.len() - argc;
-        let mut k = start;
-        let stack = &mut self.stack;
-        let mut next = || {
-            let v = std::mem::replace(&mut stack[k], Value::Int(0));
-            k += 1;
-            v
+        let args = self.stack.split_off(self.stack.len() - argc);
+        let ir = self.ir;
+        let records = |name: &str| {
+            ir.records
+                .iter()
+                .find(|r| r.name.eq_ignore_ascii_case(name))
+                .cloned()
         };
-        let int = |v: Value| -> R<i64> {
-            match v {
-                Value::Int(i) => Ok(i),
-                v => Err(rt(
-                    "L1010",
-                    span,
-                    format!("expected a number, found a {}", v.kind()),
-                )),
-            }
+        let world = crate::builtins::World {
+            out: self.out,
+            base_dir: &self.base_dir,
+            process: &mut self.process,
+            records: &records,
         };
-        let a0 = if argc > 0 { Some(next()) } else { None };
-        let a1 = if argc > 1 { Some(next()) } else { None };
-        self.stack.truncate(start);
-        let mut args = a0.into_iter().chain(a1);
-        if let Builtin::Process(k) = b {
-            let ir = self.ir;
-            let find = |name: &str| {
-                ir.records
-                    .iter()
-                    .find(|r| r.name.eq_ignore_ascii_case(name))
-                    .cloned()
-            };
-            let name = process::NAMES[k as usize];
-            return self
-                .process
-                .call(name, args.collect(), self.out, &find, span);
-        }
-        let mut next = || args.next().expect("checked argument count");
-        match b {
-            Builtin::ReadFile | Builtin::FileLength => {
-                let path = next().display();
-                let full = self.base_dir.join(&path);
-                let bytes = std::fs::read(&full).map_err(|e| {
-                    rt(
-                        "L1008",
-                        span,
-                        format!("cannot read `{}`: {e}", full.display()),
-                    )
-                })?;
-                if let Some(pos) = bytes.iter().position(|b| !b.is_ascii()) {
-                    return Err(rt(
-                        "L1008",
-                        span,
-                        format!("`{path}` is not ASCII (byte {pos})"),
-                    ));
-                }
-                if b == Builtin::FileLength {
-                    return Ok(Some(Value::Int(bytes.len() as i64)));
-                }
-                Ok(Some(Value::array(
-                    bytes.into_iter().map(Value::Char).collect(),
-                )))
-            }
-            Builtin::CharacterCode => match next() {
-                Value::Char(c) => Ok(Some(Value::Int(c as i64))),
-                v => Err(rt(
-                    "L1010",
-                    span,
-                    format!("expected a character, found a {}", v.kind()),
-                )),
-            },
-            Builtin::CharacterFromCode => {
-                let n = int(next())?;
-                collections::character_from_code(n, span).map(Some)
-            }
-            Builtin::Minimum | Builtin::Maximum => {
-                let a = next();
-                let c = next();
-                let less = Interp::less(&a, &c, span)?;
-                Ok(Some(if (b == Builtin::Minimum) == less {
-                    a
-                } else {
-                    c
-                }))
-            }
-            Builtin::ToBits(width) => {
-                let n = int(next())?;
-                if n < 0 || (n as u128) > mask(width) as u128 {
-                    return Err(rt(
-                        "L1017",
-                        span,
-                        format!("{n} does not fit in {width} bits"),
-                    ));
-                }
-                Ok(Some(Value::Bits {
-                    value: n as u64,
-                    width,
-                }))
-            }
-            Builtin::ToByte => crate::interp::to_byte(next(), span).map(Some),
-            Builtin::ToCount => match next() {
-                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i64))),
-                // A whole number in any unit: the same number, as a count.
-                Value::Int(n) => Ok(Some(Value::Int(n))),
-                v => Err(rt(
-                    "L1010",
-                    span,
-                    format!("expected a bit pattern or a number, found a {}", v.kind()),
-                )),
-            },
-            Builtin::AbsoluteValue => {
-                let a = int(next())?;
-                crate::semantics::absolute(a)
-                    .map(|v| Some(Value::Int(v)))
-                    .map_err(|f| rt(f.code(), span, f.message()))
-            }
-            Builtin::Process(_) => unreachable!("run above"),
-        }
+        crate::builtins::run(b, args, world, span)
     }
 }
 
@@ -2284,10 +2151,40 @@ fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v
                 v = Interp::index_into(v, &idx[k..k + n], span)?;
                 k += n;
             }
-            PStep::Field(f) => v = field_ref(v, f, span)?,
+            PStep::Field(f, at) => v = field_at(v, f, *at, span)?,
         }
     }
     Ok(v)
+}
+
+/// Each field name's position, if every record type that has a field of
+/// that name has it at the same position.
+fn field_positions(records: &HashMap<String, Rc<RecordInfo>>) -> HashMap<String, Option<u32>> {
+    let mut at: HashMap<String, Option<u32>> = HashMap::new();
+    for info in records.values() {
+        for (k, f) in info.fields.iter().enumerate() {
+            let k = u32::try_from(k).ok();
+            at.entry(f.clone())
+                .and_modify(|seen| {
+                    if *seen != k {
+                        *seen = None;
+                    }
+                })
+                .or_insert(k);
+        }
+    }
+    at
+}
+
+/// Field `f` of a record, by its position `at` when compiling found one.
+fn field_at<'v>(v: &'v Value, f: &str, at: Option<u32>, span: Span) -> R<&'v Value> {
+    match (at, v) {
+        (Some(k), Value::Record(r)) => {
+            debug_assert_eq!(r.info.fields[k as usize], f);
+            Ok(&r.fields[k as usize])
+        }
+        _ => field_ref(v, f, span),
+    }
 }
 
 /// The view `cuts` takes of `array` (R84), checked when it is made.
@@ -2297,21 +2194,34 @@ fn view_of(array: &Value, cuts: &[collections::Cut], span: Span) -> R<Value> {
 }
 
 /// `walk`, for writing.
-fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v mut Value> {
-    let mut path = Vec::new();
+fn walk_mut<'v>(
+    mut v: &'v mut Value,
+    steps: &[PStep],
+    idx: &[i64],
+    span: Span,
+) -> R<&'v mut Value> {
     let mut k = 0;
     for s in steps {
         match s {
             PStep::Index(n) => {
                 for &i in &idx[k..k + n] {
-                    path.push(Step::Index(i));
+                    v = navigate_mut(v, &[Step::Index(i)], span)?;
                 }
                 k += n;
             }
-            PStep::Field(f) => path.push(Step::Field(f.clone())),
+            PStep::Field(f, at) => {
+                v = match (*at, v) {
+                    (Some(j), Value::Record(r)) => {
+                        let r = Rc::make_mut(r);
+                        debug_assert_eq!(r.info.fields[j as usize], *f);
+                        &mut r.fields[j as usize]
+                    }
+                    (_, other) => navigate_mut(other, &[Step::Field(f.clone())], span)?,
+                }
+            }
         }
     }
-    navigate_mut(v, &path, span)
+    Ok(v)
 }
 
 /// `.length` (fixed size) or `.size()` (used length of padded text).

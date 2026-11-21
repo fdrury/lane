@@ -22,7 +22,7 @@
 /// syntax is being redesigned): `Parser::with_max_nesting` is the hook.
 pub const MAX_NESTING: usize = 256;
 
-/// The most dimensions an array may have (L0860), a named text type's
+/// The most dimensions an array may have (L0870), a named text type's
 /// characters included. The VM indexes through a fixed buffer of this
 /// size. C11 requires at least 12 declarators modifying a type (C89: 12),
 /// C++ recommends 256, Fortran 2008 allows 15 ranks (Fortran 90: 7), Ada
@@ -31,7 +31,7 @@ pub const MAX_NESTING: usize = 256;
 pub const MAX_DIMENSIONS: usize = 8;
 
 /// The most elements an array may have in all, the product of its sizes
-/// (L0861), and the largest capacity of a queue, set, or map. 2^27 is
+/// (L0871), and the largest capacity of a queue, set, or map. 2^27 is
 /// 1 GiB of 8-byte elements, inside the native back end's largest object
 /// (1.5 GiB). C requires objects of at least 65,535 bytes and allows up to
 /// `PTRDIFF_MAX`; Rust allows `isize::MAX` bytes; Java arrays hold at most

@@ -765,7 +765,10 @@ procedure main(void) {{
     .enumerate()
     {
         let o = every_engine(&format!("overflow_64_{k}"), &program(&[e]));
-        assert_eq!(o.stdout, "9223372036854775807\n-9223372036854775808\n", "{e}");
+        assert_eq!(
+            o.stdout, "9223372036854775807\n-9223372036854775808\n",
+            "{e}"
+        );
         assert_eq!(error_at(&o), ("L1009".to_string(), 16), "{e}: {}", o.stderr);
     }
 }
@@ -4202,7 +4205,9 @@ constant BIG__COUNT_I := 4_611_686_018_427_387_904;
     let files = vec![(FILE.to_string(), src.to_string())];
     let built =
         super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
-    let list = certify::unproven(&built.listing.trace);
+    let (list, refused) =
+        certify::unproven(&built.listing.trace, &certify::stopping_calls(&program));
+    assert!(refused.is_empty());
     let kinds: Vec<(&str, u32)> = list.iter().map(|u| (u.kind(), u.span.line)).collect();
     // `k` may be 9, past the 4 elements every call passes.
     assert!(kinds.contains(&("bounds", 3)), "{kinds:?}");
@@ -4221,15 +4226,101 @@ constant BIG__COUNT_I := 4_611_686_018_427_387_904;
         "{}",
         range.message
     );
-    assert!(certify::summary(&list).contains("run-time check(s) remain unproven"));
+    assert!(certify::summary(&list, &refused).contains("run-time check(s) remain unproven"));
     // No check at all: proven, and the same bytes.
     let clean = "procedure main(void) {\n    write_output(\"proven\\n\");\n    return;\n}\n";
     let (program, _) = crate::front_end(clean);
     let files = vec![(FILE.to_string(), clean.to_string())];
     let built =
         super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
-    assert!(certify::unproven(&built.listing.trace).is_empty());
+    assert!(certify::unproven(&built.listing.trace, &[]).0.is_empty());
     assert_eq!(built.exe, build(clean, "main").unwrap());
+}
+
+/// LN-223: a failure from outside the program handled through an outcome
+/// (`open_file`, `read_chunk`) is not an unproven check; a built-in that
+/// stops the program on one (`read_file`) is not allowed in a proven
+/// build (L0872), once per call however many ways it can stop, and the
+/// error names what to use instead.
+#[test]
+fn a_proven_build_refuses_built_ins_that_stop_on_outside_failures() {
+    let src = "procedure main(void) {
+    variable text__text[64] := read_file(\"data.txt\");
+    write_output(text__text);
+    open_and_count(\"data.txt\");
+    return;
+}
+
+procedure open_and_count(path__text[]) {
+    variable attempt__open_result := open_file(path__text);
+    start context_open on attempt__open_result {
+        OPENED__OPEN_RESULT {
+            count(attempt__open_result.file__count_i);
+            close_file(attempt__open_result.file__count_i);
+            leave context_open;
+        }
+        FAILED__OPEN_RESULT {
+            write_output(\"cannot open\\n\");
+            leave context_open;
+        }
+    } end context_open
+    return;
+}
+
+procedure count(file__count_i range 0 to 9_223_372_036_854_775_807) {
+    variable got__read_result := read_chunk(file__count_i);
+    start context_read on got__read_result {
+        DATA__READ_RESULT {
+            write_output(got__read_result.size__count_i);
+            leave context_read;
+        }
+        ENDED__READ_RESULT {
+            leave context_read;
+        }
+        FAILED__READ_RESULT {
+            write_output(\"cannot read\\n\");
+            leave context_read;
+        }
+    } end context_read
+    return;
+}
+";
+    let (program, diags) = crate::front_end(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.severity != crate::diag::Severity::Error),
+        "{diags:?}"
+    );
+    let files = vec![(FILE.to_string(), src.to_string())];
+    let built =
+        super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
+    // Without the outcome analysis, `read_file` keeps several stops.
+    let (all, _) = super::certify::unproven(&built.listing.trace, &[]);
+    assert!(
+        all.iter().filter(|u| u.code == "L1008").count() > 1,
+        "{all:?}"
+    );
+    let (diags, summary) = super::certify_output(&built, &program).expect("refused");
+    let refused: Vec<_> = diags.iter().filter(|d| d.code == "L0872").collect();
+    assert_eq!(refused.len(), 1, "{diags:#?}");
+    assert_eq!(refused[0].span.line, 2);
+    assert!(refused[0]
+        .message
+        .starts_with("`read_file` stops the program (L1008)"));
+    let help = refused[0].help.as_deref().unwrap_or("");
+    assert!(help.contains("`open_file` and `read_chunk`"), "{help}");
+    // The file read through outcomes adds nothing.
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.message.contains("(L1008)") && d.code == "L0853"),
+        "{diags:#?}"
+    );
+    assert!(
+        summary.contains("1 call(s) of built-ins that stop on an outside failure (`read_file` 1)"),
+        "{summary}"
+    );
 }
 
 // ----- range proofs: soundness (R86, R100) -----------------------------------
@@ -4271,7 +4362,8 @@ fn kept_checks(src: &str) -> Vec<(&'static str, u32)> {
     let files = vec![(FILE.to_string(), src.to_string())];
     let built =
         super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
-    super::certify::unproven(&built.listing.trace)
+    super::certify::unproven(&built.listing.trace, &[])
+        .0
         .iter()
         .map(|u| (u.kind(), u.span.line))
         .collect()
@@ -4527,7 +4619,10 @@ procedure main(void) {
     let honest = run(&|_| {});
     assert_eq!((honest.code, honest.span.line), ("L1009", 7));
     // Without the overflow, the bounds check was kept.
-    let no_overflow = src.replace("print(big__count_i + 1);", "print(big__count_i);");
+    let no_overflow = src.replace(
+        "write_output(big__count_i + 1);",
+        "write_output(big__count_i);",
+    );
     let honest = run_on(&no_overflow, &|_| {});
     assert_eq!((honest.code, honest.span.line), ("L1001", 8));
     let plant = |r: &mut crate::ranges::Report, line: u32, what: crate::ranges::Obligation| {

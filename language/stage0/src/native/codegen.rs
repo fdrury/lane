@@ -61,6 +61,9 @@ use crate::span::Span;
 use Reg::*;
 use Width::*;
 
+/// A view's proofs: of its start, and of its length (`None`: not proved).
+type ViewProof = (Option<String>, Option<String>);
+
 /// Room for Windows (kernel32 and below) on top of the computed stack.
 const OS_STACK_BYTES: u64 = 0x4_0000;
 /// Largest stack frame or array the back end accepts.
@@ -653,7 +656,7 @@ struct Cg<'p> {
     /// View brackets the ranges prove inside their dimensions (R100), by
     /// the view's position and the bracket: why the start (or index) and
     /// the length can't be outside.
-    view_proofs: HashMap<(u16, u32, u32, usize), (Option<String>, Option<String>)>,
+    view_proofs: HashMap<(u16, u32, u32, usize), ViewProof>,
     /// The ranges' proofs that overflow, division, and bounds checks can
     /// never fail (R86, R100), by position.
     ranges: &'p crate::ranges::Report,
@@ -5672,13 +5675,9 @@ impl<'p> Cg<'p> {
                     let (sc, t) = (v.sc, *t);
                     self.a.load(W64, Rax, t.mem(0));
                     if matches!(sc, Sc::Bits(0) | Sc::Bits(64)) {
-                        // The VM's numbers are 128-bit; these are 64-bit.
-                        let stub = self.fail_stub(
-                            "L1009",
-                            span,
-                            "number too large for 64-bit native code",
-                            vec![],
-                        );
+                        // Every engine: a pattern with its top bit set
+                        // doesn't fit a whole number (`semantics::from_bits`).
+                        let stub = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
                         self.a.test_rr(W64, Rax, Rax);
                         self.a.jcc(Cond::S, stub);
                     }

@@ -1777,6 +1777,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       since a hole holds only a name (L0115).",
     ),
     (
+        "L0872",
+        "Built-in not allowed in a proven build",
+        "A proven build (`--proven`, R115) allows no built-in that stops the program when \
+      the world outside fails it (LN-223): `read_file` and `file_length` stop when a file \
+      can't be read, and `argument(position)` when an argument is longer than 65_536 \
+      bytes. Such a failure is not a check the compiler could prove never fails; it \
+      depends on the outside. A failure that reaches the program as an outcome is \
+      different: `open_file`, `read_chunk`, `create_file`, `write_file` give \
+      `FAILED__...` members the program handles, which is ordinary code (R100: \
+      validation where a value enters is live code), so it counts as nothing. Each call \
+      is reported once, however many ways it can stop.\n\
+      Fix: read files with `open_file` and `read_chunk` and handle their outcomes. \
+      (`argument` has no outcome form yet: LN-360.)",
+    ),
+    (
         "L0870",
         "Too many array dimensions",
         "An array has at most 8 dimensions, a named text type's characters included \

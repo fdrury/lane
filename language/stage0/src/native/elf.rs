@@ -63,6 +63,7 @@ struct Segment {
 /// entry point is at offset `entry` of the code. `img` must import
 /// nothing: a Linux program makes system calls itself.
 pub fn write(img: &Image, code: &Assembled, entry: usize) -> Result<Vec<u8>, PeError> {
+    img.check_size()?;
     if entry >= code.code.len() {
         return Err(PeError::EntryOutsideCode);
     }

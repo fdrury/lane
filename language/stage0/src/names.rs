@@ -12,13 +12,6 @@ use crate::span::Span;
 
 pub const CONTEXT_PREFIX: &str = "context_";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NameParts {
-    pub description: Vec<String>,
-    pub type_word: String,
-    pub unit: Option<String>,
-}
-
 /// Check basic shape rules shared by every kind of name.
 pub fn check_shape(text: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool {
     let bad = |msg: &str, diags: &mut Vec<Diagnostic>| {
@@ -43,21 +36,6 @@ pub fn check_shape(text: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool 
         }
     }
     true
-}
-
-/// Split a (shape-valid) value name into description, type, and unit.
-pub fn parts(norm: &str) -> NameParts {
-    let (left, unit) = match norm.split_once("__") {
-        Some((l, u)) => (l, Some(u.to_string())),
-        None => (norm, None),
-    };
-    let mut words: Vec<String> = left.split('_').map(str::to_string).collect();
-    let type_word = words.pop().unwrap_or_default();
-    NameParts {
-        description: words,
-        type_word,
-        unit,
-    }
 }
 
 pub fn is_context_name(norm: &str) -> bool {
@@ -256,21 +234,6 @@ pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn splits_description_type_and_unit() {
-        let p = parts("left_wheel_speed__metre_per_second");
-        assert_eq!(p.description, vec!["left", "wheel"]);
-        assert_eq!(p.type_word, "speed");
-        assert_eq!(p.unit.as_deref(), Some("metre_per_second"));
-    }
-
-    #[test]
-    fn name_without_unit() {
-        let p = parts("main_engine_state");
-        assert_eq!(p.type_word, "state");
-        assert_eq!(p.unit, None);
-    }
 
     #[test]
     fn nullable_and_type_units() {

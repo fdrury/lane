@@ -8,7 +8,6 @@ pub struct Builtin {
     pub name: &'static str,
     pub is_procedure: bool,
     pub arity: usize,
-    pub summary: &'static str,
 }
 
 impl Builtin {
@@ -49,169 +48,127 @@ pub const ALL: &[Builtin] = &[
         name: "read_file",
         is_procedure: false,
         arity: 1,
-        summary: "read_file(path): the text of an ASCII file (path relative to the \
-                  program). Assigning it to a longer character array pads with spaces",
     },
     Builtin {
         name: "file_length",
         is_procedure: false,
         arity: 1,
-        summary: "file_length(path): the number of characters in a file",
     },
     Builtin {
         name: "character_code",
         is_procedure: false,
         arity: 1,
-        summary: "character_code(character): ASCII code of a character",
     },
     Builtin {
         name: "character_from_code",
         is_procedure: false,
         arity: 1,
-        summary: "character_from_code(code): the character with an ASCII code in 0..127 \
-                  (the inverse of character_code)",
     },
     Builtin {
         name: "minimum",
         is_procedure: false,
         arity: 2,
-        summary: "minimum(a, b)",
     },
     Builtin {
         name: "maximum",
         is_procedure: false,
         arity: 2,
-        summary: "maximum(a, b)",
     },
     Builtin {
         name: "to_bits8",
         is_procedure: false,
         arity: 1,
-        summary: "to_bits8(count): a bit pattern from a number in 0..255",
     },
     Builtin {
         name: "to_bits16",
         is_procedure: false,
         arity: 1,
-        summary: "to_bits16(count): a bit pattern from a number in 0..65535",
     },
     Builtin {
         name: "to_bits32",
         is_procedure: false,
         arity: 1,
-        summary: "to_bits32(count): a bit pattern from a number in 0..2^32-1",
     },
     Builtin {
         name: "to_bits64",
         is_procedure: false,
         arity: 1,
-        summary: "to_bits64(count): a bit pattern from a number in 0..2^64-1",
     },
     Builtin {
         name: "to_byte",
         is_procedure: false,
         arity: 1,
-        summary: "to_byte(x): a byte (raw data, 0..255) from a whole number in 0..255 or an \
-                  ASCII character",
     },
     Builtin {
         name: "to_count",
         is_procedure: false,
         arity: 1,
-        summary: "to_count(x): the number a bit pattern or a byte represents, or a whole \
-                  number with its unit deliberately stripped (listed by `lane units`)",
     },
     Builtin {
         name: "absolute_value",
         is_procedure: false,
         arity: 1,
-        summary: "absolute_value(a)",
     },
     // The process interface (provisional, design notes 13.10).
     Builtin {
         name: "argument_count",
         is_procedure: false,
         arity: 0,
-        summary: "argument_count(): how many arguments the program was given (after its name)",
     },
     Builtin {
         name: "argument",
         is_procedure: false,
         arity: 1,
-        summary: "argument(position): an argument's bytes (`byte`), exactly as long as the \
-                  argument, read where it is written, as a view is (positions count from 0, \
-                  the first argument after the program's name)",
     },
     Builtin {
         name: "write_output",
         is_procedure: true,
         arity: 1,
-        summary: "write_output(value): write bytes (`byte` or `bits8`), text (every \
-                  character, padding too), a character, or a number to standard output, with \
-                  no newline; a text literal with holes is written as formatted: \
-                  `write_output(\"{x}\\n\")`",
     },
     Builtin {
         name: "write_error",
         is_procedure: true,
         arity: 1,
-        summary: "write_error(value): write_output, to standard error",
     },
     Builtin {
         name: "standard_input",
         is_procedure: false,
         arity: 0,
-        summary: "standard_input(): the file number of standard input, for read_chunk",
     },
     Builtin {
         name: "open_file",
         is_procedure: true,
         arity: 1,
-        summary: "open_file(path): a procedure giving an Open_Result, the file's number or \
-                  why it can't be opened (path relative to the current folder)",
     },
     Builtin {
         name: "read_chunk",
         is_procedure: true,
         arity: 1,
-        summary: "read_chunk(file): a procedure giving a Read_Result: DATA with the next \
-                  bytes of a file (`data__byte`, up to 65_536) and how many (`size__count_i`), \
-                  ENDED, or FAILED with why it can't be read",
     },
     Builtin {
         name: "close_file",
         is_procedure: true,
         arity: 1,
-        summary: "close_file(file): close a file that open_file opened",
     },
     Builtin {
         name: "create_file",
         is_procedure: true,
         arity: 1,
-        summary: "create_file(path): a procedure giving an Open_Result, a file emptied (or \
-                  created) for write_file, or why it can't be",
     },
     Builtin {
         name: "append_file",
         is_procedure: true,
         arity: 1,
-        summary: "append_file(path): a procedure giving an Open_Result, a file (created if \
-                  missing) that write_file adds to at its end, or why it can't be",
     },
     Builtin {
         name: "write_file",
         is_procedure: true,
         arity: 2,
-        summary: "write_file(file, bytes): a procedure giving a Write_Result, WRITTEN once \
-                  all the bytes (or text, or a character) are written, or why they can't be",
     },
     Builtin {
         name: "current_folder",
         is_procedure: true,
         arity: 0,
-        summary: "current_folder(): a procedure giving a Folder_Result: FOUND with the \
-                  current folder's path (`folder__byte`, UTF-8 on Windows) and its length \
-                  (`folder_size__count_i`), or FAILED with why it can't be found",
     },
 ];
 
@@ -349,4 +306,161 @@ pub fn in_place_method<'e>(
     };
     let m = Method::find(&method.norm).filter(|m| m.gives_collection())?;
     (r.norm == x.norm).then_some((x, m, &args[..]))
+}
+
+// ----- running them -------------------------------------------------------------
+
+use std::io::Write;
+use std::path::Path;
+use std::rc::Rc;
+
+use crate::interp::{mask, rt, RecordInfo, Value, R};
+use crate::span::Span;
+
+/// A built-in, as both engines run it (LN-355): one table and one
+/// implementation, so the VM and the tree-walker can't drift apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Id {
+    ReadFile,
+    FileLength,
+    CharacterCode,
+    CharacterFromCode,
+    Minimum,
+    Maximum,
+    ToBits(u8),
+    ToCount,
+    ToByte,
+    AbsoluteValue,
+    /// A process built-in: its position in `process::NAMES`.
+    Process(u8),
+}
+
+impl Id {
+    pub fn from_name(name: &str) -> Option<Id> {
+        Some(match name {
+            "read_file" => Id::ReadFile,
+            "file_length" => Id::FileLength,
+            "character_code" => Id::CharacterCode,
+            "character_from_code" => Id::CharacterFromCode,
+            "minimum" => Id::Minimum,
+            "maximum" => Id::Maximum,
+            "to_bits8" => Id::ToBits(8),
+            "to_bits16" => Id::ToBits(16),
+            "to_bits32" => Id::ToBits(32),
+            "to_bits64" => Id::ToBits(64),
+            "to_count" => Id::ToCount,
+            "to_byte" => Id::ToByte,
+            "absolute_value" => Id::AbsoluteValue,
+            _ => Id::Process(crate::process::NAMES.iter().position(|n| *n == name)? as u8),
+        })
+    }
+}
+
+/// What a built-in may touch: the program's output, its folder (paths
+/// are relative to it), its process (arguments, files, status), and the
+/// record types a process built-in's result is made of.
+pub struct World<'w, 'p> {
+    pub out: &'w mut dyn Write,
+    pub base_dir: &'w Path,
+    pub process: &'w mut crate::process::Process<'p>,
+    pub records: &'w dyn Fn(&str) -> Option<Rc<RecordInfo>>,
+}
+
+/// Run built-in `id` on its arguments, already evaluated left to right.
+/// Every error is at `span`, the call, on every engine and natively.
+pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value>> {
+    if let Id::Process(k) = id {
+        let name = crate::process::NAMES[k as usize];
+        return world
+            .process
+            .call(name, args, world.out, world.records, span);
+    }
+    let mut args = args.into_iter();
+    let mut next = || args.next().expect("checked argument count");
+    let int = |v: Value| -> R<i64> {
+        match v {
+            Value::Int(i) => Ok(i),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a number, found a {}", v.kind()),
+            )),
+        }
+    };
+    match id {
+        Id::ReadFile | Id::FileLength => {
+            let path = next().display();
+            let full = world.base_dir.join(&path);
+            let bytes = std::fs::read(&full).map_err(|e| {
+                rt(
+                    "L1008",
+                    span,
+                    format!("cannot read `{}`: {e}", full.display()),
+                )
+            })?;
+            if let Some(pos) = bytes.iter().position(|b| !b.is_ascii()) {
+                return Err(rt(
+                    "L1008",
+                    span,
+                    format!("`{path}` is not ASCII (byte {pos})"),
+                ));
+            }
+            if id == Id::FileLength {
+                return Ok(Some(Value::Int(bytes.len() as i64)));
+            }
+            Ok(Some(Value::array(
+                bytes.into_iter().map(Value::Char).collect(),
+            )))
+        }
+        Id::CharacterCode => match next() {
+            Value::Char(c) => Ok(Some(Value::Int(i64::from(c)))),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a character, found a {}", v.kind()),
+            )),
+        },
+        Id::CharacterFromCode => {
+            let n = int(next())?;
+            crate::collections::character_from_code(n, span).map(Some)
+        }
+        Id::Minimum | Id::Maximum => {
+            let a = next();
+            let b = next();
+            let less = crate::interp::Interp::less(&a, &b, span)?;
+            Ok(Some(if (id == Id::Minimum) == less { a } else { b }))
+        }
+        Id::ToBits(width) => {
+            let n = int(next())?;
+            match u64::try_from(n) {
+                Ok(v) if v <= mask(width) => Ok(Some(Value::Bits { value: v, width })),
+                _ => Err(rt(
+                    "L1017",
+                    span,
+                    format!("{n} does not fit in {width} bits"),
+                )),
+            }
+        }
+        Id::ToByte => crate::interp::to_byte(next(), span).map(Some),
+        Id::ToCount => match next() {
+            // A pattern of 64 bits may not fit a whole number (LN-350).
+            Value::Bits { value, .. } => crate::semantics::from_bits(value)
+                .map(|v| Some(Value::Int(v)))
+                .map_err(|f| rt(f.code(), span, f.message())),
+            // A whole number in any unit: the same number, as a count.
+            Value::Int(n) => Ok(Some(Value::Int(n))),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a bit pattern or a number, found a {}", v.kind()),
+            )),
+        },
+        Id::AbsoluteValue => {
+            let a = int(next())?;
+            crate::semantics::absolute(a)
+                .map(|v| Some(Value::Int(v)))
+                .map_err(|f| rt(f.code(), span, f.message()))
+        }
+        Id::Process(_) => unreachable!("run above"),
+    }
 }

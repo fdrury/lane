@@ -1459,7 +1459,7 @@ impl Checker {
         }
         let shown = crate::units::show(of);
         let written = crate::units::show(i);
-        let better = match self.from_last(of, i) {
+        let better = match self.last_form(of, i) {
             Some(b) => b,
             None => anchored_text(i),
         };
@@ -1571,7 +1571,7 @@ impl Checker {
     }
 
     /// `x[x.length - k]` written from `last`: `x[last - (k - 1)]`.
-    fn from_last(&self, of: &Expr, index: &Expr) -> Option<String> {
+    fn last_form(&self, of: &Expr, index: &Expr) -> Option<String> {
         let ExprKind::Binary {
             op: BinOp::Sub,
             lhs,
@@ -2503,13 +2503,13 @@ impl Checker {
     }
 
     /// An array's sizes against the limits every engine shares
-    /// (`limits.rs`): at most `MAX_DIMENSIONS` dimensions (L0860) and
-    /// `MAX_ELEMENTS` elements in all (L0861).
+    /// (`limits.rs`): at most `MAX_DIMENSIONS` dimensions (L0870) and
+    /// `MAX_ELEMENTS` elements in all (L0871).
     fn within_limits(&mut self, name: &Name, sizes: &[usize]) -> bool {
         use crate::limits::{MAX_DIMENSIONS, MAX_ELEMENTS};
         if sizes.len() > MAX_DIMENSIONS {
             self.err_help(
-                "L0860",
+                "L0870",
                 name.span,
                 format!(
                     "`{}` has {} dimensions; an array has at most {MAX_DIMENSIONS}",
@@ -2534,7 +2534,7 @@ impl Checker {
                 None => "more than 2^64 elements".to_string(),
             };
             self.err_help(
-                "L0861",
+                "L0871",
                 name.span,
                 format!(
                     "`{}` has {count} ({shown}); an array holds at most {MAX_ELEMENTS} (2^27)",
@@ -3432,7 +3432,7 @@ impl Checker {
     }
 
     fn check_target(&mut self, target: &Name) {
-        if !self.contexts.iter().any(|c| *c == target.norm) {
+        if !self.contexts.contains(&target.norm) {
             self.diags.push(
                 Diagnostic::error(
                     "L0501",
@@ -5550,7 +5550,7 @@ impl Checker {
             } => self.method_call(receiver, method, args, e.span, false),
             ExprKind::RecordLit { ty, fields, close } => self.record_literal(ty, fields, *close),
             ExprKind::Restarts(ctx) => {
-                if !self.contexts.iter().any(|c| *c == ctx.norm) {
+                if !self.contexts.contains(&ctx.norm) {
                     self.diags.push(
                         Diagnostic::error(
                             "L0501",
@@ -5803,7 +5803,7 @@ impl Checker {
     /// one (R99). `of` is what the index belongs to: the array, or a row of
     /// it; `inner` is the count after `first +`.
     fn lint_length_index(&mut self, of: &Expr, inner: &Expr, at: Span) {
-        let Some(better) = self.from_last(of, inner) else {
+        let Some(better) = self.last_form(of, inner) else {
             return;
         };
         let shown = crate::units::show(of);
