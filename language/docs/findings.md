@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **133** | **87** | **26** | **89** | **4** | **339** |
+| **Total** | | **129** | **87** | **26** | **96** | **4** | **342** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1678,20 +1678,20 @@ Wirth, *Compiler Construction*; Aho et al. 4.4.4. The grammar is a comment in `p
 GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes ask stage 2 to reproduce stage 1 byte for byte, but stage 0 and stage 1 generate different code. Recommendation: require stage 2 and stage 3 to be identical, do diverse double-compiling with the rustc-built stage 0, and fix the Lane subset stage 1 is written in.
 
 #### LN-330: 2015 day 4 hashes the key with its trailing newline
-- Status: open
+- Status: fixed (484f889): the key is the input's only line, read with the shared `only_line_length__count_ni` (it rejects a missing key, a second line, and a space or control character such as a CRLF's carriage return, as a malformed line 1); 2016 days 5 and 14 use it too, and `--start example` mines "abcdef\n" natively ([AoC example removed], then 6742839)
 - Source: Lane code review, 2026-11-20
 
 `2015/day04.lane:28` reads the key with `read_file` and never cuts the newline, so it hashes `"abcdef
 [AoC example removed]"`: the answer is silently wrong. 2016 days 5 and 14 do cut it. Fix: `key[first for line_length__count_i(key)]`.
 
 #### LN-331: 2015 day 13 drops a last line without a newline
-- Status: open
+- Status: fixed (7215f83): rewritten on `word_start__count_ni`, `number_in_word__count_ni` and the shared line loop, with a `Parsed_Happiness` outcome and the guests in a sorted set; a last line with no newline is read, 0 or 1 guests give 0, and a malformed line (a word out of place, an amount outside 0 to 999, a name over 16 letters, a tenth guest) is reported. `--start check` covers each case
 - Source: Lane code review, 2026-11-20
 
 `2015/day13.lane:159` handles a line only when its newline arrives; a probe gave 108 instead of 274. With 0 or 1 guests a precondition fails, and malformed words trap in `digit_value__count_i`. Fix: rewrite on the parsing helpers and handle an unterminated last line.
 
 #### LN-332: 2015 day 7 treats any unknown operator as RSHIFT
-- Status: open
+- Status: fixed (7215f83): `gate_of__gate_n` gives null for an unknown operator; operands are a wire name (one or two lowercase letters) or digits up to 65535, checked before they are stored, and so is the wire after the arrow. `--start check` reports XOR, a three-letter wire on either side, 65536, -1, ANDY and 12ab as malformed
 - Source: Lane code review, 2026-11-20
 
 `2015/day07.lane:56`: `x XOR y -> a` printed 0. A 3-letter wire or a number over 65535 traps with a range error instead of being reported malformed. Fix: a nullable gate lookup, and length and range validation in `connection_of`.
@@ -1703,8 +1703,10 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 
 12 files report "malformed line N", about 17 return silently with exit 0, and some trap on out-of-range values (2015 day 22 passes up to a million into `range 0 to 100`). Proposal: one policy, a shared line reader that handles a missing final newline and CRLF, reports, and returns a failure status.
 
+The days fixed for LN-330 to LN-332 and LN-420 already agree with each other: they read lines with `line_length__count_i` (a missing final newline is read), report the first bad line with `print_malformed_line` and give no answer, and a single-line key goes through `only_line_length__count_ni`. Still open for the owner: CRLF in multi-line inputs, a failure exit status (a `Day_Status` choice with an `exit_code` encoding, R122), and moving the other days to the same reader.
+
 #### LN-334: `common/md5` states its one-block limit only in prose
-- Status: open
+- Status: fixed (484f889): `digest_word__bits32`, `key_digest_hex__text` and the private `message_bytes__count_i` require `(key__text.size() + decimal_digits__count_i(number__count_i)) <= BLOCK_TEXT_LIMIT__COUNT_I`, with `decimal_digits__count_i` and `NUMBER_DIGITS__COUNT_I` public; 2015 day 4 and 2016 days 5 and 14 check their key against their largest number and report a malformed line 1 instead
 - Source: Lane code review, 2026-11-20
 - Rules: R13
 
@@ -1717,13 +1719,13 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 `coreutils/head.lane:115` treats every `-X` as a line count; GNU says "invalid option". `compare.sh` has no such case.
 
 #### LN-336: The assembunny multiply shortcut can overflow its register range
-- Status: open
+- Status: fixed (dea80a6): the shortcut returns null, so the loops run as written, when register a would pass 10^9; such a run stops at the `inc` that passes the range, as without the shortcut. 2016 day 23's `--start check_overflow` shows it
 - Source: Lane code review, 2026-11-20
 
 `common/assembunny.lane:221`: the product can exceed the ±10^9 register range and trap; the recipe's comment misses it, and Taster shows the shortcut never runs on the examples. Fix: check the bound and fall back to running the loops.
 
 #### LN-337: Small program issues from the code review
-- Status: open
+- Status: fixed (484f889, 7215f83, dea80a6, f3db71e): 2015 day 7's `example` holds the puzzle's example; 2016 day 5 computes each interesting digest once; the dead `on` in `assembunny.lane` is gone; the stale comment went with the day 13 rewrite; 17 constants lost hand-counted sizes (R109); every line of the 30 files touched is at most 90 characters (R117; long field chains break before `.`, LN-422)
 - Source: Lane code review, 2026-11-20
 
 2015 day 7's `example` reads the input file instead of an embedded example; 2016 day 5 computes each interesting digest twice; `assembunny.lane:108-115` holds an `on … null` right after a null guard, which is dead code the checker didn't flag (R100); stale comments say "text has no slices"; constants carry hand-counted sizes despite R109; lines up to 531 characters despite R117.
@@ -1736,11 +1738,32 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 `head`, `cut`, `tr` and `tail` use numbered argument kinds, option positions and failure codes; `options.liner` returns -1 and -2 sentinels; `coreutils.recipe` declares no choices. Fix: choices, choice-indexed tables, and an outcome for option lookup.
 
 #### LN-339: Duplicated code across AoC and coreutils
-- Status: fixed in part (ed753df and the third chunk): `DASH__BYTE` and `same_bytes__flag` are in `common.bytes`, and `uniq` reads its long options with `common.options` (so `--cou` works, as in GNU); new shared modules serve the new tools (`common/tabs`, `lines`, `encodings`, `digests`, `sums`). Left: the AoC items, and the line loop each tool writes (LN-400)
+- Status: fixed in part (ed753df, the third chunk, 484f889, dea80a6, f3db71e): `DASH__BYTE` and `same_bytes__flag` are in `common.bytes`, and `uniq` reads its long options with `common.options` (so `--cou` works, as in GNU); new shared modules serve the new tools (`common/tabs`, `lines`, `encodings`, `digests`, `sums`). AoC: 2016 day 12 runs on `common/assembunny` (its 250-line interpreter and 50 lines of recipe types are gone, with `finished__bunny_machine` shared with day 23), days 23 and 25 call `print_malformed_line`, days 5 and 14 read their key with `only_line_length__count_ni`, md5 counts digits once (`decimal_digits__count_i`), and 2015 days 2, 5, 8, 13 and 14 use the shared line loop instead of character-by-character ones (LN-420). Left: the loop skeleton each day repeats (LN-421), and the line loop each tool writes (LN-400)
 - Source: Lane code review, 2026-11-20
 - Rules: R26
 
 23 AoC files hand-write the line loop; 2016 day 12 has its own 250-line assembunny interpreter; two days retype `print_malformed_line`; most tools match long options by hand instead of `common.options`; `DASH__BYTE` is defined in 11 tools; md5's end marker is encoded three times. Long procedures (cut `main` 227 lines).
+
+#### LN-420: Four 2015 days dropped a last line without a newline
+- Status: fixed (f3db71e): days 2, 5, 8 and 14 read lines with the shared `line_length__count_i` loop; each `example` ends without a newline and gives the puzzle's answers
+- Source: LN-331 fix, 2026-11-21
+- Rules: R26; related LN-331, LN-333
+
+Like day 13 (LN-331), they scanned the input a character at a time and handled a line only when its newline arrived, so an unterminated last line was silently left out (day 2's "[AoC example removed]\n[AoC example removed]" gave 58 and 34, not 101 and 48). Day 2 now reads each line as a `Present` record and reports a malformed one; days 5 and 8 report a line longer than their helpers take.
+
+#### LN-421: No way to walk a text's lines
+- Status: open
+- Source: LN-339 fix, 2026-11-21
+- Rules: R26, R84; related LN-339, LN-400
+
+About 30 AoC days repeat the same skeleton: a start position one past the input's capacity, `line_length__count_i` on a view of the rest, a view of the line, and `start := start + (length + 1)`. A helper can't hold it, because the loop's body differs per day and Lane has no closures or iterators. Proposal: a for-each over lines, `start context_lines for line__text in input__text.lines()`, giving views without the line break (`\n` or `\r\n`), which would also settle LN-333's reader.
+
+#### LN-422: R117 doesn't say where a chain of fields breaks
+- Status: open
+- Source: LN-337 fix, 2026-11-21
+- Rules: R117; related LN-203, LN-374
+
+`Current__Bunny_Machine.program__bunny_program.instructions__bunny_instruction[first + POSITION__COUNT_I]` doesn't fit a continuation line at the second indent. Stage 0 accepts a break before `.` (`... .program__bunny_program\n            .instructions__bunny_instruction[...]`), which `common/assembunny.lane` now uses, but R117 names only breaks before an operator. Tin needs a rule: before `.`, or never inside a chain (name a constant instead).
 
 #### LN-340: Recipes can't declare constants
 - Status: fixed (50d3ba4): a `.liner` declares public constants that importers list by name like other items (`use local common.parsing { TEXT_LIMIT__COUNT_I, ... };`), in sizes and ranges too, and a constant array keeps its dimensions' names; documented (13.3, `lane help`) and tested across a module boundary. It already worked for 9 constants; the restated record bounds stay until a recipe can name a constant (LN-370) (decided by the owner, 2026-11-20)
@@ -2532,7 +2555,9 @@ Each call's result has its own stack slot, so five 35 MB results give a
 
 The VM shares arrays, records and collections (c14fe23), but native
 code copies them: 2016 day 25 copies its 64-instruction computer each
-step (410 ns an instruction, against day 12's 51 ns). Proposed:
+step (410 ns an instruction, against day 12's 51 ns). Since 2016 day
+12 moved to the shared computer (LN-339) it pays the same: 6.7 s
+natively against 1.5 s, and 165 s in the VM against 87 s. Proposed:
 read-only references for arguments and results, and an in-place
 `x := f(x)`.
 
