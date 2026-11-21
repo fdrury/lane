@@ -300,7 +300,6 @@ fn check_name(code: &str) -> &'static str {
         "L1018" => "FULL",
         "L1019" => "CHARACTER",
         "L1020" => "RANGE",
-        "L1021" => "ARGUMENT",
         _ => "OTHER",
     }
 }
@@ -320,7 +319,6 @@ fn check_title(code: &str) -> &'static str {
         "L1018" => "a full collection",
         "L1019" => "a character code outside 0..127",
         "L1020" => "a whole number outside its declared range",
-        "L1021" => "an argument position",
         _ => "other",
     }
 }

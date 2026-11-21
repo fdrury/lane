@@ -56,7 +56,7 @@ Current implementation: `language/stage0`, a Rust bootstrap front end
 with a VM, a tree-walking interpreter, and a first native back end
 (section 13.7). Practice programs live in `projects/advent-of-code/`,
 and GNU coreutils rewritten in Lane, compared with GNU's, in
-`projects/coreutils/` (on the provisional process built-ins, 13.10).
+`projects/coreutils/` (on the process built-ins, 13.10).
 
 ## 2. Principles
 
@@ -124,15 +124,15 @@ meaning.
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
-| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the exit status. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; procedure results being built (LN-197, LN-252) |
-| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
+| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the exit status. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
+| R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed (LN-075) |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
 | R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec and body implemented in stage 0 (13.3); substitution not yet (LN-068) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
-| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. | Decided; implemented |
+| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the exit status (R37, 13.10). | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open (LN-009) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
@@ -153,7 +153,7 @@ meaning.
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers rounds as written after it (R104); `rem` gives the remainder of `(a / b).round_toward_zero()` (R64). Division by zero must be proven impossible. Proposed lint: warn on `(a / b).round_toward_zero() * c`, which loses precision ("divide last"). | Decided; implemented (LN-064, LN-186) |
-| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. Procedures carry no unit. | Decided; implemented |
+| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. A procedure that gives a result carries its unit the same way (`procedure read_word__text(...)`, R37); one that gives nothing carries none. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned (LN-142) |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
@@ -183,7 +183,7 @@ meaning.
 | R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
-| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, and `bits8`-`bits64` are built in. | Decided; implemented in stage 0 (4.3), compile time only |
+| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in, and the language's recipe declares `exit_status`, the start's result (13.10). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
@@ -262,8 +262,10 @@ same parser, so there is one grammar to qualify. **Lane ships no units**
 (R96): every dimension, unit, compound unit, and conversion is declared
 by the project in its recipes. Only the types that aren't measurements
 are built in: `count` (a plain number of things), `flag`, `character`,
-`text`, and `bits8`-`bits64`. Recipes for SI or aviation units may be
-published as examples to copy, outside the language.
+`text`, `byte` (raw data, 13.10), and `bits8`-`bits64`; the language's
+own recipe declares one unit, `exit_status`, for the start's result
+(13.10). Recipes for SI or aviation units may be published as examples
+to copy, outside the language.
 
 A recipe declares:
 - **Units:** a base unit is its own dimension (`unit metres;`), a
@@ -413,9 +415,9 @@ with the recipe's file name.
   `number__count_i * ONE__FEET_I`.
 - **Built-ins:** `character_code`, `file_length`, `.length`, `.size()`,
   `restarts()`, `find`, `find_last`, and `index_of` give `count`;
-  `character_from_code` and `to_bits8`-`to_bits64` take `count`.
-  `to_count(x)` deliberately strips a unit (it also turns a bit pattern
-  into a number); it is the only escape, folds in constant arithmetic
+  `character_from_code`, `to_bits8`-`to_bits64`, and `to_byte` take
+  `count`. `to_count(x)` deliberately strips a unit (it also turns a bit
+  pattern or a byte into a number); it is the only escape, folds in constant arithmetic
   (`to_count(EGGNOG__LITRES_I) + 1` as an array size), and
   `lane units <file>` lists every use, beside the declared units.
 - **Messages** say both units in plain words and how each arose:
@@ -1119,6 +1121,12 @@ procedure report(void) {
     print(VNE_AIRSPEED__KNOTS_Q);
     return;
 }
+
+procedure copied__exit_status_i(file__count_i range 0 to 9_223_372_036_854_775_807) range 0 to 1 {
+    variable read__read_result := read_chunk(file__count_i);
+    ...
+    return 1;
+}
 ```
 - **R66:** a **function**'s name carries its result's unit and stands for
   the result in `ensures` (L0405). Call sites show the unit:
@@ -1133,15 +1141,37 @@ procedure report(void) {
   L0410). The value is named after what it holds. Open: whether to adopt
   a naming convention as well, e.g. verb-first function names
   (`compute_step_x__count_i`).
-- A **procedure** returns nothing (`function void` is rejected in favour
-  of `procedure`, L0208) and exists for effects.
+- A **procedure** may have effects (I/O, reading the world), and may give
+  one result (R37, LN-252): its name then carries the result's unit, as
+  a function's does (`copied__exit_status_i`, R66); a procedure whose
+  name has no unit gives nothing (`function void` is rejected in favour
+  of `procedure`, L0208). A procedure's result is read only as the whole
+  value of a declaration, an assignment, or a `return`
+  (`variable status__exit_status_i range 0 to 1 := copied__exit_status_i(file__count_i);`,
+  `return copied__exit_status_i(file__count_i);`), never inside a larger
+  expression, a condition, or an argument (L0630), so each statement has
+  at most one effect and their order is plain. How a converting store
+  rounds belongs to the store, so `.round_toward_zero()` may follow the
+  call. Its result can't be dropped silently (L0612); `null :=` discards
+  it on purpose. Ranges (R22), units (R25), and outcomes (R38) work on it
+  as on a function's result; ensures may name it. The built-ins that act
+  on the world and give an outcome (`open_file`, `read_chunk`,
+  `write_file`, ..., 13.10) are such procedures.
+- **Compared:** Nim splits the same way, `func` (no side effects) from
+  `proc` (may have them), and both return values; SPARK's functions are
+  pure and its procedures return through `out` parameters, which Lane
+  doesn't have (parameters are read-only); Ada's functions may have
+  effects; C, Rust, and Go have one kind of function. Lane keeps Nim's
+  split, and adds the whole-value rule, so an effect never hides inside
+  an expression (unlike Nim, where `f(g(), h())` may run two procs in an
+  order the reader must know).
 - **Parameters** are by-value and read-only (L0606, L0624): a call never
   changes its arguments, so a parameter behaves as a copy, but nothing is
   copied (7.2). An empty
   list is written `(void)`. Every path ends in `return`, even in
   procedures (L0504). Results can't be discarded silently (L0612);
   `null := f(...);` discards one on purpose (L0817 if the right side
-  isn't a function call).
+  isn't a call that gives a result).
 - No overloading (R57) and no recursion (R5, L0619).
 
 ### 7.2 Results and copies
@@ -1240,10 +1270,15 @@ One family, each a generalization of the last:
    }
    ```
    - Members are named like a choice's (`NAME__OUTCOME`, L0804), one per
-     line with a trailing comma. Each gives zero or one payload value,
-     named like a record field (a record if it needs more); a payload
-     can't be a collection or plain `text`, and each member's payload has
-     its own name (L0829). A variable names the outcome as its unit:
+     line with a trailing comma. Each gives no payload, one
+     (`gives value__unit`), or several in parentheses
+     (`gives (data__byte[65_536], size__count_i range 1 to 65_536)`, as
+     Rust's struct variants and Ada's variant records carry several
+     components), each named like a record field, with constant array
+     sizes and a whole number's range; a payload can't be a collection or
+     plain `text`, and each payload has its own name (L0829). A member
+     with several payloads is built with all of them, in order
+     (`DATA__READ_RESULT(bytes, n)`, L0830). A variable names the outcome as its unit:
      `reading__airspeed_reading`. Members are global names and names
      ignore case, so a value can't take a member's name: in `outcome
      Measured_Length { LENGTH__MEASURED_LENGTH gives ..., }`, a parameter
@@ -2286,10 +2321,11 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   Widths don't follow ranges yet (R86).
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
-  `to_bits8/16/32/64`, `to_count` (of a bit pattern, or of a whole number
-  in any unit, deliberately stripping its unit); the text helpers
+  `to_bits8/16/32/64`, `to_byte`, `to_count` (of a bit pattern or a
+  byte, or of a whole number in any unit, deliberately stripping its
+  unit); the text helpers
   `starts_with`, `find`, `find_last`, and `parse_integer` (10.6); and
-  the provisional process built-ins (13.10).
+  the process built-ins (13.10), some still provisional.
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
   `unit feet equals 381/1250 metres;`, `unit celsius is reading of kelvin
@@ -2410,89 +2446,131 @@ functions, and there are no built-in one-off forms such as
   and deterministic execution make snapshots small and replays exact,
   so stepping *backwards* through a run is realistic.
 
-### 13.10 The process interface (provisional)
+### 13.10 The process interface
 
 What a command-line tool needs from its process, added for the coreutils
 (`projects/coreutils/`) in the smallest form that fits Lane's rules, on
-every engine and natively (Windows and Linux). **Provisional: each piece
-is a placeholder for the owner to redesign**, ideally as the standard
-library modules of R72.
+every engine and natively (Windows and Linux). Each piece is marked
+**decided** (the owner chose it) or **provisional** (a placeholder for
+the owner to redesign, ideally as the standard library modules of R72;
+the proposal in `proposals/text-formatting-and-programs.md`, section 5,
+covers them).
 
-- **Arguments** (LN-163): `argument_count()` gives how many arguments follow the
-  program's name; `argument(position)` gives one as a `Byte_Chunk`
-  (positions count from 0, R99's counts from `first`; a position with no
-  argument stops with L1001). Built-ins, not a parameter of the start
-  procedure, so the entry point stays `procedure main(void)` (R45) and a
-  procedure anywhere can read them; they never change while the program
-  runs, so functions may call them. `lane run file.lane --start main --
-  args...` passes them to the VM and the tree-walker.
-- **The exit status** (LN-164): `set_exit_status(status)` sets the status the
-  program exits with when it ends normally (0..255, else L1021); a
-  run-time error still exits with 1. Chosen over an `exit_with(status)`
-  that stops at once, because every path then still ends in `return` (R7,
-  no hidden exit) and output is flushed as usual; and over a result of
-  the start procedure, because procedures have no results (R37).
-- **Bytes** (LN-165, LN-170): raw data is `bits8`, so text keeps its rule (7-bit ASCII,
-  R21) and a tool such as `cat` passes any byte through. The language
-  provides one record for it, `Byte_Chunk { bytes__bits8[65_536];
-  size__count_i range 0 to 65_536; }`: the first `size__count_i` bytes are
-  used. Arguments and reads come as chunks; a program compares them with
-  text, parses numbers, and so on in Lane (`projects/coreutils/common/`).
-  UTF-8 text is not designed: it blocks many tools (the coreutils
-  README's blockers).
-- **Output** (LN-166): `write_output(value)` and `write_error(value)` write bytes
-  (a `bits8` array, view, or value), text (every character, padding too:
-  unlike `print`, they write exactly what they are given), a character,
-  or a whole number in decimal, with no newline. Standard output is
-  buffered with `print`'s output; standard error is not. If standard
-  output is closed (the reader of a pipe stopped), `lane run` stops with
-  L1022; a Linux executable ends at once from `SIGPIPE`'s default action,
-  as GNU tools do (exit status 1 if the signal is ignored).
-- **Input and files** (LN-167): `standard_input()` gives the file number of
-  standard input; `open_file(path)` gives an `Open_Result` (`OPENED` with
-  a file number, or `FAILED` with a `File_Error`: not found, permission
-  denied, a directory, not a directory, other, no space left);
-  `read_chunk(file)` gives a `Read_Result` (`DATA` with a `Byte_Chunk` of
-  up to 65536 bytes, `ENDED`, or `FAILED` with a `File_Error`);
-  `close_file(file)` closes it. Failures are outcomes (R38), never
-  crashes. Paths are bytes or text, relative to the current folder
-  (unlike `read_file`, relative to the program).
-- **Writing files (provisional, added for `tee` and `uniq`)** (LN-168):
-  `create_file(path)` empties a file, or creates it, and
-  `append_file(path)` opens one to add to its end (creating it if
-  missing); both give an `Open_Result`, as `open_file` does. A created
-  file gets mode 0666 less the umask on Linux, as GNU's tools give it.
-  `write_file(file, bytes)` writes bytes, text, or a character (not a
-  number: it writes data, not a report) and gives a `Write_Result`:
-  `WRITTEN` once every byte is written, or `FAILED` with a `File_Error`
-  (`NO_SPACE` for a full disk, as `tee /dev/full` meets). A function,
-  not a procedure, because a failure is an outcome (R38) and procedures
-  have no results (R37). On Windows a file to append to is opened as
+- **The start and the exit status (decided, LN-197, LN-238, R37):** a
+  program starts with a procedure with no parameters (`--start` in stage
+  0, the bakery later, R45). If it gives a result, that is the status the
+  program exits with when it ends normally: a whole number in the unit
+  `exit_status`, which the language's recipe declares, with a declared
+  range inside 0 to 255, since operating systems keep 8 bits
+  (`procedure main__exit_status_i(void) range 0 to 1 { ... return 1; }`).
+  A start that gives nothing exits with 0, so a start that always gives 0
+  (`range 0 to 0`) gives nothing instead (R103). A function can't be the
+  start (L0623): it is pure, so it can't read input or write output, and
+  the start is where a program's effects begin. A result in another unit
+  or out of 0 to 255 is L0631. A helper that can fail gives its status
+  back to its caller in the same unit (`procedure copied__exit_status_i(...)
+  range 0 to 1`), which combines them (`maximum`). The provisional
+  `set_exit_status`, a hidden program-wide value (R53), is gone (L0632
+  names the replacement). A run-time error still exits with 1 (LN-239,
+  the status of a run-time stop, is open).
+  Compared: C's `int main` and Zig's `u8` main give a plain integer;
+  Rust's `main() -> ExitCode` and Ada's `Ada.Command_Line.Exit_Status`
+  are a type of their own, as Lane's unit is, so a count doesn't become
+  a status by accident; Go and Ada's `Set_Exit_Status` set it from
+  anywhere, which Lane no longer does.
+- **Bytes (decided, LN-246):** raw data is an array of `byte`, a built-in
+  element type: `data__byte[65_536]`. A byte is a value from 0 to 255,
+  not a number to compute with, a bit pattern, or a character (text keeps
+  its rule, 7-bit ASCII, R21), so a tool such as `cat` passes any byte
+  through. It compares only with another byte, with `==` and `!=`
+  (L0835): `b == to_byte("-")`; `to_byte(x)` makes one from a whole
+  number in 0..255 (else L1017) or a character, `to_count(b)` gives its
+  value (range 0 to 255), and `to_bits8(to_count(b))` its bits; `bits8`
+  stays for bit-pattern work (R63). A bit literal may initialise a byte
+  (`constant DASH__BYTE := 0x2d;`). Every engine holds a byte as an
+  8-bit pattern, one byte in arrays natively. It replaces the
+  provisional `Byte_Chunk` record. Compared: Rust's `u8`, Go's `byte`,
+  and C#'s `byte` are integers with arithmetic; Ada's
+  `Stream_Element` is a modular type; Python's `bytes` items are `int`s.
+  Lane keeps a byte as data, with arithmetic only on its `to_count`.
+- **How a read reports what it filled (decided with LN-246):** a read is
+  a procedure that gives an outcome (R37, R38), and its `DATA` member
+  carries both the bytes and how many were filled:
+  `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 to
+  65_536)`, so a read is used as
+  `read__read_result.data__byte[first for read__read_result.size__count_i]`.
+  POSIX's `read`, Rust's `Read::read`, and Go's `Read` fill a buffer the
+  caller passes and return the count; Ada's `Read` gives the last index
+  filled through an `out` parameter. Lane's parameters are read-only and
+  procedures give one value, so the value carries the buffer and the
+  count together, as an outcome member with two payloads.
+- **Arguments (provisional, LN-163; LN-198 proposes typed commands):**
+  `argument_count()` gives how many arguments follow the program's name;
+  `argument(position)` gives one as a view of its bytes, exactly as long
+  as it is (`byte`; positions count from 0, R99's from `first`; a
+  position with no argument stops with L1001, one longer than 65_536
+  bytes with L1011). Like a view (R84), it is read where it is written:
+  passed to a `name__byte[]` parameter, written, looped over, indexed,
+  viewed (`argument(k)[first + 1 for argument(k).length - 1]`), or
+  `.length`. Built-ins, not a parameter of the start, so a procedure
+  anywhere can read them; they never change while the program runs, so
+  functions may call them. `lane run file.lane --start main -- args...`
+  passes them to the VM and the tree-walker.
+- **Output (provisional, LN-166, LN-244):** `write_output(value)` and
+  `write_error(value)` write bytes (a `byte` or `bits8` array, view, or
+  value), text (every character, padding too: unlike `print`, they write
+  exactly what they are given), a character, or a whole number in
+  decimal, with no newline. Standard output is buffered with `print`'s
+  output; standard error is not. If standard output is closed (the reader
+  of a pipe stopped), `lane run` stops with L1022; a Linux executable
+  ends at once from `SIGPIPE`'s default action, as GNU tools do (exit
+  status 1 if the signal is ignored).
+- **Input and files (provisional, LN-167, LN-245):** `standard_input()`
+  gives the file number of standard input; `open_file(path)` gives an
+  `Open_Result` (`OPENED` with a file number, or `FAILED` with a
+  `File_Error`: not found, permission denied, a directory, not a
+  directory, other, no space left); `read_chunk(file)` gives a
+  `Read_Result` (`DATA` with up to 65_536 bytes and their count, above;
+  `ENDED`; or `FAILED` with a `File_Error`); `close_file(file)` closes it.
+  Failures are outcomes (R38), never crashes. Paths are bytes or text,
+  relative to the current folder (unlike `read_file`, relative to the
+  program).
+- **Writing files (provisional, LN-168):** `create_file(path)` empties a
+  file, or creates it, and `append_file(path)` opens one to add to its
+  end (creating it if missing); both give an `Open_Result`, as
+  `open_file` does. A created file gets mode 0666 less the umask on
+  Linux, as GNU's tools give it. `write_file(file, bytes)` writes bytes,
+  text, or a character (not a number: it writes data, not a report) and
+  gives a `Write_Result`: `WRITTEN` once every byte is written, or
+  `FAILED` with a `File_Error` (`NO_SPACE` for a full disk, as
+  `tee /dev/full` meets). On Windows a file to append to is opened as
   Rust's `OpenOptions::append` opens it, so every write goes to the end.
-- **The current folder (provisional, added for `pwd`)** (LN-169, LN-178):
+- **The current folder (provisional, LN-169, LN-178, LN-247):**
   `current_folder()` gives a `Folder_Result`: `FOUND` with the folder's
-  full path as a `Byte_Chunk`, or `FAILED` with a `File_Error` (the
-  folder was removed, or its path is longer than a chunk). On Linux it is
-  `getcwd`'s bytes; on Windows it is `GetCurrentDirectoryW`'s UTF-16,
-  converted to UTF-8 by `WideCharToMultiByte`, the form arguments take,
-  so a tool can write it, or compare it with an argument, unchanged (a
-  path that isn't valid UTF-16 gets replacement characters, and
-  `open_file` still reads paths in the ANSI code page). There is no way
-  to change the folder yet (`chdir`).
-- **Effects** (LN-015): `open_file`, `create_file`, `append_file`, `read_chunk`,
-  `write_file`, and `current_folder` act on, or read, the world outside
-  the program, so only procedures may call them (L0622), and functions
-  stay free of side effects (R37).
-- **The language's recipe:** `File_Error`, `Byte_Chunk`, `Open_Result`,
+  full path, `gives (folder__byte[4096], folder_size__count_i range 1 to
+  4096)` (Linux's `PATH_MAX`), or `FAILED` with a `File_Error` (the
+  folder was removed, or its path is longer). On Linux it is `getcwd`'s
+  bytes; on Windows it is `GetCurrentDirectoryW`'s UTF-16, converted to
+  UTF-8 by `WideCharToMultiByte`, the form arguments take, so a tool can
+  write it, or compare it with an argument, unchanged (a path that isn't
+  valid UTF-16 gets replacement characters, and `open_file` still reads
+  paths in the ANSI code page). There is no way to change the folder yet
+  (`chdir`).
+- **Effects (decided, R37):** `open_file`, `create_file`, `append_file`,
+  `read_chunk`, `write_file`, and `current_folder` act on, or read, the
+  world outside the program, so they are procedures that give a result:
+  only procedures call them (L0622), and their result is the whole value
+  of a declaration, an assignment, or a `return` (L0630), as for a
+  program's own procedures.
+- **The language's recipe:** `exit_status`, `File_Error`, `Open_Result`,
   `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
   in a recipe every program reads first (`process::RECIPE` in stage 0),
   so they are ordinary types to the checker and every engine.
-- **Known limits** (LN-167, LN-163, LN-171 to LN-177): a file number is a plain whole number (a program
-  could forge one; reading or writing one that isn't open gives `FAILED`
-  with `OTHER`); an argument longer than a chunk stops with L1011; there
-  is no seeking, no directories, links, metadata, permissions,
-  environment, signals, or time (the blockers in
-  `projects/coreutils/README.md`).
+- **Known limits** (LN-167, LN-163, LN-171 to LN-177): a file number is a
+  plain whole number (a program could forge one; reading or writing one
+  that isn't open gives `FAILED` with `OTHER`); there is no seeking, no
+  directories, links, metadata, permissions, environment, signals, or
+  time (the blockers in `projects/coreutils/README.md`).
 
 ---
 

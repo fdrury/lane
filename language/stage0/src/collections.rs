@@ -109,7 +109,7 @@ pub fn fit_for(unit: &str, texts: &HashMap<String, usize>) -> Fit {
         return Fit::Text(n);
     }
     match unit {
-        "bits8" => Fit::Bits(8),
+        "bits8" | "byte" => Fit::Bits(8),
         "bits16" => Fit::Bits(16),
         "bits32" => Fit::Bits(32),
         "bits64" => Fit::Bits(64),

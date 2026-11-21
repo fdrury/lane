@@ -309,6 +309,27 @@ pub(crate) fn field_ref<'v>(v: &'v Value, f: &str, span: Span) -> R<&'v Value> {
     }
 }
 
+/// `to_byte(x)`: a byte (held as an 8-bit pattern) from a whole number in
+/// 0..255 or a character. Shared by the tree-walker and the VM.
+pub(crate) fn to_byte(v: Value, span: Span) -> R<Value> {
+    match v {
+        Value::Int(n) if (0..=255).contains(&n) => Ok(Value::Bits {
+            value: n as u64,
+            width: 8,
+        }),
+        Value::Int(n) => Err(rt("L1017", span, format!("{n} does not fit in a byte"))),
+        Value::Char(c) => Ok(Value::Bits {
+            value: c as u64,
+            width: 8,
+        }),
+        v => Err(rt(
+            "L1010",
+            span,
+            format!("expected a number or a character, found a {}", v.kind()),
+        )),
+    }
+}
+
 pub(crate) fn mask(width: u8) -> u64 {
     if width >= 64 {
         u64::MAX
@@ -322,7 +343,8 @@ pub(crate) fn mask(width: u8) -> u64 {
 pub(crate) fn bits_width(norm: &str) -> Option<u8> {
     let unit = norm.rsplit_once("__")?.1;
     match unit.strip_suffix("_n").unwrap_or(unit) {
-        "bits8" => Some(8),
+        // A byte (raw data, LN-246) is held as an 8-bit pattern.
+        "bits8" | "byte" => Some(8),
         "bits16" => Some(16),
         "bits32" => Some(32),
         "bits64" => Some(64),
@@ -482,15 +504,20 @@ impl<'a> Interp<'a> {
                 format!("no procedure `{entry}` to start at"),
             ));
         };
-        if f.result.is_some() || !f.params.is_empty() {
+        if !f.is_procedure || !f.params.is_empty() {
             return Err(rt(
                 "L0623",
                 f.name.span,
                 format!("the entry point must be `procedure {entry}(void)`"),
             ));
         }
-        self.call_user(f, Vec::new(), f.name.span)?;
+        let result = self.call_user(f, Vec::new(), f.name.span)?;
         let _ = self.out.flush();
+        // The start's result is the exit status (R37); `start.rs` checked
+        // that its range lies in 0 to 255.
+        if let Some(Value::Int(status)) = result {
+            self.process.exit_status = status as u8;
+        }
         Ok(())
     }
 
@@ -1446,6 +1473,10 @@ impl<'a> Interp<'a> {
                     value: n as u64,
                     width,
                 }))
+            }
+            "to_byte" => {
+                let v = self.eval(&args[0])?;
+                Ok(Some(to_byte(v, args[0].span)?))
             }
             "to_count" => match self.eval(&args[0])? {
                 Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),

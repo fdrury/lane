@@ -30,6 +30,7 @@ mod ranges;
 mod scalars;
 mod sizes;
 mod span;
+mod start;
 mod taster;
 #[cfg(test)]
 mod tests_assignment;
@@ -43,6 +44,8 @@ mod tests_literals;
 mod tests_numbers;
 #[cfg(test)]
 mod tests_outcomes;
+#[cfg(test)]
+mod tests_procedures;
 #[cfg(test)]
 mod tests_ranges;
 #[cfg(test)]
@@ -368,6 +371,10 @@ pub fn run_process(
 ) -> Result<(Vec<Diagnostic>, u8), Vec<Diagnostic>> {
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
+    }
+    // Every engine starts only where a program may start (R37).
+    if let Err(d) = start::find(&program, entry) {
+        return Err(vec![d]);
     }
     if engine == Engine::Vm {
         let ir = vm::compile(&program);
@@ -1517,12 +1524,16 @@ procedure main(void) {
             codes("function r__count_i f(a__count_i) {\n    return a__count_i;\n}\n")
                 .contains(&"L0407")
         );
-        // Functions carry their result's unit; procedures carry none.
+        // Functions carry their result's unit; a procedure with a unit
+        // gives a result, so a bare `return` is refused (R37).
         assert!(codes(
             "function f(a__count_i range -1_000_000_000 to 1_000_000_000) {\n    return a__count_i;\n}\n"
         )
         .contains(&"L0405"));
-        assert!(codes("procedure p__count_i(void) {\n    return;\n}\n").contains(&"L0405"));
+        assert!(
+            codes("procedure p__count_i(void) range 0 to 1 {\n    return;\n}\n").contains(&"L0506")
+        );
+        assert!(codes("procedure p(void) {\n    return 1;\n}\n").contains(&"L0507"));
     }
 
     #[test]

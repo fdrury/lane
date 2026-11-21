@@ -121,6 +121,7 @@ pub const NON_NUMERIC_UNITS: &[&str] = &[
     "bits16",
     "bits32",
     "bits64",
+    "byte",
 ];
 
 /// The unit of a value name: everything after `__`.

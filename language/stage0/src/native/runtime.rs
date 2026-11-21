@@ -704,6 +704,7 @@ impl Runtime {
         img: &mut Image,
         init: Label,
         entry: Label,
+        entry_gives: bool,
         stack_bytes: u64,
     ) -> Label {
         let start = a.new_label();
@@ -717,6 +718,11 @@ impl Runtime {
         // `lane run`.
         a.store_imm(W64, Mem::Symbol(self.call_line, 0), 0);
         a.call(entry);
+        // A start that gives a result gives the exit status in rax (R37;
+        // its range lies in 0 to 255, `start.rs`).
+        if entry_gives {
+            a.store(W64, Mem::Symbol(self.exit_status, 0), Rax);
+        }
         a.call(self.flush);
         a.load(W64, Rcx, Mem::Symbol(self.exit_status, 0));
         self.os.emit_exit(a);

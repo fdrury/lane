@@ -631,7 +631,7 @@ fn zero(norm: &str, span: Span, types: &Types) -> Expr {
                 match unit {
                     "flag" => ExprKind::Bool(false),
                     "character" | "text" => ExprKind::Str(" ".into()),
-                    "bits8" | "bits16" | "bits32" | "bits64" => ExprKind::Bits(0),
+                    "bits8" | "bits16" | "bits32" | "bits64" | "byte" => ExprKind::Bits(0),
                     _ => ExprKind::Int("0".into()),
                 }
             }

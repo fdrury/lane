@@ -219,7 +219,8 @@ fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
         "flag" => Implied::Sc(Sc::Bool),
         "character" => Implied::Sc(Sc::Char),
         "text" => Implied::Text,
-        "bits8" => Implied::Sc(Sc::Bits(8)),
+        // A byte (raw data, LN-246) is held as an 8-bit pattern.
+        "bits8" | "byte" => Implied::Sc(Sc::Bits(8)),
         "bits16" => Implied::Sc(Sc::Bits(16)),
         "bits32" => Implied::Sc(Sc::Bits(32)),
         "bits64" => Implied::Sc(Sc::Bits(64)),
@@ -791,22 +792,17 @@ pub fn build_files_for(
             });
         }
     }
-    let norm = entry.to_ascii_lowercase();
-    let Some(&entry_index) = cg.fn_index.get(&norm) else {
+    // Where a program may start, as every engine checks it (R37).
+    let ef = crate::start::find(program, entry)?;
+    let Some(&entry_index) = cg.fn_index.get(&ef.name.norm) else {
         return Err(Diagnostic::error(
             "L0623",
             Span::default(),
             format!("no procedure `{entry}` to start at"),
         ));
     };
-    let ef = cg.funcs[entry_index].ast;
-    if ef.result.is_some() || !ef.params.is_empty() {
-        return Err(Diagnostic::error(
-            "L0623",
-            ef.name.span,
-            format!("the entry point must be `procedure {entry}(void)`"),
-        ));
-    }
+    // Its result, if it gives one, is the exit status.
+    let entry_gives = ef.result.is_some();
     let unwrap = |r: CR<()>| match r {
         Ok(()) => Ok(()),
         Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
@@ -855,9 +851,14 @@ pub fn build_files_for(
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());
     cg.tag(What::Inserted(Ins::Entry), Span::default());
-    let start = cg
-        .rt
-        .emit_start(&mut cg.a, &mut cg.img, init, entry_label, stack);
+    let start = cg.rt.emit_start(
+        &mut cg.a,
+        &mut cg.img,
+        init,
+        entry_label,
+        entry_gives,
+        stack,
+    );
     cg.a.name_label(start, "start");
     cg.img.set_stack(stack, stack);
     let functions = cg.funcs.iter().filter(|f| f.status == Status::Done).count();
@@ -1505,10 +1506,10 @@ impl<'p> Cg<'p> {
             ..FnState::default()
         };
         let (kind, file) = (
-            if f.result.is_some() {
-                "function"
-            } else {
+            if f.is_procedure {
                 "procedure"
+            } else {
+                "function"
             },
             self.files
                 .get(f.name.span.file as usize)
@@ -3797,7 +3798,11 @@ impl<'p> Cg<'p> {
                     Shape::Scalar
                 }
             }
-            ExprKind::Call { callee, .. } if callee.norm == "read_file" => Shape::Array,
+            ExprKind::Call { callee, .. }
+                if matches!(callee.norm.as_str(), "read_file" | "argument") =>
+            {
+                Shape::Array
+            }
             ExprKind::Call { callee, .. }
                 if crate::builtins::typed_result(&callee.norm).is_some() =>
             {
@@ -3891,6 +3896,9 @@ impl<'p> Cg<'p> {
                 _ => Err(unsupported(e.span, "not an array")),
             },
             ExprKind::Str(s) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(s.len() as u64)])),
+            ExprKind::Call { callee, .. } if callee.norm == "argument" => {
+                Ok(Ty::A(Sc::Bits(8), vec![Dim::Dynamic]))
+            }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.fn_index.get(&callee.norm) {
                     Some(&idx) => {
@@ -3970,6 +3978,9 @@ impl<'p> Cg<'p> {
                     dims: vec![DimV::K(s.len() as u64)],
                     steps: None,
                 })
+            }
+            ExprKind::Call { callee, args } if callee.norm == "argument" => {
+                self.io_argument(args, e.span)
             }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 if !self.fn_index.contains_key(&callee.norm) {
@@ -4535,7 +4546,7 @@ impl<'p> Cg<'p> {
         self.ensure_fn(idx, true)?;
         let params = self.funcs[idx].params.clone();
         let result = self.funcs[idx].result.clone();
-        let is_procedure = self.funcs[idx].ast.result.is_none();
+        let is_procedure = self.funcs[idx].ast.is_procedure;
         let fname = self.funcs[idx].ast.name.text.clone();
         if params.len() != args.len() {
             return Err(unsupported(
@@ -5774,6 +5785,27 @@ impl<'p> Cg<'p> {
                 }
                 Ok(Val::of(Sc::Bits(w)))
             }
+            // A byte is held as an 8-bit pattern: from a character as it
+            // is, from a whole number checked to fit (the VM's message).
+            "to_byte" => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Char => {
+                    self.a.load(W64, Rax, t.mem(0));
+                    Ok(Val::of(Sc::Bits(8)))
+                }
+                Arg::S(v, t) if v.sc == Sc::Int => {
+                    let t = *t;
+                    let msg = format!("{} does not fit in a byte", ph('d', 0));
+                    let stub = self.fail_stub("L1017", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.a.test_rr(W64, Rax, Rax);
+                    self.a.jcc(Cond::S, stub);
+                    self.imm(Rcx, 0xFF);
+                    self.a.cmp_rr(W64, Rax, Rcx);
+                    self.a.jcc(Cond::A, stub);
+                    Ok(Val::of(Sc::Bits(8)))
+                }
+                a => Err(expected("a number or a character", a)),
+            },
             "to_count" => match &vals[0] {
                 Arg::S(v, t) if matches!(v.sc, Sc::Bits(_)) => {
                     let (sc, t) = (v.sc, *t);
@@ -6057,15 +6089,23 @@ fn assigns(stmts: &[Stmt], norm: &str) -> bool {
 }
 
 /// Does any statement call a user procedure (which may change module-level
-/// values)?
+/// values)? A procedure that gives a result is the whole value of a
+/// declaration, an assignment, a `return`, or `null :=` (R37).
 fn calls_procedure(stmts: &[Stmt], index: &HashMap<String, usize>, funcs: &[FnEntry]) -> bool {
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Call(Expr {
-            kind: ExprKind::Call { callee, .. },
-            ..
-        }) => index
+    let procedure = |e: &Expr| match &e.kind {
+        ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => index
             .get(&callee.norm)
-            .is_some_and(|&i| funcs[i].ast.result.is_none()),
+            .is_some_and(|&i| funcs[i].ast.is_procedure),
+        _ => false,
+    };
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Call(e) | StmtKind::Discard(e) => procedure(e),
+        StmtKind::Assign { value: e, .. }
+        | StmtKind::Return { value: Some(e), .. }
+        | StmtKind::Decl(Decl {
+            init: Some(Init::Expr(e)),
+            ..
+        }) => procedure(e),
         StmtKind::Context { arms, default, .. } => {
             arms.iter()
                 .any(|a| calls_procedure(&a.body.stmts, index, funcs))

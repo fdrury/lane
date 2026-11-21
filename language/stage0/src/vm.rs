@@ -48,6 +48,7 @@ enum Builtin {
     Maximum,
     ToBits(u8),
     ToCount,
+    ToByte,
     AbsoluteValue,
     /// A process built-in: its position in `process::NAMES`.
     Process(u8),
@@ -68,6 +69,7 @@ impl Builtin {
             "to_bits32" => Builtin::ToBits(32),
             "to_bits64" => Builtin::ToBits(64),
             "to_count" => Builtin::ToCount,
+            "to_byte" => Builtin::ToByte,
             "absolute_value" => Builtin::AbsoluteValue,
             _ => Builtin::Process(process::NAMES.iter().position(|n| *n == name)? as u8),
         })
@@ -250,6 +252,8 @@ struct FuncInfo {
     slots: u32,
     params: u8,
     is_procedure: bool,
+    /// Whether it gives a value (every function; a procedure with a unit).
+    gives: bool,
     span: Span,
 }
 
@@ -391,7 +395,8 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
                 entry: 0,
                 slots: 0,
                 params: f.params.len() as u8,
-                is_procedure: f.result.is_none(),
+                is_procedure: f.is_procedure,
+                gives: f.result.is_some(),
                 span: f.name.span,
             });
         }
@@ -1449,8 +1454,16 @@ impl<'a> Vm<'a> {
                 format!("the entry point must be `procedure {entry}(void)`"),
             ));
         }
+        let gives = f.gives;
         self.run(f.entry, Some(index))?;
         let _ = self.out.flush();
+        // The start's result is the exit status (R37); `start.rs` checked
+        // that its range lies in 0 to 255.
+        if gives {
+            if let Value::Int(status) = self.pop() {
+                self.process.exit_status = status as u8;
+            }
+        }
         Ok(())
     }
 
@@ -2186,6 +2199,7 @@ impl<'a> Vm<'a> {
                     width,
                 }))
             }
+            Builtin::ToByte => crate::interp::to_byte(next(), span).map(Some),
             Builtin::ToCount => match next() {
                 Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),
                 // A whole number in any unit: the same number, as a count.

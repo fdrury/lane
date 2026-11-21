@@ -12,7 +12,7 @@ reads are found relative to the executable's own folder.
 The goal is that a native program behaves exactly as `lane run` does on
 the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
-line), and exit code 1 on error, 0 on success. `differential.rs` checks
+line), and exit code 1 on error; otherwise 0, or the start's result (R37). `differential.rs` checks
 this on every stage 0 test program (including those for records,
 choices, outcomes, nullable values, `on`, methods, named text types,
 collections, views, and the text helpers) and on the ten Advent of Code
@@ -92,27 +92,33 @@ bounds check, or a record's array field) and fills it with `rep stos`,
 or a record element by element; a list is built in a temporary first,
 since its items may read the place, then copied in.
 
-## The process built-ins (provisional)
+## The process built-ins
 
 `argument_count`, `argument`, `write_output`, `write_error`,
-`set_exit_status`, `standard_input`, `open_file`, `create_file`,
-`append_file`, `read_chunk`, `write_file`, `close_file`, and
-`current_folder` (design notes 13.10) are compiled by `codegen/io.rs`,
-with their routines in `io_runtime.rs`. `argument`, the three opens,
-`read_chunk`, `write_file`, and `current_folder` give a record of the
-language's recipe (`Byte_Chunk`, and the outcomes `Open_Result`,
-`Read_Result`, `Write_Result`, and `Folder_Result` lowered to records),
-built in place: zeroed (so its bytes are canonical), then filled by the
-routine: `read` and `folder` write straight into the chunk's bytes.
-`write_output` goes through the output buffer, `write_error` straight to
-standard error, `write_file` straight to its file (`write` on Linux,
-`WriteFile` on Windows, until every byte is written). The three opens
-share one routine: `openat` with their flags on Linux, `CreateFileA` with
-their access and disposition on Windows. `current_folder` is `getcwd` on
-Linux, and `GetCurrentDirectoryW` then `WideCharToMultiByte` (UTF-8, as
-the arguments) on Windows. The exit status is a word of static memory
-that the entry point passes to the exit call. File numbers are Linux
-descriptors or Windows handles; standard input is never closed.
+`standard_input`, `open_file`, `create_file`, `append_file`,
+`read_chunk`, `write_file`, `close_file`, and `current_folder` (design
+notes 13.10) are compiled by `codegen/io.rs`, with their routines in
+`io_runtime.rs`. `argument(k)` is a view (a pointer and a length slot):
+the argument is copied into a 64 KiB buffer of its call site's own in
+static memory (UTF-8 from `CommandLineToArgvW` on Windows, `argv` as
+bytes on Linux); a view is read where it is written and nothing
+recurses, so the buffer is free again when the call site runs again.
+The three opens, `read_chunk`, `write_file`, and `current_folder` give an
+outcome of the language's recipe (`Open_Result`, `Read_Result`,
+`Write_Result`, and `Folder_Result`, lowered to records), built in place:
+zeroed (so its bytes are canonical), then filled by the routine: `read`
+and `folder` write straight into `data__byte` or `folder__byte` and store
+the count beside it. `write_output` goes through the output buffer,
+`write_error` straight to standard error, `write_file` straight to its
+file (`write` on Linux, `WriteFile` on Windows, until every byte is
+written). The three opens share one routine: `openat` with their flags
+on Linux, `CreateFileA` with their access and disposition on Windows.
+`current_folder` is `getcwd` on Linux, and `GetCurrentDirectoryW` then
+`WideCharToMultiByte` (UTF-8, as the arguments) on Windows. The exit
+status is a word of static memory that the entry point passes to the
+exit call: 0, or the start's result (in rax when it returns, R37). File
+numbers are Linux descriptors or Windows handles; standard input is
+never closed.
 
 ## Static types
 
@@ -126,6 +132,7 @@ Each value's machine type is fixed when compiling:
 | `__text` | an array of characters |
 | a named text type (`__wire_name`, R95) | an array of its characters; one value (`AggKind::Text`) as a collection item or inside a nullable |
 | `__bits8/16/32/64` | exact-width unsigned, 1/2/4/8 bytes in arrays |
+| `__byte` (raw data, LN-246) | as `__bits8`: one byte in arrays; the checker keeps the two apart |
 | bit-pattern literal | width 0, as in the VM: it takes the width of where it is used |
 | a choice (`__gate`) | the member's position (0, 1, ...), 4 bytes in arrays and records |
 | a record (`__wheel_state`) | its fields in memory (below) |

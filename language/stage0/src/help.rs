@@ -32,15 +32,20 @@ COMMANDS
 
   run <file.lane> --start <procedure> [--engine vm|tree]
       Checks the program, then runs it. Lane has no implicit `main`: you
-      say where to start. Paths that the program reads (read_file) are
-      relative to the program's own folder.
+      say where to start, and a program always starts with a procedure
+      (a function is pure, so it can't read or write). If the start gives
+      a result, that is the exit status: `procedure main__exit_status_i(void)
+      range 0 to 1` ends with `return 1;` to fail. A start that gives
+      nothing exits with 0; a run-time error exits with 1. Paths that the
+      program reads (read_file) are relative to the program's own folder.
       --engine vm    (default) runs on the Lane virtual machine: a
                      program inside `lane` that executes Lane's
                      compiled instructions.
       --engine tree  runs on the original, slower interpreter. Results are
                      identical; it exists to cross-check the VM.
       -- arguments   everything after `--` goes to the program, which
-                     reads it with argument_count() and argument(k).
+                     reads it with argument_count() and argument(k),
+                     the argument's bytes (`byte`).
 
   build <file.lane> --start <procedure> [--target <target>] [-o out]
       Checks the program, then compiles it to a program for this

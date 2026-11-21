@@ -101,6 +101,9 @@ struct Sym {
     is_global: bool,
     /// For functions and procedures.
     is_procedure: bool,
+    /// For functions and procedures: whether a call gives a value (every
+    /// function; a procedure whose name carries a unit, R37).
+    gives: bool,
     arity: usize,
     /// For user functions: each parameter's name and type (empty for
     /// built-ins, whose arguments aren't checked this way).
@@ -128,6 +131,7 @@ impl Sym {
             dims,
             is_global,
             is_procedure: false,
+            gives: false,
             arity: 0,
             params: Vec::new(),
             int_value,
@@ -138,12 +142,13 @@ impl Sym {
             sizes: Vec::new(),
         }
     }
-    fn callable(is_procedure: bool, arity: usize) -> Sym {
+    fn callable(is_procedure: bool, gives: bool, arity: usize) -> Sym {
         Sym {
             kind: SymKind::Function,
             dims: 0,
             is_global: true,
             is_procedure,
+            gives,
             arity,
             params: Vec::new(),
             int_value: None,
@@ -195,20 +200,24 @@ struct ChoiceTy {
     members: Vec<Name>,
 }
 
-/// An outcome (R38): its members, and each member's payload, if any.
+/// An outcome (R38): its members, and each member's payloads, if any.
 #[derive(Debug, Clone)]
 struct OutcomeTy {
     text: String,
     members: Vec<Name>,
-    payloads: Vec<Option<FieldTy>>,
+    payloads: Vec<Vec<FieldTy>>,
 }
 
 pub struct Checker {
     globals: HashMap<String, Sym>,
     scopes: Vec<HashMap<String, Sym>>,
     contexts: Vec<String>,
-    /// Inside a function that returns a value (must be side-effect free).
+    /// Inside a function (it must be free of side effects, R37).
     in_function: bool,
+    /// The call that is the whole value of the statement being checked (a
+    /// declaration, an assignment, a `return`, or `null :=`): the one place
+    /// a procedure's result may be read (R37).
+    whole_call: Option<Span>,
     current: String,
     /// The type of the current function's result.
     result: Option<Ty>,
@@ -241,13 +250,17 @@ impl Checker {
     pub fn new(comment_lines: Vec<u32>) -> Self {
         let mut globals = HashMap::new();
         for b in builtins::ALL {
-            globals.insert(b.name.to_string(), Sym::callable(b.is_procedure, b.arity));
+            globals.insert(
+                b.name.to_string(),
+                Sym::callable(b.is_procedure, b.gives(), b.arity),
+            );
         }
         Checker {
             globals,
             scopes: Vec::new(),
             contexts: Vec::new(),
             in_function: false,
+            whole_call: None,
             current: String::new(),
             result: None,
             calls: HashMap::new(),
@@ -867,6 +880,14 @@ impl Checker {
                     unit: Some(t.to_string()),
                 }
             }
+            // An argument's bytes, exactly as long as it is: an array of
+            // `byte` whose length is known only when the program runs.
+            ExprKind::Call { callee, .. } if callee.norm == "argument" => Ty {
+                kind: Kind::Plain,
+                nullable: false,
+                dims: Some(1),
+                unit: Some("byte".to_string()),
+            },
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 match self.lookup(&callee.norm) {
                     Some(sym)
@@ -1106,7 +1127,7 @@ impl Checker {
     fn declare_imported(&mut self, module: &str, item: &Item) {
         match item {
             Item::Function(f) => {
-                let mut sym = Sym::callable(f.result.is_none(), f.params.len());
+                let mut sym = Sym::callable(f.is_procedure, f.result.is_some(), f.params.len());
                 sym.params = f
                     .params
                     .iter()
@@ -1947,8 +1968,8 @@ impl Checker {
 
     /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
     /// MALFORMED__PARSED_LINE, }` (R38): members named like a choice's, each
-    /// with at most one payload, which is a single value of any type a
-    /// record field may hold (a record if more is needed).
+    /// with payloads (none, one, or several in parentheses), each a value of
+    /// any type a record field may hold, arrays included.
     fn check_outcome(&mut self, o: &OutcomeDecl) {
         if o.members.is_empty() {
             self.err(
@@ -1957,13 +1978,17 @@ impl Checker {
                 format!("outcome `{}` has no members", o.name.text),
             );
         }
-        let mut payloads: Vec<Option<FieldTy>> = Vec::new();
+        let mut payloads: Vec<Vec<FieldTy>> = Vec::new();
         for m in &o.members {
-            let payload = m
-                .payload
-                .as_ref()
-                .and_then(|p| self.check_payload(o, p, &payloads));
-            payloads.push(payload);
+            let mut given: Vec<FieldTy> = Vec::new();
+            for p in &m.payloads {
+                let before: Vec<FieldTy> =
+                    payloads.iter().flatten().chain(&given).cloned().collect();
+                if let Some(f) = self.check_payload(o, p, &before) {
+                    given.push(f);
+                }
+            }
+            payloads.push(given);
             if !names::check_shape(&m.name.text, m.name.span, &mut self.diags) {
                 continue;
             }
@@ -2007,14 +2032,26 @@ impl Checker {
         }
     }
 
-    /// A member's payload: one value, named like a record field.
+    /// A member's payload: a value named like a record field, with constant
+    /// sizes if it is an array.
     fn check_payload(
         &mut self,
         o: &OutcomeDecl,
-        p: &Name,
-        before: &[Option<FieldTy>],
+        payload: &Payload,
+        before: &[FieldTy],
     ) -> Option<FieldTy> {
+        let p = &payload.name;
         self.check_value_name(p, false);
+        for dim in &payload.dims {
+            if !matches!(&dim.kind, ExprKind::Int(s) if s.parse::<i128>().is_ok_and(|v| v > 0)) {
+                self.err_help(
+                    "L0615",
+                    dim.span,
+                    "a payload's array size must be a positive whole number",
+                    "recipes have no constants yet: write the size, e.g. `gives data__byte[65_536]`",
+                );
+            }
+        }
         let unit = names::unit(&p.norm).unwrap_or("");
         let problem = if names::collection(unit).is_some() {
             Some("a payload can't be a collection".to_string())
@@ -2023,9 +2060,9 @@ impl Checker {
                 "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
                     .to_string(),
             )
-        } else if before.iter().flatten().any(|f| f.name.norm == p.norm) {
+        } else if before.iter().any(|f| f.name.norm == p.norm) {
             Some(format!(
-                "another member of `{}` already gives `{}`: each payload has its own name",
+                "`{}` already gives `{}`: each payload has its own name",
                 o.name.text, p.text
             ))
         } else {
@@ -2036,12 +2073,19 @@ impl Checker {
                 "L0829",
                 p.span,
                 msg,
-                "a member gives one value, `NAME__OUTCOME gives value__unit,` (a record if it needs more)",
+                "a member gives values named like record fields: `NAME__OUTCOME gives value__unit,`, or `NAME__OUTCOME gives (a__unit, b__unit),`",
             );
             return None;
         }
         let (kind, nullable, unit) = self.name_ty(&p.norm);
-        let mut sizes = Vec::new();
+        let mut sizes: Vec<usize> = payload
+            .dims
+            .iter()
+            .map(|d| match &d.kind {
+                ExprKind::Int(s) => s.parse::<usize>().unwrap_or(1).max(1),
+                _ => 1,
+            })
+            .collect();
         if let Some(n) = self.text_size(&p.norm) {
             sizes.push(n);
         }
@@ -2091,13 +2135,14 @@ impl Checker {
                 Item::Function(f) => {
                     let shaped = names::check_shape(&f.name.text, f.name.span, &mut self.diags);
                     names::check_case(&f.name.text, false, false, f.name.span, &mut self.diags);
-                    // R66: functions carry their result's unit; procedures
-                    // return nothing, so they carry none.
+                    // R66: functions carry their result's unit; a procedure
+                    // carries one if it gives a result (R37), and none if
+                    // it gives nothing.
                     let has_unit = f.name.norm.contains("__");
                     if shaped && has_unit && f.result.is_some() {
                         self.check_representation(&f.name);
                     }
-                    if f.result.is_some() && !has_unit {
+                    if !f.is_procedure && !has_unit {
                         self.diags.push(
                             Diagnostic::error(
                                 "L0405",
@@ -2110,19 +2155,6 @@ impl Checker {
                             )),
                         );
                     }
-                    if f.result.is_none() && has_unit {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "L0405",
-                                f.name.span,
-                                format!(
-                                    "procedure `{}` returns nothing, so it has no unit",
-                                    f.name.text
-                                ),
-                            )
-                            .with_help("remove the `__unit` part, or make it a function"),
-                        );
-                    }
                     if f.name.norm.starts_with(names::CONTEXT_PREFIX) {
                         self.err(
                             "L0402",
@@ -2130,7 +2162,7 @@ impl Checker {
                             "the `context_` prefix is reserved for contexts",
                         );
                     }
-                    let mut sym = Sym::callable(f.result.is_none(), f.params.len());
+                    let mut sym = Sym::callable(f.is_procedure, f.result.is_some(), f.params.len());
                     sym.params = f
                         .params
                         .iter()
@@ -2879,7 +2911,7 @@ impl Checker {
 
     fn check_function(&mut self, f: &Function) {
         self.scopes.push(HashMap::new());
-        self.in_function = f.result.is_some();
+        self.in_function = !f.is_procedure;
         self.current = f.name.norm.clone();
         self.proven.clear();
         self.killed.clear();
@@ -2960,7 +2992,14 @@ impl Checker {
         for s in &b.stmts {
             match &s.kind {
                 StmtKind::Return { value: v, .. } => match (v, valued) {
-                    (None, true) => self.err("L0506", s.span, "this function must return a value"),
+                    (None, true) => self.err(
+                        "L0506",
+                        s.span,
+                        format!(
+                            "`{}` gives a result, so `return` needs a value",
+                            self.current
+                        ),
+                    ),
                     (Some(e), false) => {
                         self.err("L0507", e.span, "a procedure returns with a bare `return;`")
                     }
@@ -3168,6 +3207,36 @@ impl Checker {
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        self.whole_call = match &s.kind {
+            StmtKind::Decl(Decl {
+                init: Some(Init::Expr(e)),
+                ..
+            })
+            | StmtKind::Assign { value: e, .. }
+            | StmtKind::Return { value: Some(e), .. } => match &e.kind {
+                // How a converting store rounds (R25) belongs to the store,
+                // so `x := measured__feet_i().round_toward_zero();` reads
+                // the result whole.
+                ExprKind::MethodCall {
+                    receiver, method, ..
+                } if Rounding::from_method(&method.norm).is_some()
+                    && matches!(
+                        receiver.kind,
+                        ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+                    ) =>
+                {
+                    Some(receiver.span)
+                }
+                ExprKind::Call { .. } | ExprKind::MethodCall { .. } => Some(e.span),
+                _ => None,
+            },
+            _ => None,
+        };
+        self.stmt_kind(s);
+        self.whole_call = None;
+    }
+
+    fn stmt_kind(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Decl(d) => {
                 self.check_value_name(&d.name, d.is_const);
@@ -3269,9 +3338,11 @@ impl Checker {
                     args,
                     ..
                 } => {
+                    // A procedure that gives nothing has nothing to discard;
+                    // one that gives a result is discarded as a function's is.
                     let procedure = self
                         .lookup(&callee.norm)
-                        .is_some_and(|s| s.kind == SymKind::Function && s.is_procedure);
+                        .is_some_and(|s| s.kind == SymKind::Function && s.is_procedure && !s.gives);
                     if procedure {
                         self.err_help(
                             "L0817",
@@ -3280,6 +3351,7 @@ impl Checker {
                             format!("call it directly: `{}(...);`", callee.text),
                         );
                     }
+                    self.whole_call = Some(e.span);
                     match &e.kind {
                         ExprKind::MethodCall { receiver, .. } => {
                             self.method_call(receiver, callee, args, e.span, procedure)
@@ -3488,8 +3560,7 @@ impl Checker {
                         (&path, &outcome, b.labels.as_slice())
                     {
                         let k = o.members.iter().position(|x| x.norm == m.norm);
-                        if let Some(f) = k.and_then(|k| o.payloads.get(k)).and_then(|f| f.as_ref())
-                        {
+                        for f in k.and_then(|k| o.payloads.get(k)).into_iter().flatten() {
                             known.push(format!("{p}.{}", f.name.norm));
                         }
                     }
@@ -4585,6 +4656,16 @@ impl Checker {
             for a in args {
                 self.arg(a);
             }
+            if callee.norm == "set_exit_status" {
+                // R37, LN-197: the provisional built-in was replaced.
+                self.err_help(
+                    "L0632",
+                    callee.span,
+                    "`set_exit_status` was removed: the start procedure's result is the exit status",
+                    "give the status as the start's result, `procedure main__exit_status_i(void) range 0 to 1 { ... return 1; }`, and have helpers return theirs to it: `procedure copy__exit_status_i(...) range 0 to 1`",
+                );
+                return;
+            }
             self.err(
                 "L0605",
                 callee.span,
@@ -4689,7 +4770,8 @@ impl Checker {
                 );
             }
         }
-        if sym.is_procedure && self.in_function {
+        let effect = builtins::EFFECT_FUNCTIONS.contains(&callee.norm.as_str());
+        if sym.is_procedure && self.in_function && !effect {
             self.diags.push(
                 Diagnostic::error(
                     "L0622",
@@ -4699,7 +4781,7 @@ impl Checker {
                 .with_help("functions are free of side effects; only procedures call procedures"),
             );
         }
-        if builtins::EFFECT_FUNCTIONS.contains(&callee.norm.as_str()) && self.in_function {
+        if effect && self.in_function {
             self.diags.push(
                 Diagnostic::error(
                     "L0622",
@@ -4712,7 +4794,7 @@ impl Checker {
                 .with_help("functions are free of side effects; open and read files in a procedure and pass what was read to the function"),
             );
         }
-        if as_statement && !sym.is_procedure {
+        if as_statement && sym.gives {
             self.diags.push(
                 Diagnostic::error(
                     "L0612",
@@ -4725,12 +4807,33 @@ impl Checker {
                 )),
             );
         }
-        if !as_statement && sym.is_procedure {
+        if !as_statement && sym.is_procedure && !sym.gives {
             self.err(
                 "L0611",
                 span,
                 format!("procedure `{}` has no value", callee.text),
             );
+        }
+        // R37: a procedure's result is the whole value of a declaration, an
+        // assignment, or a `return`, so each statement has at most one
+        // effect, in plain order.
+        if !as_statement && sym.is_procedure && sym.gives && self.whole_call != Some(span) {
+            self.err_help(
+                "L0630",
+                span,
+                format!(
+                    "procedure `{}` has effects, so its result is read only as the whole value of a declaration, an assignment, or a `return`",
+                    callee.text
+                ),
+                format!(
+                    "store it first, then use the value: `variable x__{} := {}(...);`",
+                    names::unit(&callee.norm).unwrap_or("unit"),
+                    callee.text
+                ),
+            );
+        }
+        if self.whole_call == Some(span) {
+            self.whole_call = None;
         }
     }
 
@@ -4751,8 +4854,37 @@ impl Checker {
         let Some(t) = self.outcomes.get(outcome).cloned() else {
             return;
         };
-        match (t.payloads.get(k).cloned().flatten(), args) {
-            (Some(p), [a]) => {
+        let given = t.payloads.get(k).cloned().unwrap_or_default();
+        if given.is_empty() {
+            self.err_help(
+                "L0830",
+                span,
+                format!("`{}` gives nothing, so it takes no `( )`", callee.text),
+                format!("write `{}` alone", callee.text),
+            );
+        } else if given.len() != args.len() {
+            let names: Vec<String> = given.iter().map(|p| format!("`{}`", p.name.text)).collect();
+            let values = vec!["value"; given.len()].join(", ");
+            self.err_help(
+                "L0830",
+                span,
+                if given.len() == 1 {
+                    format!(
+                        "`{}` gives {}, so it takes exactly that one value",
+                        callee.text, names[0]
+                    )
+                } else {
+                    format!(
+                        "`{}` gives {}, so it takes those {} values, in order",
+                        callee.text,
+                        names.join(", "),
+                        given.len()
+                    )
+                },
+                format!("write `{}({values})`", callee.text),
+            );
+        } else {
+            for (p, a) in given.iter().zip(args) {
                 let want = Ty {
                     kind: p.kind.clone(),
                     nullable: p.nullable,
@@ -4761,21 +4893,6 @@ impl Checker {
                 };
                 self.check_store(&want, a, &p.name.text, true);
             }
-            (Some(p), _) => self.err_help(
-                "L0830",
-                span,
-                format!(
-                    "`{}` gives `{}`, so it takes exactly that one value",
-                    callee.text, p.name.text
-                ),
-                format!("write `{}(value)`", callee.text),
-            ),
-            (None, _) => self.err_help(
-                "L0830",
-                span,
-                format!("`{}` gives nothing, so it takes no `( )`", callee.text),
-                format!("write `{}` alone", callee.text),
-            ),
         }
         if as_statement {
             self.err_help(
@@ -4839,19 +4956,28 @@ impl Checker {
                 if self.outcome_member(&n.norm).is_some_and(|(o, k)| {
                     self.outcomes
                         .get(&o)
-                        .is_some_and(|t| t.payloads.get(k).is_some_and(|p| p.is_some()))
+                        .is_some_and(|t| t.payloads.get(k).is_some_and(|p| !p.is_empty()))
                 }) =>
             {
                 let (o, k) = self.outcome_member(&n.norm).expect("checked");
-                let payload = self.outcomes[&o].payloads[k]
-                    .as_ref()
-                    .map(|p| p.name.text.clone())
-                    .unwrap_or_default();
+                let given = &self.outcomes[&o].payloads[k];
+                let names: Vec<String> =
+                    given.iter().map(|p| format!("`{}`", p.name.text)).collect();
+                let values = vec!["value"; given.len()].join(", ");
                 self.err_help(
                     "L0830",
                     n.span,
-                    format!("`{}` gives `{payload}`, so it needs that value", n.text),
-                    format!("write `{}(value)`", n.text),
+                    format!(
+                        "`{}` gives {}, so it needs {}",
+                        n.text,
+                        names.join(", "),
+                        if given.len() == 1 {
+                            "that value"
+                        } else {
+                            "those values"
+                        }
+                    ),
+                    format!("write `{}({values})`", n.text),
                 );
             }
             ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
@@ -4931,7 +5057,7 @@ impl Checker {
                         let Some(k) = t
                             .payloads
                             .iter()
-                            .position(|p| p.as_ref().is_some_and(|f| f.name.norm == field.norm))
+                            .position(|p| p.iter().any(|f| f.name.norm == field.norm))
                         else {
                             let given: Vec<String> = t
                                 .payloads

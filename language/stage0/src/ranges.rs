@@ -2931,7 +2931,7 @@ fn bits_width(e: &Expr) -> u32 {
     fn visit(e: &Expr, w: &mut u32) {
         let from = |norm: &str| -> u32 {
             match names::unit(norm) {
-                Some("bits8") => 8,
+                Some("bits8" | "byte") => 8,
                 Some("bits16") => 16,
                 Some("bits32") => 32,
                 Some("bits64") => 64,
@@ -2944,7 +2944,7 @@ fn bits_width(e: &Expr) -> u32 {
             ExprKind::Field { field, .. } => *w = (*w).max(from(&field.norm)),
             ExprKind::Call { callee, args } => {
                 let k = match callee.norm.as_str() {
-                    "to_bits8" => 8,
+                    "to_bits8" | "to_byte" => 8,
                     "to_bits16" => 16,
                     "to_bits32" => 32,
                     "to_bits64" => 64,
@@ -3685,10 +3685,9 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
     out
 }
 
-/// `items` with every range bound of their functions' signatures folded
-/// to a number, using the constants of `program` (a module), so an
-/// importer knows the ranges without the module's constants.
-pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
+/// The program's whole-number constants that fold to a number (its own and
+/// its imports'), by lowercased name.
+pub fn constants(program: &Program) -> HashMap<String, i128> {
     let mut consts: HashMap<String, i128> = HashMap::new();
     for item in program
         .imported
@@ -3706,6 +3705,19 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             }
         }
     }
+    consts
+}
+
+/// Fold a constant expression with [`constants`].
+pub fn fold_with(e: &Expr, consts: &HashMap<String, i128>) -> Option<i128> {
+    fold(e, &|n| consts.get(n).copied())
+}
+
+/// `items` with every range bound of their functions' signatures folded
+/// to a number, using the constants of `program` (a module), so an
+/// importer knows the ranges without the module's constants.
+pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
+    let consts = constants(program);
     let number = |e: &mut Expr| {
         if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
             e.kind = ExprKind::Int(v.to_string());

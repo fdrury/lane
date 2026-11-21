@@ -439,7 +439,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Function and procedure names",
         "A function's name carries the unit of its result, and stands for that result in \
       `ensures` (R66): `function ground_speed__knots_i(airspeed__knots_i, wind__knots_i) {`. A \
-      procedure returns nothing, so its name has no unit.",
+      procedure that gives a result names its unit the same way \
+      (`procedure read_word__text(...)`, R37); a procedure with no unit in its name gives \
+      nothing.",
     ),
     (
         "L0501",
@@ -599,13 +601,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0611",
         "Procedure used as a value",
-        "A procedure produces no value and can only be called as a statement.",
+        "A procedure whose name has no unit gives no value, so it can only be called as a \
+      statement. To give a value, name its unit: `procedure read_word__text(...)` (R37).",
     ),
     (
         "L0612",
         "Result discarded",
-        "A function's result must be used. Assign it or use it in an expression. To ignore \
-      a result on purpose, say so: `null := f(...);`. The language's methods change \
+        "A function's or a procedure's result must be used. Assign it or use it in an \
+      expression. To ignore a result on purpose, say so: `null := f(...);`. The language's \
+      methods change \
       nothing (R92), so `q.first();` or `s.contains(x);` alone does nothing: use the \
       result.",
     ),
@@ -669,10 +673,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0623",
-        "No entry point",
+        "Where a program starts",
         "There is no `main`: the build names where a program starts. Until manifests exist, \
       stage 0 takes it on the command line: `lane run file.lane --start solve` runs \
-      `procedure solve(void)`.",
+      `procedure solve(void)`. A program always starts with a procedure with no \
+      parameters (R37): a function is pure, so it can't read input or write output, and the \
+      start is where a program's effects begin. Its result, if it gives one, is the exit \
+      status (L0631).",
     ),
     (
         "L0701",
@@ -971,7 +978,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1011",
         "Length mismatch (run time)",
-        "Arrays and text must be the same length to compare or assign.",
+        "Arrays and text must be the same length to compare or assign. An argument longer \
+      than 65_536 bytes stops here too (`argument(position)`, design notes 13.10).",
     ),
     (
         "L1018",
@@ -998,13 +1006,6 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       program runs, on every engine and natively; a store it can prove has no check (R100). \
       `lane ranges` lists every check, kept or omitted. Widen the range, or validate the \
       value where it enters the program (from a file or `parse_integer()`, R100).",
-    ),
-    (
-        "L1021",
-        "Exit status outside 0..255 (run time)",
-        "`set_exit_status(status)` (provisional, design notes 13.10) sets the status the \
-      program exits with when it ends normally. Operating systems keep 8 bits of it, so the \
-      status must be in 0..255. A run-time error always exits with 1.",
     ),
     (
         "L1022",
@@ -1186,11 +1187,54 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       name says it is always present, so the test would always give the same answer.",
     ),
     (
+        "L0630",
+        "A procedure's result inside an expression",
+        "A procedure may have effects (R37), so its result is read only as the whole value of \
+      a declaration, an assignment, or a `return`: `variable word__text[16] := \
+      read_word__text(file__count_i);`, `return copied__exit_status_i(file__count_i);`. It \
+      is never part of a larger expression, a condition, or an argument, so each statement \
+      has at most one effect and their order is plain. Store the result first, then use \
+      the value. The built-in procedures that give a result (`open_file`, `read_chunk`, \
+      `write_file`, ...) follow the same rule.",
+    ),
+    (
+        "L0631",
+        "The start's result: the exit status",
+        "A program's start may give a result, which is the status it exits with (R37, \
+      LN-197): its unit is `exit_status` (the language's recipe), and its declared range lies \
+      in 0 to 255, since operating systems keep 8 bits: `procedure main__exit_status_i(void) \
+      range 0 to 1 { ... return 1; }`. A start that gives nothing exits with 0 when it ends \
+      normally, so a start that always gives 0 (`range 0 to 0`) gives nothing instead. A \
+      run-time error exits with 1. Helpers give their status back to the start in the same \
+      unit: `procedure copied__exit_status_i(...) range 0 to 1`.",
+    ),
+    (
+        "L0632",
+        "`set_exit_status` was removed",
+        "The provisional `set_exit_status(status)` set a program-wide status (a hidden global, \
+      R53). The start procedure's result is the exit status now (L0631): `procedure \
+      main__exit_status_i(void) range 0 to 1 { ... return 1; }`, and a helper that can fail \
+      gives its status back to its caller: `procedure copied__exit_status_i(...) range 0 to \
+      1`.",
+    ),
+    (
+        "L0835",
+        "Bytes are data",
+        "A byte (`data__byte`, LN-246) is raw data, a value from 0 to 255, such as a file or an \
+      argument holds. It compares only with another byte (`==`, `!=`): `b == \
+      to_byte(\"-\")`. `to_byte(x)` makes one from a whole number in 0..255 or a character, \
+      `to_count(b)` gives its value (range 0 to 255), and `to_bits8(to_count(b))` its bits \
+      for bit-pattern work. A byte is not a number to compute with, nor a bit pattern, nor \
+      a character (text is 7-bit ASCII, R21), so arithmetic, bit operators, and stores \
+      between a byte and those are refused.",
+    ),
+    (
         "L0817",
         "`null :=` discards a function's result",
         "`null := f(...);` deliberately ignores the result of a function call (it replaces \
-      L0612 for that call). The right side must be a call to a function; a procedure has \
-      no result to discard, so call it directly. The language's methods (R92) change \
+      L0612 for that call). The right side must be a call to a function, or to a procedure \
+      that gives a result; a procedure that gives nothing has no result to discard, so call \
+      it directly. The language's methods (R92) change \
       nothing, so there is nothing to discard from them: to remove an item, write \
       `q := q.without_first();`.",
     ),

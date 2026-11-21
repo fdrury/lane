@@ -36,8 +36,8 @@ struct Info {
 struct Lower {
     /// Outcomes by lowercased name.
     outcomes: HashMap<String, Info>,
-    /// Each member: its outcome and its payload's name.
-    members: HashMap<String, (String, Option<Name>)>,
+    /// Each member: its outcome and its payloads' names.
+    members: HashMap<String, (String, Vec<Name>)>,
 }
 
 fn hidden(text: String, span: crate::span::Span) -> Name {
@@ -69,10 +69,10 @@ pub fn lower(program: &mut Program) {
                 },
             );
             for m in &o.members {
-                lower
-                    .members
-                    .entry(m.name.norm.clone())
-                    .or_insert((o.name.norm.clone(), m.payload.clone()));
+                lower.members.entry(m.name.norm.clone()).or_insert((
+                    o.name.norm.clone(),
+                    m.payloads.iter().map(|p| p.name.clone()).collect(),
+                ));
             }
         }
     }
@@ -98,14 +98,13 @@ pub fn lower(program: &mut Program) {
             dims: Vec::new(),
             range: None,
         }];
-        for m in &o.members {
-            let Some(p) = m.payload.clone() else { continue };
+        for p in o.members.iter().flat_map(|m| &m.payloads) {
             fields.push(FieldDecl {
-                span: p.span,
-                name: p,
-                dims: Vec::new(),
+                span: p.name.span,
+                name: p.name.clone(),
+                dims: p.dims.clone(),
                 // A whole-number payload keeps its range (R22).
-                range: m.range.clone(),
+                range: p.range.clone(),
             });
         }
         program.items.push(Item::Record(RecordDecl {
@@ -130,9 +129,9 @@ impl Lower {
         self.outcomes.get(names::unit(norm)?)
     }
 
-    /// The record literal for `member`, with its payload, if any.
-    fn literal(&self, member: &Name, payload: Option<Expr>, span: crate::span::Span) -> Expr {
-        let (outcome, payload_name) = &self.members[&member.norm];
+    /// The record literal for `member`, with its payloads, if any.
+    fn literal(&self, member: &Name, payloads: Vec<Expr>, span: crate::span::Span) -> Expr {
+        let (outcome, payload_names) = &self.members[&member.norm];
         let info = &self.outcomes[outcome];
         let mut fields = vec![FieldInit {
             name: info.tag.clone(),
@@ -142,7 +141,7 @@ impl Lower {
             }),
             span,
         }];
-        if let (Some(p), Some(value)) = (payload_name, payload) {
+        for (p, value) in payload_names.iter().zip(payloads) {
             fields.push(FieldInit {
                 name: p.clone(),
                 init: Init::Expr(value),
@@ -169,11 +168,11 @@ impl VisitMut for Lower {
         let span = e.span;
         let lowered = match &mut e.kind {
             ExprKind::Name(n) if self.members.contains_key(&n.norm) => {
-                Some(self.literal(&n.clone(), None, span))
+                Some(self.literal(&n.clone(), Vec::new(), span))
             }
             ExprKind::Call { callee, args } if self.members.contains_key(&callee.norm) => {
-                let payload = args.pop();
-                Some(self.literal(&callee.clone(), payload, span))
+                let payloads = std::mem::take(args);
+                Some(self.literal(&callee.clone(), payloads, span))
             }
             _ => None,
         };

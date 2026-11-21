@@ -16,6 +16,14 @@
 //! sure of (a name without a unit, a call, a field, an array) is not
 //! checked. Whatever it doesn't catch, the native back end refuses to
 //! compile (L0701) rather than compiling a stop.
+//!
+//! It also keeps bytes apart (L0835, LN-246). A byte (`data__byte`) is raw
+//! data, 0 to 255; every engine holds it as an 8-bit pattern, so the VM
+//! would let it be added to or masked. Here a byte compares only with
+//! another byte (`==`, `!=`), and is stored only where a byte is held:
+//! `to_byte(x)` makes one from a whole number or a character, `to_count(b)`
+//! gives its value. A byte is known by its name's unit wherever the name
+//! is: a variable, a parameter, an element, a field, or a call.
 
 use std::collections::HashMap;
 
@@ -34,6 +42,8 @@ enum T {
     /// A bit pattern; width 0 is a literal that takes its width from where
     /// it is used.
     Bits(u8),
+    /// A byte of raw data (held as an 8-bit pattern).
+    Byte,
     Unknown,
 }
 
@@ -44,6 +54,7 @@ impl T {
             T::Flag => Value::Bool(true),
             T::Char => Value::Char(b'a'),
             T::Bits(width) => Value::Bits { value: 0, width },
+            T::Byte => Value::Bits { value: 0, width: 8 },
             T::Unknown => return None,
         })
     }
@@ -59,7 +70,10 @@ impl T {
     }
 
     fn kind(self) -> &'static str {
-        self.sample().map_or("value", |v| v.kind())
+        match self {
+            T::Byte => "byte",
+            _ => self.sample().map_or("value", |v| v.kind()),
+        }
     }
 }
 
@@ -82,6 +96,7 @@ fn unit_type(norm: &str) -> Option<(T, usize)> {
         "bits16" => (T::Bits(16), 0),
         "bits32" => (T::Bits(32), 0),
         "bits64" => (T::Bits(64), 0),
+        "byte" => (T::Byte, 0),
         u if u.ends_with("_i") && names::number_unit(u).is_some() => (T::Number, 0),
         _ => return None,
     })
@@ -129,6 +144,12 @@ impl Pass {
                 "this would stop the program every time it runs here (L1010 or L1017 in `lane \
                  run`), so it is reported now (R100)",
             ));
+    }
+
+    /// L0835: a byte used as something other than a byte (LN-246).
+    fn byte_err(&mut self, span: Span, msg: String, help: &str) {
+        self.diags
+            .push(Diagnostic::error("L0835", span, msg).with_help(help));
     }
 
     fn declare(&mut self, norm: &str, v: Var) {
@@ -206,6 +227,25 @@ impl Pass {
     /// `store_into`; a declaration sizes a bit-pattern literal with
     /// `size_bits`).
     fn store(&mut self, want: T, t: T, e: &Expr, declare: bool) {
+        let literal = matches!(e.kind, ExprKind::Bits(_));
+        if (want == T::Byte) != (t == T::Byte) && t != T::Unknown && want != T::Unknown && !literal
+        {
+            let help = if want == T::Byte {
+                "make a byte with `to_byte(x)`, from a whole number in 0..255 or a character"
+            } else {
+                "a byte gives its value with `to_count(b)`, and its bits with `to_bits8(to_count(b))`"
+            };
+            self.byte_err(
+                e.span,
+                format!(
+                    "cannot store a {} where a {} is held",
+                    t.kind(),
+                    want.kind()
+                ),
+                help,
+            );
+            return;
+        }
         let (Some(w), Some(mut v)) = (want.sample(), t.sample()) else {
             return;
         };
@@ -216,6 +256,7 @@ impl Pass {
             };
         }
         let r = match want {
+            T::Byte if declare && t == T::Bits(0) => Interp::size_bits(v, 8, e.span).map(|_| ()),
             T::Bits(width) if declare && t == T::Bits(0) => {
                 Interp::size_bits(v, width, e.span).map(|_| ())
             }
@@ -355,6 +396,14 @@ impl Pass {
                 let t = self.ty(operand);
                 let r = match (op, t) {
                     (_, T::Unknown) => return T::Unknown,
+                    (_, T::Byte) => {
+                        self.byte_err(
+                            e.span,
+                            format!("`{}` doesn't apply to a byte", if matches!(op, UnOp::Neg) { "-" } else { "not" }),
+                            "a byte is raw data: compare it with `==` or `!=`; `to_count(b)` gives its value",
+                        );
+                        return T::Unknown;
+                    }
                     (UnOp::Neg, T::Number) => T::Number,
                     (UnOp::Not, T::Flag) => T::Flag,
                     (UnOp::Not, T::Bits(w)) if w != 0 => T::Bits(w),
@@ -375,6 +424,27 @@ impl Pass {
                     return T::Flag;
                 }
                 let r = self.ty(rhs);
+                if l == T::Byte || r == T::Byte {
+                    let compare = matches!(op, BinOp::Eq | BinOp::Ne);
+                    let other = if l == T::Byte { r } else { l };
+                    if compare && matches!(other, T::Byte | T::Unknown) {
+                        return T::Flag;
+                    }
+                    if compare && !matches!(rhs.kind, ExprKind::Bits(_)) {
+                        self.byte_err(
+                            e.span,
+                            format!("a byte compares only with another byte, not with a {}", other.kind()),
+                            "make a byte to compare with: `b == to_byte(\"-\")`, or compare values: `to_count(b) == n`",
+                        );
+                    } else if !compare {
+                        self.byte_err(
+                            e.span,
+                            format!("`{}` doesn't apply to a byte", op.symbol()),
+                            "a byte is raw data: compare it with `==` or `!=`; `to_count(b)` gives its value, and `to_bits8(to_count(b))` its bits",
+                        );
+                    }
+                    return if compare { T::Flag } else { T::Unknown };
+                }
                 let (Some(ls), Some(rs)) = (l.sample(), r.sample()) else {
                     return T::Unknown;
                 };
@@ -401,7 +471,10 @@ impl Pass {
                     "to_bits16" => T::Bits(16),
                     "to_bits32" => T::Bits(32),
                     "to_bits64" => T::Bits(64),
+                    "to_byte" => T::Byte,
                     "minimum" | "maximum" if ts.len() == 2 && ts[0] == ts[1] => ts[0],
+                    // A function or procedure that gives a byte.
+                    n if names::unit(n) == Some("byte") => T::Byte,
                     _ => T::Unknown,
                 }
             }
@@ -421,7 +494,13 @@ impl Pass {
                 for i in indices {
                     self.ty(i);
                 }
-                T::Unknown
+                // An element of a field of bytes (`read.data__byte[first]`).
+                match &base.kind {
+                    ExprKind::Field { field, .. } if names::unit(&field.norm) == Some("byte") => {
+                        T::Byte
+                    }
+                    _ => T::Unknown,
+                }
             }
             ExprKind::View {
                 base,

@@ -1901,6 +1901,20 @@ fn outcomes_match_the_vm() {
     );
 }
 
+/// Procedures that give a result (R37) natively: a number with a unit and
+/// a range, a record, an outcome with two payloads (one an array), an
+/// array, and a nullable number, read whole, in method form, and
+/// discarded, with their effects in the VM's order.
+#[test]
+fn procedure_results_match_the_vm() {
+    recipes_ok(
+        "procedure_results",
+        crate::tests_procedures::PROCEDURE_RESULTS,
+        &crate::tests_procedures::procedure_types(),
+        crate::tests_procedures::PROCEDURE_RESULTS_OUTPUT,
+    );
+}
+
 /// Arrays indexed by a choice (R102) natively, and a choice index out of
 /// a member's range never arises: the size is the number of members.
 #[test]
@@ -2250,6 +2264,12 @@ impl Bytes {
 /// outcome is returned. Standard error is what the program wrote there,
 /// then the error report.
 fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) -> Bytes {
+    // The start: `main__exit_status_i` gives the exit status (R37).
+    let entry = if src.contains("procedure main__exit_status_i(") {
+        "main__exit_status_i"
+    } else {
+        "main"
+    };
     let mut out = Vec::new();
     let mut err = Vec::new();
     let mut process = crate::process::Process::new(
@@ -2263,7 +2283,7 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
         crate::Engine::Vm,
         program,
         diags,
-        "main",
+        entry,
         dir.to_path_buf(),
         &mut out,
         process,
@@ -2299,7 +2319,7 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
             exit: o.status.code().unwrap_or(-1),
         }
     };
-    let exe = build(src, "main").unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
+    let exe = build(src, entry).unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
     let path = dir.join(format!("{name}.exe"));
     std::fs::write(&path, exe).unwrap();
     let native = run(std::process::Command::new(&path));
@@ -2309,7 +2329,7 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
         native.shown(),
         vm.shown()
     );
-    let linux = build_for(src, &[], "main", Target::LinuxX64)
+    let linux = build_for(src, &[], entry, Target::LinuxX64)
         .unwrap_or_else(|e| panic!("{name}: Linux build failed:\n{e}"));
     let linux_name = format!("{name}_linux");
     std::fs::write(dir.join(&linux_name), linux).unwrap();
@@ -2329,38 +2349,50 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
     vm
 }
 
-const ECHO_ARGUMENTS: &str = "procedure main(void) {
-    constant EXIT_STATUS__COUNT_I := 3;
+const ECHO_ARGUMENTS: &str =
+    "// The start gives the exit status (R37); an argument is a view of its
+// bytes.
+constant DONE__EXIT_STATUS_I := 3;
+
+// Writes a word and its length; an empty one gives 1.
+procedure echoed__exit_status_i(word__byte[]) range 0 to 1 {
+    write_output(word__byte);
+    write_output(\"|\");
+    write_output(word__byte.length);
+    write_output(\"\\n\");
+    return 1 if word__byte.length == 0;
+    return 0;
+}
+
+procedure main__exit_status_i(void) range 0 to 3 {
     variable k__count_i range ? := 0;
+    variable empty__exit_status_i range 0 to 1 := 0;
     write_output(argument_count());
     write_output(\"\\n\");
     start context_args if k__count_i < argument_count() {
-        constant WORD__BYTE_CHUNK := argument(k__count_i);
-        write_output(WORD__BYTE_CHUNK.bytes__bits8[first for WORD__BYTE_CHUNK.size__count_i]);
-        write_output(\"|\");
-        write_output(WORD__BYTE_CHUNK.size__count_i);
-        write_output(\"\\n\");
+        variable word__exit_status_i range 0 to 1 := echoed__exit_status_i(argument(k__count_i));
+        empty__exit_status_i := maximum(empty__exit_status_i, word__exit_status_i);
         k__count_i++;
         restart context_args;
     } end context_args
     write_error(\"done \");
     write_error(k__count_i);
     write_error(\"\\n\");
-    set_exit_status(EXIT_STATUS__COUNT_I);
-    return;
+    return empty__exit_status_i if argument_count() == 0;
+    return DONE__EXIT_STATUS_I - empty__exit_status_i;
 }
 ";
 
 const COPY_FILES: &str = "// A file number that was never opened, and a letter's byte.
 constant UNOPENED_FILE__COUNT_I := 12_345;
-constant LETTER_A__BITS8 := 0x41;
+constant LETTER_A__BYTE := 0x41;
 
 procedure main(void) {
     copy(standard_input());
     open_and_copy(\"data.bin\");
     open_and_copy(\"missing.txt\");
     copy(UNOPENED_FILE__COUNT_I);
-    write_output(LETTER_A__BITS8);
+    write_output(LETTER_A__BYTE);
     write_output(\"b\");
     write_error(\"c\");
     print(\"end\");
@@ -2388,8 +2420,8 @@ procedure copy(file__count_i range 0 to 9_223_372_036_854_775_807) {
     variable total__count_i range 0 to 1_000_000 := 0;
     start context_read on got__read_result {
         DATA__READ_RESULT {
-            write_output(got__read_result.chunk__byte_chunk.bytes__bits8[first for got__read_result.chunk__byte_chunk.size__count_i]);
-            total__count_i += got__read_result.chunk__byte_chunk.size__count_i;
+            write_output(got__read_result.data__byte[first for got__read_result.size__count_i]);
+            total__count_i += got__read_result.size__count_i;
             got__read_result := read_chunk(file__count_i);
             restart context_read;
         }
@@ -2418,9 +2450,11 @@ fn arguments_and_the_exit_status_match_the_vm() {
     );
     let want = "4\none|3\ntwo words |10\n|0\ncaf\u{e9}|5\n";
     assert_eq!(o.stdout, want.as_bytes());
-    assert_eq!((o.err().as_str(), o.exit), ("done 4\n", 3));
+    assert_eq!((o.err().as_str(), o.exit), ("done 4\n", 2));
+    let full = process_same("full_arguments", ECHO_ARGUMENTS, &["a"], b"", &dir.0);
+    assert_eq!(full.exit, 3);
     let none = process_same("no_arguments", ECHO_ARGUMENTS, &[], b"", &dir.0);
-    assert_eq!((none.stdout.as_slice(), none.exit), (&b"0\n"[..], 3));
+    assert_eq!((none.stdout.as_slice(), none.exit), (&b"0\n"[..], 0));
 }
 
 #[test]
@@ -2441,8 +2475,8 @@ const WRITE_FILES: &str = "// A file number that was never opened, a letter's co
 // that separate the parts of a folder's path.
 constant UNOPENED_FILE__COUNT_I := 12_345;
 constant LETTER_A__COUNT_I := 65;
-constant SLASH__BITS8 := 0x2f;
-constant BACKSLASH__BITS8 := 0x5c;
+constant SLASH__BYTE := 0x2f;
+constant BACKSLASH__BYTE := 0x5c;
 
 procedure main(void) {
     variable made__open_result := create_file(\"made.txt\");
@@ -2471,7 +2505,7 @@ procedure extend(path__text[]) {
     start context_more on more__open_result {
         OPENED__OPEN_RESULT {
             put(more__open_result.file__count_i, \"more \");
-            put_byte(more__open_result.file__count_i, to_bits8(LETTER_A__COUNT_I));
+            put_byte(more__open_result.file__count_i, to_byte(LETTER_A__COUNT_I));
             close_file(more__open_result.file__count_i);
             leave context_more;
         }
@@ -2498,8 +2532,8 @@ procedure put(file__count_i range 0 to 9_223_372_036_854_775_807, bytes__text[])
     return;
 }
 
-procedure put_byte(file__count_i range 0 to 9_223_372_036_854_775_807, byte__bits8) {
-    variable done__write_result := write_file(file__count_i, byte__bits8);
+procedure put_byte(file__count_i range 0 to 9_223_372_036_854_775_807, byte__byte) {
+    variable done__write_result := write_file(file__count_i, byte__byte);
     start context_done on done__write_result {
         WRITTEN__WRITE_RESULT {
             leave context_done;
@@ -2519,7 +2553,7 @@ procedure show(path__text[]) {
             variable got__read_result := read_chunk(back__open_result.file__count_i);
             start context_got on got__read_result {
                 DATA__READ_RESULT {
-                    write_output(got__read_result.chunk__byte_chunk.bytes__bits8[first for got__read_result.chunk__byte_chunk.size__count_i]);
+                    write_output(got__read_result.data__byte[first for got__read_result.size__count_i]);
                     write_output(\"|\\n\");
                     leave context_got;
                 }
@@ -2544,15 +2578,15 @@ procedure folder(void) {
     variable here__folder_result := current_folder();
     start context_here on here__folder_result {
         FOUND__FOLDER_RESULT {
-            variable start__count_i range 0 to 65_536 := 0;
-            start context_scan for byte__bits8 in here__folder_result.folder__byte_chunk.bytes__bits8[first for here__folder_result.folder__byte_chunk.size__count_i] {
-                start context_separator if (byte__bits8 == SLASH__BITS8) or (byte__bits8 == BACKSLASH__BITS8) {
+            variable start__count_i range 0 to 4096 := 0;
+            start context_scan for byte__byte in here__folder_result.folder__byte[first for here__folder_result.folder_size__count_i] {
+                start context_separator if (byte__byte == SLASH__BYTE) or (byte__byte == BACKSLASH__BYTE) {
                     start__count_i := context_scan.restarts() + 1;
                     leave context_separator;
                 } end context_separator
                 restart context_scan;
             } end context_scan
-            write_output(here__folder_result.folder__byte_chunk.bytes__bits8[first + start__count_i for here__folder_result.folder__byte_chunk.size__count_i - start__count_i]);
+            write_output(here__folder_result.folder__byte[first + start__count_i for here__folder_result.folder_size__count_i - start__count_i]);
             write_output(\"\\n\");
             leave context_here;
         }
@@ -2581,8 +2615,7 @@ fn process_errors_match_the_vm() {
     let dir = Dir::new("process_errors", &[]);
     let missing = "procedure main(void) {
     constant MISSING_ARGUMENT__COUNT_I := 2;
-    constant WORD__BYTE_CHUNK := argument(MISSING_ARGUMENT__COUNT_I);
-    print(WORD__BYTE_CHUNK.size__count_i);
+    print(argument(MISSING_ARGUMENT__COUNT_I).length);
     return;
 }
 ";
@@ -2591,18 +2624,29 @@ fn process_errors_match_the_vm() {
     assert!(o
         .err()
         .contains("argument 2 doesn't exist: the program has 1 argument(s)"));
-    let status = "procedure main(void) {
-    constant HIGHEST_STATUS__COUNT_I := 255;
-    variable s__count_i range ? := HIGHEST_STATUS__COUNT_I;
-    set_exit_status(s__count_i);
-    s__count_i++;
-    set_exit_status(s__count_i);
+    // The start's result keeps its declared range, as every result does.
+    let status = "procedure main__exit_status_i(void) range 0 to 3 {
+    constant HIGHEST__EXIT_STATUS_I := 3;
+    variable s__exit_status_i range ? := HIGHEST__EXIT_STATUS_I * (argument_count() + 1);
+    return s__exit_status_i;
+}
+";
+    let o = process_same("bad_status", status, &["a"], b"", &dir.0);
+    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1020", 1));
+    let ok = process_same("good_status", status, &[], b"", &dir.0);
+    assert_eq!((ok.err().as_str(), ok.exit), ("", 3));
+    // A byte from a number beyond 255 stops, as `to_bits8` does.
+    let byte = "procedure main(void) {
+    constant LETTER__COUNT_I := 200;
+    print(to_count(to_byte(LETTER__COUNT_I + argument_count())));
     return;
 }
 ";
-    let o = process_same("bad_status", status, &[], b"", &dir.0);
-    assert_eq!((o.error_at(), o.exit), (("L1021".to_string(), 6), 1));
-    assert!(o.err().contains("exit status 256 is outside 0..255"));
+    let o = process_same("byte_range", byte, &[], b"", &dir.0);
+    assert_eq!((o.stdout.as_slice(), o.exit), (&b"200\n"[..], 0));
+    let args = ["a"; 56];
+    let o = process_same("byte_too_big", byte, &args, b"", &dir.0);
+    assert_eq!((o.error_at(), o.exit), (("L1017".to_string(), 3), 1));
 }
 
 /// R25's five rounding methods on conversions and R104's on division: the

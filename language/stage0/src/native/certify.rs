@@ -54,7 +54,6 @@ pub fn kind(code: &str) -> &'static str {
         "L1018" => "full collection",
         "L1019" => "character code",
         "L1020" => "range",
-        "L1021" => "argument position",
         _ => "other",
     }
 }
@@ -105,7 +104,6 @@ pub fn why(u: &Unproven, ranges: &Report) -> String {
         "L1017" => "the value may not fit the bit pattern's width".into(),
         "L1018" => "the collection may be full when an item is added (LN-032)".into(),
         "L1019" => "the character code may be outside 0..127".into(),
-        "L1021" => "the argument's position may be past the last argument".into(),
         "L0620" => "the text may be longer than the array it is stored in".into(),
         _ => "stage 0 can't prove this check never fails".into(),
     }
@@ -139,7 +137,6 @@ fn fix(u: &Unproven) -> &'static str {
         "L1020" => "declare ranges that prove the value fits (on the values it is computed from), or check it where it enters the program (R100)",
         "L1001" => "index from an anchor the compiler can prove inside the array (a for-each, `x[first]`, an index by a choice)",
         "L1009" => "stage 0 keeps every overflow check until it proves results fit from the operands' ranges (R86, LN-221)",
-        "L1021" => "an argument's position is validated where it enters the program; whether that counts as proven is LN-223",
         "L1002" => "divide by a constant, or by a value whose range excludes zero",
         "L1008" => "read the file with `open_file` and handle its outcome (LN-223)",
         _ => "make the check provable, or build without `--certified` while developing",

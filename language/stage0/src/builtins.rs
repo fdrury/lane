@@ -11,10 +11,19 @@ pub struct Builtin {
     pub summary: &'static str,
 }
 
-/// The built-in functions with an effect on the world outside the program
-/// (opening a file, reading on from where the last read stopped). They give
-/// a value, so they are functions, but only procedures may call them, so
-/// functions stay free of side effects (R37). Provisional (13.10).
+impl Builtin {
+    /// Whether a call gives a value: every function, and the procedures
+    /// that give a result ([`EFFECT_FUNCTIONS`]).
+    pub fn gives(&self) -> bool {
+        !self.is_procedure || EFFECT_FUNCTIONS.contains(&self.name)
+    }
+}
+
+/// The built-in procedures that give a result (R37): they act on the world
+/// outside the program (opening a file, reading on from where the last read
+/// stopped), so only procedures may call them, and their result is read
+/// only as the whole value of a declaration, an assignment, or a `return`.
+/// Provisional (13.10).
 pub const EFFECT_FUNCTIONS: &[&str] = &[
     "open_file",
     "read_chunk",
@@ -27,7 +36,6 @@ pub const EFFECT_FUNCTIONS: &[&str] = &[
 /// The built-ins whose result is a type the language provides in its own
 /// recipe (`process::RECIPE`): (built-in, type, lowercased).
 pub const TYPED_RESULTS: &[(&str, &str)] = &[
-    ("argument", "byte_chunk"),
     ("open_file", "open_result"),
     ("read_chunk", "read_result"),
     ("create_file", "open_result"),
@@ -106,10 +114,18 @@ pub const ALL: &[Builtin] = &[
         summary: "to_bits64(count): a bit pattern from a number in 0..2^64-1",
     },
     Builtin {
+        name: "to_byte",
+        is_procedure: false,
+        arity: 1,
+        summary: "to_byte(x): a byte (raw data, 0..255) from a whole number in 0..255 or an \
+                  ASCII character",
+    },
+    Builtin {
         name: "to_count",
         is_procedure: false,
         arity: 1,
-        summary: "to_count(x): the number a bit pattern represents, or a whole number                   with its unit deliberately stripped (listed by `lane units`)",
+        summary: "to_count(x): the number a bit pattern or a byte represents, or a whole \
+                  number with its unit deliberately stripped (listed by `lane units`)",
     },
     Builtin {
         name: "absolute_value",
@@ -128,28 +144,23 @@ pub const ALL: &[Builtin] = &[
         name: "argument",
         is_procedure: false,
         arity: 1,
-        summary: "argument(position): an argument's bytes, as a Byte_Chunk (positions count \
-                  from 0, the first argument after the program's name)",
+        summary: "argument(position): an argument's bytes (`byte`), exactly as long as the \
+                  argument, read where it is written, as a view is (positions count from 0, \
+                  the first argument after the program's name)",
     },
     Builtin {
         name: "write_output",
         is_procedure: true,
         arity: 1,
-        summary: "write_output(value): write bytes, text (every character, padding too), a \
-                  character, or a number to standard output, with no newline",
+        summary: "write_output(value): write bytes (`byte` or `bits8`), text (every \
+                  character, padding too), a character, or a number to standard output, with \
+                  no newline",
     },
     Builtin {
         name: "write_error",
         is_procedure: true,
         arity: 1,
         summary: "write_error(value): write_output, to standard error",
-    },
-    Builtin {
-        name: "set_exit_status",
-        is_procedure: true,
-        arity: 1,
-        summary: "set_exit_status(status): the exit status (0..255) when the program ends \
-                  normally; a run-time error still exits with 1",
     },
     Builtin {
         name: "standard_input",
@@ -159,17 +170,18 @@ pub const ALL: &[Builtin] = &[
     },
     Builtin {
         name: "open_file",
-        is_procedure: false,
+        is_procedure: true,
         arity: 1,
-        summary: "open_file(path): an Open_Result, the file's number or why it can't be \
-                  opened (path relative to the current folder; procedures only)",
+        summary: "open_file(path): a procedure giving an Open_Result, the file's number or \
+                  why it can't be opened (path relative to the current folder)",
     },
     Builtin {
         name: "read_chunk",
-        is_procedure: false,
+        is_procedure: true,
         arity: 1,
-        summary: "read_chunk(file): a Read_Result, the next bytes of a file (up to a \
-                  Byte_Chunk), its end, or why it can't be read (procedures only)",
+        summary: "read_chunk(file): a procedure giving a Read_Result: DATA with the next \
+                  bytes of a file (`data__byte`, up to 65_536) and how many (`size__count_i`), \
+                  ENDED, or FAILED with why it can't be read",
     },
     Builtin {
         name: "close_file",
@@ -179,31 +191,32 @@ pub const ALL: &[Builtin] = &[
     },
     Builtin {
         name: "create_file",
-        is_procedure: false,
+        is_procedure: true,
         arity: 1,
-        summary: "create_file(path): an Open_Result, a file emptied (or created) for \
-                  write_file, or why it can't be (procedures only)",
+        summary: "create_file(path): a procedure giving an Open_Result, a file emptied (or \
+                  created) for write_file, or why it can't be",
     },
     Builtin {
         name: "append_file",
-        is_procedure: false,
+        is_procedure: true,
         arity: 1,
-        summary: "append_file(path): an Open_Result, a file (created if missing) that \
-                  write_file adds to at its end, or why it can't be (procedures only)",
+        summary: "append_file(path): a procedure giving an Open_Result, a file (created if \
+                  missing) that write_file adds to at its end, or why it can't be",
     },
     Builtin {
         name: "write_file",
-        is_procedure: false,
+        is_procedure: true,
         arity: 2,
-        summary: "write_file(file, bytes): a Write_Result, WRITTEN once all the bytes (or \
-                  text, or a character) are written, or why they can't be (procedures only)",
+        summary: "write_file(file, bytes): a procedure giving a Write_Result, WRITTEN once \
+                  all the bytes (or text, or a character) are written, or why they can't be",
     },
     Builtin {
         name: "current_folder",
-        is_procedure: false,
+        is_procedure: true,
         arity: 0,
-        summary: "current_folder(): a Folder_Result, the current folder's path as a \
-                  Byte_Chunk (UTF-8 on Windows), or why it can't be found (procedures only)",
+        summary: "current_folder(): a procedure giving a Folder_Result: FOUND with the \
+                  current folder's path (`folder__byte`, UTF-8 on Windows) and its length \
+                  (`folder_size__count_i`), or FAILED with why it can't be found",
     },
 ];
 

@@ -9,7 +9,8 @@
 //! spec      := (decl | signature)*                   -- `.liner` files (R43)
 //! signature := ("function" | "procedure") NAME "(" params ")" range? order? (";" | contract+)
 //! recipe    := (record | choice | outcome | texttype | unit)*  -- `.recipe` files
-//! outcome   := "outcome" TYPE "{" (NAME ("gives" NAME range?)? ",")+ "}"  -- R38
+//! outcome   := "outcome" TYPE "{" (NAME ("gives" (payload | "(" payload ("," payload)* ")"))? ",")+ "}"  -- R38
+//! payload   := NAME ("[" INT "]")* range?
 //! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* range? ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
@@ -26,7 +27,8 @@
 //! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
 //!            | "{" (NAME ":=" init ",")+ "}"  -- one item per choice member (R102)
 //! function  := "function" NAME "(" params ")" range? order? contract* block   -- NAME carries the result unit (R66)
-//!            | "procedure" NAME "(" params ")" contract* block
+//!            | "procedure" NAME "(" params ")" range? order? contract* block
+//!              -- a procedure with a unit in its NAME gives a result (R37)
 //! params    := "void" | param ("," param)* ","?     -- always by value
 //! param     := NAME ("[" "]")* range? order?
 
@@ -804,15 +806,34 @@ impl<'a> Parser<'a> {
                 ));
             }
             prev_line = member.span.end_line;
-            let mut range = None;
-            let payload = if self.eat_kw(Kw::Gives) {
-                let p = self.name("the payload's name, such as `instruction__instruction`")?;
-                prev_line = p.span.end_line;
-                range = self.opt_range()?;
-                Some(p)
-            } else {
-                None
-            };
+            let mut payloads = Vec::new();
+            if self.eat_kw(Kw::Gives) {
+                // One payload, or several in parentheses.
+                let several = self.eat(&Tok::LParen);
+                loop {
+                    let p = self.name("the payload's name, such as `instruction__instruction`")?;
+                    let mut dims = Vec::new();
+                    while self.eat(&Tok::LBracket) {
+                        dims.push(self.expr()?);
+                        self.expect(Tok::RBracket, "`]`")?;
+                    }
+                    let range = self.opt_range()?;
+                    prev_line = self.prev_span().end_line;
+                    payloads.push(Payload {
+                        name: p,
+                        dims,
+                        range,
+                    });
+                    if !several || !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                if several {
+                    prev_line = self
+                        .expect(Tok::RParen, "`,` or `)` after a payload")?
+                        .end_line;
+                }
+            }
             if !self.eat(&Tok::Comma) {
                 if *self.peek() == Tok::RBrace {
                     self.diags.push(
@@ -821,15 +842,14 @@ impl<'a> Parser<'a> {
                     );
                 } else {
                     self.error_expected(
-                        "`,` or `gives` (a member carries at most one value: `NAME__OUTCOME gives value__unit,`)",
+                        "`,` or `gives` (`NAME__OUTCOME gives value__unit,`, or several values in parentheses: `NAME__OUTCOME gives (a__unit, b__unit),`)",
                     );
                     return Err(());
                 }
             }
             members.push(OutcomeMember {
                 name: member,
-                payload,
-                range,
+                payloads,
             });
         }
         let close = self.expect(Tok::RBrace, "`}`")?;
@@ -1077,8 +1097,10 @@ impl<'a> Parser<'a> {
         };
         let name = self.name("a function name")?;
         // R66: a function's name is also its result's name, and carries the
-        // result's unit (`ground_speed__knots`).
-        let result = if is_procedure {
+        // result's unit (`ground_speed__knots`). A procedure gives a result
+        // when its name carries a unit too (`read_word__text`, R37); one
+        // with no unit gives nothing.
+        let result = if is_procedure && !name.norm.contains("__") {
             result
         } else {
             Some(name.clone())
@@ -1201,6 +1223,7 @@ impl<'a> Parser<'a> {
             }
             let end = self.prev_span();
             return Ok(Function {
+                is_procedure,
                 result,
                 name,
                 params,
@@ -1220,6 +1243,7 @@ impl<'a> Parser<'a> {
         let body = self.block()?;
         let span = start.to(body.close);
         Ok(Function {
+            is_procedure,
             result,
             name,
             params,

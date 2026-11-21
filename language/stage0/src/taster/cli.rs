@@ -194,13 +194,19 @@ pub fn command(args: &[String]) -> ExitCode {
         let mut out = std::io::BufWriter::new(stdout.lock());
         let mut machine = crate::vm::Vm::new(&ir, base, &mut out);
         machine.set_coverage(Hits::new(&model));
-        let result = machine.run_entry_covered(entry);
+        let result = crate::start::find(&loaded.program, entry)
+            .map(|_| ())
+            .and_then(|()| machine.run_entry_covered(entry));
+        let status = machine.process.exit_status;
         let run = machine.take_coverage().expect("coverage");
         drop(machine);
         drop(out);
         hits.merge(&run);
         let diags = match result {
-            Ok(()) => loaded.diags.clone(),
+            Ok(()) => {
+                code = ExitCode::from(status);
+                loaded.diags.clone()
+            }
             Err(e) => {
                 code = ExitCode::from(1);
                 vec![e]

@@ -1,24 +1,24 @@
-//! The process built-ins (provisional, design notes 13.10): arguments,
-//! standard input and output as bytes, files opened, created, or appended
-//! to by name and written, the current folder, and the exit status. The semantics are those of `crate::process`, which the VM and
-//! the tree-walker share; the routines are in `native/io_runtime.rs`.
+//! The process built-ins (design notes 13.10): arguments, standard input
+//! and output as bytes, files opened, created, or appended to by name and
+//! written, and the current folder. The semantics are those of
+//! `crate::process`, which the VM and the tree-walker share; the routines
+//! are in `native/io_runtime.rs`. (The exit status is the start's result,
+//! `runtime.rs`.)
 //!
-//! `argument`, `open_file`, `create_file`, `append_file`, `read_chunk`,
-//! `write_file`, and `current_folder` give a record of the language's
-//! recipe (`Byte_Chunk`, and the outcomes `Open_Result`, `Read_Result`,
-//! `Write_Result`, and `Folder_Result`, lowered to records): it is zeroed,
-//! then filled in place, so its bytes are canonical (a null payload is zero
-//! bytes).
+//! `argument(k)` is a view of the argument's bytes: a pointer to a buffer
+//! of its own call site, which it is copied into, and its length.
+//! `open_file`, `create_file`, `append_file`, `read_chunk`, `write_file`,
+//! and `current_folder` give an outcome of the language's recipe
+//! (`Open_Result`, `Read_Result`, `Write_Result`, and `Folder_Result`,
+//! lowered to records): it is zeroed, then filled in place, so its bytes
+//! are canonical (a null payload is zero bytes).
 
 use super::*;
-use crate::process::CHUNK;
+use crate::process::{CHUNK, FOLDER};
 
 /// The process built-ins used as statements.
 pub(super) fn is_statement(norm: &str) -> bool {
-    matches!(
-        norm,
-        "write_output" | "write_error" | "set_exit_status" | "close_file"
-    )
+    matches!(norm, "write_output" | "write_error" | "close_file")
 }
 
 impl<'p> Cg<'p> {
@@ -59,18 +59,6 @@ impl<'p> Cg<'p> {
         let arg = &args[0];
         match callee.norm.as_str() {
             "write_output" | "write_error" => self.io_write(callee.norm == "write_error", arg),
-            "set_exit_status" => {
-                let v = self.expr(arg)?;
-                if v.sc != Sc::Int {
-                    return Err(unsupported(arg.span, "an exit status is a whole number"));
-                }
-                let msg = format!("exit status {} is outside 0..255", ph('d', 0));
-                let stub = self.fail_stub("L1021", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
-                self.a.cmp_ri(W64, Rax, 255);
-                self.a.jcc(Cond::A, stub);
-                self.a.store(W64, Mem::Symbol(self.rt.exit_status, 0), Rax);
-                Ok(())
-            }
             "close_file" => {
                 let v = self.expr(arg)?;
                 if v.sc != Sc::Int {
@@ -172,7 +160,7 @@ impl<'p> Cg<'p> {
         Ok((p, n))
     }
 
-    /// `argument(k)`, `open_file(path)` (or `create_file`, `append_file`),
+    /// `open_file(path)` (or `create_file`, `append_file`),
     /// `read_chunk(file)`, `write_file(file, bytes)`, or `current_folder()`,
     /// built in `dest` (or a temporary).
     pub(super) fn io_obj_call(
@@ -209,7 +197,6 @@ impl<'p> Cg<'p> {
             None => ABase::At(self.temp_obj(sc, span)?),
         };
         match norm {
-            "argument" => self.io_argument(sc, t, dst, span)?,
             "open_file" | "create_file" | "append_file" => {
                 let (p, n) = path.expect("a path");
                 self.zero(dst, sc.size() as u64);
@@ -238,15 +225,13 @@ impl<'p> Cg<'p> {
                 self.io_failed(dst, error);
             }
             "current_folder" => {
-                let chunk = self.io_field(sc, "folder__byte_chunk");
-                let chunk_sc = self.io_type("byte_chunk", span)?;
-                let bytes = chunk + self.io_field(chunk_sc, "bytes__bits8");
-                let size = chunk + self.io_field(chunk_sc, "size__count_i");
+                let bytes = self.io_field(sc, "folder__byte");
+                let size = self.io_field(sc, "folder_size__count_i");
                 let error = self.io_field(sc, "folder_error__file_error");
                 self.zero(dst, sc.size() as u64);
                 self.addr_of(Rcx, dst);
                 self.a.alu_ri(Alu::Add, W64, Rcx, bytes);
-                self.a.mov_ri(W32, Rdx, CHUNK as i32);
+                self.a.mov_ri(W32, Rdx, FOLDER as i32);
                 let folder = self.io_routine(|io| io.folder);
                 self.a.call(folder);
                 // FOUND (0) with the size, or FAILED (1) with its error.
@@ -259,10 +244,8 @@ impl<'p> Cg<'p> {
                 self.io_failed(dst, error);
             }
             _ => {
-                let chunk = self.io_field(sc, "chunk__byte_chunk");
-                let chunk_sc = self.io_type("byte_chunk", span)?;
-                let bytes = chunk + self.io_field(chunk_sc, "bytes__bits8");
-                let size = chunk + self.io_field(chunk_sc, "size__count_i");
+                let bytes = self.io_field(sc, "data__byte");
+                let size = self.io_field(sc, "size__count_i");
                 let error = self.io_field(sc, "read_error__file_error");
                 self.zero(dst, sc.size() as u64);
                 self.a.load(W64, Rcx, t.mem(0));
@@ -325,10 +308,19 @@ impl<'p> Cg<'p> {
         self.a.bind(done);
     }
 
-    /// `argument(k)` into the `Byte_Chunk` at `dst`; `k` is in `t`.
-    fn io_argument(&mut self, sc: Sc, t: Loc, dst: ABase, span: Span) -> CR<()> {
-        let bytes = self.io_field(sc, "bytes__bits8");
-        let size = self.io_field(sc, "size__count_i");
+    /// `argument(k)`: a view of the argument's bytes, copied into a buffer
+    /// of this call site's own (static memory: no recursion, R5, and a view
+    /// is read where it is written, so the buffer's last view is no longer
+    /// read when the call site runs again).
+    pub(super) fn io_argument(&mut self, args: &'p [Expr], span: Span) -> CR<ArrRef> {
+        let v = self.expr(&args[0])?;
+        if v.sc != Sc::Int {
+            return Err(unsupported(args[0].span, "a whole number is needed here"));
+        }
+        let t = self.temp();
+        self.a.store(W64, t.mem(0), Rax);
+        let buffer = self.img.bss(CHUNK as u32, 16);
+        let length = self.temp();
         // The position must name an argument (the VM's message).
         let msg = format!(
             "argument {} doesn't exist: the program has {} argument(s)",
@@ -348,21 +340,19 @@ impl<'p> Cg<'p> {
         self.a.jcc(Cond::S, missing);
         self.a.cmp_rr(W64, Rax, R8);
         self.a.jcc(Cond::Ge, missing);
-        self.zero(dst, sc.size() as u64);
         self.a.load(W64, Rcx, t.mem(0));
-        self.addr_of(Rdx, dst);
-        self.a.alu_ri(Alu::Add, W64, Rdx, bytes);
+        self.a.lea(Rdx, Mem::Symbol(buffer, 0));
         let copy = self.io_routine(|io| io.arg_copy);
         self.a.call(copy);
-        let msg = format!(
-            "argument {} is longer than a Byte_Chunk ({CHUNK} bytes)",
-            ph('d', 0)
-        );
+        let msg = format!("argument {} is longer than 65_536 bytes", ph('d', 0));
         let long = self.fail_stub("L1011", span, &msg, vec![Pre::Load(Rdx, t)]);
         self.a.cmp_ri(W64, Rax, -1);
         self.a.jcc(Cond::E, long);
-        self.addr_of(Rcx, dst);
-        self.a.store(W64, Mem::Base(Rcx, size), Rax);
-        Ok(())
+        self.a.store(W64, length.mem(0), Rax);
+        Ok(ArrRef {
+            base: ABase::At(Loc::Sym(buffer, 0)),
+            elem: Sc::Bits(8),
+            dims: vec![DimV::At(length)],
+        })
     }
 }

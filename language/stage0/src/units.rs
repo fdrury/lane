@@ -2681,7 +2681,12 @@ impl UnitChecker {
         let arg = |k: usize| units.get(k).cloned().unwrap_or(U::Skip);
         match name {
             "file_length" | "character_code" => count_u(),
-            "character_from_code" | "to_bits8" | "to_bits16" | "to_bits32" | "to_bits64" => {
+            "character_from_code"
+            | "to_bits8"
+            | "to_bits16"
+            | "to_bits32"
+            | "to_bits64"
+            | "to_byte" => {
                 if let Some(a) = args.first() {
                     self.store(
                         &count_u(),

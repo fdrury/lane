@@ -634,7 +634,10 @@ pub struct Stmt {
 
 #[derive(Debug, Clone)]
 pub struct Function {
-    /// `None` means a procedure (no result).
+    /// A procedure (R37): it may have effects. A function is pure.
+    pub is_procedure: bool,
+    /// The result's name, which is the function's or procedure's own name
+    /// (R66); `None` for a procedure with no result (its name has no unit).
     pub result: Option<Name>,
     pub name: Name,
     pub params: Vec<Param>,
@@ -721,14 +724,23 @@ pub struct UnitDecl {
 }
 
 /// One member of an outcome: `WIRE__PARSED_LINE gives instruction__instruction,`
-/// carries one payload value; `MALFORMED__PARSED_LINE,` carries none (R38).
+/// carries one payload value; `DATA__READ_RESULT gives (data__byte[65_536],
+/// size__count_i range 1 to 65_536),` carries two; `MALFORMED__PARSED_LINE,`
+/// carries none (R38).
 #[derive(Debug, Clone)]
 pub struct OutcomeMember {
     pub name: Name,
-    /// The payload's name, read as a field of the outcome value inside the
-    /// member's `on` branch (`line__parsed_line.instruction__instruction`).
-    pub payload: Option<Name>,
-    /// A whole-number payload's range (R22), after its name.
+    /// The payloads, in order: each read as a field of the outcome value
+    /// inside the member's `on` branch (`line__parsed_line.instruction__instruction`).
+    pub payloads: Vec<Payload>,
+}
+
+/// A payload of an outcome member: a name, constant array sizes, and a
+/// whole number's range (R22), as a record field has.
+#[derive(Debug, Clone)]
+pub struct Payload {
+    pub name: Name,
+    pub dims: Vec<Expr>,
     pub range: Option<RangeSpec>,
 }
 

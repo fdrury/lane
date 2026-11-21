@@ -170,7 +170,7 @@ Proposed: UPPER for fixed values, everything else lower.
 
 #### LN-004: Case-insensitive names clash
 - Status: decision needed
-- Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples)
+- Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples); procedure results (LN-252: `cat`'s `copied__exit_status_i` and its caller's variable)
 - Rules: R28, R73, R97; L0410, L0604, L0607
 
 A module constant `TOTAL__TEASPOONS_I` and a parameter
@@ -1322,7 +1322,9 @@ text fits 52, precondition 45, bit width 39, shift 14, character code
 operands' ranges (R86); bounds checks with index ranges proven against
 array sizes (most indices are `first + i` with `i` ranged); file and
 argument checks are LN-223; full collections are LN-032; contracts
-LN-150. `false` fails on one argument-position check alone.
+LN-150. `false` failed on one check alone, `set_exit_status`'s range
+(listed as an argument position); since its status is its start's
+result, `range 1 to 1` (LN-197), it passes too.
 
 #### LN-222: A collection can't be emptied with `{}` by assignment
 - Status: decision needed
@@ -1353,6 +1355,55 @@ built-ins that give outcomes (`open_file`, LN-167) and handles every
 failure; (b) checks at an entry point are listed as validation and
 allowed. Recommendation: (a), which keeps "certified" meaning no
 inserted stop at all.
+
+#### LN-260: The start's name changes with its result
+- Status: open
+- Source: LN-197 build (`projects/coreutils/tests/compare.sh`)
+- Rules: R37, R45, R66; LN-249
+
+A start that gives the exit status carries its unit in its name
+(`main__exit_status_i`), and one that gives nothing doesn't (`main`, for
+`true` and `echo`). So `--start` differs between tools, and
+`compare.sh` finds each tool's start by searching its source. The bakery
+naming each program's start (R45, proposal section 3.5) removes the
+guess; until then a script must know the start's name.
+
+#### LN-261: A byte and a bit pattern still mix through whole arrays and results
+- Status: open
+- Source: LN-246 build
+- Rules: R63, R100; L0835
+
+The checker keeps bytes apart (L0835) wherever it knows an expression's
+unit from a name: a variable, a parameter, an element, a field, or a call
+whose name gives a byte. An array passed whole to a `name__bits8[]`
+parameter, or a `__bits8` function's result stored in a byte, is not
+refused, and every engine holds both as 8-bit patterns, so nothing stops
+it when the program runs. Proposed: compare the element units of array
+arguments, results, and stores in the checker, as single values are.
+
+#### LN-262: A byte prints as a bit pattern
+- Status: open
+- Source: LN-246 build
+- Rules: R21, R63
+
+`print(b)` on a byte writes `0x41`, as for a `bits8`, because every
+engine holds a byte as an 8-bit pattern; `print(to_count(b))` writes
+`65`. Options: (a) print a byte in decimal, its value, which needs the
+engines to tell a byte from a bit pattern; (b) refuse `print` of a byte
+(bytes are written with `write_output`, which writes the byte itself).
+
+#### LN-263: Each `argument(k)` has its own 64 KiB buffer natively
+- Status: open
+- Source: LN-246 build (`projects/coreutils/tail.lane`)
+- Rules: R5, R84
+
+A native `argument(k)` is a view of a copy of the argument in a 64 KiB
+buffer of its call site's own (static memory: nothing recurses, and a
+view is read where it is written). `tail` has 42 call sites, so 2.6 MiB
+of zeroed memory. On Linux the view could point into `argv` itself; on
+Windows the arguments could be converted from UTF-16 once, at the first
+call, into one buffer sized from the command line (at most 32_767 UTF-16
+units, so 96 KiB of UTF-8).
 
 ## Compiler and checker
 
@@ -2032,8 +2083,9 @@ owner to redesign, ideally as standard-library modules (R72), so each is
 - Rules: R45, R72
 
 `argument_count()` and `argument(position)` are built-ins rather than a
-parameter of `main`, so any procedure can read them. An argument longer
-than a 64 KiB chunk stops with L1011.
+parameter of the start, so any procedure can read them. `argument(k)` is
+a view of the argument's bytes (`byte`, LN-246); one longer than 65_536
+bytes stops with L1011.
 
 #### LN-164: The exit status (provisional)
 - Status: decision needed

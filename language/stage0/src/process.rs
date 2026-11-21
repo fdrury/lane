@@ -1,13 +1,16 @@
-//! The process interface (provisional, design notes 13.10): the program's
-//! arguments, standard input and output as bytes, files opened, created,
-//! or appended to by name, the current folder, and the exit status. The VM and the tree-walker share this, as they
+//! The process interface (design notes 13.10): the program's arguments,
+//! standard input and output as bytes, files opened, created, or appended
+//! to by name, and the current folder. The exit status is the start
+//! procedure's result (R37). The VM and the tree-walker share this, as they
 //! share `collections.rs`; the native back end compiles the same built-ins
 //! (`native/codegen/io.rs`).
 //!
 //! The types these built-ins give are declared once, in Lane, in the
 //! language's own recipe ([`RECIPE`]), which every program reads before its
-//! own recipes. Raw bytes are `bits8`: Lane text is 7-bit ASCII (R21), and a
-//! tool such as `cat` passes any byte through.
+//! own recipes. Raw data is an array of `byte` (LN-246): Lane text is 7-bit
+//! ASCII (R21), and a tool such as `cat` passes any byte through. A byte is
+//! held as an 8-bit pattern by every engine; the checker keeps the two
+//! apart (`units.rs`).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -16,17 +19,25 @@ use std::rc::Rc;
 use crate::interp::{rt, RecordInfo, RecordValue, Value, R};
 use crate::span::Span;
 
-/// The bytes a `Byte_Chunk` holds: what one `read_chunk` reads at most,
-/// and the longest argument.
+/// What one `read_chunk` reads at most (the size of `data__byte`), and the
+/// longest argument.
 pub const CHUNK: usize = 65536;
+
+/// The longest path `current_folder` gives (the size of `folder__byte`):
+/// Linux's `PATH_MAX`.
+pub const FOLDER: usize = 4096;
 
 /// The name diagnostics give the language's recipe.
 pub const RECIPE_FILE: &str = "lane.recipe";
 
-/// The types the language provides (provisional).
-pub const RECIPE: &str = "// The language's own recipe: the types its built-ins give (provisional).
+/// The types the language provides.
+pub const RECIPE: &str = "// The language's own recipe: the types its built-ins give.
 
-// Why a file can't be opened or read.
+// The status a program exits with, 0 to 255: the start procedure's result,
+// if it gives one (`procedure main__exit_status_i(void) range 0 to 1`).
+unit exit_status;
+
+// Why a file can't be opened or read (provisional).
 choice File_Error {
     NOT_FOUND__FILE_ERROR,
     PERMISSION_DENIED__FILE_ERROR,
@@ -36,19 +47,15 @@ choice File_Error {
     NO_SPACE__FILE_ERROR,
 }
 
-// Up to 65_536 bytes, of which the first `size__count_i` are used.
-record Byte_Chunk {
-    bytes__bits8[65_536];
-    size__count_i range 0 to 65_536;
-}
-
 outcome Open_Result {
     OPENED__OPEN_RESULT gives file__count_i range 0 to 9_223_372_036_854_775_807,
     FAILED__OPEN_RESULT gives open_error__file_error,
 }
 
+// A read: DATA with the bytes, of which the first `size__count_i` were
+// filled, the end, or why it failed.
 outcome Read_Result {
-    DATA__READ_RESULT gives chunk__byte_chunk,
+    DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1 to 65_536),
     ENDED__READ_RESULT,
     FAILED__READ_RESULT gives read_error__file_error,
 }
@@ -58,8 +65,10 @@ outcome Write_Result {
     FAILED__WRITE_RESULT gives write_error__file_error,
 }
 
+// The current folder: FOUND with its path, the first
+// `folder_size__count_i` bytes of `folder__byte`, or why it can't be found.
 outcome Folder_Result {
-    FOUND__FOLDER_RESULT gives folder__byte_chunk,
+    FOUND__FOLDER_RESULT gives (folder__byte[4096], folder_size__count_i range 1 to 4096),
     FAILED__FOLDER_RESULT gives folder_error__file_error,
 }
 ";
@@ -80,7 +89,6 @@ pub const NAMES: &[&str] = &[
     "argument",
     "write_output",
     "write_error",
-    "set_exit_status",
     "standard_input",
     "open_file",
     "read_chunk",
@@ -100,7 +108,8 @@ pub struct Process<'a> {
     pub arguments: Vec<Vec<u8>>,
     input: Box<dyn Read + 'a>,
     error: Box<dyn Write + 'a>,
-    /// The status to exit with when the program ends normally.
+    /// The status to exit with when the program ends normally: the start
+    /// procedure's result, or 0.
     pub exit_status: u8,
     files: HashMap<i128, std::fs::File>,
     next_file: i128,
@@ -168,13 +177,9 @@ impl<'a> Process<'a> {
                     return Err(no_argument(k, count as i128, span));
                 };
                 if bytes.len() > CHUNK {
-                    return Err(rt(
-                        "L1011",
-                        span,
-                        format!("argument {k} is longer than a Byte_Chunk ({CHUNK} bytes)"),
-                    ));
+                    return Err(long_argument(k, span));
                 }
-                Ok(Some(chunk(&record("byte_chunk"), bytes)))
+                Ok(Some(byte_array(bytes, bytes.len())))
             }
             "write_output" => {
                 let bytes = bytes_of(&args[0], name, span)?;
@@ -187,11 +192,6 @@ impl<'a> Process<'a> {
                 // Errors are ignored, as for `print`: there is nowhere left
                 // to report them.
                 let _ = self.error.write_all(&bytes);
-                Ok(None)
-            }
-            "set_exit_status" => {
-                let status = int(&args[0])?;
-                self.exit_status = u8::try_from(status).map_err(|_| bad_status(status, span))?;
                 Ok(None)
             }
             "standard_input" => Ok(Some(Value::Int(STANDARD_INPUT))),
@@ -216,11 +216,11 @@ impl<'a> Process<'a> {
                         self.next_file += 1;
                         self.files.insert(file, f);
                         let payload = ("file__count_i", Value::Int(file));
-                        member(&info, 0, "OPENED__OPEN_RESULT", Some(payload))
+                        member(&info, 0, "OPENED__OPEN_RESULT", &[payload])
                     }
                     Err(e) => {
                         let payload = ("open_error__file_error", file_error(&e));
-                        member(&info, 1, "FAILED__OPEN_RESULT", Some(payload))
+                        member(&info, 1, "FAILED__OPEN_RESULT", &[payload])
                     }
                 }))
             }
@@ -233,10 +233,10 @@ impl<'a> Process<'a> {
                     None => Err(std::io::Error::other("not an open file")),
                 };
                 Ok(Some(match written {
-                    Ok(()) => member(&info, 0, "WRITTEN__WRITE_RESULT", None),
+                    Ok(()) => member(&info, 0, "WRITTEN__WRITE_RESULT", &[]),
                     Err(e) => {
                         let payload = ("write_error__file_error", file_error(&e));
-                        member(&info, 1, "FAILED__WRITE_RESULT", Some(payload))
+                        member(&info, 1, "FAILED__WRITE_RESULT", &[payload])
                     }
                 }))
             }
@@ -247,25 +247,25 @@ impl<'a> Process<'a> {
                     None => std::env::current_dir(),
                 };
                 let bytes = folder.map(|f| bytes_from(&f)).and_then(|b| {
-                    if b.len() > CHUNK {
-                        Err(std::io::Error::other("longer than a Byte_Chunk"))
+                    if b.len() > FOLDER {
+                        Err(std::io::Error::other("longer than folder__byte"))
                     } else {
                         Ok(b)
                     }
                 });
                 Ok(Some(match bytes {
-                    Ok(b) => {
-                        let data = chunk(&record("byte_chunk"), &b);
-                        member(
-                            &info,
-                            0,
-                            "FOUND__FOLDER_RESULT",
-                            Some(("folder__byte_chunk", data)),
-                        )
-                    }
+                    Ok(b) => member(
+                        &info,
+                        0,
+                        "FOUND__FOLDER_RESULT",
+                        &[
+                            ("folder__byte", byte_array(&b, FOLDER)),
+                            ("folder_size__count_i", Value::Int(b.len() as i128)),
+                        ],
+                    ),
                     Err(e) => {
                         let payload = ("folder_error__file_error", file_error(&e));
-                        member(&info, 1, "FAILED__FOLDER_RESULT", Some(payload))
+                        member(&info, 1, "FAILED__FOLDER_RESULT", &[payload])
                     }
                 }))
             }
@@ -287,19 +287,19 @@ impl<'a> Process<'a> {
                     }
                 };
                 Ok(Some(match got {
-                    Ok(0) => member(&info, 1, "ENDED__READ_RESULT", None),
-                    Ok(n) => {
-                        let data = chunk(&record("byte_chunk"), &buffer[..n]);
-                        member(
-                            &info,
-                            0,
-                            "DATA__READ_RESULT",
-                            Some(("chunk__byte_chunk", data)),
-                        )
-                    }
+                    Ok(0) => member(&info, 1, "ENDED__READ_RESULT", &[]),
+                    Ok(n) => member(
+                        &info,
+                        0,
+                        "DATA__READ_RESULT",
+                        &[
+                            ("data__byte", byte_array(&buffer[..n], CHUNK)),
+                            ("size__count_i", Value::Int(n as i128)),
+                        ],
+                    ),
                     Err(e) => {
                         let payload = ("read_error__file_error", file_error(&e));
-                        member(&info, 2, "FAILED__READ_RESULT", Some(payload))
+                        member(&info, 2, "FAILED__READ_RESULT", &[payload])
                     }
                 }))
             }
@@ -323,17 +323,17 @@ pub fn no_argument(k: i128, count: i128, span: Span) -> crate::diag::Diagnostic 
     .with_help("argument positions count from 0; check `argument_count()` first")
 }
 
-/// L1021: an exit status outside 0..255.
-pub fn bad_status(status: i128, span: Span) -> crate::diag::Diagnostic {
+/// L1011: an argument longer than [`CHUNK`] bytes.
+pub fn long_argument(k: i128, span: Span) -> crate::diag::Diagnostic {
     rt(
-        "L1021",
+        "L1011",
         span,
-        format!("exit status {status} is outside 0..255"),
+        format!("argument {k} is longer than 65_536 bytes"),
     )
 }
 
-/// The bytes a write or a path stands for: a `bits8` array (or view) or
-/// value, text, a character, or a whole number in decimal.
+/// The bytes a write or a path stands for: a `byte` or `bits8` array (or
+/// view) or value, text, a character, or a whole number in decimal.
 fn bytes_of(v: &Value, name: &str, span: Span) -> R<Vec<u8>> {
     let byte = |v: &Value| match v {
         Value::Char(c) => Some(*c),
@@ -355,7 +355,7 @@ fn bytes_of(v: &Value, name: &str, span: Span) -> R<Vec<u8>> {
             "L1010",
             span,
             format!(
-                "`{name}` takes bytes (`bits8`), text, a character, or a number, not a {}",
+                "`{name}` takes bytes (`byte` or `bits8`), text, a character, or a number, not a {}",
                 v.kind()
             ),
         )
@@ -404,8 +404,9 @@ fn file_error(e: &std::io::Error) -> Value {
     }
 }
 
-/// A `Byte_Chunk` holding `bytes` (at most [`CHUNK`]), zero after them.
-fn chunk(info: &Rc<RecordInfo>, bytes: &[u8]) -> Value {
+/// An array of `size` bytes holding `bytes` (at most `size`), zero after
+/// them. A byte is held as an 8-bit pattern.
+fn byte_array(bytes: &[u8], size: usize) -> Value {
     let mut items: Vec<Value> = bytes
         .iter()
         .map(|b| Value::Bits {
@@ -413,29 +414,26 @@ fn chunk(info: &Rc<RecordInfo>, bytes: &[u8]) -> Value {
             width: 8,
         })
         .collect();
-    items.resize(CHUNK, Value::Bits { value: 0, width: 8 });
-    Value::Record(Rc::new(RecordValue {
-        info: info.clone(),
-        fields: vec![Value::array(items), Value::Int(bytes.len() as i128)],
-    }))
+    items.resize(size, Value::Bits { value: 0, width: 8 });
+    Value::array(items)
 }
 
 /// An outcome (lowered to its record, `outcomes.rs`): member number `k`,
-/// named `member`, with its payload field and value, if it has one. The
-/// other payloads stay null, as in an outcome literal.
-fn member(info: &Rc<RecordInfo>, k: usize, member: &str, payload: Option<(&str, Value)>) -> Value {
+/// named `member`, with its payload fields and values. The other payloads
+/// stay null, as in an outcome literal.
+fn member(info: &Rc<RecordInfo>, k: usize, member: &str, payloads: &[(&str, Value)]) -> Value {
     let mut fields = vec![Value::Null; info.fields.len()];
     fields[0] = Value::Choice {
         index: k as u32,
         member: Rc::from(member),
     };
-    if let Some((field, value)) = payload {
+    for (field, value) in payloads {
         let at = info
             .fields
             .iter()
             .position(|f| f == field)
             .unwrap_or_else(|| panic!("`{}` has a field `{field}`", info.name));
-        fields[at] = value;
+        fields[at] = value.clone();
     }
     Value::Record(Rc::new(RecordValue {
         info: info.clone(),
@@ -457,7 +455,7 @@ mod tests {
     variable got__read_result := read_chunk(standard_input());
     start context_got on got__read_result {
         DATA__READ_RESULT {
-            return got__read_result.chunk__byte_chunk.size__count_i;
+            return got__read_result.size__count_i;
         }
         ENDED__READ_RESULT, FAILED__READ_RESULT {
             return 0;
@@ -472,14 +470,61 @@ procedure main(void) {
 ";
         assert_eq!(codes(in_function), ["L0622"]);
         // The language's types are there for every program to use.
-        let in_procedure = "procedure main(void) {
-    constant WORD__BYTE_CHUNK := argument(0);
-    write_output(WORD__BYTE_CHUNK.bytes__bits8[first for WORD__BYTE_CHUNK.size__count_i]);
-    set_exit_status(argument_count());
-    return;
+        let in_procedure = "procedure main__exit_status_i(void) range 0 to 1 {
+    variable got__read_result := read_chunk(standard_input());
+    write_output(argument(0));
+    start context_got on got__read_result {
+        DATA__READ_RESULT {
+            write_output(got__read_result.data__byte[first for got__read_result.size__count_i]);
+            return 0;
+        }
+        ENDED__READ_RESULT, FAILED__READ_RESULT {
+            return 1;
+        }
+    } end context_got
 }
 ";
         assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));
+        // A built-in procedure's result is the whole value of a statement
+        // (R37), and the old status built-in names its replacement.
+        let misused = "procedure main(void) {
+    print(read_chunk(standard_input()) == read_chunk(standard_input()));
+    set_exit_status(1);
+    return;
+}
+";
+        assert_eq!(codes(misused), ["L0630", "L0832", "L0630", "L0632"]);
+    }
+
+    #[test]
+    fn bytes_are_data() {
+        let src = "procedure main(void) {
+    variable b__byte := to_byte(\"a\");
+    variable c__bits8 := 0x1;
+    variable n__count_i range 0 to 255 := to_count(b__byte);
+    print(b__byte == to_byte(n__count_i));
+    print(b__byte + b__byte);
+    print(b__byte == c__bits8);
+    print(b__byte == \"a\");
+    c__bits8 := b__byte;
+    b__byte := 1;
+    return;
+}
+";
+        let found: Vec<(&str, u32)> = crate::check_source(src)
+            .iter()
+            .map(|d| (d.code, d.span.line))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("L0835", 6),
+                ("L0835", 7),
+                ("L0835", 8),
+                ("L0835", 9),
+                ("L0835", 10)
+            ]
+        );
     }
 
     #[test]
