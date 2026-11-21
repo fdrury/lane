@@ -2851,8 +2851,8 @@ enum Stored {
 }
 
 /// What the engines compute for a conversion by `factor` then `offset`:
-/// `(value * num + add) / den`, over the least common denominator, if
-/// each fits 64 bits.
+/// `(value * num + add) / den` (`semantics::convert`, one operation on
+/// every engine), over the least common denominator, if each fits 64 bits.
 fn runnable(factor: Ratio, offset: Ratio) -> Option<(i64, i64, i64)> {
     let den = (factor.den / gcd(factor.den, offset.den).max(1)).checked_mul(offset.den)?;
     let num = factor.num.checked_mul(den / factor.den)?;

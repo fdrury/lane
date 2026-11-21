@@ -23,7 +23,7 @@ use crate::span::Span;
 /// still a copy as far as any program can tell.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
-    Int(i128),
+    Int(i64),
     Char(u8),
     Bool(bool),
     /// A bit pattern of `width` bits (8/16/32/64). Width 0 marks a literal
@@ -232,7 +232,7 @@ pub(crate) fn label_matches(label: &OnLabel, v: &Value) -> bool {
 
 /// One step into a value: an array element or a record field.
 pub(crate) enum Step {
-    Index(i128),
+    Index(i64),
     Field(String),
 }
 
@@ -248,7 +248,7 @@ pub(crate) fn navigate<'v>(mut v: &'v Value, steps: &[Step], span: Span) -> R<&'
 }
 
 /// L1001's message: the positions an array has, or that it has none.
-pub(crate) fn outside(i: i128, len: usize) -> String {
+pub(crate) fn outside(i: i64, len: usize) -> String {
     if len == 0 {
         format!("index {i} is outside an empty array")
     } else {
@@ -449,7 +449,7 @@ pub struct Interp<'a> {
     base_dir: PathBuf,
     out: &'a mut dyn Write,
     /// Active contexts and how many times each has restarted (R77).
-    restart_counts: Vec<(String, i128)>,
+    restart_counts: Vec<(String, i64)>,
     /// Arguments, standard input and error, and the exit status.
     pub process: crate::process::Process<'a>,
 }
@@ -591,7 +591,7 @@ impl<'a> Interp<'a> {
 
     /// A collection's starting value: empty (`{}`), the listed items, or a
     /// copy of another collection.
-    fn make_collection(&mut self, spec: Spec, capacity: i128, init: &Init, span: Span) -> R<Value> {
+    fn make_collection(&mut self, spec: Spec, capacity: i64, init: &Init, span: Span) -> R<Value> {
         if capacity <= 0 {
             return Err(rt("L0615", span, "a capacity must be positive"));
         }
@@ -879,7 +879,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i128], span: Span) -> R<&'v Value> {
+    pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i64], span: Span) -> R<&'v Value> {
         for &i in indices {
             match v {
                 Value::Array(items) => {
@@ -1342,7 +1342,7 @@ impl<'a> Interp<'a> {
                     }
                 }
                 let got = match at {
-                    Value::Array(items) => items.len() as i128,
+                    Value::Array(items) => items.len() as i64,
                     _ => -1,
                 };
                 if got != want {
@@ -1422,7 +1422,7 @@ impl<'a> Interp<'a> {
     }
 
     fn call_builtin(&mut self, name: &str, args: &[Expr], span: Span) -> R<Option<Value>> {
-        let int_arg = |it: &mut Self, i: usize| -> R<i128> { it.int(&args[i]) };
+        let int_arg = |it: &mut Self, i: usize| -> R<i64> { it.int(&args[i]) };
         if crate::process::NAMES.contains(&name) {
             let mut values = Vec::new();
             for a in args {
@@ -1455,14 +1455,14 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 if name == "file_length" {
-                    return Ok(Some(Value::Int(bytes.len() as i128)));
+                    return Ok(Some(Value::Int(bytes.len() as i64)));
                 }
                 Ok(Some(Value::array(
                     bytes.into_iter().map(Value::Char).collect(),
                 )))
             }
             "character_code" => match self.eval(&args[0])? {
-                Value::Char(c) => Ok(Some(Value::Int(c as i128))),
+                Value::Char(c) => Ok(Some(Value::Int(c as i64))),
                 v => Err(rt(
                     "L1010",
                     args[0].span,
@@ -1499,7 +1499,7 @@ impl<'a> Interp<'a> {
                 Ok(Some(to_byte(v, args[0].span)?))
             }
             "to_count" => match self.eval(&args[0])? {
-                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),
+                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i64))),
                 // A whole number in any unit: the same number, as a count.
                 Value::Int(n) => Ok(Some(Value::Int(n))),
                 v => Err(rt(
@@ -1510,9 +1510,9 @@ impl<'a> Interp<'a> {
             },
             "absolute_value" => {
                 let a = int_arg(self, 0)?;
-                a.checked_abs()
+                crate::semantics::absolute(a)
                     .map(|v| Some(Value::Int(v)))
-                    .ok_or_else(|| rt("L1009", span, "overflow"))
+                    .map_err(|f| rt(f.code(), span, f.message()))
             }
             _ => Err(rt("L0605", span, format!("unknown built-in `{name}`"))),
         }
@@ -1520,7 +1520,7 @@ impl<'a> Interp<'a> {
 
     // ----- expressions -----------------------------------------------------
 
-    fn int(&mut self, e: &Expr) -> R<i128> {
+    fn int(&mut self, e: &Expr) -> R<i64> {
         match self.eval(e)? {
             Value::Int(i) => Ok(i),
             v => Err(rt(
@@ -1533,10 +1533,10 @@ impl<'a> Interp<'a> {
 
     /// An index: a whole number, or a choice member, whose position in its
     /// choice indexes an array declared with that choice (R102).
-    fn position(&mut self, e: &Expr) -> R<i128> {
+    fn position(&mut self, e: &Expr) -> R<i64> {
         match self.eval(e)? {
             Value::Int(i) => Ok(i),
-            Value::Choice { index, .. } => Ok(index as i128),
+            Value::Choice { index, .. } => Ok(index as i64),
             v => Err(rt(
                 "L1010",
                 e.span,
@@ -1668,13 +1668,13 @@ impl<'a> Interp<'a> {
             // gives 0 (every bit falls off); rotating by n is rotating by
             // n mod width.
             let m = mask(wa);
-            if n >= wa as i128 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
+            if n >= wa as i64 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
                 return Ok(Value::Bits {
                     value: 0,
                     width: wa,
                 });
             }
-            let n = (n % wa as i128) as u32;
+            let n = (n % wa as i64) as u32;
             let value = match op {
                 BinOp::ShiftLeft => (a << n) & m,
                 BinOp::ShiftRight => a >> n,
@@ -1758,7 +1758,7 @@ impl<'a> Interp<'a> {
     /// (L1020). `null` passes.
     pub(crate) fn range_check(v: Value, low: i64, high: i64, dest: &str, span: Span) -> R<Value> {
         if let Value::Int(n) = v {
-            if n < i128::from(low) || n > i128::from(high) {
+            if n < i64::from(low) || n > i64::from(high) {
                 return Err(rt(
                     "L1020",
                     span,
@@ -1795,18 +1795,15 @@ impl<'a> Interp<'a> {
                 ))
             }
         };
-        let overflow = || {
-            rt(
-                "L1009",
-                span,
-                format!("arithmetic overflow converting {from} to {to}"),
-            )
-        };
-        let p = x
-            .checked_mul(num as i128)
-            .and_then(|p| p.checked_add(add as i128))
-            .ok_or_else(overflow)?;
-        Ok(Value::Int(rounding.divide(p, den as i128)))
+        crate::semantics::convert(x, num, add, den, rounding)
+            .map(Value::Int)
+            .map_err(|f| {
+                rt(
+                    f.code(),
+                    span,
+                    format!("{} converting {from} to {to}", f.message()),
+                )
+            })
     }
 
     fn eval(&mut self, e: &Expr) -> R<Value> {
@@ -1839,10 +1836,23 @@ impl<'a> Interp<'a> {
                     None => checked,
                 }
             }
-            ExprKind::Int(s) => s
-                .parse::<i128>()
+            ExprKind::Int(s) => crate::semantics::literal(s)
                 .map(Value::Int)
-                .map_err(|_| rt("L1009", e.span, "number too large")),
+                .ok_or_else(|| rt("L1009", e.span, "number too large")),
+            // `-9_223_372_036_854_775_808`: the smallest whole number, whose
+            // digits alone don't fit.
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } if matches!(&operand.kind, ExprKind::Int(s) if crate::semantics::negative_literal(s).is_some()) =>
+            {
+                let ExprKind::Int(s) = &operand.kind else {
+                    unreachable!()
+                };
+                Ok(Value::Int(
+                    crate::semantics::negative_literal(s).expect("matched"),
+                ))
+            }
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Bits(v) => Ok(Value::Bits {
                 value: *v,
@@ -1982,13 +1992,13 @@ impl<'a> Interp<'a> {
                 if let Value::Collection(c) = value {
                     // R58: the capacity, or how many items are in it now.
                     let n = if *used { c.len() } else { c.capacity };
-                    return Ok(Value::Int(n as i128));
+                    return Ok(Value::Int(n as i64));
                 }
                 let Value::Array(items) = value else {
                     return Err(rt("L1010", base.span, "`.length` needs an array"));
                 };
                 if !*used {
-                    return Ok(Value::Int(items.len() as i128));
+                    return Ok(Value::Int(items.len() as i64));
                 }
                 // Used length of padded text: up to the last non-space (R21).
                 let mut n = items.len();
@@ -2002,7 +2012,7 @@ impl<'a> Interp<'a> {
                         "`.size()` is for text; use `.length`",
                     ));
                 }
-                Ok(Value::Int(n as i128))
+                Ok(Value::Int(n as i64))
             }
             ExprKind::Restarts(ctx) => self
                 .restart_counts
@@ -2015,7 +2025,7 @@ impl<'a> Interp<'a> {
                 .call(callee, args, e.span)?
                 .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),
             ExprKind::Unary { op, operand } => match (op, self.eval(operand)?) {
-                (UnOp::Neg, Value::Int(i)) => Ok(Value::Int(-i)),
+                (UnOp::Neg, Value::Int(i)) => negate(i, e.span),
                 (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                 (UnOp::Not, Value::Bits { value, width }) if width != 0 => Ok(Value::Bits {
                     value: !value & mask(width),
@@ -2077,24 +2087,9 @@ impl<'a> Interp<'a> {
                         ),
                     ));
                 };
-                let (a, b) = (*a, *b);
-                let v = match op {
-                    BinOp::Add => a.checked_add(b),
-                    BinOp::Sub => a.checked_sub(b),
-                    BinOp::Mul => a.checked_mul(b),
-                    BinOp::Div(rounding) => {
-                        if b == 0 {
-                            return Err(rt("L1002", span, "division by zero"));
-                        }
-                        // Whole-number division rounds as written after it
-                        // (R104); with no method, the checker proved it
-                        // exact.
-                        a.checked_div(b).map(|_| rounding.divide(a, b))
-                    }
-                    _ => unreachable!("an arithmetic operator"),
-                };
-                v.map(Value::Int)
-                    .ok_or_else(|| rt("L1009", span, "arithmetic overflow"))
+                // Whole-number division rounds as written after it (R104);
+                // with no method, the checker proved it exact.
+                arithmetic(*op, *a, *b, span)
             }
             BinOp::Rem | BinOp::Mod => {
                 let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
@@ -2104,16 +2099,7 @@ impl<'a> Interp<'a> {
                         format!("`{}` needs numbers", op.symbol()),
                     ));
                 };
-                if *b == 0 {
-                    return Err(rt("L1002", span, "division by zero"));
-                }
-                let r = a % b; // remainder: sign of a
-                let v = if *op == BinOp::Mod && r != 0 && ((r < 0) != (*b < 0)) {
-                    r + b // modulo: sign of b
-                } else {
-                    r
-                };
-                Ok(Value::Int(v))
+                arithmetic(*op, *a, *b, span)
             }
             BinOp::Xor
             | BinOp::ShiftLeft
@@ -2131,4 +2117,25 @@ impl<'a> Interp<'a> {
             BinOp::And | BinOp::Or => unreachable!(),
         }
     }
+}
+
+/// A whole-number operator on two whole numbers, by the one definition of
+/// arithmetic every engine shares (`semantics`, LN-350).
+pub(crate) fn arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> R<Value> {
+    match crate::semantics::binary(op, a, b) {
+        Some(Ok(v)) => Ok(Value::Int(v)),
+        Some(Err(f)) => Err(rt(f.code(), span, f.message())),
+        None => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` is not whole-number arithmetic", op.symbol()),
+        )),
+    }
+}
+
+/// `-a` on a whole number (`semantics::negate`).
+pub(crate) fn negate(a: i64, span: Span) -> R<Value> {
+    crate::semantics::negate(a)
+        .map(Value::Int)
+        .map_err(|f| rt(f.code(), span, f.message()))
 }

@@ -55,6 +55,7 @@ use crate::diag::{render_human, Diagnostic};
 use crate::interp::{mask, Interp, Value};
 use crate::names::{self, CollKind};
 use crate::ranges::Obligation;
+use crate::semantics::Fault;
 use crate::span::Span;
 
 use Reg::*;
@@ -4997,7 +4998,7 @@ impl<'p> Cg<'p> {
                 if self.proved(Obligation::Fits, "L1009 overflow", span) {
                     self.a.neg(W64, Rax);
                 } else {
-                    let stub = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
+                    let stub = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
                     self.a.neg(W64, Rax);
                     self.a.jcc(Cond::O, stub);
                 }
@@ -5387,7 +5388,7 @@ impl<'p> Cg<'p> {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
-                    .then(|| self.fail_stub("L1009", span, "arithmetic overflow", vec![]));
+                    .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
                 match op {
                     BinOp::Add => self.a.alu_rr(Alu::Add, W64, Rax, Rcx),
                     BinOp::Sub => self.a.alu_rr(Alu::Sub, W64, Rax, Rcx),
@@ -5399,12 +5400,12 @@ impl<'p> Cg<'p> {
             }
             BinOp::Div(rounding) => {
                 if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
-                    let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
+                    let zero = self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]);
                     self.a.test_rr(W64, Rcx, Rcx);
                     self.a.jcc(Cond::E, zero);
                 }
                 if !self.proved(Obligation::Fits, "L1009 overflow", span) {
-                    let overflow = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
+                    let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
                     let ok = self.a.new_label();
                     self.a.cmp_ri(W64, Rcx, -1);
                     self.a.jcc(Cond::Ne, ok);
@@ -5419,7 +5420,7 @@ impl<'p> Cg<'p> {
             }
             BinOp::Rem | BinOp::Mod => {
                 if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
-                    let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
+                    let zero = self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]);
                     self.a.test_rr(W64, Rcx, Rcx);
                     self.a.jcc(Cond::E, zero);
                 }
@@ -5695,7 +5696,7 @@ impl<'p> Cg<'p> {
                 Arg::S(v, t) if v.sc == Sc::Int => {
                     let t = *t;
                     let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
-                        .then(|| self.fail_stub("L1009", span, "overflow", vec![]));
+                        .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
                     let done = self.a.new_label();
                     let old = self.tag_item(Ins::MinMax);
                     self.a.load(W64, Rax, t.mem(0));

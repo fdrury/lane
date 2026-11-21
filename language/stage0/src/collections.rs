@@ -500,7 +500,7 @@ impl Collection {
     pub fn index_of(&self, item: Value, span: Span) -> R<Value> {
         let item = fit(self.spec.item, item, span)?;
         Ok(match self.search(&item, span)? {
-            Ok(at) => Value::Int(at as i128),
+            Ok(at) => Value::Int(at as i64),
             Err(_) => Value::Null,
         })
     }
@@ -622,8 +622,8 @@ pub fn items_of(v: Value, span: Span) -> R<Arr> {
 /// dimension, or a range's start and length (`None`: to the end).
 #[derive(Debug, Clone, Copy)]
 pub enum Cut {
-    Index(i128),
-    Range(i128, Option<i128>),
+    Index(i64),
+    Range(i64, Option<i64>),
 }
 
 /// A view's bracket, checked against its dimension.
@@ -644,7 +644,7 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
     let mut at = Some(base);
     for &cut in cuts {
         let n = match at {
-            Some(Value::Array(items)) => items.len() as i128,
+            Some(Value::Array(items)) => items.len() as i64,
             None => 0,
             Some(v) => {
                 return Err(rt(
@@ -670,7 +670,7 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
                     ));
                 }
                 let length = length.unwrap_or(n - start);
-                if length < 0 || start + length > n {
+                if length < 0 || length > n - start {
                     return Err(rt(
                         "L1001",
                         span,
@@ -934,7 +934,7 @@ pub fn starts_with(t: &Value, other: &Value, span: Span) -> R<bool> {
 /// `None` if there are no digits, or if they don't fit 64 bits
 /// (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807). Only those
 /// characters are read.
-pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
+pub fn parse_integer(t: &Value, span: Span) -> R<Option<i64>> {
     let t = TextRef::of(t, span)?;
     let mut bytes = Vec::new();
     for i in 0..t.len() {
@@ -952,9 +952,9 @@ pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
     if count == 0 {
         return Ok(None);
     }
-    // Digits that don't fit 64 bits are not a number either, on every
-    // engine (the VM's 128 bits would hold more): null, so the program
-    // validates input where it reads it (R100).
+    // Digits that don't fit 64 bits are not a number: null, so the program
+    // validates input where it reads it (R100). Counted exactly (in 128
+    // bits) up to just past the 64-bit range.
     let mut value: i128 = 0;
     for d in &digits[..count] {
         value = value * 10 + i128::from(d - b'0');
@@ -963,11 +963,11 @@ pub fn parse_integer(t: &Value, span: Span) -> R<Option<i128>> {
         }
     }
     let value = if negative { -value } else { value };
-    Ok(i64::try_from(value).ok().map(i128::from))
+    Ok(i64::try_from(value).ok())
 }
 
 /// `character_from_code(n)`: the ASCII character with code `n`.
-pub fn character_from_code(n: i128, span: Span) -> R<Value> {
+pub fn character_from_code(n: i64, span: Span) -> R<Value> {
     if (0..=127).contains(&n) {
         Ok(Value::Char(n as u8))
     } else {
@@ -1005,11 +1005,11 @@ pub fn read(m: Method, receiver: &Value, args: &[Value], span: Span) -> R<Value>
         Method::StartsWith => Ok(Value::Bool(starts_with(receiver, &arg(0), span)?)),
 
         Method::Find => Ok(match find(receiver, &arg(0), span)? {
-            Some(at) => Value::Int(at as i128),
+            Some(at) => Value::Int(at as i64),
             None => Value::Null,
         }),
         Method::FindLast => Ok(match find_last(receiver, &arg(0), span)? {
-            Some(at) => Value::Int(at as i128),
+            Some(at) => Value::Int(at as i64),
             None => Value::Null,
         }),
         Method::ParseInteger => Ok(match parse_integer(receiver, span)? {

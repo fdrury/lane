@@ -97,7 +97,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 /// The file number of standard input.
-const STANDARD_INPUT: i128 = 0;
+const STANDARD_INPUT: i64 = 0;
 
 /// What a running program sees of its process.
 pub struct Process<'a> {
@@ -112,8 +112,8 @@ pub struct Process<'a> {
     /// order (R122, `start::exit_codes`); empty for a start that gives
     /// nothing.
     pub exit_codes: Vec<u8>,
-    files: HashMap<i128, std::fs::File>,
-    next_file: i128,
+    files: HashMap<i64, std::fs::File>,
+    next_file: i64,
     /// The folder relative paths start from, if not the current one (for
     /// tests, which share one current folder).
     pub directory: Option<std::path::PathBuf>,
@@ -176,13 +176,13 @@ impl<'a> Process<'a> {
             records(name).unwrap_or_else(|| panic!("the language's recipe declares `{name}`"))
         };
         match name {
-            "argument_count" => Ok(Some(Value::Int(self.arguments.len() as i128))),
+            "argument_count" => Ok(Some(Value::Int(self.arguments.len() as i64))),
             "argument" => {
                 let k = int(&args[0])?;
                 let count = self.arguments.len();
                 let Some(bytes) = usize::try_from(k).ok().and_then(|k| self.arguments.get(k))
                 else {
-                    return Err(no_argument(k, count as i128, span));
+                    return Err(no_argument(k, count as i64, span));
                 };
                 if bytes.len() > CHUNK {
                     return Err(long_argument(k, span));
@@ -268,7 +268,7 @@ impl<'a> Process<'a> {
                         "FOUND__FOLDER_RESULT",
                         &[
                             ("folder__byte", byte_array(&b, FOLDER)),
-                            ("folder_size__count_i", Value::Int(b.len() as i128)),
+                            ("folder_size__count_i", Value::Int(b.len() as i64)),
                         ],
                     ),
                     Err(e) => {
@@ -302,7 +302,7 @@ impl<'a> Process<'a> {
                         "DATA__READ_RESULT",
                         &[
                             ("data__byte", byte_array(&buffer[..n], CHUNK)),
-                            ("size__count_i", Value::Int(n as i128)),
+                            ("size__count_i", Value::Int(n as i64)),
                         ],
                     ),
                     Err(e) => {
@@ -322,7 +322,7 @@ impl<'a> Process<'a> {
 }
 
 /// L1001: an argument position outside the arguments.
-pub fn no_argument(k: i128, count: i128, span: Span) -> crate::diag::Diagnostic {
+pub fn no_argument(k: i64, count: i64, span: Span) -> crate::diag::Diagnostic {
     rt(
         "L1001",
         span,
@@ -332,7 +332,7 @@ pub fn no_argument(k: i128, count: i128, span: Span) -> crate::diag::Diagnostic 
 }
 
 /// L1011: an argument longer than [`CHUNK`] bytes.
-pub fn long_argument(k: i128, span: Span) -> crate::diag::Diagnostic {
+pub fn long_argument(k: i64, span: Span) -> crate::diag::Diagnostic {
     rt(
         "L1011",
         span,

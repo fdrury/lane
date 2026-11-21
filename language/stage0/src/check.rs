@@ -5956,35 +5956,38 @@ pub(crate) fn fold_constant(
                     ),
                 )));
             }
-            // Both sides fit 64 bits, so no step can overflow 128 bits.
-            let v = match op {
-                Add => l + r,
-                Sub => l - r,
-                Mul => l * r,
-                Div(rounding) => rounding.divide(l, r),
-                Rem => l % r,
-                _ => {
-                    let m = l % r;
-                    if m != 0 && ((m < 0) != (r < 0)) {
-                        m + r
-                    } else {
-                        m
-                    }
+            // The engines' own arithmetic (`semantics`, LN-350): both
+            // sides fit 64 bits, checked above.
+            let (a, b) = (l as i64, r as i64);
+            Some(match crate::semantics::binary(*op, a, b)? {
+                Ok(v) => Ok(i128::from(v)),
+                Err(_) => {
+                    // The exact value, for the message.
+                    let v = match op {
+                        Add => l + r,
+                        Sub => l - r,
+                        Mul => l * r,
+                        _ => rounding_quotient(*op, l, r),
+                    };
+                    Err((
+                        e.span,
+                        format!(
+                            "constant arithmetic leaves the 64-bit range: `{l} {} {r}` is {v}",
+                            op.symbol()
+                        ),
+                    ))
                 }
-            };
-            Some(if fits(v) {
-                Ok(v)
-            } else {
-                Err((
-                    e.span,
-                    format!(
-                        "constant arithmetic leaves the 64-bit range: `{l} {} {r}` is {v}",
-                        op.symbol()
-                    ),
-                ))
             })
         }
         _ => None,
+    }
+}
+
+/// The exact quotient of a division that overflowed (only `MIN / -1`).
+fn rounding_quotient(op: BinOp, l: i128, r: i128) -> i128 {
+    match op {
+        BinOp::Div(rounding) => rounding.divide(l, r),
+        _ => l % r,
     }
 }
 

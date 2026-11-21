@@ -52,15 +52,18 @@ fn on_vm(src: &str, entry: &str, dir: &Path) -> Outcome {
 }
 
 fn on_vm_with(src: &str, recipes: &[Recipe], entry: &str, dir: &Path) -> Outcome {
+    on_engine_with(crate::Engine::Vm, src, recipes, entry, dir)
+}
+
+fn on_engine_with(
+    engine: crate::Engine,
+    src: &str,
+    recipes: &[Recipe],
+    entry: &str,
+    dir: &Path,
+) -> Outcome {
     let mut out = Vec::new();
-    let result = crate::run_program(
-        crate::Engine::Vm,
-        src,
-        recipes,
-        entry,
-        dir.to_path_buf(),
-        &mut out,
-    );
+    let result = crate::run_program(engine, src, recipes, entry, dir.to_path_buf(), &mut out);
     let (stderr, exit) = match result {
         Ok(_) => (String::new(), 0),
         Err(diags) => (
@@ -700,21 +703,85 @@ fn files_match_the_vm() {
     }
 }
 
-/// Where the native back end deliberately differs from the VM: whole
-/// numbers are 64-bit, so results beyond that stop with L1009 (the VM
-/// uses 128 bits).
+/// One integer semantics on every engine (LN-350, `semantics.rs`): every
+/// whole number and every intermediate result is 64-bit, and a result
+/// that doesn't fit stops with L1009 on the VM, the tree-walker, natively,
+/// and on Linux, at the same place with the same message.
 #[test]
-fn whole_numbers_are_64_bit() {
-    let src = "procedure main(void) {\n    constant LARGEST__COUNT_I := 9_223_372_036_854_775_807;\n    variable big__count_i range ? := LARGEST__COUNT_I;\n    write_output(\"{big__count_i}\\n\");\n    write_output(big__count_i + 1);\n    write_output(\"\\n\");\n    return;\n}\n";
-    let dir = Dir::new("overflow", &[]);
-    let o = native("overflow", src, "main", &dir.0);
-    assert_eq!(o.stdout, "9223372036854775807\n");
-    assert_eq!(o.exit, 1);
-    assert_eq!(error_at(&o), ("L1009".to_string(), 5));
-    assert_eq!(
-        on_vm(src, "main", &dir.0).stdout,
-        "9223372036854775807\n9223372036854775808\n"
+fn whole_numbers_are_64_bit_on_every_engine() {
+    // Each value is written, then a line break.
+    let out = |e: &str| format!("write_output({e});\n    write_output(\"\\n\");");
+    let head = format!(
+        "constant LARGEST__COUNT_I := 9_223_372_036_854_775_807;
+constant SMALLEST__COUNT_I := -9_223_372_036_854_775_808;
+constant MINUS_ONE__COUNT_I := -1;
+constant NEAR_ROOT__COUNT_I := -3_037_000_500;
+constant DIVISOR__COUNT_I := 7;
+procedure main(void) {{
+    variable big__count_i range ? := LARGEST__COUNT_I;
+    variable small__count_i range ? := SMALLEST__COUNT_I;
+    variable m__count_i range ? := MINUS_ONE__COUNT_I;
+    variable a__count_i range ? := NEAR_ROOT__COUNT_I;
+    variable c__count_i range ? := DIVISOR__COUNT_I;
+    {}
+    {}
+",
+        out("big__count_i"),
+        out("small__count_i")
     );
+    let program = |lines: &[&str]| {
+        let body: Vec<String> = lines.iter().map(|e| out(e)).collect();
+        format!("{head}    {}\n    return;\n}}\n", body.join("\n    "))
+    };
+    // What fits: the extremes, and a remainder of the most negative
+    // number by -1 (0; `idiv` would fault, and Rust's `%` panics).
+    let fits = program(&[
+        "small__count_i rem m__count_i",
+        "small__count_i mod m__count_i",
+        "(small__count_i / 1).round_toward_zero()",
+        "a__count_i * m__count_i",
+    ]);
+    let o = every_engine("fits_64", &fits);
+    assert_eq!(
+        (o.stdout.as_str(), o.exit),
+        (
+            "9223372036854775807\n-9223372036854775808\n0\n0\n-9223372036854775808\n3037000500\n",
+            0
+        )
+    );
+    // What doesn't: each stops at line 16 with L1009 after writing the
+    // two extremes. The first is the review's case: `(a * a * b) rem c`
+    // passed `lane check` and panicked the VM ("remainder with overflow").
+    for (k, e) in [
+        "(a__count_i * a__count_i * m__count_i) rem c__count_i",
+        "big__count_i + 1",
+        "small__count_i - 1",
+        "(small__count_i / m__count_i).round_toward_zero()",
+        "small__count_i * m__count_i",
+        "-small__count_i",
+        "absolute_value(small__count_i)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let o = every_engine(&format!("overflow_64_{k}"), &program(&[e]));
+        assert_eq!(o.stdout, "9223372036854775807\n-9223372036854775808\n", "{e}");
+        assert_eq!(error_at(&o), ("L1009".to_string(), 16), "{e}: {}", o.stderr);
+    }
+}
+
+/// Run `src` on the VM, the tree-walker, natively, and on Linux (when WSL
+/// is there); every outcome, rendered diagnostics included, must agree.
+fn every_engine(name: &str, src: &str) -> Outcome {
+    let o = same(name, src, "main", &[]);
+    let dir = Dir::new(&format!("{name}_tree"), &[]);
+    let tree = on_engine_with(crate::Engine::Tree, src, &[], "main", &dir.0);
+    assert_eq!(
+        tree,
+        on_vm(src, "main", &dir.0),
+        "{name}: tree-walker and VM disagree"
+    );
+    o
 }
 
 #[test]
@@ -4435,7 +4502,7 @@ procedure main(void) {
     return;
 }
 ";
-    let run = |plant: &dyn Fn(&mut crate::ranges::Report)| {
+    let run_on = |src: &str, plant: &dyn Fn(&mut crate::ranges::Report)| {
         crate::ranges::set_audit_here(true);
         let (mut program, diags) = crate::front_end(src);
         plant(&mut program.ranges);
@@ -4451,9 +4518,14 @@ procedure main(void) {
         crate::ranges::set_audit_here(false);
         r.unwrap_err().remove(0)
     };
-    // Unplanted, the program fails as it always does: the bounds check
-    // was kept (and the VM's numbers are 128 bits).
+    let run = |plant: &dyn Fn(&mut crate::ranges::Report)| run_on(src, plant);
+    // Unplanted, the program fails as it always does: the overflow check
+    // was kept, and every engine computes in 64 bits (LN-350).
     let honest = run(&|_| {});
+    assert_eq!((honest.code, honest.span.line), ("L1009", 7));
+    // Without the overflow, the bounds check was kept.
+    let no_overflow = src.replace("print(big__count_i + 1);", "print(big__count_i);");
+    let honest = run_on(&no_overflow, &|_| {});
     assert_eq!((honest.code, honest.span.line), ("L1001", 8));
     let plant = |r: &mut crate::ranges::Report, line: u32, what: crate::ranges::Obligation| {
         for p in r.proofs.iter_mut() {
@@ -4471,7 +4543,7 @@ procedure main(void) {
         overflow.message
     );
     assert!(overflow.message.contains("a planted, wrong proof"));
-    let bounds = run(&|r| plant(r, 8, Obligation::Index));
+    let bounds = run_on(&no_overflow, &|r| plant(r, 8, Obligation::Index));
     assert_eq!((bounds.code, bounds.span.line), ("L1090", 8));
     assert!(
         bounds.message.contains("bounds check"),

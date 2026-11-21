@@ -221,9 +221,6 @@ enum Op {
     /// Pop a value; push it back after checking it against the range
     /// `ranges[id]` (R22, L1020).
     RangeCheck(u32),
-    /// `--audit-checks`: the value on top fits 64 bits, as the ranges
-    /// proved (`Ir::audits`).
-    Audit(u32),
     // Coverage probes (`probes.rs`, `lane taste`): each counts, or reads
     // the flag on top of the stack, and changes nothing else.
     /// Statement `n` runs.
@@ -288,9 +285,6 @@ pub struct Ir {
     /// Each range check: low, high, and the destination, for messages
     /// (`ExprKind::RangeCheck`), and for an audited one its proof.
     ranges: Vec<(i64, i64, String, Option<String>)>,
-    /// `--audit-checks`: the proof of each overflow check the ranges left
-    /// out natively (`Op::Audit`).
-    audits: Vec<String>,
     /// Each text literal with holes: its parts (`None` for a hole) and
     /// the length it is padded to as a value (`None`: written exactly).
     holes: Vec<(Vec<Option<String>>, Option<usize>)>,
@@ -320,9 +314,6 @@ struct ContextLabel {
 }
 
 struct Compiler {
-    /// `--audit-checks`: the ranges' proofs, to audit each overflow check
-    /// left out natively.
-    audit: Option<crate::ranges::Report>,
     ir: Ir,
     global_slots: HashMap<String, u32>,
     scopes: Vec<HashMap<String, u32>>,
@@ -374,7 +365,6 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             specs: Vec::new(),
             conversions: Vec::new(),
             ranges: Vec::new(),
-            audits: Vec::new(),
             holes: Vec::new(),
             globals: 0,
             init_entry: 0,
@@ -391,7 +381,6 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
         texts: types.texts,
         cov,
         record_infos: record_infos.clone(),
-        audit: crate::ranges::audit().then(|| program.ranges.clone()),
     };
     for item in &program.items {
         if let Item::Record(r) = item {
@@ -439,17 +428,6 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
 }
 
 impl Compiler {
-    /// `--audit-checks`: after an arithmetic whose overflow check the
-    /// ranges left out natively, check that its value fits 64 bits.
-    fn audit_fits(&mut self, span: Span) {
-        let Some(proofs) = &self.audit else { return };
-        if let Some(proof) = proofs.proof(span, crate::ranges::Obligation::Fits) {
-            self.ir.audits.push(proof.to_string());
-            let id = (self.ir.audits.len() - 1) as u32;
-            self.emit_plain(Op::Audit(id), span);
-        }
-    }
-
     fn emit(&mut self, op: Op, span: Span) -> usize {
         if self.cov.is_some() {
             self.cov_site(&op, span);
@@ -1201,9 +1179,6 @@ impl Compiler {
         let argc = args.len() + usize::from(receiver.is_some());
         if let (Some(b), None) = (Builtin::from_name(&callee.norm), receiver) {
             self.emit(Op::CallBuiltin(b, args.len() as u8), span);
-            if b == Builtin::AbsoluteValue {
-                self.audit_fits(span);
-            }
         } else {
             let f = self.ir.func_index[&callee.norm];
             self.emit(Op::Call(f, argc as u8), span);
@@ -1249,7 +1224,6 @@ impl Compiler {
                     .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
                 let id = (self.ir.conversions.len() - 1) as u32;
                 self.emit(Op::Convert(id), e.span);
-                self.audit_fits(e.span);
             }
             ExprKind::RangeCheck {
                 value,
@@ -1265,9 +1239,9 @@ impl Compiler {
                 let id = (self.ir.ranges.len() - 1) as u32;
                 self.emit(Op::RangeCheck(id), e.span);
             }
-            ExprKind::Int(s) => match s.parse::<i128>() {
-                Ok(v) => self.constant(Value::Int(v), e.span),
-                Err(_) => {
+            ExprKind::Int(s) => match crate::semantics::literal(s) {
+                Some(v) => self.constant(Value::Int(v), e.span),
+                None => {
                     let id = self.failure("L1009", "number too large".into(), false);
                     self.emit(Op::Fail(id), e.span);
                 }
@@ -1433,13 +1407,20 @@ impl Compiler {
                 self.emit(Op::Load(Slot::Local(counter)), e.span);
             }
             ExprKind::Unary { op, operand } => {
+                // `-9_223_372_036_854_775_808`: the smallest whole number,
+                // whose digits alone don't fit.
+                if let (UnOp::Neg, ExprKind::Int(s)) = (op, &operand.kind) {
+                    if let Some(v) = crate::semantics::negative_literal(s) {
+                        self.constant(Value::Int(v), e.span);
+                        return;
+                    }
+                }
                 self.expr(operand);
                 let op = match op {
                     UnOp::Neg => Op::Negate,
                     UnOp::Not => Op::Not,
                 };
                 self.emit(op, e.span);
-                self.audit_fits(e.span);
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(op, BinOp::And | BinOp::Or) {
@@ -1453,7 +1434,6 @@ impl Compiler {
                     self.expr(lhs);
                     self.expr(rhs);
                     self.emit(Op::Binary(*op), e.span);
-                    self.audit_fits(e.span);
                 }
             }
         }
@@ -1557,18 +1537,18 @@ impl<'a> Vm<'a> {
     }
 
     /// Pop `n` indices into a fixed buffer (no allocation).
-    fn pop_indices(&mut self, n: u8, span: Span) -> R<([i128; MAX_INDICES], usize)> {
+    fn pop_indices(&mut self, n: u8, span: Span) -> R<([i64; MAX_INDICES], usize)> {
         let n = n as usize;
         if n > MAX_INDICES {
             return Err(rt("L1010", span, "too many array dimensions for stage 0"));
         }
-        let mut idx = [0i128; MAX_INDICES];
+        let mut idx = [0i64; MAX_INDICES];
         for k in (0..n).rev() {
             idx[k] = match self.pop() {
                 Value::Int(i) => i,
                 // A choice member indexes an array declared with its choice
                 // (R102) by its position.
-                Value::Choice { index, .. } => index as i128,
+                Value::Choice { index, .. } => index as i64,
                 v => {
                     return Err(rt(
                         "L1010",
@@ -1742,7 +1722,7 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::Negate => match self.pop() {
-                    Value::Int(i) => self.stack.push(Value::Int(-i)),
+                    Value::Int(i) => self.stack.push(crate::interp::negate(i, span)?),
                     v => {
                         return Err(rt(
                             "L1010",
@@ -1886,7 +1866,7 @@ impl<'a> Vm<'a> {
                         }
                     }
                     let got = match at {
-                        Value::Array(items) => items.len() as i128,
+                        Value::Array(items) => items.len() as i64,
                         _ => -1,
                     };
                     if got != want {
@@ -2043,24 +2023,6 @@ impl<'a> Vm<'a> {
                     };
                     self.stack.push(v);
                 }
-                Op::Audit(id) => {
-                    // `--audit-checks`: an overflow check left out natively
-                    // (R100) must hold here too: the value fits 64 bits.
-                    if let Some(Value::Int(n)) = self.stack.last() {
-                        if i64::try_from(*n).is_err() {
-                            let d = crate::interp::rt(
-                                "L1009",
-                                span,
-                                format!("{n} doesn't fit 64 bits"),
-                            );
-                            return Err(crate::ranges::audit_error(
-                                "overflow",
-                                &self.ir.audits[*id as usize],
-                                &d,
-                            ));
-                        }
-                    }
-                }
                 Op::CovStmt(_)
                 | Op::CovEntry(_)
                 | Op::CovCond(_)
@@ -2154,7 +2116,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Pop the indices of a path (pushed root first).
-    fn pop_path_indices(&mut self, steps: &[PStep], span: Span) -> R<Vec<i128>> {
+    fn pop_path_indices(&mut self, steps: &[PStep], span: Span) -> R<Vec<i64>> {
         let n: usize = steps
             .iter()
             .map(|s| match s {
@@ -2162,11 +2124,11 @@ impl<'a> Vm<'a> {
                 PStep::Field(_) => 0,
             })
             .sum();
-        let mut idx = vec![0i128; n];
+        let mut idx = vec![0i64; n];
         for k in (0..n).rev() {
             idx[k] = match self.pop() {
                 Value::Int(i) => i,
-                Value::Choice { index, .. } => index as i128,
+                Value::Choice { index, .. } => index as i64,
                 v => {
                     return Err(rt(
                         "L1010",
@@ -2201,7 +2163,7 @@ impl<'a> Vm<'a> {
             k += 1;
             v
         };
-        let int = |v: Value| -> R<i128> {
+        let int = |v: Value| -> R<i64> {
             match v {
                 Value::Int(i) => Ok(i),
                 v => Err(rt(
@@ -2248,14 +2210,14 @@ impl<'a> Vm<'a> {
                     ));
                 }
                 if b == Builtin::FileLength {
-                    return Ok(Some(Value::Int(bytes.len() as i128)));
+                    return Ok(Some(Value::Int(bytes.len() as i64)));
                 }
                 Ok(Some(Value::array(
                     bytes.into_iter().map(Value::Char).collect(),
                 )))
             }
             Builtin::CharacterCode => match next() {
-                Value::Char(c) => Ok(Some(Value::Int(c as i128))),
+                Value::Char(c) => Ok(Some(Value::Int(c as i64))),
                 v => Err(rt(
                     "L1010",
                     span,
@@ -2292,7 +2254,7 @@ impl<'a> Vm<'a> {
             }
             Builtin::ToByte => crate::interp::to_byte(next(), span).map(Some),
             Builtin::ToCount => match next() {
-                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i128))),
+                Value::Bits { value, .. } => Ok(Some(Value::Int(value as i64))),
                 // A whole number in any unit: the same number, as a count.
                 Value::Int(n) => Ok(Some(Value::Int(n))),
                 v => Err(rt(
@@ -2303,9 +2265,9 @@ impl<'a> Vm<'a> {
             },
             Builtin::AbsoluteValue => {
                 let a = int(next())?;
-                a.checked_abs()
+                crate::semantics::absolute(a)
                     .map(|v| Some(Value::Int(v)))
-                    .ok_or_else(|| rt("L1009", span, "overflow"))
+                    .map_err(|f| rt(f.code(), span, f.message()))
             }
             Builtin::Process(_) => unreachable!("run above"),
         }
@@ -2313,7 +2275,7 @@ impl<'a> Vm<'a> {
 }
 
 /// Follow a path's steps into `v`, taking indices from `idx` in order.
-fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i128], span: Span) -> R<&'v Value> {
+fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v Value> {
     let mut k = 0;
     for s in steps {
         match s {
@@ -2334,7 +2296,7 @@ fn view_of(array: &Value, cuts: &[collections::Cut], span: Span) -> R<Value> {
 }
 
 /// `walk`, for writing.
-fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i128], span: Span) -> R<&'v mut Value> {
+fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v mut Value> {
     let mut path = Vec::new();
     let mut k = 0;
     for s in steps {
@@ -2352,16 +2314,16 @@ fn walk_mut<'v>(v: &'v mut Value, steps: &[PStep], idx: &[i128], span: Span) -> 
 }
 
 /// `.length` (fixed size) or `.size()` (used length of padded text).
-fn length(v: &Value, used: bool, span: Span) -> R<i128> {
+fn length(v: &Value, used: bool, span: Span) -> R<i64> {
     if let Value::Collection(c) = v {
         // R58: the capacity, or how many items are in it now.
-        return Ok(if used { c.len() } else { c.capacity } as i128);
+        return Ok(if used { c.len() } else { c.capacity } as i64);
     }
     let Value::Array(items) = v else {
         return Err(rt("L1010", span, "`.length` needs an array"));
     };
     if !used {
-        return Ok(items.len() as i128);
+        return Ok(items.len() as i64);
     }
     if items.iter().any(|v| !matches!(v, Value::Char(_))) {
         return Err(rt("L1010", span, "`.size()` is for text; use `.length`"));
@@ -2370,7 +2332,7 @@ fn length(v: &Value, used: bool, span: Span) -> R<i128> {
     while n > 0 && items[n - 1] == Value::Char(b' ') {
         n -= 1;
     }
-    Ok(n as i128)
+    Ok(n as i64)
 }
 
 /// Common operations on plain values, without the general checks. Returns
@@ -2381,9 +2343,11 @@ fn fast_binary(op: BinOp, l: &Value, r: &Value) -> Option<Value> {
         (Value::Int(a), Value::Int(b)) => {
             let (a, b) = (*a, *b);
             Some(match op {
-                BinOp::Add => Value::Int(a.checked_add(b)?),
-                BinOp::Sub => Value::Int(a.checked_sub(b)?),
-                BinOp::Mul => Value::Int(a.checked_mul(b)?),
+                // The same arithmetic as everywhere (`semantics`); an
+                // overflow takes the general path, which reports it.
+                BinOp::Add => Value::Int(crate::semantics::add(a, b).ok()?),
+                BinOp::Sub => Value::Int(crate::semantics::subtract(a, b).ok()?),
+                BinOp::Mul => Value::Int(crate::semantics::multiply(a, b).ok()?),
                 BinOp::Lt => Value::Bool(a < b),
                 BinOp::Le => Value::Bool(a <= b),
                 BinOp::Gt => Value::Bool(a > b),

@@ -71,6 +71,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::*;
 use crate::diag::{Diagnostic, Severity};
 use crate::names::{self, CollKind};
+use crate::semantics;
 use crate::span::Span;
 use crate::units::show;
 
@@ -146,7 +147,7 @@ impl Iv {
     }
 
     fn i64_full() -> Iv {
-        Iv::new(i64::MIN as i128, i64::MAX as i128)
+        Iv::new(i128::from(semantics::MIN), i128::from(semantics::MAX))
     }
 
     pub fn hull(self, o: Iv) -> Iv {
@@ -167,7 +168,7 @@ impl Iv {
     }
 
     pub fn fits64(self) -> bool {
-        self.lo >= i64::MIN as i128 && self.hi <= i64::MAX as i128
+        self.lo >= i128::from(semantics::MIN) && self.hi <= i128::from(semantics::MAX)
     }
 
     fn add(self, o: Iv) -> Iv {
@@ -732,6 +733,11 @@ pub fn audit_remap(report: &Report, d: Diagnostic) -> Diagnostic {
         return d;
     }
     let proof: Option<(&str, String)> = match d.code {
+        // Every engine computes in 64 bits (`semantics`), so an overflow
+        // native code left out as proved stops the VM here first.
+        "L1009" => report
+            .proof(d.span, Obligation::Fits)
+            .map(|p| ("overflow", p.to_string())),
         "L1002" => report
             .proof(d.span, Obligation::Divisor)
             .map(|p| ("division", p.to_string())),
@@ -2717,7 +2723,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// built from an unknown length stays unbounded (L0723).
     fn unknown_len(&self) -> Iv {
         if self.proving.get() {
-            Iv::new(0, i64::MAX as i128)
+            Iv::new(0, i128::from(semantics::MAX))
         } else {
             Iv::new(0, INF)
         }
@@ -2918,12 +2924,12 @@ impl<'p, 'g> Fa<'p, 'g> {
             "minimum" => Some(arg(0)?.min(arg(1)?)),
             "maximum" => Some(arg(0)?.max(arg(1)?)),
             "absolute_value" => Some(arg(0)?.abs()),
-            "file_length" => Some(Iv::new(0, i64::MAX as i128)),
+            "file_length" => Some(Iv::new(0, i128::from(semantics::MAX))),
             // The process built-ins (provisional, 13.10). Linux allows at
             // most 2^31 - 1 argument strings, the program's name included.
             "argument_count" => Some(Iv::new(0, i32::MAX as i128 - 1)),
             // A file number on Linux, a handle on Windows.
-            "standard_input" => Some(Iv::new(0, i64::MAX as i128)),
+            "standard_input" => Some(Iv::new(0, i128::from(semantics::MAX))),
             "to_count" => {
                 if let Some(v) = arg(0) {
                     return Some(v);
@@ -3526,7 +3532,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// Prove each overflow, division, and bounds check from the operands'
     /// intervals (R86, R100), or say why it can't be.
     fn decide_proofs(&self, report: &mut Report) {
-        let i64_min = i64::MIN as i128;
+        let i64_min = i128::from(semantics::MIN);
         for (e, facts) in &self.obligations {
             let entry =
                 |what: Obligation, span: Span, text: String, verdict: Result<String, String>| {
@@ -3686,7 +3692,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     show(ix),
                     i.show()
                 )),
-                Some(i) if size.lo == 0 && size.hi >= i64::MAX as i128 => Err(format!(
+                Some(i) if size.lo == 0 && size.hi >= i128::from(semantics::MAX) => Err(format!(
                     "the size of `{name}` isn't known when compiling (an array parameter some call doesn't size, or a view), so the index `{}` ({}) can't be proved inside it",
                     show(ix),
                     i.show()
@@ -3758,7 +3764,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// 64-bit number has no 64-bit negation.
     fn negate_verdict(&self, x: &Expr, facts: &[Fact]) -> Result<String, String> {
         match self.eval(x, facts) {
-            Some(v) if v.lo > i64::MIN as i128 => Ok(format!(
+            Some(v) if v.lo > i128::from(semantics::MIN) => Ok(format!(
                 "`{}` is {}: its negation fits 64 bits",
                 show(x),
                 show_iv(v)
