@@ -92,7 +92,7 @@ meaning.
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
-| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check) |
+| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120), array dimensions (8, L0870), and elements (2^27, L0871) when checking (`limits.rs`, 13.7) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -173,7 +173,7 @@ meaning.
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + 2]` a column (`[all]` is a whole dimension, LN-254; `[first for all]` is never written, L0823), and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, the tree-walker, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -202,7 +202,7 @@ meaning.
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). The flag is `--proven` (LN-256). Outside-world failures handled through outcomes don't count against it (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --certified` and `lane check --certified --start` list each check the listing keeps (L0853), for a person or as JSON; since the range proofs (5.2a), 2,138 checks remain of 5,214 (overflow 54); no Advent of Code day passes yet, mostly for file and length checks (LN-221) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853) and each call of a built-in that stops on an outside failure (L0872), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50); no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -807,8 +807,8 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
 - **`lane ranges <file>`** lists every range, declared or calculated
   (with the stores each `?` came from), the width it implies, the `?`
   that couldn't be calculated and why, and every check, kept or omitted.
-- **Widths (next step, R86).** Storage doesn't follow ranges yet: native
-  code stores every whole number in 64 bits, the VM in 128. By a fixed
+- **Widths (next step, R86).** Storage doesn't follow ranges yet: every
+  engine stores every whole number in 64 bits (`semantics.rs`). By a fixed
   rule in the spec, the compiler will store a value as signed only if its
   range includes negatives, in the smallest of 8/16/32/64 bits that holds
   it; `lane ranges` already shows that width.
@@ -829,7 +829,7 @@ Stage 0 leaves out every run-time check it can prove never fails, by
 fixed rules from the source and the declared ranges (R110): range checks
 (L1020, 5.2), and natively the overflow (L1009), division (L1002), and
 bounds checks (L1001: indices, views, and `argument(k)` positions). What
-it can't prove stays, and `--certified` refuses it (R115).
+it can't prove stays, and `--proven` refuses it (R115).
 
 - **How others do it.** SPARK (GNATprove) proves absence of run-time
   errors modularly: each subprogram is proved alone, with its
@@ -912,13 +912,14 @@ it can't prove stays, and `--certified` refuses it (R115).
   operation before it either was proved to fit or stops the program
   first; so a native check left out could never have fired, and a check
   the VM makes (bounds, division, ranges) fires with the same error on
-  every engine. The VM computes exactly in 128 bits, so a check left out
-  natively (overflow past 64 bits) never makes the engines differ.
+  every engine. Every engine computes in 64 bits by the same rules
+  (`semantics.rs`, LN-350), so an overflow check native code leaves out
+  is one the VM and the tree-walker would never fire either.
 - **Audit (`lane run --audit-checks`, or the environment variable
   `LANE_AUDIT_CHECKS`).** The VM evaluates every check the analysis left
-  out: range checks are wrapped as audited checks, each overflow left out
-  natively is checked to fit 64 bits, and a bounds, view, argument, or
-  division failure where the analysis proved that check is reported as
+  out: range checks are wrapped as audited checks, and an overflow,
+  bounds, view, argument, or division failure where the analysis proved
+  that check (the VM checks every one) is reported as
   a soundness failure (L1090), naming the check, what failed, and the
   proof (an index of several dimensions is audited when all its indices
   are proved). Native code is the same with or without the audit. On
@@ -928,7 +929,7 @@ it can't prove stays, and `--certified` refuses it (R115).
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build
   --listing`) gives the same reason for each check it keeps, and
-  `--certified` gives it for each it refuses.
+  `--proven` gives it for each it refuses.
 - **Limits (deliberate).** Relations only against an array's length
   (or `argument_count()`) and only with constant offsets: `i < n` with
   `n` a variable bounds `i` by `n`'s range, not `n`; no relation between
@@ -941,20 +942,32 @@ it can't prove stays, and `--certified` refuses it (R115).
   calculated before the 64-bit assumption about lengths, so a value
   built from an unknown length still needs a declared range (L0723).
 - **Result** (the Advent of Code solutions' 50 `solve` entry points and
-  the 21 coreutils tools, by `lane check --certified`): 2,138 checks
-  remain of 5,214: overflow 54 of 2,251, bounds 727 of 1,415 (argument
+  the 21 coreutils tools, by `lane check --proven`): 1,532 checks remain
+  unproven: overflow 54 of 2,251, bounds 727 of 1,415 (argument
   positions included), range 526 of 593, and division 7 of 131; the
-  file, length, collection, text, contract, bit-width, and shift checks
-  (764) are outside the ranges. No `solve` passes yet (LN-221), mostly
-  for file and length checks; the reasons left are LN-280 to LN-284.
+  length, collection, text, contract, bit-width, and shift checks (218)
+  are outside the ranges. A failure from outside the program is not a
+  check (LN-223): the file checks of `read_file` (350) and the long
+  argument checks of `argument` (256) are gone, and instead each call
+  of a built-in that stops on such a failure is refused once (L0872):
+  306 calls, `argument` 256 (all in the coreutils, LN-360) and
+  `read_file` 50 (one per `solve`). In all: Advent of Code 872 checks
+  and 50 calls, coreutils 660 checks and 256 calls. No `solve` passes
+  yet (LN-221); the reasons left are LN-280 to LN-284.
 
 ### 5.3 Exact expressions and overflow (R14)
 
 - Every expression means its exact mathematical value. A
   subexpression's range follows from its operands' ranges.
-- Each intermediate is stored at a width chosen by a fixed spec rule
-  (capped at 128 bits). A subexpression that can't be shown to fit is a
-  compile error: there is no wraparound and no saturation.
+- Each intermediate is stored at a width chosen by a fixed spec rule,
+  at most 64 bits (R86). A subexpression that can't be shown to fit is a
+  compile error: there is no wraparound and no saturation. Until the
+  prover exists, stage 0 checks it while running instead: every
+  intermediate fits 64 bits or stops with L1009, on every engine
+  (`semantics.rs`; Ada's rule with a 64-bit base range, where Java and
+  Go wrap and C leaves overflow undefined). `rem` and `mod` always fit
+  (`MIN rem -1` is 0); a unit conversion is one operation whose product
+  is exact and only its rounded result must fit.
 - No reassociation: evaluation order is exactly as written.
 - **No precedence (R14):** only a chain of one associative operator may
   omit parentheses: `a + b + c`, `p and q and r`. Mixed operators
@@ -989,8 +1002,9 @@ it can't prove stays, and `--certified` refuses it (R115).
   with the conversion's five methods (one way to say rounding), and an
   exact division is one proved when compiling, not checked while
   running.
-- **Run time:** the VM and the tree-walker divide in 128 bits and round
-  as written (`Rounding::divide`); native code divides with `idiv` and
+- **Run time:** the VM and the tree-walker divide with
+  `semantics::divide` (64-bit operands, rounded as written); native
+  code divides with `idiv` and
   adjusts the truncated quotient by the remainder's sign against the
   divisor's (and, for nearest, `|r|` against `|d| - |r|`). A remainder
   means a divisor of at least 2, so the adjustment can't overflow.
@@ -2289,21 +2303,26 @@ interference need abstract cache models or measurement.
   IDs and debug info are still to come.
 - Dead code is a compile error. The compiler adds none either: no check
   that can't fail and no stop that can't be reached (R100).
-- **Certified builds (R115, implemented in stage 0).** A development
+- **Proven builds (R115, implemented in stage 0).** A development
   build keeps every run-time check it can't prove away. `lane build
-  --certified` refuses to build while one remains, and lists each: its
+  --proven` refuses to build while one remains, and lists each: its
   file, line, kind (range, bounds, overflow, division, length, file,
   contract, ...), and why it couldn't be proven, as errors (L0853) for a
   person or, with `--format json`, as JSON diagnostics; `lane check
-  --certified --start <procedure>` reports the same without building.
+  --proven --start <procedure>` reports the same without building.
   "Unproven" is exactly what the listing's catalogue counts as kept
   (`CHK-...` failure paths, and `STOP-...` statements that stop every
-  time). A certified build that passes writes the same executable as a
+  time), except a failure from outside the program (LN-223): an outcome
+  (`open_file`, `read_chunk`, `write_file`) hands it to the program,
+  which handles it, so it counts as nothing, and a built-in that stops
+  the program on one (`read_file`, `file_length`, `argument` past 65,536
+  bytes) is refused once per call (L0872), naming the outcome to use
+  instead. A proven build that passes writes the same executable as a
   development build (R110). Compared: Ada keeps its checks unless
   `pragma Suppress` removes them unproven, and SPARK proves the absence
   of run-time errors with GNATprove before they may go; Rust keeps
   overflow checks in debug builds and drops them silently in release
-  ones. Lane never drops a check silently: a certified build is the
+  ones. Lane never drops a check silently: a proven build is the
   development build, accepted only when nothing is left to drop.
 - Targets, most popular first:
   1. x86-64 (host): Windows and Linux in stage 0 (13.7)
@@ -2474,7 +2493,18 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   flat instruction list. About 5.5x faster than the tree-walker (MD5:
   0.265 ms to 0.048 ms per hash). `lane run file.lane --start <procedure>`.
 - **Tree-walking interpreter**, kept as a cross-check (`--engine tree`).
-  Every test runs on both engines and requires identical output.
+  Every test runs on both engines and requires identical output and
+  identical rendered diagnostics (code, message, line, column, help).
+  Both share whole-number arithmetic (`semantics.rs`) and the built-ins
+  (`builtins::run`), and the VM reaches a record field by a position
+  found when compiling.
+- **Limits** (`limits.rs`, checked before anything runs): nesting 256
+  levels (L0120; each pair of parentheses or brackets, call, operator in
+  a chain, postfix step, list, and block; Clang's bracket depth and
+  C++'s recommended minimum, where C11 requires 63 parentheses and 127
+  blocks), 8 array dimensions (L0870), and 2^27 elements or collection
+  items (L0871). The compiler runs on a 256 MiB thread as a backstop,
+  and its own arithmetic has overflow checks in release builds.
 - **Native back end, phase 1** (`lane build file.lane --start <procedure>
   [--target windows-x86-64|linux-x86-64]`): executables written by Lane
   itself, with no C, linker, or libc (x86-64 encoder; a PE32+ writer
@@ -2686,7 +2716,14 @@ covers them).
   coreutils' `worse__cat_status`). There is no built-in exit-status unit,
   and the provisional `set_exit_status`, a hidden program-wide value
   (R53), is gone (L0632 names the replacement). A run-time error still
-  exits with 1 (LN-239, the status of a run-time stop, is open). Every
+  exits with 70 (`EX_SOFTWARE`, LN-239) on every engine and natively.
+  `lane` itself exits 64 for a wrong command line, 65 for compile
+  errors, 66 for a source it can't read, 73 for an output it can't
+  write, and 101 for an internal error (BSD's `sysexits.h`, and Rust's
+  panic status), so none is a status a program commonly sets (GCC and
+  rustc exit 1 on a compile error; a Rust panic exits 101, a Go panic 2;
+  `cargo run` and `go run` fold the program's status into their own).
+  Every
   engine reads the codes from `start::exit_codes`; natively, the start's
   member indexes a table of the codes in the image's data.
   The **encoding syntax is provisional** (the owner will revisit recipe
@@ -2927,7 +2964,7 @@ design", to be addressed together):
     and is identical on every target (unlike C's `int`), so it is not a
     per-project setting, which would also make libraries incompatible.
     Ranges exist (5.2), but storage doesn't follow them yet: stage 0's
-    native back end stores every whole number in 64 bits (the VM in 128),
+    engines store every whole number in 64 bits (`semantics.rs`),
     stopping with an error on overflow; widths from ranges are the next
     step. Open: frozen widths and atomicity for shared or persisted data.
 

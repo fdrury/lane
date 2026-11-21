@@ -41,7 +41,7 @@ COMMANDS
             FAILED__HEAD_STATUS is 1, }
       (one member per line), and `procedure head__head_status(void)`
       ends with `return FAILED__HEAD_STATUS;` to fail. A start that gives
-      nothing exits with 0; a run-time error exits with 1. Paths that the
+      nothing exits with 0; a failed run-time check exits with 70. Paths that the
       program reads (read_file) are relative to the program's own folder.
       --engine vm    (default) runs on the Lane virtual machine: a
                      program inside `lane` that executes Lane's
@@ -392,6 +392,13 @@ WHERE YOUR PROGRAM RUNS: TARGETS
   this computer, and `lane build` makes executables for "this Windows
   PC" and for "a Linux PC or server" (both x86-64). Microcontrollers come
   next. `lane preheat` shows which work on this machine.
+
+EXIT STATUS
+  0 success; 64 the command line is wrong; 65 the program has compile
+  errors; 66 a source file can't be read; 70 a run-time check failed
+  (`lane run` on any engine, and a program built with `lane build`); 73
+  an output file can't be written; 101 an internal error in `lane`.
+  Otherwise, the status the program itself set (R122).
 
 LEARN MORE
   - The design notes describe every rule and why it exists:

@@ -12,7 +12,7 @@ reads are found relative to the executable's own folder.
 The goal is that a native program behaves exactly as `lane run` does on
 the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
-line), and exit code 1 on error; otherwise 0, or the start's result (R37). `differential.rs` checks
+line), and exit code 70 when a run-time check fails (`diag::exit::CHECK_FAILED`); otherwise 0, or the start's result (R37). `differential.rs` checks
 this on every stage 0 test program (including those for records,
 choices, outcomes, nullable values, `on`, methods, named text types,
 collections, views, and the text helpers) and on the ten Advent of Code
@@ -359,8 +359,9 @@ negative value with a remainder grows in magnitude), toward positive
 infinity (a positive one does), toward zero (the magnitude stays), away
 from zero (it grows), or to nearest with ties to even, then given its
 sign back. A result outside 64 bits
-stops with L1009 ("arithmetic overflow converting feet to metres"), at
-the same point as the VM would, which stops only beyond 128 bits.
+stops with L1009 ("arithmetic overflow converting feet to metres"), as
+on the VM (`semantics::convert`: the product is exact, only the rounded
+result must fit).
 
 A whole-number division (R104) is an `idiv`, whose quotient (truncated
 toward zero) is moved one step away from zero when the remainder isn't
@@ -412,7 +413,7 @@ checker couldn't prove it in range; a compare and a branch each way, and
 which calls `fail` with a *failure record*: the diagnostic rendered at
 compile time by `render_human`, with placeholders for the values only
 known at run time (the index, the length, the path). `fail` flushes
-standard output, writes the record to standard error, and exits with 1.
+standard output, writes the record to standard error, and exits with 70.
 
 Type errors that the VM finds while running (L1010, L1017: `"a" + 1`, a
 number as a condition, `+` on bit patterns) depend only on types here,
@@ -459,11 +460,11 @@ arrays).
 
 ## Differences from `lane run`
 
-- Whole numbers are 64-bit, the VM's 128-bit: results outside
-  `i64` stop with L1009 (including `-i64::MIN`, `i64::MIN / -1`,
-  `absolute_value(i64::MIN)`, `to_count` of a 64-bit pattern with the top
-  bit set) where the VM would go on.
-  Literals beyond `i64` stop with L1009.
+- None in whole numbers: every engine is 64-bit by the same rules
+  (`semantics.rs`, LN-350), so results outside `i64` (`-i64::MIN`,
+  `i64::MIN / -1`, `absolute_value(i64::MIN)`, `to_count` of a 64-bit
+  pattern with the top bit set) stop with L1009 on the VM and the
+  tree-walker too, and `i64::MIN rem -1` is 0 everywhere.
 - The file in an L1008 report is the path as written; `lane run` puts the
   program's folder in front of it.
 - Some programs the VM runs are build errors (L0701): values whose type

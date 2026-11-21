@@ -134,7 +134,7 @@ capacity has three cases:
    `if i < 10` narrows `i`. A store the compiler proves is fine.
 3. **Not proved.** A development build checks it while running and stops
    with L1011 if it doesn't fit, as today. A certified build
-   (`--certified`, R115) refuses to build and lists the store.
+   (`--proven`, R115) refuses to build and lists the store.
 
 Example (a recipe declares `type wire_name is text[2];`):
 
@@ -1946,7 +1946,7 @@ needed`.
 |---|---|---|---|
 | LN-230 | Text and character arrays | (a) text is its own type (capacity, stored length), character arrays are plain arrays; (b) keep padded text, cache its length; (c) character arrays only, text in a library | (a) |
 | LN-231 | How text is declared and indexed | (a) capacity in brackets, `.length` capacity, `.size()` used, positions only in the used part, arrays of text through named types; (b) a `capacity N` clause | (a) |
-| LN-232 | Text too long for its destination | (a) compile error when known, otherwise a proof on `.size()`, checked while running in development, refused by `--certified`; (b) a built-in fit outcome; (c) truncate | (a) |
+| LN-232 | Text too long for its destination | (a) compile error when known, otherwise a proof on `.size()`, checked while running in development, refused by `--proven`; (b) a built-in fit outcome; (c) truncate | (a) |
 | LN-233 | Comparing text and character arrays | (a) text by content (different sizes unequal), arrays only at equal lengths, text against characters through a window; (b) arrays of different lengths are simply unequal | (a) |
 | LN-234 | Building and converting text | (a) `t := t.add(x)`, views to shorten, `to_text` and `to_characters`, a literal fills a character array only at its exact length; (b) add `+` for joining | (a) |
 | LN-235 | Holes in text literals | (a) names and field paths only, `\{` and `\}` escapes; (b) any expression in a hole | (a) |
