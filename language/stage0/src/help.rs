@@ -34,8 +34,13 @@ COMMANDS
       Checks the program, then runs it. Lane has no implicit `main`: you
       say where to start, and a program always starts with a procedure
       (a function is pure, so it can't read or write). If the start gives
-      a result, that is the exit status: `procedure main__exit_status_i(void)
-      range 0 to 1` ends with `return 1;` to fail. A start that gives
+      a result, it is a status the program declares, a choice, and its
+      recipe gives each member an exit code (R122):
+        choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
+        encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0,
+            FAILED__HEAD_STATUS is 1, }
+      (one member per line), and `procedure head__head_status(void)`
+      ends with `return FAILED__HEAD_STATUS;` to fail. A start that gives
       nothing exits with 0; a run-time error exits with 1. Paths that the
       program reads (read_file) are relative to the program's own folder.
       --engine vm    (default) runs on the Lane virtual machine: a
@@ -88,8 +93,11 @@ COMMANDS
       root (the folder holding `lane.bakery`; without one, only the
       program's folder): a recipe applies to its folder and every folder
       below it. A recipe declares the records (grouped values), choices
-      (named alternatives), outcomes (results that may have failed), and
-      units that the programs below it share. Lane ships no units: `unit metres;` declares one,
+      (named alternatives), outcomes (results that may have failed),
+      encodings (the value each member of a choice has outside the
+      program, provisional: `encoding exit_code of Head_Status { ... }`
+      gives the start's status its exit codes), and units that the
+      programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
       `unit feet equals 381/1250 metres;` one that converts, and
       `unit celsius is reading of kelvin offset 27_315/100;` a scale of
@@ -331,13 +339,14 @@ VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each
   bracket is one dimension, from the first: an
   index drops the dimension, a range `[start for length]` (or `for
-  all`, to the end) keeps it, and dimensions left out are whole:
+  all`, to the end) keeps it, `[all]` keeps the whole dimension, and
+  dimensions left out are whole:
       line__text[first + 6 for 7]          7 characters from the 7th
       grid[first + y]                      a row (an index, not a view)
       grid[first + 2 for 3]                3 whole rows
       grid[first + 2 for 3][first + 4 for 5]
                                            a block of 3 rows of 5
-      grid[first for all][first + x]       a column
+      grid[all][first + x]                 a column
   A view is passed to a parameter with as many dimensions (`b[][]` for
   a block), looped over with `for` (row by row: each item is a row of
   the view), compared with `==`, copied into an array of its shape

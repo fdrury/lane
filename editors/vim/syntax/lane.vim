@@ -22,7 +22,7 @@ syn keyword laneDeclaration constant variable function procedure void record cho
 " Imports (R26) and outcomes (R38).
 syn keyword laneDeclaration use local lib outcome gives
 syn keyword laneDeclaration range to
-syn keyword laneDeclaration order ascending descending
+syn keyword laneDeclaration order ascending descending encoding
 " A reading scale (R101): `unit celsius is reading of kelvin offset 27_315/100;`.
 syn keyword laneDeclaration reading of offset
 syn keyword laneControl     in return start end leave restart if else for compare on

@@ -124,7 +124,7 @@ meaning.
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
-| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the exit status. Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
+| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
@@ -132,7 +132,7 @@ meaning.
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
 | R43 | Modules have a `.liner` spec file and a `.lane` body. Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec and body implemented in stage 0 (13.3); substitution not yet (LN-068) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
-| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the exit status (R37, 13.10). | Decided; implemented |
+| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open (LN-009) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
@@ -167,11 +167,11 @@ meaning.
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). | Decided; implemented in stage 0, natively too |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }` (provisional syntax; `exit_code` is the one boundary so far, R122; L0836). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[first for all][first + 2]` a column, and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + 2]` a column (`[all]` is a whole dimension, LN-254; `[first for all]` is never written, L0823), and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -183,7 +183,7 @@ meaning.
 | R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
-| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in, and the language's recipe declares `exit_status`, the start's result (13.10). | Decided; implemented in stage 0 (4.3), compile time only |
+| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
@@ -208,8 +208,8 @@ meaning.
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a newline is written as `"\n"`. | Decided; being built |
-| R121 | A collection is emptied with `q := {}`. | Decided; being built |
-| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80). There is no built-in exit-status unit. | Decided; being built |
+| R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
+| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
 
 ---
 
@@ -265,9 +265,7 @@ same parser, so there is one grammar to qualify. **Lane ships no units**
 (R96): every dimension, unit, compound unit, and conversion is declared
 by the project in its recipes. Only the types that aren't measurements
 are built in: `count` (a plain number of things), `flag`, `character`,
-`text`, `byte` (raw data, 13.10), and `bits8`-`bits64`; the language's
-own recipe declares one unit, `exit_status`, for the start's result
-(13.10). Recipes for SI or aviation units may be published as examples
+`text`, `byte` (raw data, 13.10), and `bits8`-`bits64`. Recipes for SI or aviation units may be published as examples
 to copy, outside the language.
 
 A recipe declares:
@@ -284,6 +282,10 @@ A recipe declares:
 - **Domain types:** a quantity kind plus range, resolution, and accuracy.
 - **Declared operations** (R4).
 - **Records and choices** (section 8).
+- **Encodings** of choices (R80, R122; provisional syntax): the value
+  each member has at a boundary, apart from the choice
+  (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`,
+  13.10).
 
 Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
 `unit ... is reading of ...;` lines are implemented; renderings,
@@ -1125,10 +1127,10 @@ procedure report(void) {
     return;
 }
 
-procedure copied__exit_status_i(file__count_i range 0 to 9_223_372_036_854_775_807) range 0 to 1 {
+procedure copied__cat_status(file__count_i range 0 to 9_223_372_036_854_775_807) {
     variable read__read_result := read_chunk(file__count_i);
     ...
-    return 1;
+    return FAILED__CAT_STATUS;
 }
 ```
 - **R66:** a **function**'s name carries its result's unit and stands for
@@ -1146,12 +1148,12 @@ procedure copied__exit_status_i(file__count_i range 0 to 9_223_372_036_854_775_8
   (`compute_step_x__count_i`).
 - A **procedure** may have effects (I/O, reading the world), and may give
   one result (R37, LN-252): its name then carries the result's unit, as
-  a function's does (`copied__exit_status_i`, R66); a procedure whose
+  a function's does (`copied__cat_status`, R66); a procedure whose
   name has no unit gives nothing (`function void` is rejected in favour
   of `procedure`, L0208). A procedure's result is read only as the whole
   value of a declaration, an assignment, or a `return`
-  (`variable status__exit_status_i range 0 to 1 := copied__exit_status_i(file__count_i);`,
-  `return copied__exit_status_i(file__count_i);`), never inside a larger
+  (`variable status__cat_status := copied__cat_status(file__count_i);`,
+  `return copied__cat_status(file__count_i);`), never inside a larger
   expression, a condition, or an argument (L0630), so each statement has
   at most one effect and their order is plain. How a converting store
   rounds belongs to the store, so `.round_toward_zero()` may follow the
@@ -1231,7 +1233,14 @@ calls (L0626), the same on both engines and natively.
 
 There is no `main`. The bakery names each program's entry procedure;
 libraries have none. Embedded programs' entry points are declared tasks
-and interrupt handlers. Stage 0: `lane run file.lane --start solve`.
+and interrupt handlers. Stage 0: `lane run file.lane --start solve`. A
+start may give the program's status (R122, 13.10). Until the bakery names
+each start, a project that builds many programs names each start after
+its program, with the program's status as its result (`procedure
+head__head_status(void)` in `head.lane`), so a script derives the start
+from the program's name (LN-260); a start that can't fail gives its one
+status too (`true__true_status`), rather than a differently named
+`procedure true(void)`.
 
 ---
 
@@ -1695,25 +1704,27 @@ written from an anchor (R99); the length is a count.
 
 **Every array has views (LN-250).** Each bracket is one dimension of
 the array, from the first: an index drops the dimension, a range
-`[start for length]` (or `for all`) keeps it, and the dimensions not
-written are whole:
+`[start for length]` (or `for all`, to the end) keeps it, `[all]` keeps
+the whole dimension (LN-254), and the dimensions not written are whole:
 ```
 grid__count_i[first + y]                                a row: an index, not a view
 grid__count_i[first + 1][first for 3]                   3 elements of a row
 grid__count_i[first + 2 for 3]                          3 whole rows
 grid__count_i[first + 2 for 3][first + 4 for 5]         a block of 3 rows of 5
-grid__count_i[first for all][first + x]                 a column
-cube__count_i[first + 1][first for all][first + 2]      a column of one layer
+grid__count_i[all][first + x]                           a column
+cube__count_i[first + 1][all][first + 2]                a column of one layer
 ```
-There is one way to write each: a row is its index, and a last bracket
-`[first for all]` is refused (L0823), since leaving the dimension out
-already says it is whole. More brackets than dimensions is L0609; a
+There is one way to write each: a row is its index, a whole dimension is
+`[all]` (`[first for all]` is refused with a message naming `[all]`,
+L0823), and a last `[all]` is refused (L0823), since leaving the
+dimension out already says it is whole. More brackets than dimensions is L0609; a
 range of a dimension indexed by a choice is L0828 (an index by member
 is allowed). `last` in a bracket is that dimension's last position.
 Compared: NumPy (`a[2:5, 4:9]`, `a[:, 2]`), Fortran array sections
 (`a(3:5, 5:9)`, `a(:, 3)`), Julia, and Rust's ndarray (`s![2..5, 4..9]`,
 `s![.., 2]`) all drop a dimension for an index and keep it for a range,
-as Lane does; MATLAB keeps every dimension (`A(:, 3)` is a 4 by 1
+as Lane does, and each has a short mark for a whole dimension (`:`,
+`..`), as Lane's `[all]` is; MATLAB keeps every dimension (`A(:, 3)` is a 4 by 1
 matrix), and Ada slices only one-dimensional arrays, so a column needs a
 loop. Lane writes a bracket per dimension, as it indexes, and keeps
 Fortran's model of a section, a pointer with a length and a step per
@@ -1809,6 +1820,15 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   capacity). A collection is one value: a parameter takes no brackets,
   since the capacity travels with it. Collections can't be record fields
   or array elements yet.
+- **Emptying (R121, LN-222).** `q := {};` empties a queue, set, or map,
+  which keeps its capacity; it is the one way to, and the one form in
+  braces a collection takes after its declaration (a fill or a list of
+  items is L0616: add items with the methods). Compared: Rust's
+  `v.clear()`, Ada's `Clear (Container)`, and C++'s `c.clear()` are
+  methods that change their receiver, which Lane's methods never do
+  (R92), and Python's `q = deque()` builds a new one of no capacity;
+  Lane's `{}` is the declaration's own form, as `grid := { all 0 };`
+  refills an array (R113).
 - **Order (R88).** Sets and maps are always sorted by key: numbers
   numerically, characters and text by ASCII, records field by field in
   declaration order (never memory layout; a null field comes first),
@@ -2459,28 +2479,53 @@ the owner to redesign, ideally as the standard library modules of R72;
 the proposal in `proposals/text-formatting-and-programs.md`, section 5,
 covers them).
 
-- **The start and the exit status (decided, LN-197, LN-238, R37):** a
-  program starts with a procedure with no parameters (`--start` in stage
-  0, the bakery later, R45). If it gives a result, that is the status the
-  program exits with when it ends normally: a whole number in the unit
-  `exit_status`, which the language's recipe declares, with a declared
-  range inside 0 to 255, since operating systems keep 8 bits
-  (`procedure main__exit_status_i(void) range 0 to 1 { ... return 1; }`).
-  A start that gives nothing exits with 0, so a start that always gives 0
-  (`range 0 to 0`) gives nothing instead (R103). A function can't be the
-  start (L0623): it is pure, so it can't read input or write output, and
-  the start is where a program's effects begin. A result in another unit
-  or out of 0 to 255 is L0631. A helper that can fail gives its status
-  back to its caller in the same unit (`procedure copied__exit_status_i(...)
-  range 0 to 1`), which combines them (`maximum`). The provisional
-  `set_exit_status`, a hidden program-wide value (R53), is gone (L0632
-  names the replacement). A run-time error still exits with 1 (LN-239,
-  the status of a run-time stop, is open).
-  Compared: C's `int main` and Zig's `u8` main give a plain integer;
-  Rust's `main() -> ExitCode` and Ada's `Ada.Command_Line.Exit_Status`
-  are a type of their own, as Lane's unit is, so a count doesn't become
-  a status by accident; Go and Ada's `Set_Exit_Status` set it from
-  anywhere, which Lane no longer does.
+- **The start and its status (decided, LN-197, LN-238, LN-255, R37,
+  R122):** a program starts with a procedure with no parameters
+  (`--start` in stage 0, the bakery later, R45). If it gives a result,
+  that is the program's status when it ends normally: a member of a
+  choice the program declares, saying what each status means, and a
+  separate encoding gives each member its exit code (R80), both in a
+  recipe:
+  ```
+  choice Head_Status {
+      SUCCESS__HEAD_STATUS,
+      FAILED__HEAD_STATUS,
+  }
+
+  encoding exit_code of Head_Status {
+      SUCCESS__HEAD_STATUS is 0,
+      FAILED__HEAD_STATUS is 1,
+  }
+  ```
+  The start is `procedure head__head_status(void)` and ends with `return
+  FAILED__HEAD_STATUS;` to fail. The encoding lists every member once,
+  one per line, in any order, each with a whole number in 0 to 255
+  (operating systems keep 8 bits); members may share a code, and a
+  choice has one encoding at each boundary (L0836). A start whose result
+  isn't a choice, or whose choice has no `exit_code` encoding, is L0631.
+  A start that gives nothing exits with 0. A function can't be the start
+  (L0623): it is pure, so it can't read input or write output, and the
+  start is where a program's effects begin. A helper that can fail gives
+  its status back to its caller as a member of the same choice
+  (`procedure copied__cat_status(...)`), which combines them (the
+  coreutils' `worse__cat_status`). There is no built-in exit-status unit,
+  and the provisional `set_exit_status`, a hidden program-wide value
+  (R53), is gone (L0632 names the replacement). A run-time error still
+  exits with 1 (LN-239, the status of a run-time stop, is open). Every
+  engine reads the codes from `start::exit_codes`; natively, the start's
+  member indexes a table of the codes in the image's data.
+  The **encoding syntax is provisional** (the owner will revisit recipe
+  and bakery syntax). Compared: Ada's representation clause (`for
+  Head_Status use (Success => 0, Failed => 1);`) gives an enumeration its
+  outside values in a declaration apart from the type, which is the model
+  here (R80); C's `enum { SUCCESS = 0 }` and Rust's `#[repr(u8)] enum
+  Status { Success = 0 }` number the type itself, so the numbers become
+  part of every use, and C's `int main` and Zig's `u8` main give a bare
+  integer. Rust's `main() -> ExitCode` and Ada's
+  `Ada.Command_Line.Exit_Status` are a type of their own but still a
+  number; Lane's status names what happened, and the number appears once,
+  at the boundary. Go and Ada's `Set_Exit_Status` set it from anywhere,
+  which Lane doesn't.
 - **Bytes (decided, LN-246):** raw data is an array of `byte`, a built-in
   element type: `data__byte[65_536]`. A byte is a value from 0 to 255,
   not a number to compute with, a bit pattern, or a character (text keeps
@@ -2565,7 +2610,7 @@ covers them).
   only procedures call them (L0622), and their result is the whole value
   of a declaration, an assignment, or a `return` (L0630), as for a
   program's own procedures.
-- **The language's recipe:** `exit_status`, `File_Error`, `Open_Result`,
+- **The language's recipe:** `File_Error`, `Open_Result`,
   `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
   in a recipe every program reads first (`process::RECIPE` in stage 0),
   so they are ordinary types to the checker and every engine.

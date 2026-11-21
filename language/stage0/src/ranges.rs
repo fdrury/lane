@@ -3708,11 +3708,6 @@ pub fn constants(program: &Program) -> HashMap<String, i128> {
     consts
 }
 
-/// Fold a constant expression with [`constants`].
-pub fn fold_with(e: &Expr, consts: &HashMap<String, i128>) -> Option<i128> {
-    fold(e, &|n| consts.get(n).copied())
-}
-
 /// `items` with every range bound of their functions' signatures folded
 /// to a number, using the constants of `program` (a module), so an
 /// importer knows the ranges without the module's constants.

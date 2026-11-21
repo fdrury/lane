@@ -1457,11 +1457,11 @@ impl<'a> Vm<'a> {
         let gives = f.gives;
         self.run(f.entry, Some(index))?;
         let _ = self.out.flush();
-        // The start's result is the exit status (R37); `start.rs` checked
-        // that its range lies in 0 to 255.
+        // The start's result is a member of its status choice, which
+        // leaves the process as that member's exit code (R37, R122).
         if gives {
-            if let Value::Int(status) = self.pop() {
-                self.process.exit_status = status as u8;
+            if let Value::Choice { index, .. } = self.pop() {
+                self.process.set_status(index);
             }
         }
         Ok(())

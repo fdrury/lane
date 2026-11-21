@@ -354,7 +354,7 @@ pub struct FieldInit {
 }
 
 /// A bracket of a view after its first range (R84): an index, which drops
-/// that dimension (`grid[first for all][first + 2]`, a column), or a range,
+/// that dimension (`grid[all][first + 2]`, a column), or a range,
 /// which keeps it (`grid[first + 2 for 3][first + 4 for 5]`, a block).
 #[derive(Debug, Clone)]
 pub struct ViewPart {
@@ -689,6 +689,34 @@ pub struct ChoiceDecl {
     pub span: Span,
 }
 
+/// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`,
+/// declared in a recipe (R80, R122; provisional): the value each member of
+/// a choice has where it leaves the program. A choice's members have no
+/// values of their own (R80); an encoding gives them one at one boundary.
+/// The only boundary stage 0 knows is `exit_code`, the process's exit
+/// status, read when the start gives a member of the choice.
+#[derive(Debug, Clone)]
+pub struct EncodingDecl {
+    /// The boundary: `exit_code`.
+    pub target: Name,
+    /// The choice it encodes.
+    pub choice: Name,
+    /// Each member with its value, as written.
+    pub members: Vec<EncodedMember>,
+    pub file: Option<String>,
+    pub span: Span,
+}
+
+/// `SUCCESS__HEAD_STATUS is 0,` in an encoding.
+#[derive(Debug, Clone)]
+pub struct EncodedMember {
+    pub name: Name,
+    /// The value, a whole number written in the recipe (recipes have no
+    /// constants), or `None` when it doesn't fit 128 bits.
+    pub value: Option<i128>,
+    pub value_span: Span,
+}
+
 /// `type wire_name is text[2];`, declared in a recipe (R95): a value whose
 /// unit is `wire_name` is text of exactly that many characters.
 #[derive(Debug, Clone)]
@@ -767,6 +795,7 @@ pub enum Item {
     TextType(TextTypeDecl),
     Unit(UnitDecl),
     Outcome(OutcomeDecl),
+    Encoding(EncodingDecl),
 }
 
 /// Where an import comes from: `local` (a module of this project, under the

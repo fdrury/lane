@@ -8,11 +8,13 @@
 //!              -- every item listed (R26); `lib` is not supported yet
 //! spec      := (decl | signature)*                   -- `.liner` files (R43)
 //! signature := ("function" | "procedure") NAME "(" params ")" range? order? (";" | contract+)
-//! recipe    := (record | choice | outcome | texttype | unit)*  -- `.recipe` files
+//! recipe    := (record | choice | outcome | texttype | unit | encoding)*  -- `.recipe` files
 //! outcome   := "outcome" TYPE "{" (NAME ("gives" (payload | "(" payload ("," payload)* ")"))? ",")+ "}"  -- R38
 //! payload   := NAME ("[" INT "]")* range?
 //! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* range? ";")+ "}"
 //! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
+//! encoding  := "encoding" NAME "of" TYPE "{" (NAME "is" INT ",")+ "}"
+//!              -- a choice's outside values (R80, R122; provisional)
 //! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
 //! unit      := "unit" NAME ("is" expr | "equals" expr expr
 //!                          | "is" "reading" "of" NAME ("offset" expr)?)? ";"
@@ -49,6 +51,7 @@
 //! unary     := "-" primary | "not" primary | primary
 //! primary   := base ("." NAME ("(" args ")")? | bracket+)*
 //! bracket   := "[" expr "]" | "[" expr "for" (expr | "all") "]"   -- a view (R84)
+//!            | "[" "all" "]"                -- a whole dimension of a view
 //!              -- the checker requires an anchor: `first`, `last`, `x.size()`,
 //!              -- or `context_x.restarts()`, then `+ term` or `- term` (R99)
 //! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
@@ -339,6 +342,7 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Type)
                 | Tok::Keyword(Kw::Unit)
                 | Tok::Keyword(Kw::Outcome)
+                | Tok::Keyword(Kw::Encoding)
                 | Tok::Keyword(Kw::Use)
                     if self.span().col == 1 =>
                 {
@@ -388,14 +392,15 @@ impl<'a> Parser<'a> {
                 | Tok::Keyword(Kw::Choice)
                 | Tok::Keyword(Kw::Type)
                 | Tok::Keyword(Kw::Unit)
-                | Tok::Keyword(Kw::Outcome) => {
+                | Tok::Keyword(Kw::Outcome)
+                | Tok::Keyword(Kw::Encoding) => {
                     // Parsed anyway, so uses of the type don't cascade.
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0802",
                             span,
-                            "records, choices, outcomes, named text types, and units are declared in a `.recipe` file",
+                            "records, choices, outcomes, encodings, named text types, and units are declared in a `.recipe` file",
                         )
                         .with_help(
                             "move this declaration to a `.recipe` file in the program's folder",
@@ -407,6 +412,8 @@ impl<'a> Parser<'a> {
                         self.unit_decl()
                     } else if self.at_kw(Kw::Outcome) {
                         self.outcome_decl()
+                    } else if self.at_kw(Kw::Encoding) {
+                        self.encoding_decl()
                     } else {
                         self.type_decl()
                     }
@@ -457,13 +464,14 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Type) => self.text_type_decl(),
                 Tok::Keyword(Kw::Unit) => self.unit_decl(),
                 Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
+                Tok::Keyword(Kw::Encoding) => self.encoding_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0801",
                             span,
-                            "a recipe holds only `record`, `choice`, `outcome`, `type`, and `unit` declarations",
+                            "a recipe holds only `record`, `choice`, `outcome`, `encoding`, `type`, and `unit` declarations",
                         )
                         .with_help("constants, variables, and functions go in `.lane` files"),
                     );
@@ -579,6 +587,73 @@ impl<'a> Parser<'a> {
             size,
             file: None,
             span: start.to(end),
+        }))
+    }
+
+    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`
+    /// (R80, R122; provisional): one member per line, each with its value.
+    fn encoding_decl(&mut self) -> PResult<Item> {
+        let start = self.bump().span; // `encoding`
+        let target = self.name("what the encoding is for, such as `exit_code`")?;
+        self.expect_kw(
+            Kw::Of,
+            "`of` (an encoding is `encoding exit_code of Choice_Name { ... }`)",
+        )?;
+        let choice = self.name("the choice it encodes, such as `Head_Status`")?;
+        let open = self.expect(Tok::LBrace, "`{`")?;
+        let mut prev_line = open.line;
+        let mut members = Vec::new();
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let name = self.name("a member of the choice, such as `SUCCESS__HEAD_STATUS`")?;
+            if name.span.line == prev_line {
+                self.diags.push(Diagnostic::error(
+                    "L0603",
+                    name.span,
+                    "each member goes on its own line",
+                ));
+            }
+            self.expect_kw(
+                Kw::Is,
+                "`is` and the member's value: `SUCCESS__HEAD_STATUS is 0,`",
+            )?;
+            let value_span = self.span();
+            let Tok::Int(digits) = self.peek().clone() else {
+                self.error_expected("a whole number, such as `0` (recipes have no constants)");
+                return Err(());
+            };
+            self.bump();
+            prev_line = value_span.end_line;
+            if !self.eat(&Tok::Comma) {
+                if *self.peek() == Tok::RBrace {
+                    self.diags.push(
+                        Diagnostic::error("L0602", value_span, "missing trailing comma")
+                            .with_help("every member ends with `,`, including the last"),
+                    );
+                } else {
+                    self.error_expected("`,` after the member's value");
+                    return Err(());
+                }
+            }
+            members.push(EncodedMember {
+                name,
+                value: digits.replace('_', "").parse().ok(),
+                value_span,
+            });
+        }
+        let close = self.expect(Tok::RBrace, "`}`")?;
+        if close.line == prev_line && !members.is_empty() {
+            self.diags.push(Diagnostic::error(
+                "L0603",
+                close,
+                "the closing `}` goes on its own line",
+            ));
+        }
+        Ok(Item::Encoding(EncodingDecl {
+            target,
+            choice,
+            members,
+            file: None,
+            span: start.to(close),
         }))
     }
 
@@ -2067,11 +2142,22 @@ impl<'a> Parser<'a> {
     }
 
     /// One `[...]` of `of`: an index, or a view's start and length (R84):
-    /// `[6 for 7]` gives `Some(Some(7))`, `[6 for all]` gives `Some(None)`.
-    /// Inside the index or the start, `last` is `of`'s last position (R99).
+    /// `[6 for 7]` gives `Some(Some(7))`, `[6 for all]` gives `Some(None)`,
+    /// and `[all]`, the whole dimension (LN-254), is `[first for all]`,
+    /// which is never written itself. Inside the index or the start,
+    /// `last` is `of`'s last position (R99).
     #[allow(clippy::type_complexity)]
     fn bracket(&mut self, of: Expr) -> PResult<(Expr, Option<Option<Expr>>)> {
         self.expect(Tok::LBracket, "`[`")?;
+        if self.at_kw(Kw::All) && *self.peek_at(1) == Tok::RBracket {
+            let all = self.bump().span;
+            self.bump();
+            let first = Expr {
+                kind: ExprKind::First,
+                span: all,
+            };
+            return Ok((first, Some(None)));
+        }
         let length = Expr {
             span: of.span,
             kind: ExprKind::Length {
@@ -2084,7 +2170,21 @@ impl<'a> Parser<'a> {
         self.last_of.pop();
         let index = index?;
         let tail = if self.eat_kw(Kw::For) {
-            if self.eat_kw(Kw::All) {
+            if self.at_kw(Kw::All) {
+                let all = self.bump().span;
+                if matches!(index.kind, ExprKind::First) {
+                    // One way to write each view: the whole dimension is `[all]`.
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0823",
+                            index.span.to(all),
+                            "a whole dimension of a view is written `[all]`, not `[first for all]`",
+                        )
+                        .with_help(
+                            "`grid[all][first + x]` is a column; `[first + i for all]` runs from `first + i` to the end; and a whole dimension at the end of a view is left out",
+                        ),
+                    );
+                }
                 Some(None)
             } else {
                 self.last_of.push(None);

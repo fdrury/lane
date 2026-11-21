@@ -31,6 +31,7 @@ use crate::builtins::{self, Method};
 use crate::diag::Diagnostic;
 use crate::names::{self, CollKind};
 use crate::span::Span;
+use crate::start::EXIT_CODE;
 
 /// The call-graph node of module-level initializers (`constant X :=
 /// f(3);`). It can't be a function's name, and it is never a root of the
@@ -1791,6 +1792,15 @@ impl Checker {
                 _ => {}
             }
         }
+        // Encodings, once every choice is known (R80, R122).
+        let mut encoded: HashMap<(String, String), Span> = HashMap::new();
+        for item in &program.items {
+            if let Item::Encoding(e) = item {
+                let start = self.diags.len();
+                self.check_encoding(e, &mut encoded);
+                self.tag(start, &e.file);
+            }
+        }
         // A record or outcome may not contain itself (its size would be
         // infinite).
         for item in &program.items {
@@ -1963,6 +1973,118 @@ impl Checker {
                 Some(c.name.norm.clone()),
             ));
             self.declare_global(m, sym);
+        }
+    }
+
+    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`
+    /// (R80, R122; provisional): a declared choice, a boundary stage 0
+    /// knows, every member exactly once, and each value one the boundary
+    /// can carry (an exit code is 0 to 255). Members may share a value.
+    fn check_encoding(&mut self, e: &EncodingDecl, encoded: &mut HashMap<(String, String), Span>) {
+        if e.target.norm != EXIT_CODE {
+            self.err_help(
+                "L0836",
+                e.target.span,
+                format!(
+                    "stage 0 knows one encoding, `exit_code`, not `{}`",
+                    e.target.text
+                ),
+                "an encoding gives a choice's members their values at one boundary: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`, for the start's result (R122)",
+            );
+            return;
+        }
+        let Some(choice) = self.choices.get(&e.choice.norm).cloned() else {
+            let what = if self.records.contains_key(&e.choice.norm)
+                || self.outcomes.contains_key(&e.choice.norm)
+            {
+                "is not a choice"
+            } else {
+                "is not declared"
+            };
+            self.err_help(
+                "L0836",
+                e.choice.span,
+                format!("`{}` {what}: an encoding encodes a choice", e.choice.text),
+                "declare the choice in a recipe, `choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`, then its encoding",
+            );
+            return;
+        };
+        let key = (e.target.norm.clone(), e.choice.norm.clone());
+        if let Some(first) = encoded.get(&key) {
+            self.err_help(
+                "L0836",
+                e.choice.span,
+                format!(
+                    "`{}` already has an `{}` encoding (line {})",
+                    choice.text, e.target.text, first.line
+                ),
+                "a choice has one encoding at each boundary: merge them",
+            );
+            return;
+        }
+        encoded.insert(key, e.choice.span);
+        let mut seen: HashMap<String, Span> = HashMap::new();
+        for m in &e.members {
+            if !choice.members.iter().any(|c| c.norm == m.name.norm) {
+                self.err_help(
+                    "L0836",
+                    m.name.span,
+                    format!("`{}` is not a member of `{}`", m.name.text, choice.text),
+                    format!(
+                        "its members are {}",
+                        choice
+                            .members
+                            .iter()
+                            .map(|c| format!("`{}`", c.text))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                continue;
+            }
+            if let Some(first) = seen.get(&m.name.norm) {
+                self.err_help(
+                    "L0836",
+                    m.name.span,
+                    format!(
+                        "`{}` is encoded twice (first on line {})",
+                        m.name.text, first.line
+                    ),
+                    "each member has one value: drop one",
+                );
+                continue;
+            }
+            seen.insert(m.name.norm.clone(), m.name.span);
+            if !m.value.is_some_and(|v| (0..=255).contains(&v)) {
+                self.err_help(
+                    "L0836",
+                    m.value_span,
+                    format!(
+                        "`{}` is encoded as an exit code beyond 0 to 255",
+                        m.name.text
+                    ),
+                    "operating systems keep 8 bits of a process's exit status, so an exit code is 0 to 255",
+                );
+            }
+        }
+        let missing: Vec<String> = choice
+            .members
+            .iter()
+            .filter(|c| !seen.contains_key(&c.norm))
+            .map(|c| format!("`{}`", c.text))
+            .collect();
+        if !missing.is_empty() {
+            self.err_help(
+                "L0836",
+                e.choice.span,
+                format!(
+                    "the `{}` encoding of `{}` must give every member a value: missing {}",
+                    e.target.text,
+                    choice.text,
+                    missing.join(", ")
+                ),
+                "list each member once, `MEMBER__CHOICE is 0,`, one per line; members may share a value",
+            );
         }
     }
 
@@ -2188,7 +2310,8 @@ impl Checker {
                 | Item::Choice(_)
                 | Item::TextType(_)
                 | Item::Unit(_)
-                | Item::Outcome(_) => {}
+                | Item::Outcome(_)
+                | Item::Encoding(_) => {}
             }
         }
         // Pass 2: check bodies and initializers.
@@ -2208,7 +2331,8 @@ impl Checker {
                 | Item::Choice(_)
                 | Item::TextType(_)
                 | Item::Unit(_)
-                | Item::Outcome(_) => {}
+                | Item::Outcome(_)
+                | Item::Encoding(_) => {}
             }
         }
         self.check_recursion(program);
@@ -2787,7 +2911,7 @@ impl Checker {
                         "{} has {g} dimension(s), and `{what}` has {w}",
                         self.show(e)
                     ),
-                    "a view keeps a dimension for each range and drops one for each index: `grid[first for all][first + x]` is a column, `grid[first + y for 3][first + x for 3]` a block",
+                    "a view keeps a dimension for each range and drops one for each index: `grid[all][first + x]` is a column, `grid[first + y for 3][first + x for 3]` a block",
                 );
             }
         }
@@ -3780,12 +3904,15 @@ impl Checker {
         let want = self.target_ty(target);
         let what = target_text(target);
         if matches!(want.kind, Kind::Collection(..)) {
-            self.err_help(
-                "L0616",
-                init.span(),
-                format!("`{what}` is a collection: `{{ ... }}` assigns an array"),
-                "a collection starts with `{ ... }` where it is declared; change it with its methods (`q := q.add(x);`) or assign another collection",
-            );
+            // R121: `q := {};` empties a collection, the one way to.
+            if !matches!(init, Init::List { items, .. } if items.is_empty()) {
+                self.err_help(
+                    "L0616",
+                    init.span(),
+                    format!("`{what}` is a collection: `{{}}` empties it, and nothing else in braces is assigned to it"),
+                    "empty it with `q := {};`, then add items with its methods (`q := q.add(x);`), or assign another collection",
+                );
+            }
             return;
         }
         if let ExprKind::View { .. } = &target.kind {
@@ -4284,10 +4411,10 @@ impl Checker {
 
     /// The brackets of a view after its first range (R84), one per
     /// following dimension of what is viewed: an index drops the dimension
-    /// (`grid[first for all][first + 2]`, a column), a range keeps it
+    /// (`grid[all][first + 2]`, a column), a range keeps it
     /// (`grid[first + 2 for 3][first + 4 for 5]`, a block). Dimensions not
-    /// written are whole, so a last bracket `[first for all]` adds nothing
-    /// and is refused: one way to write each view.
+    /// written are whole, so a last bracket `[all]` adds nothing and is
+    /// refused: one way to write each view.
     fn view_rest(&mut self, e: &Expr, base: &Expr, alone: bool, start: &Expr, rest: &[ViewPart]) {
         let b = self.ty_of(base, true);
         if let Some(dims) = b.dims {
@@ -4335,8 +4462,8 @@ impl Checker {
                 }
             }
         }
-        // `[first for all]` last covers the whole of its dimension, which
-        // is what leaving it out says.
+        // `[all]` last covers the whole of its dimension, which is what
+        // leaving it out says.
         let (last_start, whole_last) = match rest.last() {
             Some(p) => (&p.start, matches!(p.length, Some(None))),
             None => (start, alone),
@@ -4349,8 +4476,8 @@ impl Checker {
             self.err_help(
                 "L0823",
                 last_start.span,
-                "`[first for all]` at the end of a view covers the whole dimension, which leaving it out already says",
-                format!("drop it: `{shorter}`; a view's dimensions that aren't written are whole"),
+                "a whole dimension at the end of a view adds nothing: the dimensions a view doesn't write are whole",
+                format!("drop `[all]`: `{shorter}`"),
             );
         }
     }
@@ -4662,7 +4789,7 @@ impl Checker {
                     "L0632",
                     callee.span,
                     "`set_exit_status` was removed: the start procedure's result is the exit status",
-                    "give the status as the start's result, `procedure main__exit_status_i(void) range 0 to 1 { ... return 1; }`, and have helpers return theirs to it: `procedure copy__exit_status_i(...) range 0 to 1`",
+                    "give the status as the start's result, a choice the program declares with its exit codes: `procedure head__head_status(void) { ... return FAILED__HEAD_STATUS; }` (R122), and have helpers return theirs to it: `procedure copied__head_status(...)`",
                 );
                 return;
             }
@@ -6097,7 +6224,11 @@ pub fn lower_choice_arrays(program: &mut Program) {
                     f.dims.iter_mut().for_each(|d| lower.dim(d));
                 }
             }
-            Item::Choice(_) | Item::TextType(_) | Item::Unit(_) | Item::Outcome(_) => {}
+            Item::Choice(_)
+            | Item::TextType(_)
+            | Item::Unit(_)
+            | Item::Outcome(_)
+            | Item::Encoding(_) => {}
         }
     }
 }

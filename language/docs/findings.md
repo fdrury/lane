@@ -1266,7 +1266,7 @@ the start). Revisit it as a whole before it grows further.
 Views worked on one-dimensional arrays, text and a row of a grid. Now
 each bracket is one dimension: an index drops it, a range keeps it, and
 dimensions not written are whole, so `grid[first + 2 for 3][first + 4
-for 5]` is a block and `grid[first for all][first + 2]` a column (as in
+for 5]` is a block and `grid[all][first + 2]` a column (as in
 Fortran, NumPy and Rust's ndarray; design notes 10.4). Blocks pass to
 parameters of as many dimensions, loop row by row, copy, compare, and
 are places of `:=`. Natively a view is a pointer, a length and a step
@@ -2117,7 +2117,7 @@ and verified; the compiler reports other opportunities.
 - Source: LN-250 build
 - Rules: R84, R85, R95
 
-A column of a character grid (`lines__text[first for all][first + 2]`)
+A column of a character grid (`lines__text[all][first + 2]`)
 is text with a step between its characters. The tree-walker and the VM
 run `find`, `starts_with`, `find_last`, `parse_integer`, `.size()`, and
 a store into a named text type on it, but natively those read

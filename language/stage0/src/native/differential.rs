@@ -1273,14 +1273,14 @@ fn block_views_match_the_vm() {
     // A fill value stored into a view meets the array's range (L1020).
     ok(
         "block_view_fill",
-        &v::view_store("    grid__count_i[first for all][first + 1] := { all n__count_i };\n"),
+        &v::view_store("    grid__count_i[all][first + 1] := { all n__count_i };\n"),
         "main",
         &[],
         "{{1, 7, 1}, {1, 7, 1}}\n",
     );
     fails(
         "block_view_fill_range",
-        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[first for all][first + 1] := { all n__count_i };\n"),
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[all][first + 1] := { all n__count_i };\n"),
         &[],
         "L1020",
         9,
@@ -1288,10 +1288,10 @@ fn block_views_match_the_vm() {
     // A text helper reads characters side by side: on a column it isn't
     // compiled natively yet (LN-270), and neither is a parameter that a
     // column may be passed to.
-    let column = "procedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(lines__text[first for all][first + 1].starts_with(\".\"));\n    return;\n}\n";
+    let column = "procedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(lines__text[all][first + 1].starts_with(\".\"));\n    return;\n}\n";
     let e = build(column, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
-    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(dotted__flag(lines__text[first for all][first + 1]));\n    return;\n}\n";
+    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(dotted__flag(lines__text[all][first + 1]));\n    return;\n}\n";
     let e = build(passed, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
 }
@@ -2264,43 +2264,81 @@ impl Bytes {
 /// outcome is returned. Standard error is what the program wrote there,
 /// then the error report.
 fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) -> Bytes {
-    // The start: `main__exit_status_i` gives the exit status (R37).
-    let entry = if src.contains("procedure main__exit_status_i(") {
-        "main__exit_status_i"
+    process_run(name, src, &[], args, stdin, dir, false)
+}
+
+/// `process_same`, with these recipes, and on the tree-walker too (for
+/// programs that write no files, which a second run would find). A start
+/// that gives a status is `main__main_status` (R122); one that gives
+/// nothing is `main`.
+fn process_same_with(
+    name: &str,
+    src: &str,
+    recipes: &[Recipe],
+    args: &[&str],
+    stdin: &[u8],
+    dir: &Path,
+) -> Bytes {
+    process_run(name, src, recipes, args, stdin, dir, true)
+}
+
+fn process_run(
+    name: &str,
+    src: &str,
+    recipes: &[Recipe],
+    args: &[&str],
+    stdin: &[u8],
+    dir: &Path,
+    tree: bool,
+) -> Bytes {
+    let entry = if src.contains("procedure main__main_status(") {
+        "main__main_status"
     } else {
         "main"
     };
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let mut process = crate::process::Process::new(
-        args.iter().map(|a| a.as_bytes().to_vec()).collect(),
-        Box::new(stdin),
-        Box::new(&mut err),
-    );
-    process.directory = Some(dir.to_path_buf());
-    let (program, diags) = crate::front_end_with(src, &[]);
-    let result = crate::run_process(
-        crate::Engine::Vm,
-        program,
-        diags,
-        entry,
-        dir.to_path_buf(),
-        &mut out,
-        process,
-    );
-    let (report, exit) = match result {
-        Ok((_, status)) => (String::new(), status as i32),
-        Err(diags) => (
-            diags.iter().map(|d| render_human(d, FILE, src)).collect(),
-            1,
-        ),
+    let interpret = |engine: crate::Engine| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut process = crate::process::Process::new(
+            args.iter().map(|a| a.as_bytes().to_vec()).collect(),
+            Box::new(stdin),
+            Box::new(&mut err),
+        );
+        process.directory = Some(dir.to_path_buf());
+        let (program, diags) = crate::front_end_with(src, recipes);
+        let result = crate::run_process(
+            engine,
+            program,
+            diags,
+            entry,
+            dir.to_path_buf(),
+            &mut out,
+            process,
+        );
+        let (report, exit) = match result {
+            Ok((_, status)) => (String::new(), status as i32),
+            Err(diags) => (
+                diags.iter().map(|d| render_human(d, FILE, src)).collect(),
+                1,
+            ),
+        };
+        err.extend_from_slice(report.as_bytes());
+        Bytes {
+            stdout: out,
+            stderr: err,
+            exit,
+        }
     };
-    err.extend_from_slice(report.as_bytes());
-    let vm = Bytes {
-        stdout: out,
-        stderr: err,
-        exit,
-    };
+    let vm = interpret(crate::Engine::Vm);
+    if tree {
+        let tree = interpret(crate::Engine::Tree);
+        assert!(
+            tree == vm,
+            "{name}: tree-walker and VM disagree:\n{}\n{}",
+            tree.shown(),
+            vm.shown()
+        );
+    }
     let run = |mut cmd: std::process::Command| {
         use std::io::Write;
         let mut child = cmd
@@ -2319,7 +2357,8 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
             exit: o.status.code().unwrap_or(-1),
         }
     };
-    let exe = build(src, entry).unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
+    let exe =
+        build_with(src, recipes, entry).unwrap_or_else(|e| panic!("{name}: build failed:\n{e}"));
     let path = dir.join(format!("{name}.exe"));
     std::fs::write(&path, exe).unwrap();
     let native = run(std::process::Command::new(&path));
@@ -2329,7 +2368,7 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
         native.shown(),
         vm.shown()
     );
-    let linux = build_for(src, &[], entry, Target::LinuxX64)
+    let linux = build_for(src, recipes, entry, Target::LinuxX64)
         .unwrap_or_else(|e| panic!("{name}: Linux build failed:\n{e}"));
     let linux_name = format!("{name}_linux");
     std::fs::write(dir.join(&linux_name), linux).unwrap();
@@ -2349,37 +2388,67 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
     vm
 }
 
-const ECHO_ARGUMENTS: &str =
-    "// The start gives the exit status (R37); an argument is a view of its
-// bytes.
-constant DONE__EXIT_STATUS_I := 3;
+/// The status `ECHO_ARGUMENTS` and the other status programs give (R122):
+/// the members' order differs from their codes', and two share a code.
+const STATUS_RECIPE: &str = "choice Main_Status {
+    SUCCESS__MAIN_STATUS,
+    DONE__MAIN_STATUS,
+    EMPTY__MAIN_STATUS,
+    DONE_EMPTY__MAIN_STATUS,
+    HIGHEST__MAIN_STATUS,
+    ALSO_DONE__MAIN_STATUS,
+}
 
-// Writes a word and its length; an empty one gives 1.
-procedure echoed__exit_status_i(word__byte[]) range 0 to 1 {
+encoding exit_code of Main_Status {
+    SUCCESS__MAIN_STATUS is 0,
+    EMPTY__MAIN_STATUS is 1,
+    DONE_EMPTY__MAIN_STATUS is 2,
+    DONE__MAIN_STATUS is 3,
+    HIGHEST__MAIN_STATUS is 255,
+    ALSO_DONE__MAIN_STATUS is 3,
+}
+";
+
+fn status_recipe() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "status.recipe".into(),
+        source: STATUS_RECIPE.into(),
+    }]
+}
+
+const ECHO_ARGUMENTS: &str = "// The start gives the program's status (R37, R122); an argument is a
+// view of its bytes.
+
+// Writes a word and its length; an empty one gives EMPTY.
+procedure echoed__main_status(word__byte[]) {
     write_output(word__byte);
     write_output(\"|\");
     write_output(word__byte.length);
     write_output(\"\\n\");
-    return 1 if word__byte.length == 0;
-    return 0;
+    return EMPTY__MAIN_STATUS if word__byte.length == 0;
+    return SUCCESS__MAIN_STATUS;
 }
 
-procedure main__exit_status_i(void) range 0 to 3 {
+procedure main__main_status(void) {
     variable k__count_i range ? := 0;
-    variable empty__exit_status_i range 0 to 1 := 0;
+    variable empty__flag := false;
     write_output(argument_count());
     write_output(\"\\n\");
     start context_args if k__count_i < argument_count() {
-        variable word__exit_status_i range 0 to 1 := echoed__exit_status_i(argument(k__count_i));
-        empty__exit_status_i := maximum(empty__exit_status_i, word__exit_status_i);
+        variable word__main_status := echoed__main_status(argument(k__count_i));
+        start context_empty if word__main_status == EMPTY__MAIN_STATUS {
+            empty__flag := true;
+            leave context_empty;
+        } end context_empty
         k__count_i++;
         restart context_args;
     } end context_args
     write_error(\"done \");
     write_error(k__count_i);
     write_error(\"\\n\");
-    return empty__exit_status_i if argument_count() == 0;
-    return DONE__EXIT_STATUS_I - empty__exit_status_i;
+    return SUCCESS__MAIN_STATUS if argument_count() == 0;
+    return DONE_EMPTY__MAIN_STATUS if empty__flag;
+    return DONE__MAIN_STATUS;
 }
 ";
 
@@ -2441,9 +2510,11 @@ procedure copy(file__count_i range 0 to 9_223_372_036_854_775_807) {
 #[test]
 fn arguments_and_the_exit_status_match_the_vm() {
     let dir = Dir::new("arguments", &[]);
-    let o = process_same(
+    let recipes = status_recipe();
+    let o = process_same_with(
         "arguments",
         ECHO_ARGUMENTS,
+        &recipes,
         &["one", "two words ", "", "caf\u{e9}"],
         b"",
         &dir.0,
@@ -2451,10 +2522,98 @@ fn arguments_and_the_exit_status_match_the_vm() {
     let want = "4\none|3\ntwo words |10\n|0\ncaf\u{e9}|5\n";
     assert_eq!(o.stdout, want.as_bytes());
     assert_eq!((o.err().as_str(), o.exit), ("done 4\n", 2));
-    let full = process_same("full_arguments", ECHO_ARGUMENTS, &["a"], b"", &dir.0);
+    let full = process_same_with(
+        "full_arguments",
+        ECHO_ARGUMENTS,
+        &recipes,
+        &["a"],
+        b"",
+        &dir.0,
+    );
     assert_eq!(full.exit, 3);
-    let none = process_same("no_arguments", ECHO_ARGUMENTS, &[], b"", &dir.0);
+    let none = process_same_with("no_arguments", ECHO_ARGUMENTS, &recipes, &[], b"", &dir.0);
     assert_eq!((none.stdout.as_slice(), none.exit), (&b"0\n"[..], 0));
+}
+
+/// The start's status leaves the process as its encoding's exit code
+/// (R122): every member, natively on Windows and Linux as on the VM and
+/// the tree-walker, through a member chosen when the program runs.
+#[test]
+fn every_status_leaves_as_its_exit_code() {
+    let dir = Dir::new("statuses", &[]);
+    let recipes = status_recipe();
+    let src = "procedure main__main_status(void) {
+    variable statuses__main_status[6] := {
+        SUCCESS__MAIN_STATUS,
+        DONE__MAIN_STATUS,
+        EMPTY__MAIN_STATUS,
+        DONE_EMPTY__MAIN_STATUS,
+        HIGHEST__MAIN_STATUS,
+        ALSO_DONE__MAIN_STATUS,
+    };
+    return statuses__main_status[first + argument_count()];
+}
+";
+    let want = [0, 3, 1, 2, 255, 3];
+    for (k, code) in want.iter().enumerate() {
+        let args = vec!["x"; k];
+        let o = process_same_with(&format!("status_{k}"), src, &recipes, &args, b"", &dir.0);
+        assert_eq!((o.err().as_str(), o.exit), ("", *code), "member {k}");
+    }
+    // A run-time error still exits with 1, whatever the status would be.
+    let args = vec!["x"; 6];
+    let o = process_same_with("status_stop", src, &recipes, &args, b"", &dir.0);
+    assert_eq!((o.error_at().0.as_str(), o.exit), ("L1001", 1));
+    // A start that gives nothing exits with 0.
+    let quiet = "procedure main(void) {\n    write_output(argument_count());\n    return;\n}\n";
+    let o = process_same_with("status_none", quiet, &recipes, &["x"], b"", &dir.0);
+    assert_eq!((o.stdout.as_slice(), o.exit), (&b"1"[..], 0));
+}
+
+/// `q := {};` empties a queue, a set, and a map (R121), which keep their
+/// capacities, on every engine and natively.
+#[test]
+fn emptying_collections_matches_the_vm() {
+    let src = "constant THREE__COUNT_I := 3;
+constant SEVEN__COUNT_I := 7;
+constant ROUNDS__COUNT_I := 2;
+
+procedure main(void) {
+    variable q__count_i_queue[2] range 0 to 9 := {};
+    variable s__count_i_set[2] range 0 to 9 := {};
+    variable m__count_i_to_count_i_map[2] range 0 to 9 := {};
+    variable round__count_i range 0 to 2 := 0;
+    start context_round if round__count_i < ROUNDS__COUNT_I {
+        q__count_i_queue := q__count_i_queue.add(THREE__COUNT_I);
+        q__count_i_queue := q__count_i_queue.add(SEVEN__COUNT_I);
+        s__count_i_set := s__count_i_set.add(SEVEN__COUNT_I);
+        s__count_i_set := s__count_i_set.add(THREE__COUNT_I);
+        m__count_i_to_count_i_map[SEVEN__COUNT_I] := THREE__COUNT_I;
+        m__count_i_to_count_i_map[THREE__COUNT_I] := SEVEN__COUNT_I;
+        start context_items for x__count_i in s__count_i_set {
+            write_output(x__count_i);
+            restart context_items;
+        } end context_items
+        write_output(q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size());
+        q__count_i_queue := {};
+        s__count_i_set := {};
+        m__count_i_to_count_i_map := {};
+        write_output(q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size());
+        write_output(\"\\n\");
+        round__count_i++;
+        restart context_round;
+    } end context_round
+    return;
+}
+";
+    let dir = Dir::new("emptied", &[]);
+    for engine in [crate::Engine::Vm, crate::Engine::Tree] {
+        let mut out = Vec::new();
+        let r = crate::run_program(engine, src, &[], "main", dir.0.clone(), &mut out);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(String::from_utf8(out).unwrap(), "3760\n3760\n");
+    }
+    ok("emptied", src, "main", &[], "3760\n3760\n");
 }
 
 #[test]
@@ -2624,16 +2783,24 @@ fn process_errors_match_the_vm() {
     assert!(o
         .err()
         .contains("argument 2 doesn't exist: the program has 1 argument(s)"));
-    // The start's result keeps its declared range, as every result does.
-    let status = "procedure main__exit_status_i(void) range 0 to 3 {
-    constant HIGHEST__EXIT_STATUS_I := 3;
-    variable s__exit_status_i range ? := HIGHEST__EXIT_STATUS_I * (argument_count() + 1);
-    return s__exit_status_i;
+    // A procedure's result keeps its declared range, as every result does.
+    let status = "procedure scaled__count_i(void) range 0 to 3 {
+    constant HIGHEST__COUNT_I := 3;
+    variable s__count_i range ? := HIGHEST__COUNT_I * (argument_count() + 1);
+    return s__count_i;
+}
+
+procedure main__main_status(void) {
+    constant HIGHEST__COUNT_I := 3;
+    variable s__count_i range 0 to 3 := scaled__count_i();
+    return DONE__MAIN_STATUS if s__count_i == HIGHEST__COUNT_I;
+    return SUCCESS__MAIN_STATUS;
 }
 ";
-    let o = process_same("bad_status", status, &["a"], b"", &dir.0);
+    let recipes = status_recipe();
+    let o = process_same_with("bad_status", status, &recipes, &["a"], b"", &dir.0);
     assert_eq!((o.error_at().0.as_str(), o.exit), ("L1020", 1));
-    let ok = process_same("good_status", status, &[], b"", &dir.0);
+    let ok = process_same_with("good_status", status, &recipes, &[], b"", &dir.0);
     assert_eq!((ok.err().as_str(), ok.exit), ("", 3));
     // A byte from a number beyond 255 stops, as `to_bits8` does.
     let byte = "procedure main(void) {

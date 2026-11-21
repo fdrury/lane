@@ -1040,16 +1040,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Before checking a file, stage 0 reads every `*.recipe` file in the file's folder and \
       in each folder above it up to the project root (the folder holding `lane.bakery`; \
       without one, only the file's own folder): a recipe applies to its folder and every \
-      folder below it. For now a recipe holds only `record`, `choice`, `outcome`, named text \
-      type (`type wire_name is text[2];`), and `unit` declarations; constants, variables, \
-      functions, and procedures go in `.lane` files. (Numeric types come later.)",
+      folder below it. For now a recipe holds only `record`, `choice`, `outcome`, `encoding`, \
+      named text type (`type wire_name is text[2];`), and `unit` declarations; constants, \
+      variables, functions, and procedures go in `.lane` files. (Numeric types come later.)",
     ),
     (
         "L0802",
         "Types and units belong in a recipe",
         "Types and units are declared in `.recipe` files (R79, R80, R95, R96), so every \
-      program in a folder shares them. Move the `record`, `choice`, `outcome`, `type`, or \
-      `unit` declaration to a file such as `types.recipe` in the program's folder.",
+      program in a folder shares them. Move the `record`, `choice`, `outcome`, `encoding`, \
+      `type`, or `unit` declaration to a file such as `types.recipe` in the program's folder.",
     ),
     (
         "L0803",
@@ -1191,7 +1191,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A procedure's result inside an expression",
         "A procedure may have effects (R37), so its result is read only as the whole value of \
       a declaration, an assignment, or a `return`: `variable word__text[16] := \
-      read_word__text(file__count_i);`, `return copied__exit_status_i(file__count_i);`. It \
+      read_word__text(file__count_i);`, `return copied__cat_status(file__count_i);`. It \
       is never part of a larger expression, a condition, or an argument, so each statement \
       has at most one effect and their order is plain. Store the result first, then use \
       the value. The built-in procedures that give a result (`open_file`, `read_chunk`, \
@@ -1199,23 +1199,29 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0631",
-        "The start's result: the exit status",
-        "A program's start may give a result, which is the status it exits with (R37, \
-      LN-197): its unit is `exit_status` (the language's recipe), and its declared range lies \
-      in 0 to 255, since operating systems keep 8 bits: `procedure main__exit_status_i(void) \
-      range 0 to 1 { ... return 1; }`. A start that gives nothing exits with 0 when it ends \
-      normally, so a start that always gives 0 (`range 0 to 0`) gives nothing instead. A \
-      run-time error exits with 1. Helpers give their status back to the start in the same \
-      unit: `procedure copied__exit_status_i(...) range 0 to 1`.",
+        "The start's result: a status the program declares",
+        "A program's start may give a result, the status it ends with (R37, R122). There is \
+      no built-in exit-status number: the program declares a choice that says what each \
+      status means, and, separately, an encoding that gives each member its exit code at \
+      the boundary (R80), both in a recipe:\n\n\
+      choice Head_Status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
+      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS is 0,\n    \
+      FAILED__HEAD_STATUS is 1,\n}\n\n\
+      The start, `procedure head__head_status(void)`, ends with `return \
+      FAILED__HEAD_STATUS;` to fail, and helpers give their status back to it as members of \
+      the same choice: `procedure copied__head_status(...)`. A start is named after its \
+      program (`head`), with the program's status as its result, so a build can always \
+      name it the same way. A start that gives nothing exits with 0 when it ends normally; \
+      a run-time error exits with 1. The encoding's rules are L0836.",
     ),
     (
         "L0632",
         "`set_exit_status` was removed",
         "The provisional `set_exit_status(status)` set a program-wide status (a hidden global, \
-      R53). The start procedure's result is the exit status now (L0631): `procedure \
-      main__exit_status_i(void) range 0 to 1 { ... return 1; }`, and a helper that can fail \
-      gives its status back to its caller: `procedure copied__exit_status_i(...) range 0 to \
-      1`.",
+      R53). The start procedure's result is the program's status now (L0631), a choice the \
+      program declares with an exit code for each member: `procedure \
+      head__head_status(void) { ... return FAILED__HEAD_STATUS; }`, and a helper that can \
+      fail gives its status back to its caller: `procedure copied__head_status(...)`.",
     ),
     (
         "L0835",
@@ -1227,6 +1233,23 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       for bit-pattern work. A byte is not a number to compute with, nor a bit pattern, nor \
       a character (text is 7-bit ASCII, R21), so arithmetic, bit operators, and stores \
       between a byte and those are refused.",
+    ),
+    (
+        "L0836",
+        "An encoding of a choice",
+        "A choice's members have no numbers of their own (R80): where a value leaves the \
+      program, an encoding declared in a recipe gives each member its outside value. Stage 0 \
+      knows one boundary, `exit_code`, the status a process exits with, read when the start \
+      gives a member of the choice (R122, L0631):\n\n\
+      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS is 0,\n    \
+      FAILED__HEAD_STATUS is 1,\n}\n\n\
+      The choice must be declared; every member is listed exactly once, one per line, each \
+      with a whole number written out (recipes have no constants); members may share a \
+      value and come in any order; an exit code lies in 0 to 255, since operating systems \
+      keep 8 bits of it; and a choice has one encoding at each boundary. The syntax is \
+      provisional. Ada's representation clause, `for Head_Status use (Success => 0, Failed \
+      => 1);`, is the model: the values are declared apart from the type, where C's `enum \
+      { A = 0 }` and Rust's `#[repr(u8)] enum S { A = 0 }` number the type itself.",
     ),
     (
         "L0817",
@@ -1296,9 +1319,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A view (R84) is a window into an array: `line__text[first + at__count_i for WIDTH__COUNT_I]` is the \
       `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i for all]` runs to the end. \
       Each bracket is one dimension, from the first: an index drops its dimension, a range keeps it, and dimensions left \
-      out are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[first for all][first + x]` a \
-      column, and a row is an index, `grid[first + y]`. So `[first for all]` as the last bracket adds nothing and is \
-      refused (`grid[first + y][first for all]` is `grid[first + y]`). A view is read where it is written: passed to a \
+      out are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + x]` a \
+      column (`[all]` is a whole dimension; `[first for all]` is never written), and a row is an index, \
+      `grid[first + y]`. So `[all]` as the last bracket adds nothing and is refused (`grid[first + y][all]` is \
+      `grid[first + y]`). A view is read where it is written: passed to a \
       parameter with as many dimensions (`b[][]` for a block) or a text method, looped over with `for` (row by row: \
       each item is a row of the view, or an element of a one-dimensional view), compared with `==` / `!=` (same \
       lengths), or copied into an array of its shape on the right of `:=` (text is padded). A view of a variable's \

@@ -195,7 +195,10 @@ pub fn command(args: &[String]) -> ExitCode {
         let mut machine = crate::vm::Vm::new(&ir, base, &mut out);
         machine.set_coverage(Hits::new(&model));
         let result = crate::start::find(&loaded.program, entry)
-            .map(|_| ())
+            .map(|f| {
+                machine.process.exit_codes =
+                    crate::start::exit_codes(&loaded.program, f).unwrap_or_default();
+            })
             .and_then(|()| machine.run_entry_covered(entry));
         let status = machine.process.exit_status;
         let run = machine.take_coverage().expect("coverage");

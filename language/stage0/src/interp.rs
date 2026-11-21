@@ -513,10 +513,10 @@ impl<'a> Interp<'a> {
         }
         let result = self.call_user(f, Vec::new(), f.name.span)?;
         let _ = self.out.flush();
-        // The start's result is the exit status (R37); `start.rs` checked
-        // that its range lies in 0 to 255.
-        if let Some(Value::Int(status)) = result {
-            self.process.exit_status = status as u8;
+        // The start's result is a member of its status choice, which
+        // leaves the process as that member's exit code (R37, R122).
+        if let Some(Value::Choice { index, .. }) = result {
+            self.process.set_status(index);
         }
         Ok(())
     }
@@ -758,6 +758,11 @@ impl<'a> Interp<'a> {
                 Ok(Value::array(items))
             }
             (Value::Bits { width, .. }, v) => Self::size_bits(v, *width, span),
+            // `q := {};` empties a collection, which keeps its capacity
+            // (R121; the checker allows only `{}`).
+            (Value::Collection(c), _) => Ok(Value::Collection(Rc::new(
+                collections::Collection::new(c.spec.clone(), c.capacity),
+            ))),
             (_, v) => Ok(v.kept()),
         }
     }

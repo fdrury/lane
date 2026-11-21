@@ -801,8 +801,9 @@ pub fn build_files_for(
             format!("no procedure `{entry}` to start at"),
         ));
     };
-    // Its result, if it gives one, is the exit status.
-    let entry_gives = ef.result.is_some();
+    // Its result, if it gives one, is a member of its status choice, which
+    // leaves the process as that member's exit code (R122).
+    let exit_codes = crate::start::exit_codes(program, ef);
     let unwrap = |r: CR<()>| match r {
         Ok(()) => Ok(()),
         Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
@@ -856,7 +857,7 @@ pub fn build_files_for(
         &mut cg.img,
         init,
         entry_label,
-        entry_gives,
+        exit_codes.as_deref(),
         stack,
     );
     cg.a.name_label(start, "start");
@@ -3120,6 +3121,12 @@ impl<'p> Cg<'p> {
     /// first (a row's bounds check), then the value, as in the VM. A list
     /// is built apart (its items may read the place), then copied in.
     fn assign_list(&mut self, target: &'p Expr, init: &'p Init, span: Span) -> CR<()> {
+        if let ExprKind::Name(n) = &target.kind {
+            if let Var::Coll(c) = self.var(n)?.var {
+                // `q := {};` (R121; the checker allows only `{}`).
+                return self.empty_coll(&c, span);
+            }
+        }
         let Some(name) = root(target) else {
             return Err(unsupported(target.span, "an array is needed here"));
         };

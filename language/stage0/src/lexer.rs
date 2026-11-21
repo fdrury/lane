@@ -70,6 +70,9 @@ pub enum Kw {
     Order,
     Ascending,
     Descending,
+    // An outside encoding of a choice (R80, R122, provisional):
+    // `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`.
+    Encoding,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
 }
@@ -229,6 +232,10 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("order", KeywordKind::Declaration, Kw::Order),
     current("ascending", KeywordKind::Declaration, Kw::Ascending),
     current("descending", KeywordKind::Declaration, Kw::Descending),
+    // An outside encoding of a choice, declared in a recipe (R80, R122;
+    // provisional): `encoding exit_code of Head_Status {
+    // SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }`.
+    current("encoding", KeywordKind::Declaration, Kw::Encoding),
     // Reserved, but the construct is not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
 ];
@@ -912,7 +919,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 53] = [
+    const ALL_KW: [Kw; 54] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -966,6 +973,7 @@ mod tests {
         Kw::Reading,
         Kw::Of,
         Kw::Offset,
+        Kw::Encoding,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1023,6 +1031,7 @@ mod tests {
             Kw::Reading => 50,
             Kw::Of => 51,
             Kw::Offset => 52,
+            Kw::Encoding => 53,
         }
     }
 

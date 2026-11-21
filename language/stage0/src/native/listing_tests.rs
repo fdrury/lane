@@ -447,7 +447,7 @@ procedure main(void) {
         print(lit_in__count_i(grid__flag[first + context_rows.restarts() for NEAR__COUNT_I][first + 1 for NEAR__COUNT_I]));
         restart context_rows;
     } end context_rows
-    print(grid__flag[first for all][first + COLUMN__COUNT_I]);
+    print(grid__flag[all][first + COLUMN__COUNT_I]);
     print(corner__count_i(grid__flag));
     return;
 }

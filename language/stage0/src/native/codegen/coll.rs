@@ -773,6 +773,14 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
+    /// `q := {};` empties a collection (R121): its count and head go back
+    /// to 0, as where it was declared, and its capacity stays.
+    pub(super) fn empty_coll(&mut self, c: &CollRef, span: Span) -> CR<()> {
+        let cap = Self::fixed_cap(c, span)?;
+        self.coll_clear(c, cap);
+        Ok(())
+    }
+
     /// `a := b;` between collections: the items are copied; `a` keeps its
     /// capacity (L1018 if they don't fit).
     pub(super) fn assign_coll(

@@ -1,7 +1,8 @@
 //! The process interface (design notes 13.10): the program's arguments,
 //! standard input and output as bytes, files opened, created, or appended
 //! to by name, and the current folder. The exit status is the start
-//! procedure's result (R37). The VM and the tree-walker share this, as they
+//! procedure's result, a status the program declares with its exit codes
+//! (R37, R122, `start.rs`). The VM and the tree-walker share this, as they
 //! share `collections.rs`; the native back end compiles the same built-ins
 //! (`native/codegen/io.rs`).
 //!
@@ -32,10 +33,6 @@ pub const RECIPE_FILE: &str = "lane.recipe";
 
 /// The types the language provides.
 pub const RECIPE: &str = "// The language's own recipe: the types its built-ins give.
-
-// The status a program exits with, 0 to 255: the start procedure's result,
-// if it gives one (`procedure main__exit_status_i(void) range 0 to 1`).
-unit exit_status;
 
 // Why a file can't be opened or read (provisional).
 choice File_Error {
@@ -111,6 +108,10 @@ pub struct Process<'a> {
     /// The status to exit with when the program ends normally: the start
     /// procedure's result, or 0.
     pub exit_status: u8,
+    /// The exit code of each member of the start's status, in member
+    /// order (R122, `start::exit_codes`); empty for a start that gives
+    /// nothing.
+    pub exit_codes: Vec<u8>,
     files: HashMap<i128, std::fs::File>,
     next_file: i128,
     /// The folder relative paths start from, if not the current one (for
@@ -129,11 +130,18 @@ impl<'a> Process<'a> {
             input,
             error,
             exit_status: 0,
+            exit_codes: Vec::new(),
             files: HashMap::new(),
             // 0, 1, and 2 are the standard streams, as on Linux.
             next_file: 3,
             directory: None,
         }
+    }
+
+    /// End with the start's status, the member at `index` of its choice:
+    /// the process exits with that member's exit code (R122).
+    pub fn set_status(&mut self, index: u32) {
+        self.exit_status = self.exit_codes.get(index as usize).copied().unwrap_or(1);
     }
 
     /// The process `lane run` runs in: its standard input and error.
@@ -470,7 +478,7 @@ procedure main(void) {
 ";
         assert_eq!(codes(in_function), ["L0622"]);
         // The language's types are there for every program to use.
-        let in_procedure = "procedure main__exit_status_i(void) range 0 to 1 {
+        let in_procedure = "procedure got__count_i(void) range 0 to 1 {
     variable got__read_result := read_chunk(standard_input());
     write_output(argument(0));
     start context_got on got__read_result {

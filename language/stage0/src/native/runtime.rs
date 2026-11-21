@@ -704,7 +704,7 @@ impl Runtime {
         img: &mut Image,
         init: Label,
         entry: Label,
-        entry_gives: bool,
+        exit_codes: Option<&[u8]>,
         stack_bytes: u64,
     ) -> Label {
         let start = a.new_label();
@@ -718,9 +718,14 @@ impl Runtime {
         // `lane run`.
         a.store_imm(W64, Mem::Symbol(self.call_line, 0), 0);
         a.call(entry);
-        // A start that gives a result gives the exit status in rax (R37;
-        // its range lies in 0 to 255, `start.rs`).
-        if entry_gives {
+        // A start that gives a result gives a member of its status choice
+        // in rax, its position; the exit code is that member's entry in a
+        // table of the encoding's codes (R37, R122, `start.rs`).
+        if let Some(codes) = exit_codes {
+            let table = img.data(codes, 1);
+            a.lea(Rdx, Mem::Symbol(table, 0));
+            a.alu_rr(Alu::Add, W64, Rdx, Rax);
+            a.load_u8(Rax, Mem::Base(Rdx, 0));
             a.store(W64, Mem::Symbol(self.exit_status, 0), Rax);
         }
         a.call(self.flush);

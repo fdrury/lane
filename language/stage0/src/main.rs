@@ -205,6 +205,7 @@ pub fn check_parsed(
                 ast::Item::TextType(d) => d.file = Some(r.file.clone()),
                 ast::Item::Unit(d) => d.file = Some(r.file.clone()),
                 ast::Item::Outcome(d) => d.file = Some(r.file.clone()),
+                ast::Item::Encoding(d) => d.file = Some(r.file.clone()),
                 _ => {}
             }
             items.push(item);
@@ -372,9 +373,12 @@ pub fn run_process(
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
-    // Every engine starts only where a program may start (R37).
-    if let Err(d) = start::find(&program, entry) {
-        return Err(vec![d]);
+    // Every engine starts only where a program may start (R37), and ends
+    // with its status's exit code (R122).
+    let mut process = process;
+    match start::find(&program, entry) {
+        Ok(f) => process.exit_codes = start::exit_codes(&program, f).unwrap_or_default(),
+        Err(d) => return Err(vec![d]),
     }
     if engine == Engine::Vm {
         let ir = vm::compile(&program);
@@ -3198,11 +3202,12 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
             check("    constant PAIR__COUNT_I := 2;\n    line__text[first for PAIR__COUNT_I] := \"ab\";\n"),
             Vec::<&str>::new()
         );
-        // `[first for all]` last adds nothing: the dimension is whole
-        // when it is left out.
+        // `[all]` last adds nothing: the dimension is whole when it is
+        // left out; and `[first for all]` is written `[all]`.
+        assert_eq!(check("    print(line__text[all]);\n"), vec!["L0823"]);
         assert_eq!(
             check("    print(line__text[first for all]);\n"),
-            vec!["L0823"]
+            vec!["L0823", "L0823"]
         );
         // One bracket per dimension.
         assert_eq!(

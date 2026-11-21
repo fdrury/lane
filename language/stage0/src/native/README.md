@@ -138,7 +138,7 @@ Each value's machine type is fixed when compiling:
 | a record (`__wheel_state`) | its fields in memory (below) |
 | nullable (`_ni`, `_n`) | the value, then a presence byte (below) |
 | a collection (`__point_queue`, R92) | a block of memory: a header, then its items (below) |
-| a view (`line__text[6 for 7]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2 for 3][first + 4 for 5]`, `grid[first for all][first + 2]`) has a step per dimension too (`codegen/views.rs`) |
+| a view (`line__text[6 for 7]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2 for 3][first + 4 for 5]`, `grid[all][first + 2]`) has a step per dimension too (`codegen/views.rs`) |
 
 A declaration's type is its initializer's type, as in the VM; the name
 must agree with it (a mismatch is a build error, L0701), and `__bitsN`

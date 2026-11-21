@@ -395,11 +395,37 @@ fn refills_are_checked_as_declarations_are() {
         )),
         vec!["L0606"]
     );
-    let queue = main(
-        "    variable q__count_i_queue[SIZE__COUNT_I] range 0 to 9 := {};\n",
-        "    q__count_i_queue := {};\n",
+    // A collection is emptied with `{}` (R121), the one form it takes
+    // after its declaration; a fill or a list is refused.
+    let queue = |body: &str| {
+        main(
+            "    variable q__count_i_queue[SIZE__COUNT_I] range 0 to 9 := {};\n",
+            body,
+        )
+    };
+    assert_eq!(
+        codes(&queue("    q__count_i_queue := {};\n")),
+        Vec::<&str>::new()
     );
-    assert_eq!(codes(&queue), vec!["L0616"]);
+    assert_eq!(
+        codes(&queue("    q__count_i_queue := { all 1 };\n")),
+        vec!["L0616"]
+    );
+    assert_eq!(
+        codes(&queue("    q__count_i_queue := {\n        1,\n    };\n")),
+        vec!["L0616"]
+    );
+    let d = diags(&queue("    q__count_i_queue := { all 1 };\n"));
+    assert_eq!(
+        d[0].message,
+        "`q__count_i_queue` is a collection: `{}` empties it, and nothing else in braces is assigned to it"
+    );
+    // A set and a map too, and nowhere but a whole collection.
+    let set = main(
+        "    variable s__count_i_set[SIZE__COUNT_I] range 0 to 9 := {};\n    variable m__count_i_to_count_i_map[SIZE__COUNT_I] range 0 to 9 := {};\n",
+        "    s__count_i_set := {};\n    m__count_i_to_count_i_map := {};\n",
+    );
+    assert_eq!(codes(&set), Vec::<&str>::new());
 }
 
 #[test]
