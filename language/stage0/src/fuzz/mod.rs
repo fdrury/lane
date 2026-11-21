@@ -456,7 +456,7 @@ fn the_reducer_shrinks_a_program() {
             .is_empty()
     };
     assert!(still(&prog));
-    let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(60));
+    let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(15));
     assert!(still(&small));
     assert!(
         small.render().lines().count() * 3 < prog.render().lines().count(),
