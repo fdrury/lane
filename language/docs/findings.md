@@ -1847,7 +1847,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
-#### LN-260a: Formal-methods lines set apart from code
+#### LN-206: Formal-methods lines set apart from code
 - Status: decision needed
 - Source: owner, 2026-11-20; related LN-311
 - Rules: R13
@@ -1857,7 +1857,7 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 `-- `, so proof material reads apart from the code. The original SPARK did
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
-#### LN-261a: Bit packing for interface records
+#### LN-207: Bit packing for interface records
 - Status: decision needed (proposal being drafted)
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
