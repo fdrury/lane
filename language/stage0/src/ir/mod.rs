@@ -654,6 +654,64 @@ impl Program {
         Ok(())
     }
 
+    /// The program as every engine but Taster's VM sees it: each
+    /// instruction that isn't a coverage probe, with its span, its type,
+    /// the checks it carries and their decisions, and its jump target
+    /// renumbered as if there were no probes, one line each; then each
+    /// function's entry, body and end, renumbered too. Taster's program
+    /// (`lower_covered`) gives the same lines as `lower`'s: coverage is
+    /// measured on exactly the instructions native code compiles.
+    pub fn without_probes(&self) -> Vec<String> {
+        let mut at = Vec::with_capacity(self.code.len() + 1);
+        let mut k = 0u32;
+        for op in &self.code {
+            at.push(k);
+            if !op.is_probe() {
+                k += 1;
+            }
+        }
+        at.push(k);
+        let renumber = |t: u32| at[t as usize];
+        let mut lines = Vec::new();
+        let mut site = 0;
+        for (i, op) in self.code.iter().enumerate() {
+            let checks: Vec<String> = std::iter::from_fn(|| {
+                let s = self.sites.get(site).filter(|s| s.at as usize == i)?;
+                site += 1;
+                Some(format!("{} {} {:?}", s.code, s.kind.name(), s.decision))
+            })
+            .collect();
+            if op.is_probe() {
+                continue;
+            }
+            let mut op = op.clone();
+            match &mut op {
+                Op::Jump(t)
+                | Op::JumpIfFalse(t)
+                | Op::JumpIfTrue(t)
+                | Op::LogicStart(_, t)
+                | Op::CounterReset(_, t)
+                | Op::OnTest(_, _, t) => *t = renumber(*t),
+                _ => {}
+            }
+            lines.push(format!(
+                "{op:?} @{:?} : {:?} {checks:?}",
+                self.spans[i],
+                self.ty(i as u32)
+            ));
+        }
+        for f in &self.funcs {
+            lines.push(format!(
+                "{} {} {} {}",
+                f.name,
+                renumber(f.entry),
+                renumber(f.body),
+                renumber(f.end)
+            ));
+        }
+        lines
+    }
+
     /// The template of instruction `at`: its opcode and the machine type
     /// it is chosen by (LN-154).
     pub fn template(&self, at: u32, operands: &[u32]) -> (&'static str, String) {
@@ -871,6 +929,35 @@ mod tests {
                         ir.spans[at as usize].line
                     );
                 }
+            }
+        }
+    }
+
+    /// Taster's probes are instructions added to the IR and nothing else:
+    /// without them, the program Taster runs is exactly the one `lane run`
+    /// runs and `lane build` compiles (LN-159), so its coverage is of
+    /// those instructions.
+    #[test]
+    fn taster_measures_the_instructions_native_code_compiles() {
+        for (path, program) in project_programs() {
+            let plain = super::lower(&program).without_probes();
+            let (covered, model) = super::lower_covered(&program);
+            assert!(
+                covered.code.iter().any(|op| op.is_probe()),
+                "{}: no probes",
+                path.display()
+            );
+            assert!(!model.statements.is_empty() || model.entries.is_empty());
+            let covered = covered.without_probes();
+            if let Some(k) =
+                (0..plain.len().max(covered.len())).find(|&k| plain.get(k) != covered.get(k))
+            {
+                panic!(
+                    "{}: instruction {k} differs:\n  plain:   {:?}\n  covered: {:?}",
+                    path.display(),
+                    plain.get(k),
+                    covered.get(k)
+                );
             }
         }
     }

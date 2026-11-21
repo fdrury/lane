@@ -51,7 +51,7 @@ pub struct Vm<'a> {
     frames: Vec<Frame>,
     base_dir: PathBuf,
     out: &'a mut dyn Write,
-    /// Coverage counts, for a program compiled with `compile_covered`.
+    /// Coverage counts, for a program lowered with `ir::lower_covered`.
     cov: Option<Box<crate::taster::Hits>>,
     /// Arguments, standard input and error, and the exit status.
     pub process: Process<'a>,

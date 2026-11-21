@@ -14,6 +14,11 @@ fn taste(src: &str, entries: &[&str]) -> (Model, Hits, Vec<Source>) {
         .collect();
     assert!(errors.is_empty(), "{errors:#?}");
     let (ir, model) = crate::ir::lower_covered(&program);
+    // The probes are all Taster adds: the rest is what every engine runs.
+    assert_eq!(
+        ir.without_probes(),
+        crate::ir::lower(&program).without_probes()
+    );
     let mut hits = Hits::new(&model);
     for entry in entries {
         let mut covered = Vec::new();

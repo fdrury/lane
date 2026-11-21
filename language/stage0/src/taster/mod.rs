@@ -2,18 +2,20 @@
 //! section 1 is the specification, section 7 describes this tool).
 //!
 //! `lane taste` runs a program on the VM with probes added to its Lane IR
-//! and reports statement coverage, decision coverage (with every branch
-//! point, entry and exit), and MC/DC in its masking form with short-circuit
-//! `and`/`or`. Coverage from several runs accumulates in `.taste` files.
+//! (the one IR native code compiles: without the probes it is the same
+//! program, `ir::Program::without_probes`) and reports statement coverage,
+//! decision coverage (with every branch point, entry and exit), and MC/DC
+//! in its masking form with short-circuit `and`/`or`. Coverage from
+//! several runs accumulates in `.taste` files.
 //!
 //! The pieces:
 //! - this file: the **model** (what there is to cover: statements,
 //!   decisions with their conditions, branch points, entries, exits, and
 //!   the compiler-inserted checks, each with its source span) and the
 //!   **hits** (what the runs did);
-//! - `vm/probes.rs`: builds the model while compiling to the Lane IR and
-//!   adds the probe instructions; the VM runs them into `Hits`. A program
-//!   compiled without coverage has no probes;
+//! - `ir/probes.rs`: builds the model while lowering to the Lane IR and
+//!   adds the probe instructions; the VM runs them into `Hits`
+//!   (`vm/probes.rs`). A program lowered without coverage has no probes;
 //! - `mcdc.rs`: independence pairs and the vectors that would complete
 //!   them;
 //! - `report.rs`: the text and JSON reports;

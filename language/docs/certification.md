@@ -353,8 +353,10 @@ logic from `on` into a table doesn't lower the bar.
 
 ### 1.9 How Taster measures
 
-The first Taster measures on the VM, at source level (section 7). The
-target design:
+The first Taster measures on the VM, at source level (section 7), on the
+Lane IR native code is compiled from (design notes 13.11): the
+instructions it counts are the ones `lane build` turns into templates.
+The target design:
 
 - **On the flight executable, without instrumentation where possible.**
   Stage 0's back end computes every condition into `rax` as 0 or 1 (a
@@ -1053,7 +1055,8 @@ qualified code base stays small. It keeps "one download" (notes 13.8).
 
 ## 7. Taster in stage 0 (`lane taste`)
 
-Status: **built** (2026-11-20), on the VM only. It follows the
+Status: **built** (2026-11-20), on the VM, measuring the shared Lane IR
+(LN-322). It follows the
 recommendations of D1 (masking MC/DC with early stopping), D2 (a) for
 `==` and `!=` between flags (`xor` on flags is still refused, L0834),
 D4 (a), D5 (b) for `on`, and D6 (a). D3, D7, D8 and D9 don't change what
@@ -1077,14 +1080,40 @@ combined with `--load` or `merge`. `lane help` describes the options.
 
 ### 7.2 How it measures
 
-`vm::compile_covered` compiles the program to the same Lane IR as
-`lane run`, builds the coverage model from the syntax tree as it goes,
-and adds probe instructions (`vm/probes.rs`). A probe counts, or reads
-the flag on top of the stack; none changes the stack, a variable or the
-flow of control, so the instructions between probes are exactly those
-`lane run` executes. A test runs every AoC day under both and compares
-output, errors and exit codes. On AoC 2015 day 18 (a 100 by 100 grid,
-100 steps, twice) a run takes about 1.35 times as long under Taster.
+`ir::lower_covered` lowers the program to the same Lane IR as `lane run`
+and `lane build` (design notes 13.11), builds the coverage model from the
+syntax tree as it goes, and adds probe instructions (`ir/probes.rs`; the
+VM counts them, `vm/probes.rs`). A probe counts, or reads the flag on
+top of the stack, or the value an `on` chose; none changes the stack, a
+variable or the flow of control. Without its probes the program is
+exactly the one the other engines get, instruction for instruction,
+with the same spans, types and check decisions: a test checks it for
+every project program and every Taster test program
+(`ir::Program::without_probes`). So the instructions between probes are
+exactly those `lane run` executes and those native code compiles. A
+test runs every AoC day under both and compares output, errors and exit
+codes. On AoC 2015 day 18 (a 100 by 100 grid, 100 steps, twice) a run
+takes about 1.35 times as long under Taster.
+
+**What this establishes about object code, and what it doesn't.**
+Native code is generated from the same instructions, one fixed template
+per instruction kind and machine type (the template ID, LN-154), with no
+optimisation, and every instruction of the executable is traced to its
+source line or to a catalogued routine (4.3). So a statement Taster saw
+run is one whose templates exist in the executable and would run on the
+same inputs, and a decision Taster saw go both ways is one whose
+compiled jump (or stored value) would go both ways: the source-level
+measure is taken on exactly what was compiled, not on a second
+translation of the source (as it was when the VM had its own compiler).
+It does not establish object-code coverage (DO-178C 6.4.4.2.b): the VM
+runs the instructions, not the machine code, so the branches inside a
+template (a kept check's failure jump, the overflow and division paths,
+a conversion's rounding, a loop of `rep movsb`), the runtime routines,
+and the encoder's and layout's output are not measured, and neither is
+anything that could make the executable differ from the IR (an encoder
+or a template bug). The differential tests (the same programs run as
+executables against the VM) and the listing check (4.4) still carry
+that link; measuring the executable itself (1.9) remains the target.
 
 ### 7.3 What it counts
 
@@ -1183,11 +1212,12 @@ didn't run.
 
 ### 7.7 Limits
 
-- **VM only.** (LN-159) Coverage is of the source as the VM runs it, not of the
-  flight executable. Measuring the native executable through the
-  listing (1.9, 4.3), and object-code coverage of class G and R code
-  (4.2), come later; until then this is development evidence, and the
-  differential tests (VM against native) are what connect it to the
+- **The IR, not the executable.** (LN-159) Coverage is of the shared IR
+  as the VM runs it: the instructions native code compiles (7.2), not
+  the flight executable's machine code. Measuring the native executable
+  through the listing (1.9, 4.3), and object-code coverage of class G and
+  R code (4.2), come later; until then this is development evidence, and
+  the differential tests (VM against native) are what connect it to the
   executable.
 - No requirement IDs yet (LN-160) (F04), so it can't refuse a test without one
   (1.9); the harness (F11) will name the runs.
