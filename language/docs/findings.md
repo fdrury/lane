@@ -1566,6 +1566,113 @@ Wirth, *Compiler Construction*; Aho et al. 4.4.4. The grammar is a comment in `p
 
 GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes ask stage 2 to reproduce stage 1 byte for byte, but stage 0 and stage 1 generate different code. Recommendation: require stage 2 and stage 3 to be identical, do diverse double-compiling with the rustc-built stage 0, and fix the Lane subset stage 1 is written in.
 
+#### LN-330: 2015 day 4 hashes the key with its trailing newline
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+`2015/day04.lane:28` reads the key with `read_file` and never cuts the newline, so it hashes `"abcdef
+[AoC example removed]"`: the answer is silently wrong. 2016 days 5 and 14 do cut it. Fix: `key[first for line_length__count_i(key)]`.
+
+#### LN-331: 2015 day 13 drops a last line without a newline
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+`2015/day13.lane:159` handles a line only when its newline arrives; a probe gave 108 instead of 274. With 0 or 1 guests a precondition fails, and malformed words trap in `digit_value__count_i`. Fix: rewrite on the parsing helpers and handle an unterminated last line.
+
+#### LN-332: 2015 day 7 treats any unknown operator as RSHIFT
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+`2015/day07.lane:56`: `x XOR y -> a` printed 0. A 3-letter wire or a number over 65535 traps with a range error instead of being reported malformed. Fix: a nullable gate lookup, and length and range validation in `connection_of`.
+
+#### LN-333: Malformed input is handled three different ways
+- Status: decision needed
+- Source: Lane code review, 2026-11-20
+- Rules: R38, R122
+
+12 files report "malformed line N", about 17 return silently with exit 0, and some trap on out-of-range values (2015 day 22 passes up to a million into `range 0 to 100`). Proposal: one policy, a shared line reader that handles a missing final newline and CRLF, reports, and returns a failure status.
+
+#### LN-334: `common/md5` states its one-block limit only in prose
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R13
+
+`md5.liner:20,31` has no `requires`, so a long key traps on an index inside `message_bytes`. Fix: `requires key.size() + digits <= 55` (named), checked at call sites.
+
+#### LN-335: `head -x` reports an invalid number, not an invalid option
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+`coreutils/head.lane:115` treats every `-X` as a line count; GNU says "invalid option". `compare.sh` has no such case.
+
+#### LN-336: The assembunny multiply shortcut can overflow its register range
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+`common/assembunny.lane:221`: the product can exceed the ±10^9 register range and trap; the recipe's comment misses it, and Taster shows the shortcut never runs on the examples. Fix: check the bound and fall back to running the loops.
+
+#### LN-337: Small program issues from the code review
+- Status: open
+- Source: Lane code review, 2026-11-20
+
+2015 day 7's `example` reads the input file instead of an embedded example; 2016 day 5 computes each interesting digest twice; `assembunny.lane:108-115` holds an `on … null` right after a null guard, which is dead code the checker didn't flag (R100); stale comments say "text has no slices"; constants carry hand-counted sizes despite R109; lines up to 531 characters despite R117.
+
+#### LN-338: coreutils codes kinds and errors as integers, not choices
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R38, R80, R102
+
+`head`, `cut`, `tr` and `tail` use numbered argument kinds, option positions and failure codes; `options.liner` returns -1 and -2 sentinels; `coreutils.recipe` declares no choices. Fix: choices, choice-indexed tables, and an outcome for option lookup.
+
+#### LN-339: Duplicated code across AoC and coreutils
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R26
+
+23 AoC files hand-write the line loop; 2016 day 12 has its own 250-line assembunny interpreter; two days retype `print_malformed_line`; most tools match long options by hand instead of `common.options`; `DASH__BYTE` is defined in 11 tools; md5's end marker is encoded three times. Long procedures (cut `main` 227 lines).
+
+#### LN-340: Recipes can't declare constants
+- Status: decision needed
+- Source: Lane code review, 2026-11-20
+- Rules: R26, R79
+
+Limits are restated in modules beside "as in the record" comments in 7 files, because recipes hold types but not constants.
+
+#### LN-341: Built-in ranges have no standard names
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R22, R98
+
+The file handle range `0 to 9_223_372_036_854_775_807` and argument index `0 to 2_147_483_647` are retyped more than 70 times across 14 tools. Proposal: standard named range types for built-ins.
+
+#### LN-342: A caller's null guard doesn't reach the callee
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R82, R100, R114
+
+A value proven present by the caller is still nullable inside the callee, leaving branches that can never run (2016 day 21, 2015 day 7), which R100 forbids. Related to `requires` being used as an assumption (LN-321).
+
+#### LN-343: No multi-line text literals
+- Status: decision needed
+- Source: Lane code review, 2026-11-20
+- Rules: R21
+
+Examples become 500-character lines or chains of `with_line__text` (2015 day 13). A multi-line literal would remove both.
+
+#### LN-344: Contexts with no condition used only as scope blocks
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: R97, R112
+
+`head.lane:165` and cut's `context_list` exist only to open a new block for declarations; with R112 (declare with no value) they may no longer be needed.
+
+#### LN-345: coreutils can't be measured with Taster
+- Status: open
+- Source: Lane code review, 2026-11-20
+- Rules: related LN-198
+
+Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `compare.sh` on Linux.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
