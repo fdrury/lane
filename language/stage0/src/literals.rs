@@ -267,6 +267,14 @@ impl Checker {
                     }
                 }
             }
+            ExprKind::Named { base, parts } => {
+                self.expr(base, None);
+                for part in parts {
+                    for e in part.exprs() {
+                        self.expr(e, None);
+                    }
+                }
+            }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value, near)
             }

@@ -1,0 +1,1239 @@
+//! Named dimensions (R56): an array of two or more dimensions names them,
+//! and every index, view, length, and argument says which dimension it
+//! means.
+//!
+//! - **Declarations** name every dimension in one bracket,
+//!   `variable grid__flag[x: 140, y: 140] := { all false };`, as do record
+//!   fields and outcome payloads; a parameter leaves the sizes out,
+//!   `grid__flag[x:, y:]`. An array of one dimension names none
+//!   (`line__text[80]`, `row__count_i[]`). The parser checks these forms
+//!   (L0633, L0635, L0638).
+//! - **Indices and views** name every dimension, in declaration order:
+//!   `grid__flag[x: first + 3, y: first + 5]` (an element),
+//!   `grid__flag[x: all, y: first + 2]` (a column),
+//!   `grid__flag[x: first + 2 for 3, y: all]` (three whole rows). Only
+//!   one order is accepted, so each element is written one way and the
+//!   brackets read as the declaration does; a different order is L0636,
+//!   whose fix-it gives the declared one.
+//! - **Lengths** name the dimension: `grid__flag.x.length`.
+//! - **Arguments** name the parameter's dimensions, in its order (L0637),
+//!   and so does a whole array assigned to another, or returned.
+//!
+//! This pass runs first, before every other check: it checks the names
+//! and rewrites each named index into the positional form the rest of the
+//! compiler knows (`grid[first + 3][first + 5]`, `grid[all][first + 2]`,
+//! a row `grid[first + 2]` when the whole dimensions come last), so the
+//! checker, the engines, and native code are unchanged. Every name it
+//! checks is written in the program; the checker's messages show the
+//! positions it rewrote with their names again (`show_named`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use crate::names;
+use crate::span::Span;
+use crate::walk::{self, VisitMut};
+
+/// What the pass knows of a value's dimensions.
+#[derive(Debug, Clone)]
+enum Shape {
+    /// Not known here (an unknown name, a built-in's result).
+    Unknown,
+    /// No dimension or one, which has no name.
+    Plain(usize),
+    /// Two or more dimensions, with their names in declaration order.
+    Named(Vec<Name>),
+}
+
+impl Shape {
+    fn of_names(names: Vec<Name>) -> Shape {
+        if names.len() >= 2 {
+            Shape::Named(names)
+        } else {
+            Shape::Plain(names.len())
+        }
+    }
+
+    /// The shape of a declaration with `dims` sizes and `names`.
+    fn declared(dims: usize, names: &[Name]) -> Shape {
+        if dims < 2 {
+            Shape::Plain(dims)
+        } else if names.len() == dims {
+            Shape::Named(names.to_vec())
+        } else {
+            // Its names are missing or wrong, already reported.
+            Shape::Unknown
+        }
+    }
+
+    /// What is left after `k` dimensions are indexed.
+    fn after(&self, k: usize) -> Shape {
+        match self {
+            Shape::Unknown => Shape::Unknown,
+            Shape::Plain(d) => Shape::Plain(d.saturating_sub(k)),
+            Shape::Named(n) => Shape::of_names(n.iter().skip(k).cloned().collect()),
+        }
+    }
+}
+
+/// The names as one text: `` `x` and `y` ``, `` `x`, `y`, and `z` ``.
+fn listed(names: &[Name]) -> String {
+    let words: Vec<String> = names.iter().map(|n| format!("`{}`", n.text)).collect();
+    match words.len() {
+        0 => String::new(),
+        1 => words[0].clone(),
+        2 => format!("{} and {}", words[0], words[1]),
+        _ => {
+            let (last, rest) = words.split_last().expect("three or more");
+            format!("{}, and {last}", rest.join(", "))
+        }
+    }
+}
+
+fn same_names(a: &[Name], b: &[Name]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.norm == y.norm)
+}
+
+/// A function's parameters and result, as the pass knows them.
+#[derive(Debug, Clone)]
+struct Signature {
+    params: Vec<(String, Shape)>,
+    result: Shape,
+}
+
+thread_local! {
+    /// The dimension each rewritten position belongs to, by the span of
+    /// its expression: its name, every name of the array, and which
+    /// dimension it is. Messages read it to show a position as written.
+    static LABELS: RefCell<HashMap<Span, (usize, Vec<String>)>> = RefCell::new(HashMap::new());
+}
+
+/// One part of a named index, as written: `x: first + 3`, `y: all`.
+pub fn show_part(p: &NamedPart) -> String {
+    let show = crate::units::show;
+    match &p.kind {
+        NamedKind::Index(e) => format!("{}: {}", p.name.text, show(e)),
+        NamedKind::Range(s, None) => format!("{}: {} for all", p.name.text, show(s)),
+        NamedKind::Range(s, Some(l)) => format!("{}: {} for {}", p.name.text, show(s), show(l)),
+        NamedKind::All(_) => format!("{}: all", p.name.text),
+    }
+}
+
+/// The brackets of an index or view this pass rewrote, shown as written
+/// (`[x: first + 3, y: all]`), or `None` for any other: each bracket is
+/// a position, or a view's start and length (`Some(None)` runs to the
+/// end; `[all]` is a start of `first` with no length).
+pub fn show_named(brackets: Vec<(&Expr, Option<Option<&Expr>>)>) -> Option<String> {
+    let (first, _) = brackets.first()?;
+    let (k, all) = LABELS.with(|l| l.borrow().get(&first.span).cloned())?;
+    if k != 0 || brackets.len() > all.len() {
+        return None;
+    }
+    let show = crate::units::show;
+    let mut parts = Vec::new();
+    for (n, name) in all.iter().enumerate() {
+        let part = match brackets.get(n) {
+            None => "all".to_string(),
+            Some((e, None)) => show(e),
+            Some((e, Some(None))) if matches!(e.kind, ExprKind::First) => "all".to_string(),
+            Some((e, Some(None))) => format!("{} for all", show(e)),
+            Some((e, Some(Some(l)))) => format!("{} for {}", show(e), show(l)),
+        };
+        parts.push(format!("{name}: {part}"));
+    }
+    Some(format!("[{}]", parts.join(", ")))
+}
+
+/// Check every named dimension of `program` and rewrite each named index,
+/// view, and length into its positional form (see the module comment).
+pub fn resolve(program: &mut Program) -> Vec<Diagnostic> {
+    LABELS.with(|l| l.borrow_mut().clear());
+    let mut r = Resolver::new(program);
+    let mut items = std::mem::take(&mut program.items);
+    for item in &mut items {
+        match item {
+            Item::Decl(d) => r.decl(d, true),
+            Item::Function(f) => r.function(f),
+            _ => {}
+        }
+    }
+    program.items = items;
+    r.diags
+}
+
+struct Resolver {
+    globals: HashMap<String, Shape>,
+    scopes: Vec<HashMap<String, Shape>>,
+    /// Each record's (and outcome's) fields (payloads), by name.
+    records: HashMap<String, HashMap<String, Shape>>,
+    functions: HashMap<String, Signature>,
+    /// The result of the function being resolved, if it gives an array.
+    result: Shape,
+    diags: Vec<Diagnostic>,
+}
+
+impl Resolver {
+    fn new(program: &Program) -> Resolver {
+        let mut r = Resolver {
+            globals: HashMap::new(),
+            scopes: Vec::new(),
+            records: HashMap::new(),
+            functions: HashMap::new(),
+            result: Shape::Unknown,
+            diags: Vec::new(),
+        };
+        let imported = program.imported.iter().map(|i| &i.item);
+        let items: Vec<&Item> = imported.chain(program.items.iter()).collect();
+        for item in &items {
+            match item {
+                Item::Record(rec) => {
+                    let fields = rec
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.norm.clone(), Shape::declared(f.dims.len(), &f.names)))
+                        .collect();
+                    r.records.insert(rec.name.norm.clone(), fields);
+                }
+                Item::Outcome(o) => {
+                    let payloads = o
+                        .members
+                        .iter()
+                        .flat_map(|m| &m.payloads)
+                        .map(|p| (p.name.norm.clone(), Shape::declared(p.dims.len(), &p.names)))
+                        .collect();
+                    r.records.insert(o.name.norm.clone(), payloads);
+                }
+                _ => {}
+            }
+        }
+        for item in &items {
+            match item {
+                Item::Decl(d) => {
+                    let shape = r.decl_shape(d);
+                    r.globals.insert(d.name.norm.clone(), shape);
+                }
+                Item::Function(f) => {
+                    let sig = Signature {
+                        params: f
+                            .params
+                            .iter()
+                            .map(|p| (p.name.text.clone(), Shape::declared(p.dims.len(), &p.names)))
+                            .collect(),
+                        result: if f.result_names.is_empty() {
+                            Shape::Unknown
+                        } else {
+                            Shape::Named(f.result_names.clone())
+                        },
+                    };
+                    r.functions.insert(f.name.norm.clone(), sig);
+                }
+                _ => {}
+            }
+        }
+        // A function's result names come from its `return`s; find them
+        // before any call reads them.
+        for item in &program.items {
+            if let Item::Function(f) = item {
+                if let Some(names) = r.returned_names(f) {
+                    if let Some(sig) = r.functions.get_mut(&f.name.norm) {
+                        sig.result = Shape::Named(names);
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// The shape a declaration gives its name; a constant written without
+    /// sizes takes its value's (R109).
+    fn decl_shape(&self, d: &Decl) -> Shape {
+        if d.dims.is_empty() {
+            if let Some(Init::Expr(e)) = &d.init {
+                return match self.shape_of(e) {
+                    Shape::Named(n) => Shape::Named(n),
+                    Shape::Plain(k) => Shape::Plain(k),
+                    Shape::Unknown => Shape::Unknown,
+                };
+            }
+        }
+        Shape::declared(d.dims.len(), &d.names)
+    }
+
+    /// The names of a function's multi-dimensional result: those of the
+    /// first local array or parameter it returns that has them.
+    fn returned_names(&self, f: &Function) -> Option<Vec<Name>> {
+        let mut locals: HashMap<String, Shape> = HashMap::new();
+        for p in &f.params {
+            locals.insert(p.name.norm.clone(), Shape::declared(p.dims.len(), &p.names));
+        }
+        fn collect(b: &Block, locals: &mut HashMap<String, Shape>, returns: &mut Vec<String>) {
+            for s in &b.stmts {
+                match &s.kind {
+                    StmtKind::Decl(d) => {
+                        locals.insert(d.name.norm.clone(), Shape::declared(d.dims.len(), &d.names));
+                    }
+                    StmtKind::Return {
+                        value:
+                            Some(Expr {
+                                kind: ExprKind::Name(n),
+                                ..
+                            }),
+                        ..
+                    } => returns.push(n.norm.clone()),
+                    StmtKind::Context { arms, default, .. } => {
+                        for a in arms {
+                            collect(&a.body, locals, returns);
+                        }
+                        if let Some(d) = default {
+                            collect(d, locals, returns);
+                        }
+                    }
+                    StmtKind::On { branches, .. } => {
+                        for br in branches {
+                            collect(&br.body, locals, returns);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut returns = Vec::new();
+        collect(&f.body, &mut locals, &mut returns);
+        returns
+            .iter()
+            .find_map(|n| match locals.get(n).or(self.globals.get(n)) {
+                Some(Shape::Named(names)) => Some(names.clone()),
+                _ => None,
+            })
+    }
+
+    fn lookup(&self, norm: &str) -> Shape {
+        for scope in self.scopes.iter().rev() {
+            if let Some(s) = scope.get(norm) {
+                return s.clone();
+            }
+        }
+        self.globals.get(norm).cloned().unwrap_or(Shape::Unknown)
+    }
+
+    fn declare(&mut self, norm: &str, shape: Shape) {
+        match self.scopes.last_mut() {
+            Some(scope) => {
+                scope.insert(norm.to_string(), shape);
+            }
+            None => {
+                self.globals.insert(norm.to_string(), shape);
+            }
+        }
+    }
+
+    /// The unit an expression's value has, from the names it is made of
+    /// (R1): a record's or outcome's name, for its fields.
+    fn unit_of(&self, e: &Expr) -> Option<String> {
+        let unit = |n: &str| names::unit(n).map(str::to_string);
+        match &e.kind {
+            ExprKind::Name(n) => unit(&n.norm),
+            ExprKind::Field { field, .. } => unit(&field.norm),
+            ExprKind::Index { base, .. } => unit(&base.norm),
+            ExprKind::Element { base, .. } | ExprKind::View { base, .. } => self.unit_of(base),
+            ExprKind::Named { base, .. } => self.unit_of(base),
+            ExprKind::Call { callee, .. } => unit(&callee.norm),
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } => {
+                if self.functions.contains_key(&method.norm) {
+                    return unit(&method.norm);
+                }
+                // A collection's first or last item (R92).
+                let coll = self.unit_of(receiver)?;
+                let (kind, inner) = names::collection(&coll)?;
+                match (method.norm.as_str(), kind) {
+                    ("first" | "last", names::CollKind::Map) => {
+                        names::map_parts(inner).map(|(_, v)| v.to_string())
+                    }
+                    ("first" | "last", _) => Some(inner.to_string()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The fields of the record (or outcome) `e` holds.
+    fn fields_of(&self, e: &Expr) -> Option<&HashMap<String, Shape>> {
+        let unit = self.unit_of(e)?;
+        if let Some(f) = self.records.get(&unit) {
+            return Some(f);
+        }
+        let base = names::nullable_base(&unit)?;
+        self.records.get(&base)
+    }
+
+    /// The dimensions of the value of `e`.
+    fn shape_of(&self, e: &Expr) -> Shape {
+        match &e.kind {
+            ExprKind::Name(n) => self.lookup(&n.norm),
+            ExprKind::Field { base, field } => match self.fields_of(base) {
+                Some(fields) => fields.get(&field.norm).cloned().unwrap_or(Shape::Unknown),
+                None => Shape::Unknown,
+            },
+            ExprKind::Index { base, indices } => self.lookup(&base.norm).after(indices.len()),
+            ExprKind::Element { base, indices } => self.shape_of(base).after(indices.len()),
+            ExprKind::Call { callee, .. } => self.result_of(&callee.norm),
+            ExprKind::MethodCall { method, .. } => self.result_of(&method.norm),
+            ExprKind::View {
+                base,
+                length: _,
+                rest,
+                ..
+            } => {
+                // The array viewed, and the rows indexed before the range.
+                let (array, rows) = match &base.kind {
+                    ExprKind::Index { base, indices } => (self.lookup(&base.norm), indices.len()),
+                    ExprKind::Element { base, indices } => (self.shape_of(base), indices.len()),
+                    _ => (self.shape_of(base), 0),
+                };
+                let total = match &array {
+                    Shape::Unknown => return Shape::Unknown,
+                    Shape::Plain(d) => *d,
+                    Shape::Named(n) => n.len(),
+                };
+                let mut kept = vec![rows];
+                for (m, part) in rest.iter().enumerate() {
+                    if part.is_range() {
+                        kept.push(rows + 1 + m);
+                    }
+                }
+                kept.extend(rows + 1 + rest.len()..total);
+                match array {
+                    Shape::Named(n) => {
+                        Shape::of_names(kept.iter().filter_map(|&k| n.get(k).cloned()).collect())
+                    }
+                    _ => Shape::Plain(kept.len()),
+                }
+            }
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.shape_of(value)
+            }
+            ExprKind::Named { .. } => Shape::Unknown,
+            _ => Shape::Plain(0),
+        }
+    }
+
+    fn result_of(&self, norm: &str) -> Shape {
+        match self.functions.get(norm) {
+            Some(sig) => sig.result.clone(),
+            None => Shape::Unknown,
+        }
+    }
+
+    // ------------------------------------------------------------ items
+
+    fn decl(&mut self, d: &mut Decl, module_level: bool) {
+        for e in &mut d.dims {
+            self.expr(e);
+        }
+        if let Some(init) = &mut d.init {
+            self.init(init);
+        }
+        let shape = self.decl_shape(d);
+        if d.dims.is_empty() {
+            if let Shape::Named(names) = &shape {
+                // A constant takes its value's sizes later (R109), and
+                // its names now.
+                d.names = names.clone();
+            }
+        } else if let (Shape::Named(want), Some(Init::Expr(value))) = (&shape, &d.init) {
+            let have = self.shape_of(value);
+            self.matching(want, &have, value.span, &format!("`{}`", d.name.text));
+        }
+        if module_level {
+            self.globals.insert(d.name.norm.clone(), shape);
+        } else {
+            self.declare(&d.name.norm, shape);
+        }
+    }
+
+    fn function(&mut self, f: &mut Function) {
+        self.scopes.push(HashMap::new());
+        for p in &f.params {
+            let shape = Shape::declared(p.dims.len(), &p.names);
+            self.declare(&p.name.norm, shape);
+        }
+        self.result = self.result_of(&f.name.norm);
+        if let Shape::Named(names) = &self.result {
+            f.result_names = names.clone();
+        }
+        for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+            self.expr(e);
+        }
+        self.block(&mut f.body);
+        self.scopes.pop();
+        self.result = Shape::Unknown;
+    }
+
+    fn block(&mut self, b: &mut Block) {
+        self.scopes.push(HashMap::new());
+        for s in &mut b.stmts {
+            self.stmt(s);
+        }
+        self.scopes.pop();
+    }
+
+    fn init(&mut self, init: &mut Init) {
+        match init {
+            Init::Expr(e) => self.expr(e),
+            Init::List { items, .. } => {
+                for i in items {
+                    self.init(i);
+                }
+            }
+            Init::Fill { value, .. } => self.expr(value),
+        }
+    }
+
+    fn stmt(&mut self, s: &mut Stmt) {
+        match &mut s.kind {
+            StmtKind::Decl(d) => self.decl(d, false),
+            StmtKind::Assign { target, value } => {
+                self.expr(target);
+                self.expr(value);
+                if let Shape::Named(want) = self.shape_of(target) {
+                    let have = self.shape_of(value);
+                    let place = format!("`{}`", crate::units::show(target));
+                    self.matching(&want, &have, value.span, &place);
+                }
+            }
+            StmtKind::AssignList { target, init } => {
+                self.expr(target);
+                self.init(init);
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) => self.expr(e),
+            StmtKind::Return { value, cond } => {
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+                if let Some(v) = value {
+                    self.expr(v);
+                    if let Shape::Named(want) = self.result.clone() {
+                        let have = self.shape_of(v);
+                        self.matching(&want, &have, v.span, "the function's result");
+                    }
+                }
+            }
+            StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                if let Some(c) = cond {
+                    self.expr(c);
+                }
+            }
+            StmtKind::Context {
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                self.scopes.push(HashMap::new());
+                if let Some(fe) = each {
+                    self.expr(&mut fe.array);
+                    // A for-each visits the first dimension: each item
+                    // has the rest.
+                    let item = self.shape_of(&fe.array).after(1);
+                    self.declare(&fe.item.norm, item);
+                }
+                for arm in arms {
+                    self.expr(&mut arm.cond);
+                    self.block(&mut arm.body);
+                }
+                if let Some(d) = default {
+                    self.block(d);
+                }
+                self.scopes.pop();
+            }
+            StmtKind::On {
+                value, branches, ..
+            } => {
+                self.expr(value);
+                for b in branches {
+                    self.block(&mut b.body);
+                }
+            }
+        }
+    }
+
+    /// L0637: a whole array stored where other dimensions are named.
+    fn matching(&mut self, want: &[Name], have: &Shape, at: Span, place: &str) {
+        let Shape::Named(have) = have else { return };
+        if same_names(want, have) {
+            return;
+        }
+        let msg = if have.len() == want.len()
+            && want.iter().all(|w| have.iter().any(|h| h.norm == w.norm))
+        {
+            format!(
+                "{place} names its dimensions {} in that order, and this array names them {}",
+                listed(want),
+                listed(have)
+            )
+        } else {
+            format!(
+                "{place} names its dimensions {}, and this array names its {}",
+                listed(want),
+                listed(have)
+            )
+        };
+        self.diags.push(
+            Diagnostic::error("L0637", at, format!("{msg} (R56)")).with_help(
+                "the names say which dimension is which, so they must match: rename the dimensions of one of them, or copy the elements with a loop if the array is meant to be turned",
+            ),
+        );
+    }
+
+    // ------------------------------------------------------ expressions
+
+    fn exprs(&mut self, es: &mut [Expr]) {
+        for e in es {
+            self.expr(e);
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        match &mut e.kind {
+            ExprKind::Named { .. } => {
+                if let ExprKind::Named { base, parts } = &mut e.kind {
+                    self.expr(base);
+                    for p in parts.iter_mut() {
+                        for x in p.exprs_mut() {
+                            self.expr(x);
+                        }
+                    }
+                }
+                self.lower(e);
+            }
+            ExprKind::Length { base, used } => {
+                // `grid.x.length`: the length of a named dimension.
+                let mut visited = false;
+                if !*used {
+                    if let ExprKind::Field { base: array, field } = &mut base.kind {
+                        if !field.norm.contains("__") {
+                            self.expr(array);
+                            visited = true;
+                            if let Shape::Named(names) = self.shape_of(array) {
+                                let field = field.clone();
+                                let array = (**array).clone();
+                                self.dimension_length(e, array, &field, &names);
+                                return;
+                            }
+                        }
+                    }
+                }
+                if !visited {
+                    self.expr(base);
+                }
+                if !*used {
+                    if let Shape::Named(names) = self.shape_of(base) {
+                        let shown = crate::units::show(base);
+                        let choices: Vec<String> = names
+                            .iter()
+                            .map(|n| format!("`{shown}.{}.length`", n.text))
+                            .collect();
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0633",
+                                e.span,
+                                format!(
+                                    "`{shown}` has {} dimensions: say whose length this is (R56)",
+                                    names.len()
+                                ),
+                            )
+                            .with_help(format!("write {}", choices.join(" or "))),
+                        );
+                    }
+                }
+            }
+            ExprKind::Field { base, field } => {
+                self.expr(base);
+                if !field.norm.contains("__") {
+                    if let Shape::Named(names) = self.shape_of(base) {
+                        if names.iter().any(|n| n.norm == field.norm) {
+                            let shown = crate::units::show(base);
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "L0634",
+                                    field.span,
+                                    format!(
+                                        "`{shown}.{}` is a dimension, and a dimension has only a length (R56)",
+                                        field.text
+                                    ),
+                                )
+                                .with_help(format!("write `{shown}.{}.length`", field.text)),
+                            );
+                            // Read as its length, so nothing cascades.
+                            let base = (**base).clone();
+                            e.kind = ExprKind::Length {
+                                base: Box::new(base),
+                                used: false,
+                            };
+                        }
+                    }
+                }
+            }
+            ExprKind::Index { base, indices } => {
+                self.exprs(indices);
+                let array = self.lookup(&base.norm);
+                let of = Expr {
+                    span: base.span,
+                    kind: ExprKind::Name(base.clone()),
+                };
+                let brackets: Vec<(&Expr, Option<Option<&Expr>>)> =
+                    indices.iter().map(|i| (i, None)).collect();
+                self.positional(&array, &of, brackets, e.span);
+            }
+            ExprKind::Element { base, indices } => {
+                self.expr(base);
+                self.exprs(indices);
+                let array = self.shape_of(base);
+                let brackets: Vec<(&Expr, Option<Option<&Expr>>)> =
+                    indices.iter().map(|i| (i, None)).collect();
+                self.positional(&array, base, brackets, e.span);
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+                rest,
+            } => {
+                self.expr(base);
+                self.expr(start);
+                if let Some(l) = length {
+                    self.expr(l);
+                }
+                for p in rest.iter_mut() {
+                    self.expr(&mut p.start);
+                    if let Some(Some(l)) = &mut p.length {
+                        self.expr(l);
+                    }
+                }
+                // A view of rows `grid[i][first for 3]` was reported at
+                // its rows.
+                if !matches!(base.kind, ExprKind::Index { .. } | ExprKind::Element { .. }) {
+                    let array = self.shape_of(base);
+                    let mut brackets: Vec<(&Expr, Option<Option<&Expr>>)> =
+                        vec![(start, Some(length.as_deref()))];
+                    for p in rest.iter() {
+                        brackets.push((&p.start, p.length.as_ref().map(|l| l.as_ref())));
+                    }
+                    self.positional(&array, base, brackets, e.span);
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                self.exprs(args);
+                let callee = callee.clone();
+                self.arguments(&callee, args.iter().collect());
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                self.expr(receiver);
+                self.exprs(args);
+                let method = method.clone();
+                let mut all: Vec<&Expr> = vec![receiver];
+                all.extend(args.iter());
+                self.arguments(&method, all);
+            }
+            ExprKind::RecordLit { ty, fields, .. } => {
+                for f in fields.iter_mut() {
+                    self.init(&mut f.init);
+                }
+                let shapes = self.records.get(&ty.norm).cloned();
+                if let Some(shapes) = shapes {
+                    for f in fields.iter() {
+                        if let (Some(Shape::Named(want)), Init::Expr(v)) =
+                            (shapes.get(&f.name.norm), &f.init)
+                        {
+                            let have = self.shape_of(v);
+                            let place = format!("the field `{}`", f.name.text);
+                            self.matching(want, &have, v.span, &place);
+                        }
+                    }
+                }
+            }
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values_mut(parts) {
+                    self.expr(h);
+                }
+            }
+            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ExprKind::IsNull { value, .. } => self.expr(value),
+            ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
+                self.expr(value)
+            }
+            // The parser made the length a `last` reads; it holds nothing
+            // written.
+            ExprKind::Last { .. }
+            | ExprKind::Int(_)
+            | ExprKind::Bits(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Decimal(_)
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Restarts(_)
+            | ExprKind::Null
+            | ExprKind::First => {}
+        }
+    }
+
+    /// L0637: each argument names its parameter's dimensions, in order.
+    fn arguments(&mut self, callee: &Name, args: Vec<&Expr>) {
+        let Some(sig) = self.functions.get(&callee.norm).cloned() else {
+            return;
+        };
+        for (arg, (param, shape)) in args.iter().zip(&sig.params) {
+            if let Shape::Named(want) = shape {
+                let have = self.shape_of(arg);
+                let place = format!("the parameter `{param}` of `{}`", callee.text);
+                self.matching(want, &have, arg.span, &place);
+            }
+        }
+    }
+
+    /// L0633: positions written one bracket each (`grid[i][j]`, a row
+    /// `grid[i]`, a view `grid[all][first + 2]`) into an array whose
+    /// dimensions are named, with the named form to write.
+    fn positional(
+        &mut self,
+        array: &Shape,
+        of: &Expr,
+        brackets: Vec<(&Expr, Option<Option<&Expr>>)>,
+        at: Span,
+    ) {
+        let Shape::Named(names) = array else { return };
+        let show = crate::units::show;
+        let parts: Vec<String> = names
+            .iter()
+            .enumerate()
+            .map(|(k, n)| {
+                let part = match brackets.get(k) {
+                    None => "all".to_string(),
+                    Some((e, None)) => show(e),
+                    Some((e, Some(None))) if matches!(e.kind, ExprKind::First) => "all".into(),
+                    Some((e, Some(None))) => format!("{} for all", show(e)),
+                    Some((e, Some(Some(l)))) => format!("{} for {}", show(e), show(l)),
+                };
+                format!("{}: {part}", n.text)
+            })
+            .collect();
+        self.diags.push(
+            Diagnostic::error(
+                "L0633",
+                at,
+                format!(
+                    "`{}` names its dimensions, {}, so every position says which it is (R56)",
+                    show(of),
+                    listed(names)
+                ),
+            )
+            .with_help(format!(
+                "write `{}[{}]`, every dimension in one bracket, in declaration order; `all` is a whole dimension",
+                show(of),
+                parts.join(", ")
+            )),
+        );
+    }
+
+    /// `array.name.length`: the length of the dimension `name`.
+    fn dimension_length(&mut self, e: &mut Expr, array: Expr, dim: &Name, names: &[Name]) {
+        let Some(k) = names.iter().position(|n| n.norm == dim.norm) else {
+            self.diags.push(unknown_dimension(&array, dim, names));
+            // Read as the first dimension's, so nothing cascades.
+            e.kind = ExprKind::Length {
+                base: Box::new(array),
+                used: false,
+            };
+            return;
+        };
+        e.kind = ExprKind::Length {
+            base: Box::new(rows(&array, k, array.span)),
+            used: false,
+        };
+    }
+
+    /// A named index or view, checked against the array's names and
+    /// rewritten into positional form.
+    fn lower(&mut self, e: &mut Expr) {
+        let ExprKind::Named { base, parts } = std::mem::replace(&mut e.kind, ExprKind::Null) else {
+            unreachable!("called on a named index")
+        };
+        let base = *base;
+        let shape = self.shape_of(&base);
+        let show = crate::units::show;
+        let ordered = match &shape {
+            Shape::Named(names) => self.order(&base, names, parts, e.span),
+            Shape::Plain(1) => {
+                let shown = show(&base);
+                let positions: Vec<String> = parts
+                    .iter()
+                    .map(|p| {
+                        let text = show_part(p);
+                        text.split_once(": ")
+                            .map_or(text.clone(), |(_, v)| v.to_string())
+                    })
+                    .collect();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0638",
+                        parts[0].name.span,
+                        format!("`{shown}` has one dimension, which has no name (R56)"),
+                    )
+                    .with_help(format!(
+                        "write `{shown}[{}]`; only arrays of two or more dimensions name them",
+                        positions.join("][")
+                    )),
+                );
+                Err(parts)
+            }
+            Shape::Plain(_) => Err(parts),
+            Shape::Unknown => {
+                if !matches!(base.kind, ExprKind::Name(_)) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0634",
+                            e.span,
+                            format!(
+                                "the names of `{}`'s dimensions aren't known here (R56)",
+                                show(&base)
+                            ),
+                        )
+                        .with_help(
+                            "copy it into a variable declared with its dimensions' names, then index that",
+                        ),
+                    );
+                }
+                Err(parts)
+            }
+        };
+        let (parts, names) = match ordered {
+            Ok((parts, names)) => (parts, Some(names)),
+            Err(parts) => (parts, None),
+        };
+        *e = build(base, parts, names, e.span);
+    }
+
+    /// The parts in the array's declaration order, or `Err` with them as
+    /// written after reporting what is missing, unknown, or repeated.
+    #[allow(clippy::type_complexity)]
+    fn order(
+        &mut self,
+        base: &Expr,
+        names: &[Name],
+        parts: Vec<NamedPart>,
+        at: Span,
+    ) -> Result<(Vec<NamedPart>, Vec<Name>), Vec<NamedPart>> {
+        let show = crate::units::show;
+        let mut ok = true;
+        let mut seen: Vec<&NamedPart> = Vec::new();
+        for p in &parts {
+            if let Some(first) = seen.iter().find(|s| s.name.norm == p.name.norm) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0635",
+                        p.name.span,
+                        format!("the dimension `{}` is named twice (R56)", p.name.text),
+                    )
+                    .with_help(format!(
+                        "each dimension is written once; `{}` was first written as `{}`",
+                        first.name.text,
+                        show_part(first)
+                    )),
+                );
+                ok = false;
+                continue;
+            }
+            if !names.iter().any(|n| n.norm == p.name.norm) {
+                self.diags.push(unknown_dimension(base, &p.name, names));
+                ok = false;
+            }
+            seen.push(p);
+        }
+        let missing: Vec<Name> = names
+            .iter()
+            .filter(|n| !parts.iter().any(|p| p.name.norm == n.norm))
+            .cloned()
+            .collect();
+        if !missing.is_empty() && ok {
+            let full: Vec<String> = names
+                .iter()
+                .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
+                    Some(p) => show_part(p),
+                    None => format!("{}: all", n.text),
+                })
+                .collect();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0633",
+                    at,
+                    format!(
+                        "`{}` has the dimensions {}, and this doesn't name {} (R56)",
+                        show(base),
+                        listed(names),
+                        listed(&missing)
+                    ),
+                )
+                .with_help(format!(
+                    "every dimension is named: `{}[{}]` (`all` is the whole dimension)",
+                    show(base),
+                    full.join(", ")
+                )),
+            );
+            ok = false;
+        }
+        if !ok {
+            // Read as one position per declared dimension, so nothing
+            // cascades: the parts it names (the first of each), and
+            // `first` for each it doesn't.
+            let filled = names
+                .iter()
+                .map(|n| match parts.iter().find(|p| p.name.norm == n.norm) {
+                    Some(p) => p.clone(),
+                    None => NamedPart {
+                        name: n.clone(),
+                        kind: NamedKind::Index(Expr {
+                            kind: ExprKind::First,
+                            span: at,
+                        }),
+                        span: at,
+                    },
+                })
+                .collect();
+            return Err(filled);
+        }
+        let in_order = parts.iter().zip(names).all(|(p, n)| p.name.norm == n.norm);
+        let mut parts = parts;
+        if !in_order {
+            parts.sort_by_key(|p| names.iter().position(|n| n.norm == p.name.norm));
+            let written: Vec<String> = parts.iter().map(show_part).collect();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0636",
+                    at,
+                    format!(
+                        "`{}`'s dimensions are written in the order they are declared, {} (R56)",
+                        show(base),
+                        listed(names)
+                    ),
+                )
+                .with_help(format!(
+                    "write `{}[{}]`: one order, so each element is written one way",
+                    show(base),
+                    written.join(", ")
+                )),
+            );
+        }
+        if parts.iter().all(|p| matches!(p.kind, NamedKind::All(_))) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0823",
+                    at,
+                    "every dimension is whole: this is the array itself",
+                )
+                .with_help(format!("write `{}`", show(base))),
+            );
+            // Read as the array itself.
+            return Err(Vec::new());
+        }
+        Ok((parts, names.to_vec()))
+    }
+}
+
+/// L0634: a dimension the array doesn't have.
+fn unknown_dimension(array: &Expr, dim: &Name, names: &[Name]) -> Diagnostic {
+    Diagnostic::error(
+        "L0634",
+        dim.span,
+        format!(
+            "`{}` has no dimension `{}` (R56)",
+            crate::units::show(array),
+            dim.text
+        ),
+    )
+    .with_help(format!("its dimensions are {}", listed(names)))
+}
+
+/// A row of `array` with the first `k` dimensions at `first`, for the
+/// length of dimension `k` (every row of a dimension has the same length).
+fn rows(array: &Expr, k: usize, span: Span) -> Expr {
+    if k == 0 {
+        return array.clone();
+    }
+    let firsts = (0..k)
+        .map(|_| Expr {
+            kind: ExprKind::First,
+            span,
+        })
+        .collect();
+    indexed(array, firsts, span)
+}
+
+/// `array` indexed by `indices`: `Index` on a name, `Element` otherwise,
+/// as the parser writes them.
+fn indexed(array: &Expr, indices: Vec<Expr>, span: Span) -> Expr {
+    Expr {
+        span,
+        kind: match &array.kind {
+            ExprKind::Name(n) => ExprKind::Index {
+                base: n.clone(),
+                indices,
+            },
+            _ => ExprKind::Element {
+                base: Box::new(array.clone()),
+                indices,
+            },
+        },
+    }
+}
+
+/// Gives each `last` of a named part (`Last` of the placeholder) the
+/// length of its dimension.
+struct FillLast<'a> {
+    length: &'a Expr,
+}
+
+impl VisitMut for FillLast<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        if let ExprKind::Last { length } = &mut e.kind {
+            if matches!(&length.kind, ExprKind::Name(n) if n.norm == DIMENSION_PLACEHOLDER) {
+                **length = Expr {
+                    span: length.span,
+                    kind: ExprKind::Length {
+                        base: Box::new(self.length.clone()),
+                        used: false,
+                    },
+                };
+                return;
+            }
+        }
+        walk::walk_expr(self, e);
+    }
+}
+
+fn fill_last(e: &mut Expr, of: &Expr) {
+    FillLast { length: of }.expr(e);
+}
+
+/// The positional form of a named index or view whose parts are in
+/// declaration order (`names`, when they were checked): a bracket per
+/// dimension, with the whole dimensions at the end left out, as the
+/// parser builds `grid[i][j]`, `grid[i]`, and `grid[all][first + 2]`.
+fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span) -> Expr {
+    let all_names: Vec<String> = match &names {
+        Some(n) => n.iter().map(|n| n.text.clone()).collect(),
+        None => Vec::new(),
+    };
+    let mut parts = parts;
+    while parts.len() > 1 && matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
+        parts.pop();
+    }
+    let label = |k: usize, e: &Expr| {
+        if !all_names.is_empty() {
+            LABELS.with(|l| l.borrow_mut().insert(e.span, (k, all_names.clone())));
+        }
+    };
+    // The positions before the first range.
+    let mut indices: Vec<Expr> = Vec::new();
+    let mut k = 0;
+    let mut iter = parts.into_iter().peekable();
+    while let Some(p) = iter.peek() {
+        let NamedKind::Index(_) = p.kind else { break };
+        let p = iter.next().expect("peeked");
+        let NamedKind::Index(mut i) = p.kind else {
+            unreachable!("an index")
+        };
+        let of = rows_written(&base, &indices, span);
+        fill_last(&mut i, &of);
+        label(k, &i);
+        indices.push(i);
+        k += 1;
+    }
+    let array = if indices.is_empty() {
+        base.clone()
+    } else {
+        indexed(&base, indices.clone(), span)
+    };
+    let Some(range) = iter.next() else {
+        return array;
+    };
+    let (start, length) = match range.kind {
+        NamedKind::Range(mut s, l) => {
+            fill_last(&mut s, &array);
+            (s, l)
+        }
+        NamedKind::All(at) => (
+            Expr {
+                kind: ExprKind::First,
+                span: at,
+            },
+            None,
+        ),
+        NamedKind::Index(_) => unreachable!("indices were taken above"),
+    };
+    label(k, &start);
+    let mut rest = Vec::new();
+    for (m, p) in iter.enumerate() {
+        let mut ix = indices.clone();
+        ix.extend((0..=m).map(|_| Expr {
+            kind: ExprKind::First,
+            span,
+        }));
+        let of = indexed(&base, ix, span);
+        let part = match p.kind {
+            NamedKind::Index(mut i) => {
+                fill_last(&mut i, &of);
+                ViewPart {
+                    start: i,
+                    length: None,
+                }
+            }
+            NamedKind::Range(mut s, l) => {
+                fill_last(&mut s, &of);
+                ViewPart {
+                    start: s,
+                    length: Some(l),
+                }
+            }
+            NamedKind::All(at) => ViewPart {
+                start: Expr {
+                    kind: ExprKind::First,
+                    span: at,
+                },
+                length: Some(None),
+            },
+        };
+        label(k + 1 + m, &part.start);
+        rest.push(part);
+    }
+    Expr {
+        span,
+        kind: ExprKind::View {
+            base: Box::new(array),
+            start: Box::new(start),
+            length: length.map(Box::new),
+            rest,
+        },
+    }
+}
+
+/// What a position after `indices` is in: the array, or its row.
+fn rows_written(base: &Expr, indices: &[Expr], span: Span) -> Expr {
+    if indices.is_empty() {
+        base.clone()
+    } else {
+        indexed(base, indices.to_vec(), span)
+    }
+}

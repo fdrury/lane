@@ -170,17 +170,17 @@ function score__count_i(cells__count_i[] range 0 to 9) range 0 to 1000 {
     variable row__count_i range ? := 0;
     variable capped__count_i range ? := 0;
     variable down__count_i range ? := COUNTDOWN__COUNT_I;
-    variable grid__count_i[ROWS__COUNT_I][3] range ? := { all 1 };
+    variable grid__count_i[x: ROWS__COUNT_I, y: 3] range ? := { all 1 };
     start context_passes if context_passes.restarts() < PASSES__COUNT_I {
-        steps__count_i += STEP__COUNT_I;
+        steps__count_i := steps__count_i + STEP__COUNT_I;
         restart context_passes;
     } end context_passes
     start context_rows if row__count_i < ROWS__COUNT_I {
-        start context_cells for cell__count_i in grid__count_i[first + row__count_i] {
-            lit__count_i += cell__count_i;
+        start context_cells for cell__count_i in grid__count_i[x: first + row__count_i, y: all] {
+            lit__count_i := lit__count_i + cell__count_i;
             restart context_cells;
         } end context_cells
-        row__count_i++;
+        row__count_i := row__count_i + 1;
         restart context_rows;
     } end context_rows
     start context_cap {
@@ -189,7 +189,7 @@ function score__count_i(cells__count_i[] range 0 to 9) range 0 to 1000 {
         restart context_cap;
     } end context_cap
     start context_down if down__count_i > 0 {
-        down__count_i--;
+        down__count_i := down__count_i - 1;
         best__count_i := maximum(best__count_i, down__count_i);
         restart context_down;
     } end context_down
@@ -236,7 +236,7 @@ fn ranges_are_calculated_from_every_store() {
 
 #[test]
 fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
-    let unbounded = "function total__count_i(values__count_i[] range 0 to 9) range 0 to 1000 {\n    variable sum__count_i range ? := 0;\n    start context_each for v__count_i in values__count_i {\n        sum__count_i += v__count_i;\n        restart context_each;\n    } end context_each\n    return sum__count_i;\n}\n";
+    let unbounded = "function total__count_i(values__count_i[] range 0 to 9) range 0 to 1000 {\n    variable sum__count_i range ? := 0;\n    start context_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart context_each;\n    } end context_each\n    return sum__count_i;\n}\n";
     let d = crate::front_end_with(unbounded, &types()).1;
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0723");

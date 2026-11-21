@@ -180,8 +180,8 @@ fn same_unit_for_addition_comparison_and_their_friends() {
     ok("    d__metres_i := d__metres_i + e__metres_i;\n");
     ok("    d__metres_i := (d__metres_i - e__metres_i) + 1;\n");
     ok("    f__flag := d__metres_i < 1;\n");
-    ok("    d__metres_i += e__metres_i;\n");
-    ok("    d__metres_i++;\n");
+    ok("    d__metres_i := d__metres_i + e__metres_i;\n");
+    ok("    d__metres_i := d__metres_i + 1;\n");
     ok("    d__metres_i := minimum(d__metres_i, e__metres_i);\n");
     ok("    d__metres_i := -absolute_value(d__metres_i);\n");
     bad("    d__metres_i := d__metres_i + t__seconds_i;\n");
@@ -192,8 +192,8 @@ fn same_unit_for_addition_comparison_and_their_friends() {
     bad("    f__flag := d__metres_i > t__seconds_i;\n");
     bad("    f__flag := d__metres_i >= t__seconds_i;\n");
     bad("    f__flag := d__metres_i < t__seconds_i;\n");
-    bad("    d__metres_i += t__seconds_i;\n");
-    bad("    d__metres_i -= n__count_i;\n");
+    bad("    d__metres_i := d__metres_i + t__seconds_i;\n");
+    bad("    d__metres_i := d__metres_i - n__count_i;\n");
     bad("    d__metres_i := maximum(d__metres_i, t__seconds_i);\n");
     bad("    n__count_i := minimum(n__count_i, d__metres_i) * 0;\n");
     // `rem` and `mod` keep the left side's unit; the right side has it or
@@ -293,7 +293,7 @@ fn stores_need_the_destination_unit() {
         "    variable q__metres_i_set[2] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.
-        "    variable ts__seconds_i[2] range ? := { all 0 };\n    variable g__metres_i[2][2] range ? := { all 0 };\n    g__metres_i[first + 1] := ts__seconds_i;\n",
+        "    variable ts__seconds_i[2] range ? := { all 0 };\n    variable g__metres_i[x: 2, y: 2] range ? := { all 0 };\n    g__metres_i[x: first + 1, y: all] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_ni range ? := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
@@ -729,7 +729,7 @@ fn conversions_only_where_a_value_is_stored() {
         "    b__metres_i := b__metres_i - a__feet_i;\n",
         "    on__flag := a__feet_i < b__metres_i;\n",
         "    on__flag := a__feet_i == b__metres_i;\n",
-        "    b__metres_i += a__feet_i;\n",
+        "    b__metres_i := b__metres_i + a__feet_i;\n",
         "    b__metres_i := minimum(a__feet_i, b__metres_i);\n",
         "    b__metres_i := b__metres_i rem a__feet_i;\n",
     ] {
@@ -744,7 +744,7 @@ fn conversions_only_where_a_value_is_stored() {
     );
     // `total += x` converts `x`.
     let d = conversion_diags(&crate::tests::main_with(&format!(
-        "{decls}    b__metres_i += a__feet_i;\n"
+        "{decls}    b__metres_i := b__metres_i + a__feet_i;\n"
     )));
     assert!(
         d[0].message
@@ -1127,9 +1127,9 @@ fn readings_and_differences_follow_their_rules() {
         "    a__celsius_i := a__celsius_i + d__kelvin_i;\n",
         "    a__celsius_i := d__kelvin_i + a__celsius_i;\n",
         "    a__celsius_i := a__celsius_i - d__kelvin_i;\n",
-        "    a__celsius_i += d__kelvin_i;\n",
-        "    a__celsius_i -= 1;\n",
-        "    a__celsius_i++;\n",
+        "    a__celsius_i := a__celsius_i + d__kelvin_i;\n",
+        "    a__celsius_i := a__celsius_i - 1;\n",
+        "    a__celsius_i := a__celsius_i + 1;\n",
         "    a__celsius_i := a__celsius_i + 1;\n",
         "    d__kelvin_i := 1 - a__celsius_i;\n",
         "    on__flag := a__celsius_i < b__celsius_i;\n",

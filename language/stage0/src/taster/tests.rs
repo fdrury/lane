@@ -318,7 +318,7 @@ function scan__count_i(values__count_i[] range 0 to 100, done__flag) range 0 to 
     variable total__count_i range 0 to 1000 := 0;
     start context_scan for value__count_i in values__count_i {
         leave context_scan if (value__count_i == 0) or done__flag;
-        total__count_i += value__count_i;
+        total__count_i := total__count_i + value__count_i;
         restart context_scan;
     } end context_scan
     return total__count_i;
@@ -516,7 +516,7 @@ fn inserted_checks_count_and_fail() {
     variable a__count_i[2] range 0 to 9 := { all 0 };
     variable k__count_i range 0 to 9 := 1;
     write_output(a__count_i[first + k__count_i]);
-    k__count_i++;
+    k__count_i := k__count_i + 1;
     write_output(a__count_i[first + k__count_i]);
     return;
 }

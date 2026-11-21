@@ -196,6 +196,17 @@ pub enum ExprKind {
         length: Option<Box<Expr>>,
         rest: Vec<ViewPart>,
     },
+    /// `grid__flag[x: first + 3, y: all]`: an index or a view of an array
+    /// whose dimensions are named (R56), one part per dimension, as
+    /// written. Only the parser makes it: `dims::resolve` checks the names
+    /// against the array's and turns it into `Index`, `Element`, or `View`
+    /// in declaration order before anything else reads the program, so
+    /// the checker, the engines, and native code never see it. A `last`
+    /// inside a part is `Last` of `Name("#dimension")` until then.
+    Named {
+        base: Box<Expr>,
+        parts: Vec<NamedPart>,
+    },
     /// A unit conversion (R25, R101), never written: the unit checker wraps
     /// a value stored where a unit of the same dimension but another scale
     /// (or, for a reading, another offset) is wanted, replacing the
@@ -417,6 +428,50 @@ impl ViewPart {
     }
 }
 
+/// One `name: ...` of a named index or view (R56).
+#[derive(Debug, Clone)]
+pub struct NamedPart {
+    pub name: Name,
+    pub kind: NamedKind,
+    /// From the name to the end of the part.
+    pub span: Span,
+}
+
+/// What a named part does to its dimension (R56, R84).
+#[derive(Debug, Clone)]
+pub enum NamedKind {
+    /// `x: first + 3`: a position, which drops the dimension.
+    Index(Expr),
+    /// `x: first + 2 for 3` (`Some`) or `x: first + 2 for all` (`None`): a
+    /// range, which keeps it.
+    Range(Expr, Option<Expr>),
+    /// `x: all`: the whole dimension.
+    All(Span),
+}
+
+impl NamedPart {
+    /// The expressions the part holds, in order.
+    pub fn exprs(&self) -> Vec<&Expr> {
+        match &self.kind {
+            NamedKind::Index(e) => vec![e],
+            NamedKind::Range(s, l) => std::iter::once(s).chain(l.iter()).collect(),
+            NamedKind::All(_) => Vec::new(),
+        }
+    }
+
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        match &mut self.kind {
+            NamedKind::Index(e) => vec![e],
+            NamedKind::Range(s, l) => std::iter::once(s).chain(l.iter_mut()).collect(),
+            NamedKind::All(_) => Vec::new(),
+        }
+    }
+}
+
+/// The name a `last` inside a named part stands for until `dims::resolve`
+/// knows which dimension it belongs to (R56, R99).
+pub const DIMENSION_PLACEHOLDER: &str = "#dimension";
+
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -533,6 +588,10 @@ pub struct Decl {
     /// (`[Heading]`, R102); after checking it is replaced by the number of
     /// members.
     pub dims: Vec<Expr>,
+    /// The dimensions' names, in declaration order (R56): `grid__flag[x:
+    /// 140, y: 140]` names `x` and `y`. Empty for a single value and for a
+    /// one-dimensional array, whose one dimension has no name.
+    pub names: Vec<Name>,
     /// `range LOW to HIGH` or `range ?` (R22, R98).
     pub range: Option<RangeSpec>,
     /// A set's `order (...)` (R103).
@@ -566,6 +625,9 @@ pub struct Param {
     /// Array dimensions (R75): `[]` is any length (known at run time),
     /// `[32]` is exactly 32. Empty for a single value.
     pub dims: Vec<Option<Expr>>,
+    /// The dimensions' names (R56): `grid__flag[x:, y:]`. Empty for one
+    /// dimension or none. An argument names the same dimensions, in order.
+    pub names: Vec<Name>,
     /// A whole number's declared range (R22): `x__count_i range 0 to 100`.
     pub range: Option<RangeSpec>,
     /// A set parameter's `order (...)` (R103): part of its type.
@@ -700,6 +762,10 @@ pub struct Function {
     /// a call. `None` for a single value or a size known only when the
     /// program runs. Imported functions carry theirs from their module.
     pub result_dims: Option<Vec<Expr>>,
+    /// The names of a multi-dimensional result's dimensions (R56), from
+    /// its `return`s (`dims.rs`); empty otherwise. Imported functions
+    /// carry theirs from their module.
+    pub result_names: Vec<Name>,
 }
 
 /// A field of a record: a value name, with constant array sizes.
@@ -707,6 +773,8 @@ pub struct Function {
 pub struct FieldDecl {
     pub name: Name,
     pub dims: Vec<Expr>,
+    /// The dimensions' names (R56), as a declaration's.
+    pub names: Vec<Name>,
     /// A whole number's range (R22): `speed__count_i range 0 to 300;`.
     pub range: Option<RangeSpec>,
     pub span: Span,
@@ -813,6 +881,8 @@ pub struct OutcomeMember {
 pub struct Payload {
     pub name: Name,
     pub dims: Vec<Expr>,
+    /// The dimensions' names (R56), as a declaration's.
+    pub names: Vec<Name>,
     pub range: Option<RangeSpec>,
 }
 

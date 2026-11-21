@@ -268,7 +268,23 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0109",
         "Expected `:=`",
-        "A lone `:` is not an operator. Assignment is written `:=`.",
+        "A lone `:` is not an operator. Assignment is written `:=`. (A `:` is written only \
+      between a dimension's name and its size or position, `grid__flag[x: 140, y: 140]`, R56.)",
+    ),
+    (
+        "L0117",
+        "Text over several lines",
+        "A long text is written over several lines as adjacent literals, which are joined \
+      when compiling, as in C (LN-343):\n\
+      \x20   constant EXAMPLE__TEXT :=\n\
+      \x20           \"line one\\n\"\n\
+      \x20           \"line two\\n\";\n\
+      Each part goes on its own line, in the layout of a continued line (R117), so two \
+      literals on one line are an error: they are one literal. Holes work in every part \
+      (`\"{x__count_i}\"`), each part holding its own holes whole. C and C++ join adjacent \
+      literals the same way; Python does too, but also on one line; Rust and Java join \
+      with `+` or `concat!`, and Rust's `\\` at a line's end drops the next line's \
+      indentation, a second way to write the same text.",
     ),
     (
         "L0115",
@@ -325,17 +341,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0110",
-        "No `*=` or `/=`",
-        "Lane has `+=` and `-=` (statements only, with a single-term right side), but no `*=` \
-      or `/=`: multiplication and division change scale and rounding, so write them out: \
-      `x := x * 2;`.",
+        "No compound assignment",
+        "Lane has no `+=`, `-=`, `*=`, or `/=` (LN-316): a change is an assignment, written \
+      out, `x := x + term;`, `x := x - (a - b);`, `x := x * FACTOR__COUNT_I;`. One way to \
+      change a value, which shows what is read and what is written. C, Java, Python, Go, \
+      and Rust have compound assignment; Ada and Fortran have none, and Ada writes \
+      `X := X + 1;` as Lane does.",
     ),
     (
         "L0114",
-        "`+=` takes a single term",
-        "`x += term;` and `x -= term;` are statements on their own (R51). The right side must \
-      be one term (a name, number, call, or element) or parenthesized, so `x -= a - b;` must \
-      be written `x -= (a - b);` and can't be misread as `x - a - b`.",
+        "Retired: `+=` took a single term",
+        "`+=` and `-=` were removed (LN-316), and with them the rule that their right side \
+      was one term. A change is an assignment, `x := x - (a - b);` (L0110).",
     ),
     (
         "L0215",
@@ -364,7 +381,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Nested too deeply",
         "A program may nest at most 256 levels deep (LN-351): each pair of parentheses or \
       brackets, each call's arguments, each operator in a chain (`a + b + c` nests two \
-      levels), each step of `a.f.g` or `x[i][j]`, each list literal, and each block of a \
+      levels), each step of `a.f.g` or `x[i]`, each list literal, and each block of a \
       context or function is a level. The limit bounds how deeply every pass of the \
       compiler recurses, so no program can make it run out of stack, and gives the \
       self-hosted compiler, which has no recursion (R5), a fixed size for its work \
@@ -446,10 +463,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0111",
-        "Increment only as a statement",
-        "`x++;` and `x--;` are statements on their own line. They can't appear inside an \
-      expression or a call, and there is no prefix form (`++x`), so a line never both \
-      changes and uses a variable.",
+        "No `++` or `--`",
+        "Lane has no `++` or `--`, in any position (LN-316): a change is an assignment, \
+      `x := x + 1;` and `x := x - 1;`. One way to write each thing: `x++`, `x += 1`, and \
+      `x := x + 1` were three spellings of one change, and the `1` of `++` hid which unit \
+      it adds (LN-317). C, Java, and JavaScript have `++` and `--`; Python, Rust, Swift \
+      (since 3), Ada, and Go's expressions have none (Go keeps `x++` as a statement).",
     ),
     (
         "L0212",
@@ -667,12 +686,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0609",
         "Wrong number of indices",
-        "Index an array with one index per dimension, e.g. `grid__each_i[first + y__count_i][first + x__count_i]`. A row \
-      (fewer indices, `grid__each_i[first + y__count_i]`) is a whole array: it can be assigned \
-      (`grid__each_i[first + y__count_i] := row__each_i;`, same length; text is padded) and read where an \
-      array is read (a `name[]` parameter, `print`, `for`, the right of `:=`, `==`, a \
-      text method, a view). A view has one bracket per dimension too, at most as many as the array has \
-      dimensions (R84).",
+        "Index an array with one position per dimension, e.g. `grid__each_i[y: first + \
+      y__count_i, x: first + x__count_i]` (R56 names them). A row (the later dimensions \
+      `all`, `grid__each_i[y: first + y__count_i, x: all]`) is a whole array: it can be \
+      assigned (`grid__each_i[y: first + y__count_i, x: all] := row__each_i;`, same length; \
+      text is padded) and read where an array is read (a `name[]` parameter, \
+      `write_output`, `for`, the right of `:=`, `==`, a text method, a view). A view has one \
+      bracket part per dimension too, at most as many as the array has dimensions (R84).",
     ),
     (
         "L0611",
@@ -808,7 +828,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Units differ in an operation",
         "Units come from names (R3), and are compared as dimensions after expanding compound \
       units, so `metres / seconds` is the same as a declared `metres_per_second`. `+`, \
-      `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`, `maximum`, `+=`, and `-=` need \
+      `-`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `minimum`, and `maximum` need \
       the same unit on both sides. `*` and `/` multiply and divide units. \
       `rem` and `mod` keep the left side's unit, and the right side has that unit or is \
       `count`. `count` is dimensionless: it only scales other units, so `count_i * \
@@ -924,10 +944,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Missing range",
         "A whole number (`_i`, or nullable `_ni`) declares the values it can hold (R22), \
       written after its name and any sizes: `variable floor__count_i range -10_000 to 10_000 \
-      := 0;`, `variable grid__count_i[10][10] range 0 to 9 := { all 0 };` (each element), \
-      `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a collection \
-      holds: items, keys, and values). Parameters (`x__count_i range 0 to 100`), function \
-      results (after the parameter list: `function lights__count_i(grid__flag[][]) range 0 \
+      := 0;`, `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };` (each \
+      element), `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a \
+      collection holds: items, keys, and values). Parameters (`x__count_i range 0 to 100`), \
+      function results (after the parameter list: `function lights__count_i(grid__flag[x:, y:]) range 0 \
       to 1_000_000`), record fields and outcome payloads (`speed__count_i range 0 to 300;`), \
       and module-level variables declare an explicit range: they are boundaries. A local \
       variable declares one or `range ?`, which the compiler calculates from everything \
@@ -956,7 +976,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0723",
         "Range can't be calculated",
         "`range ?` asks the compiler to calculate a local's range from every value stored in \
-      it: the initializer, assignments, `++`/`--`, and `+=`/`-=`, using the ranges of \
+      it: the initializer and the assignments, using the ranges of \
       everything they read and interval arithmetic (R98). A store that keeps growing the \
       value, such as a running total in a loop, is calculated only when it adds or subtracts \
       (`x + d`, possibly clamped with `minimum`/`maximum`) and the number of passes is \
@@ -1254,7 +1274,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       other built-ins write no variables). It ends before that statement, so none \
       of that statement's reads are covered, except the right side of `x := f(x);` (or \
       `x := x.f();`), which is evaluated before the store. A \
-      walk such as `if x is not null { total += x; x := next(x); restart ...; }` is \
+      walk such as `if x is not null { total := total + x; x := next(x); restart ...; }` is \
       fine, since `restart` checks the condition again. After the assignment, check the \
       value again. Copy an element or a call result into a constant to \
       test it once.\n\
@@ -1301,6 +1321,78 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       program (`head`), with the program's status as its result, so a build can always \
       name it the same way. A start that gives nothing exits with 0 when it ends normally; \
       a run-time error exits with 1. The encoding's rules are L0836.",
+    ),
+    (
+        "L0633",
+        "Name every dimension",
+        "An array of two or more dimensions names them (R56), so rows and columns can't be \
+      mixed up: `variable grid__flag[x: 140, y: 140] := { all false };`, a record field \
+      `cells__count_i[x: 10, y: 10];`, a parameter `grid__flag[x:, y:]` (any length, R75). \
+      Every index and view names every dimension, in one bracket: \
+      `grid__flag[x: first + 3, y: first + 5]` is an element, `grid__flag[x: all, y: \
+      first + 2]` a column, `grid__flag[x: first + 2, y: all]` a row, and \
+      `grid__flag[x: first + 2 for 3, y: all]` three rows (`all` is a whole dimension). A \
+      length names its dimension, `grid__flag.x.length`. This error is a missing name: an \
+      unnamed size or parameter of a multi-dimensional array, a dimension left out of an \
+      index or a view, positions in brackets of their own (`grid[i][j]`), or a `.length` \
+      that doesn't say which. Compared: Fortran, C, and NumPy index by position only; \
+      xarray (`da.isel(x=3, y=5)`) and Julia's NamedDims (`A[x=3, y=5]`) name dimensions \
+      as Lane does, there optionally.",
+    ),
+    (
+        "L0634",
+        "Unknown dimension",
+        "A dimension written in an index, a view, or a `.length` is one the array declares \
+      (R56): `grid__flag[x: 140, y: 140]` has `x` and `y`, so `grid__flag[z: first]` and \
+      `grid__flag.z.length` are errors, and the message lists the names it has. A \
+      dimension's name is a plain word, such as `x`, `row`, or `column`, not a value's name \
+      with a unit, and a dimension has only a length: `grid__flag.x` alone is not a value. \
+      When the array's names can't be known where it is indexed (a built-in's result), \
+      copy it into a variable declared with them first.",
+    ),
+    (
+        "L0635",
+        "Dimension named twice",
+        "Each dimension has its own name, once (R56): `grid__flag[x: 10, x: 10]` declares \
+      two dimensions with one name, and `grid__flag[x: first, x: last]` writes one \
+      dimension twice and the other not at all. Name each dimension once, in a declaration \
+      and in every index.",
+    ),
+    (
+        "L0636",
+        "Dimensions in declaration order",
+        "An index or view writes the dimensions in the order the array declares them (R56): \
+      for `grid__flag[x: 140, y: 140]`, `grid__flag[x: first + 3, y: first + 5]`, never \
+      `grid__flag[y: first + 5, x: first + 3]`. The names catch a swapped pair; the one \
+      order means each element is written one way, so a search finds every use and the \
+      brackets read as the declaration, the nested list of its starting value (the outer \
+      list is the first dimension), and a for-each (which visits the first dimension) do. \
+      The fix-it gives the declared order. Compared: Ada's named associations, Python's \
+      keyword arguments (xarray's `isel`), and Julia's NamedDims take any order; Fortran \
+      and C have one order, by position, and no names. Lane keeps Fortran's one order and \
+      adds the names as a check.",
+    ),
+    (
+        "L0637",
+        "Dimensions that don't match",
+        "A whole array passed, assigned, returned, or stored in a field names the same \
+      dimensions as where it goes, in the same order (R56): an argument for \
+      `grid__flag[x:, y:]` is an array whose dimensions are `x` and `y`. An array declared \
+      `[row: 3, column: 5]` passed there is an error even though both have two dimensions: \
+      the names say which is which, and a `[y, x]` array passed as `[x, y]` would be turned \
+      without a word. A view keeps the names of the dimensions it keeps \
+      (`grid__flag[x: first + 1 for 2, y: all]` is `x` by `y`); a view of one dimension \
+      (a row or a column) has no names, and passes to a `name[]` parameter. Rename the \
+      dimensions of one of them, or copy with a loop when the array is meant to be turned.",
+    ),
+    (
+        "L0638",
+        "One dimension has no name",
+        "An array of one dimension doesn't name it (R56): `line__text[80]`, \
+      `row__count_i[]`, `samples__volts_q[first + i]`. With one dimension there is nothing \
+      to confuse, so a name would only be noise; arrays of two or more dimensions name \
+      every one. A row or column taken from a named array (`grid__flag[x: first + 2, y: \
+      all]`) is one-dimensional too, and is indexed and passed without names.",
     ),
     (
         "L0632",
@@ -1396,7 +1488,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and smallest in a set or map; on a map `first()` and `last()` give the value. \
       `size()` is the item count and `.length` the capacity (R58). With the same variable \
       on both sides, `q := q.add(x);` and `q := q.without_first();` change `q` in place, \
-      so they cost no copy. The old `take_first()` / `take_last()` / `peek_first()` / \
+      by rule (LN-312), so they cost no copy. The old `take_first()` / `take_last()` / `peek_first()` / \
       `peek_last()` are gone: read with `first()`, then remove with `without_first()`. Only \
       a map is indexed (`m[key]`, which gives a nullable value), and its values are \
       replaced as a whole.",
@@ -1406,16 +1498,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "View misuse",
         "A view (R84) is a window into an array: `line__text[first + at__count_i for WIDTH__COUNT_I]` is the \
       `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i for all]` runs to the end. \
-      Each bracket is one dimension, from the first: an index drops its dimension, a range keeps it, and dimensions left \
-      out are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + x]` a \
-      column (`[all]` is a whole dimension; `[first for all]` is never written), and a row is an index, \
-      `grid[first + y]`. So `[all]` as the last bracket adds nothing and is refused (`grid[first + y][all]` is \
-      `grid[first + y]`). A view is read where it is written: passed to a \
-      parameter with as many dimensions (`b[][]` for a block) or a text method, looped over with `for` (row by row: \
-      each item is a row of the view, or an element of a one-dimensional view), compared with `==` / `!=` (same \
-      lengths), or copied into an array of its shape on the right of `:=` (text is padded). A view of a variable's \
-      array may be the place of `:=`, which writes the array's elements in place: `grid[first + 2 for 3][first + 4 \
-      for 5] := { all 0 };`, an array or view of the same shape, or a list when its lengths are constants. It can't \
+      An array of more dimensions names each one (R56), in declaration order: a position drops its dimension, a \
+      range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 \
+      block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 2, y: all]` a row (`x: first for all` is \
+      never written, and naming every dimension `all` is the array itself). On a one-dimensional array, \
+      `x[all]` adds nothing and is refused: the array is `x`. A view is read where it is written: passed to a \
+      parameter with as many dimensions (`b[x:, y:]` for a block, with the same names) or a text method, looped \
+      over with `for` (row by row: each item is a row of the view, or an element of a one-dimensional view), \
+      compared with `==` / `!=` (same lengths), or copied into an array of its shape on the right of `:=` (text \
+      is padded). A view of a variable's array may be the place of `:=`, which writes the array's elements in \
+      place: `grid[x: first + 2 for 3, y: first + 4 for 5] := { all 0 };`, an array or view of the same shape, \
+      or a list when its lengths are constants. It can't \
       be stored, returned, or made from a single value, and a view of a parameter or a call's result can't be \
       assigned to. Its bounds are checked when it is made (L1001).",
     ),
@@ -1454,7 +1547,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0826",
         "`first` or `last` outside an index",
         "`first` and `last` are the first and last positions of what is indexed (R99): \
-      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[first + y][last]` (each \
+      `x[first]`, `x[first + i]`, `x[last]`, `x[last - 1]`, `grid[x: first + i, y: last]` (each \
       dimension its own), and a view's start, `line__text[last - (WIDTH__COUNT_I - 1) for WIDTH__COUNT_I]`. `last` is the \
       length minus one, so on padded text it is the last slot, as `.length` is the \
       capacity; `.size()` is the used part. They are written only inside the brackets \
@@ -1473,13 +1566,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A position is written from an anchor",
         "Every index and every view's start is written relative to an anchor (R99), so \
       there is no 0-or-1 question and the reader sees where counting starts:\n\
-      - `first`, the first position: `x[first]`, `x[first + i]`, `grid[first + y][first + \
-      x]`;\n\
+      - `first`, the first position: `x[first]`, `x[first + i]`, `grid[x: first + i, y: \
+      first + j]` (each dimension its own, R56);\n\
       - `last`, the last position: `x[last]`, `x[last - 1]`;\n\
       - `name.size()` of an array or text, the end of its used part: \
-      `line__text[line__text.size()]`;\n\
-      - `context_x.restarts()`, a context's pass number: `x[context_walk.restarts()]`, \
-      `x[context_walk.restarts() + 1]`.\n\
+      `line__text[line__text.size()]`.\n\
+      A context's pass number is a count, not an anchor (LN-316): `x[first + \
+      context_walk.restarts()]`, `x[first + context_walk.restarts() + 1]`, never \
+      `x[context_walk.restarts()]`, so nobody needs to know that it starts at 0.\n\
       After the anchor comes optionally `+` or `-` and a count, in parentheses if it has \
       an operator of its own (R14): `x[first + (i - 1)]`; a chain of `+` needs none: \
       `x[first + y + 1]`. The anchor is written once: `x[first + w - 1]` is \
@@ -1590,7 +1684,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The operands of this operator, this condition, or this stored value have types that \
       can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
       (`if 5`), `+` on bit patterns (they use `+%`), a bit-pattern literal too wide for \
-      its name, or a single value as an array's starting value (`variable g__count_i[2][2] \
+      its name, or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
       range ? := ZERO__COUNT_I;`: write `{ all ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \
       when checking (R100: no code that can never run). The types come from the names' units \

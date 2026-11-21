@@ -173,7 +173,7 @@ register:
   whole numbers, 4 for choices, 1 for flags and characters, the width
   for bit patterns, and the largest field's for a record); the size is
   rounded up to the record's alignment. Array fields are laid out in
-  place (`names__character[10][16]` is 160 bytes). There is no
+  place (`names__character[city: 10, letter: 16]` is 160 bytes). There is no
   reordering (R24 allows it; this keeps the layout readable from the
   recipe). Records are laid out when first used, so a recipe record the
   program doesn't use can't stop a build.

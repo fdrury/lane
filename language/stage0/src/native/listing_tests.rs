@@ -274,8 +274,8 @@ procedure main(void) {
     variable total__count_i range 0 to 10 := 0;
     start context_walk if total__count_i < WALK_STEPS__COUNT_I {
         facing__heading := turned__heading(facing__heading);
-        steps__count_i[facing__heading]++;
-        total__count_i++;
+        steps__count_i[facing__heading] := steps__count_i[facing__heading] + 1;
+        total__count_i := total__count_i + 1;
         restart context_walk;
     } end context_walk
     start context_count if context_count.restarts() < COUNTED__COUNT_I {
@@ -435,12 +435,12 @@ const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10;
 constant NEAR__COUNT_I := 3;
 constant STARTS__COUNT_I := 8;
 constant COLUMN__COUNT_I := 2;
-function lit_in__count_i(block__flag[][]) range 0 to 100 {
+function lit_in__count_i(block__flag[x:, y:]) range 0 to 100 {
     variable lit__count_i range 0 to 100 := 0;
     start context_rows for row__flag in block__flag {
         start context_lights for light__flag in row__flag {
             start context_lit if light__flag {
-                lit__count_i++;
+                lit__count_i := lit__count_i + 1;
                 leave context_lit;
             } end context_lit
             restart context_lights;
@@ -449,17 +449,17 @@ function lit_in__count_i(block__flag[][]) range 0 to 100 {
     } end context_rows
     return lit__count_i;
 }
-function corner__count_i(block__flag[][]) range 0 to 100 {
-    return lit_in__count_i(block__flag[first + 1 for NEAR__COUNT_I][first for NEAR__COUNT_I]);
+function corner__count_i(block__flag[x:, y:]) range 0 to 100 {
+    return lit_in__count_i(block__flag[x: first + 1 for NEAR__COUNT_I, y: first for NEAR__COUNT_I]);
 }
 procedure main(void) {
-    variable grid__flag[SIZE__COUNT_I][SIZE__COUNT_I] := { all true };
+    variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all true };
     start context_rows if context_rows.restarts() < STARTS__COUNT_I {
-        write_output(lit_in__count_i(grid__flag[first + context_rows.restarts() for NEAR__COUNT_I][first + 1 for NEAR__COUNT_I]));
+        write_output(lit_in__count_i(grid__flag[x: first + context_rows.restarts() for NEAR__COUNT_I, y: first + 1 for NEAR__COUNT_I]));
         write_output(\"\\n\");
         restart context_rows;
     } end context_rows
-    write_output(lit_on__count_i(grid__flag[all][first + COLUMN__COUNT_I]));
+    write_output(lit_on__count_i(grid__flag[x: all, y: first + COLUMN__COUNT_I]));
     write_output(corner__count_i(grid__flag));
     write_output(\"\\n\");
     return;
@@ -468,7 +468,7 @@ function lit_on__count_i(line__flag[]) range 0 to 100 {
     variable lit__count_i range 0 to 100 := 0;
     start context_lights for light__flag in line__flag {
         start context_lit if light__flag {
-            lit__count_i++;
+            lit__count_i := lit__count_i + 1;
             leave context_lit;
         } end context_lit
         restart context_lights;

@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **117** | **83** | **32** | **77** | **4** | **313** |
+| **Total** | | **121** | **84** | **27** | **82** | **4** | **318** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -782,11 +782,11 @@ Tasks, channels and protected objects are proposed, not designed.
 - Rules: R26, R96
 
 #### LN-074: Named dimensions
-- Status: decided (owner, 2026-11-20): multi-dimensional arrays name their dimensions (R56); to be built
+- Status: fixed (TBD-HASH): every array of two or more dimensions names them in one bracket, `grid__flag[x: 140, y: 140]`; every index and view names every dimension in declaration order (`grid__flag[x: first + 3, y: all]`), a length names its dimension (`grid__flag.x.length`), a parameter `grid__flag[x:, y:]` takes arguments with the same names; L0633-L0638 report missing, unknown, repeated, out-of-order, mismatched, and one-dimensional names; `dims.rs` lowers named indices before checking, so every engine and native code are unchanged (decided by the owner, 2026-11-20)
 - Source: notes R56 status
 - Rules: R33, R56
 
-`grid__flag[x: 140, y: 140]` is proposed; its syntax isn't final.
+Notes 10.1: declaration order only (one spelling, as Fortran; the names a check, as in xarray and Ada), no name on a one-dimensional array, and arguments matched by name and order. Remaining: LN-371 to LN-373.
 
 #### LN-075: Complexity limits
 - Status: decision needed
@@ -1573,7 +1573,7 @@ Parnas's information hiding and Ada's private types: representation and unit liv
 `restart` is legal in any arm, so a reader must scan every arm to know whether a context repeats, and `restart` means re-test in one place and next element in a for-each. Recommendation: mark looping contexts at the head with a mandatory variant, allow `restart` only there, and let non-looping arms end implicitly (183 `leave`s in 406 contexts in AoC 2016).
 
 #### LN-312: In-place update is an optimisation, not a rule
-- Status: decided (owner, 2026-11-20): `x := x.method(...)` updating `x` in place is a stated language rule, not an optimisation
+- Status: fixed (TBD-HASH): `x := x.method(...)` updating `x` in place is stated as a language rule in the design notes (7.2, R85, R92), `lane help`, and L0822; the behaviour already held on every engine and natively (decided by the owner, 2026-11-20)
 - Source: language-design review (literature), 2026-11-20
 - Rules: R5, R37, R110; related LN-112, LN-263
 
@@ -1601,7 +1601,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 `tr` codes errors as `problem__count_i range 0 to 7`, `fold`/`cut` use `-1` sentinels, `Escape` uses `256` for none. Recommendation: choices and outcomes declared in modules, and a lint for ranges starting at -1 and integer-coded failure fields.
 
 #### LN-316: "One way to do each thing" still leaks
-- Status: decided (owner, 2026-11-20): remove `++`, `--`, `+=` and `-=`; a change is `x := x + 1`; the restart index is written only `x[first + ctx.restarts()]`, so nobody needs to know where counting starts
+- Status: fixed (TBD-HASH): `++`, `--`, `+=`, and `-=` are removed, each a targeted error whose fix-it is the assignment (L0111, L0110); `restarts()` is no longer an anchor, so `x[ctx.restarts()]` is L0827 with the fix-it `x[first + ctx.restarts()]`; 412 shortcuts in the Lane programs and 72 in the Rust test programs became assignments, and 82 restart indices gained `first + ` (75 and 7) (decided by the owner, 2026-11-20)
 - Source: language-design review (literature), 2026-11-20
 - Rules: R51, R99; related LN-005, LN-011
 
@@ -1741,7 +1741,7 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 23 AoC files hand-write the line loop; 2016 day 12 has its own 250-line assembunny interpreter; two days retype `print_malformed_line`; most tools match long options by hand instead of `common.options`; `DASH__BYTE` is defined in 11 tools; md5's end marker is encoded three times. Long procedures (cut `main` 227 lines).
 
 #### LN-340: Recipes can't declare constants
-- Status: decided (owner, 2026-11-20): `.liner` files may declare shared constants; to be built
+- Status: fixed (TBD-HASH): a `.liner` declares public constants that importers list by name like other items (`use local common.parsing { TEXT_LIMIT__COUNT_I, ... };`), in sizes and ranges too, and a constant array keeps its dimensions' names; documented (13.3, `lane help`) and tested across a module boundary. It already worked for 9 constants; the restated record bounds stay until a recipe can name a constant (LN-370) (decided by the owner, 2026-11-20)
 - Source: Lane code review, 2026-11-20
 - Rules: R26, R79
 
@@ -1762,7 +1762,7 @@ The file handle range `0 to 9_223_372_036_854_775_807` and argument index `0 to 
 A value proven present by the caller is still nullable inside the callee, leaving branches that can never run (2016 day 21, 2015 day 7), which R100 forbids. Related to `requires` being used as an assumption (LN-321).
 
 #### LN-343: No multi-line text literals
-- Status: decided (owner, 2026-11-20): C-style multi-line text, adjacent literals joined when compiling; to be built
+- Status: fixed (TBD-HASH): adjacent text literals are joined when compiling, one part per line (two on one line is L0117), holes in any part; 20 Advent of Code examples became such constants and `with_line__text` left `common.parsing` (decided by the owner, 2026-11-20)
 - Source: Lane code review, 2026-11-20
 - Rules: R21
 
@@ -1990,6 +1990,65 @@ dies by `SIGPIPE` by default). Options: (a) the VM exits 1 silently too,
 treating it as the outside world's failure, not a check; (b) natively,
 write L1022's message and exit 70; (c) make it an outcome of
 `write_output`.
+
+#### LN-370: A recipe can't name a constant, so record bounds are restated
+- Status: open
+- Source: LN-340 build
+- Rules: R26, R43, R79; related LN-340, LN-076
+
+`.liner` constants are shared (LN-340), but a record's sizes and ranges
+are written in a recipe, which holds no constants and reads none, so code
+restates them beside "as in the record" comments: 2016 days 8, 11, 12,
+13, 15, 17, 21, and 22, and `common/assembunny`. Options: (a) a recipe
+may name the constants of a `.liner` it lists; (b) constants in recipes;
+(c) records declared in a module's `.liner`, with LN-076.
+
+#### LN-371: A later dimension's length reads the first row
+- Status: open
+- Source: LN-074 build
+- Rules: R56, R58, R99
+
+`grid__flag.y.length` and `last` in a later dimension are read as the
+length of `grid__flag[first]` on every engine (as `grid[first].length`
+was), so on an array with no rows (a `[x:, y:]` parameter given a view of
+0 rows) they stop with L1001 instead of giving the length. The VM keeps an
+array as rows and has no shape for an empty one; native code has every
+length. Fix: every engine carries each dimension's length.
+
+#### LN-372: A function over arrays is written for one set of dimension names
+- Status: decision needed
+- Source: LN-074 build
+- Rules: R16, R56, R75
+
+An argument names its parameter's dimensions, in order (L0637), so a
+helper serving `[x, y]` and `[row, column]` arrays needs two copies, or
+one caller renames its declaration. Options: (a) keep it: the names are
+part of the type, as units are; (b) rename at the call, `f(grid as [x:,
+y:])`, visibly; (c) a parameter declares positions only and the names are
+checked where it is indexed.
+
+#### LN-373: Named dimensions are lowered before checking
+- Status: open
+- Source: LN-074 build
+- Rules: R56; related LN-320
+
+`dims.rs` checks the names and rewrites each named index into positions
+before the checker runs, so later passes see no names: their messages
+rebuild them from a side table (`dims::show_named`), and the run-time
+messages show positions (`the view [3 for 2] goes past the end of an
+array of 4`). One typed tree (LN-320) would keep the names to the end.
+
+#### LN-374: Removing `++` and `+=` lengthened lines past 90 characters
+- Status: open
+- Source: LN-316 build
+- Rules: R117
+
+`x := x + 1;` repeats the place, so 130 rewritten lines in the Advent of
+Code, coreutils, and native test programs are now longer than 90
+characters (72 of their originals already were), such as
+`brightness__count_i[x: first + x__count_i, y: first + y__count_i] :=
+...`. The formatter (Tin) would break them before an operator; until it
+exists they are left as written.
 
 ## Compiler and checker
 

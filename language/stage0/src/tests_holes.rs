@@ -62,7 +62,7 @@ procedure main(void) {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
     };
-    variable grid__text[3][4] := {
+    variable grid__text[x: 3, y: 4] := {
         "abx",
         "cdy",
         "efz",
@@ -97,7 +97,7 @@ procedure main(void) {
         write_output("found {maybe__count_ni}\n");
         leave context_found;
     } end context_found
-    start context_rows for row__text in grid__text[first + 1 for PAIR__COUNT_I][first for PAIR__COUNT_I] {
+    start context_rows for row__text in grid__text[x: first + 1 for PAIR__COUNT_I, y: first for PAIR__COUNT_I] {
         write_output("({row__text})");
         restart context_rows;
     } end context_rows

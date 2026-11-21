@@ -83,10 +83,19 @@ fn nesting_within_the_limit_runs_on_both_engines() {
 
 #[test]
 fn arrays_have_at_most_8_dimensions() {
+    // Every dimension named (R56): `[a: 2, b: 2, ...]`.
+    let named = |n: usize| {
+        let parts: Vec<String> = "abcdefghi"
+            .chars()
+            .take(n)
+            .map(|c| format!("{c}: 2"))
+            .collect();
+        format!("[{}]", parts.join(", "))
+    };
     let dims = |n: usize| {
         format!(
-            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all 0 }};\n    write_output(g__count_i.length);\n    return;\n}}\n",
-            "[2]".repeat(n)
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all 0 }};\n    write_output(g__count_i.a.length);\n    return;\n}}\n",
+            named(n)
         )
     };
     assert!(codes(&dims(8)).is_empty(), "{:?}", codes(&dims(8)));
@@ -99,8 +108,10 @@ fn arrays_have_at_most_8_dimensions() {
     );
     let recipe = crate::Recipe {
         file: "deep.recipe".into(),
-        source: "record Deep {\n    cells__count_i[2][2][2][2][2][2][2][2][2] range 0 to 9;\n}\n"
-            .into(),
+        source: format!(
+            "record Deep {{\n    cells__count_i{} range 0 to 9;\n}}\n",
+            named(9)
+        ),
     };
     let d = crate::front_end_with("", &[recipe]).1;
     let found: Vec<&str> = d.iter().map(|d| d.code).collect();
@@ -109,7 +120,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[N__COUNT_I][N__COUNT_I][N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.length);\n    return;\n}\n";
+    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -119,7 +130,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[N__COUNT_I][N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.length);\n    return;\n}\n";
+    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -135,7 +146,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
 
 #[test]
 fn a_single_value_is_not_an_array() {
-    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[2][2][2] range 0 to 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(g__count_i[first][first][first]);\n    return;\n}\n";
+    let src = "constant ZERO__COUNT_I := 0;\nvariable g__count_i[x: 2, y: 2, z: 2] range 0 to 9 := ZERO__COUNT_I;\nprocedure main(void) {\n    write_output(g__count_i[x: first, y: first, z: first]);\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0834");

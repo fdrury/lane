@@ -29,7 +29,7 @@
 //! variable is stored again.
 //!
 //! **`range ?`.** A local's range is calculated from every value stored in
-//! it: its initializer, assignments, `++`/`--`, and `+=`/`-=`. Stores are
+//! it: its initializer and its assignments. Stores are
 //! iterated to a fixed point. A store that keeps growing the range (a
 //! running total) is bounded only if it is `x + d` or `x - d` (possibly
 //! inside `minimum`/`maximum`, which clamp it) and the number of times it
@@ -1156,6 +1156,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.obligations.push((e, facts.to_vec()));
         }
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Name(n) => {
                 if let Some(v) = self.lookup(&n.norm) {
                     self.bind.insert(key(n.span), Bind::Var(v));
@@ -4443,7 +4444,13 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         &format!(
                             "{}{} range LOW to HIGH",
                             p.name.text,
-                            "[]".repeat(p.dims.len())
+                            if p.names.is_empty() {
+                                "[]".repeat(p.dims.len())
+                            } else {
+                                let names: Vec<String> =
+                                    p.names.iter().map(|n| format!("{}:", n.text)).collect();
+                                format!("[{}]", names.join(", "))
+                            }
                         ),
                         &None,
                     );

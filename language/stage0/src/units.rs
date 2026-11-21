@@ -39,8 +39,8 @@
 //! item's (or a map's value's) unit to what is read from it.
 //!
 //! The rules:
-//! - `+`, `-`, comparisons, `minimum`, `maximum`, `+=`, and
-//!   `-=` need the same unit on both sides (L0712), except that a reading
+//! - `+`, `-`, comparisons, `minimum`, and `maximum` need the same
+//!   unit on both sides (L0712), except that a reading
 //!   moves by a difference and two readings subtract to one (R101);
 //! - `*` and `/` multiply and divide dimensions; `count` is dimensionless,
 //!   so it only scales; `rem` and `mod` keep the left side's unit, and the
@@ -360,7 +360,7 @@ struct UnitChecker {
     /// Functions that return an array.
     array_fns: HashSet<String>,
     /// The target of the assignment being checked, as written: in
-    /// `total := total + x` (and `total += x`), `x` is the one to convert.
+    /// `total := total + x`, `x` is the one to convert.
     target: Option<String>,
     /// Rounding methods not yet matched with a conversion.
     pending: Vec<Pending>,
@@ -573,6 +573,7 @@ fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
 /// are boxed, so their addresses stay as `check` saw them).
 fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
     match &mut e.kind {
+        ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
         ExprKind::Int(_)
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
@@ -2028,7 +2029,7 @@ impl UnitChecker {
             (r.0, self.unit_named(l.1, l.2, l.3), (r.2, r.3), (l.2, l.3)),
         ];
         if self.target.as_deref() == Some(show(l.0).as_str()) {
-            // `total += x`: convert `x`, not the total.
+            // `total := total + x`: convert `x`, not the total.
             sides.swap(0, 1);
         }
         let example = sides
@@ -2363,6 +2364,7 @@ impl UnitChecker {
     /// The unit of an expression, checking everything inside it.
     fn expr(&mut self, e: &Expr) -> U {
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Int(_) | ExprKind::Decimal(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
             // A hole shows its value as it is: no unit to check (LN-253).
@@ -3031,6 +3033,9 @@ pub fn show(e: &Expr) -> String {
     };
     let list = |v: &[Expr]| v.iter().map(show).collect::<Vec<_>>().join(", ");
     let indices = |v: &[Expr]| {
+        if let Some(named) = crate::dims::show_named(v.iter().map(|i| (i, None)).collect()) {
+            return named;
+        }
         v.iter()
             .map(|i| format!("[{}]", show(i)))
             .collect::<String>()
@@ -3100,12 +3105,32 @@ pub fn show(e: &Expr) -> String {
         ),
         ExprKind::First => "first".into(),
         ExprKind::Last { .. } => "last".into(),
+        ExprKind::Named { base, parts } => {
+            let parts: Vec<String> = parts.iter().map(crate::dims::show_part).collect();
+            format!("{}[{}]", show(base), parts.join(", "))
+        }
         ExprKind::View {
             base,
             start,
             length,
             rest,
         } => {
+            // A view of an array whose dimensions are named (R56) shows
+            // as written: one bracket, every dimension named.
+            let (array, rows): (String, Vec<&Expr>) = match &base.kind {
+                ExprKind::Index { base, indices } => (base.text.clone(), indices.iter().collect()),
+                ExprKind::Element { base, indices } => (show(base), indices.iter().collect()),
+                _ => (show(base), Vec::new()),
+            };
+            let mut brackets: Vec<(&Expr, Option<Option<&Expr>>)> =
+                rows.into_iter().map(|i| (i, None)).collect();
+            brackets.push((start, Some(length.as_deref())));
+            for part in rest {
+                brackets.push((&part.start, part.length.as_ref().map(|l| l.as_ref())));
+            }
+            if let Some(named) = crate::dims::show_named(brackets) {
+                return format!("{array}{named}");
+            }
             let range = |start: &Expr, length: Option<&Expr>| {
                 format!(
                     "[{} for {}]",

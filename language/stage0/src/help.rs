@@ -129,7 +129,10 @@ COMMANDS
       (its spec) from there. The spec lists what is public: constants
       with their values, and the signatures of functions and procedures
       with their `requires` and `ensures` lines, exactly as the body
-      writes them. Everything else in the body is private. List every item
+      writes them. Everything else in the body is private. A constant in
+      the spec is shared: importers list it like a function
+      (`use local common.parsing { TEXT_LIMIT__COUNT_I };`) and use it in
+      sizes and ranges too. List every item
       you use, and nothing you don't (an unused import is an error). check,
       run, and build read every module, and build puts them all in one
       .exe. Errors name the file they are in.
@@ -201,8 +204,8 @@ RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_ni` if it may be missing)
   says which values it can hold, after its name and any sizes:
       variable floor__count_i range -10_000 to 10_000 := 0;
-      variable grid__count_i[10][10] range 0 to 9 := { all 0 };
-      function lights__count_i(grid__flag[][]) range 0 to 1_000_000 {
+      variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };
+      function lights__count_i(grid__flag[x:, y:]) range 0 to 1_000_000 {
       procedure visit(x__count_i range 0 to 511) {
   Parameters, results, record fields, and module-level variables declare
   their range: they are where values cross from one part of a program to
@@ -265,12 +268,22 @@ TWO RULES THAT SHAPE EVERY BLOCK
   braces. There is no `print` (L0862).
 
   No hidden changes. A line changes only what it assigns: a change is
-  always written `x := ...;`. Methods never change their receiver, so
+  always written `x := ...;`, `count__count_i := count__count_i + 1;`.
+  There is no `++`, `--`, `+=`, or `-=` (L0111, L0110 give the
+  assignment to write). Methods never change their receiver, so
   collections are updated by assignment too (L0809):
       todo__point_queue := todo__point_queue.add(next__point);
       constant NEXT__POINT_N := todo__point_queue.first();
       todo__point_queue := todo__point_queue.without_first();
-  With the same variable on both sides, these run in place: no copy.
+  It is a rule of the language that `x := x.method(...)`, with the same
+  variable on both sides, updates `x` in place: no copy is made, so
+  stack and timing follow from the source (LN-312).
+
+  A long text is written over several lines: adjacent literals are
+  joined when compiling, one part per line (L0117), holes in any part:
+      constant EXAMPLE__TEXT :=
+              "line one\n"
+              "line {count__count_i}\n";
 
 VALUES THAT MAY BE MISSING
   A value that may be absent is "nullable", and its name says so with an
@@ -330,14 +343,27 @@ POSITIONS: ANCHORED INDICES
       x[first + i]        i positions after it (`first + y + 1` chains)
       x[last]             the last position; `x[last - 1]` before it
       line__text[line__text.size()]      just after the used text
-      x[context_walk.restarts()]         the pass number of a context
+      x[first + context_walk.restarts()] the pass number of a context
       line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]
                                          a view: that many elements
   After the anchor comes `+` or `-` and a count, in parentheses if it
   has an operator of its own: `x[first + (y * WIDTH__COUNT_I)]`. Each
-  dimension has its own anchor: `grid[first + y][first + x]`. A bare
-  number or name, `x[0]` or `x[i]`, is an error (L0827) that says what
-  to write. An array's size (`x[10]`) and a view's length (`for N`) are
+  dimension has its own anchor: `grid[x: first + i, y: first + j]`. A
+  bare number or name, `x[0]` or `x[i]`, is an error (L0827) that says
+  what to write; so is `x[context_walk.restarts()]`, since a pass
+  number is a count, not an anchor.
+
+NAMED DIMENSIONS
+  An array of two or more dimensions names each one, so rows and
+  columns can't be swapped (R56):
+      variable grid__flag[x: 140, y: 140] := { all false };
+      grid__flag[x: first + 3, y: first + 5] := true;
+      grid__flag.x.length                  the length of dimension x
+      function lit__count_i(grid__flag[x:, y:]) range 0 to 19_600 {
+  Every index names every dimension, in the order they are declared
+  (L0633 for a missing one, L0634 unknown, L0635 repeated, L0636 out of
+  order); an argument names the same dimensions as its parameter
+  (L0637). An array of one dimension names none: `line__text[80]`. An array's size (`x[10]`) and a view's length (`for N`) are
   counts, not positions, and a map's key (`m["ab"]`) is a key. On text
   `last` is the last slot (as `.length` is the capacity). Positions
   that `find` and `index_of` give count from `first`:
@@ -346,22 +372,20 @@ POSITIONS: ANCHORED INDICES
 
 VIEWS: WINDOWS INTO ARRAYS
   A view is a window into an array, read and written in place. Each
-  bracket is one dimension, from the first: an
-  index drops the dimension, a range `[start for length]` (or `for
-  all`, to the end) keeps it, `[all]` keeps the whole dimension, and
-  dimensions left out are whole:
+  dimension is named: a position drops it, a range `start for length`
+  (or `for all`, to the end) keeps it, and `all` keeps it whole:
       line__text[first + 6 for 7]          7 characters from the 7th
-      grid[first + y]                      a row (an index, not a view)
-      grid[first + 2 for 3]                3 whole rows
-      grid[first + 2 for 3][first + 4 for 5]
+      grid[y: first + i, x: all]           a row
+      grid[y: first + 2 for 3, x: all]     3 whole rows
+      grid[y: first + 2 for 3, x: first + 4 for 5]
                                            a block of 3 rows of 5
-      grid[all][first + x]                 a column
-  A view is passed to a parameter with as many dimensions (`b[][]` for
-  a block), looped over with `for` (row by row: each item is a row of
-  the view), compared with `==`, copied into an array of its shape
-  (`variable b__count_i[3][5] := grid[...][...];`), and assigned to,
-  which writes the array: `grid[first + 2 for 3][first + 4 for 5] :=
-  { all 0 };`. It is never stored. Its bounds are checked when it is
+      grid[y: all, x: first + j]           a column
+  A view is passed to a parameter with the same dimensions (`b[y:, x:]`
+  for a block), looped over with `for` (row by row: each item is a row
+  of the view), compared with `==`, copied into an array of its shape
+  (`variable b__count_i[y: 3, x: 5] := grid[y: ..., x: ...];`), and
+  assigned to, which writes the array: `grid[y: first + 2 for 3, x:
+  first + 4 for 5] := { all 0 };`. It is never stored. Its bounds are checked when it is
   made (L1001), unless constants or ranges prove them (`lane ranges`).
 
 ARRAYS INDEXED BY A CHOICE

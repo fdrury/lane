@@ -76,7 +76,11 @@ syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEs
 " A lone `%`, `=` or `!` is an error; the valid operators are defined after
 " it so they win where both match (`==`, `!=`).
 syn match laneOperatorError  "%\|=\|!"
-syn match laneOperatorSymbol ":=\|==\|!=\|<=\|>=\|<<%\=\|>>%\=\|[-+*]%\|++\|--\|+=\|-=\|[-+*/<>]"
+syn match laneOperatorSymbol ":=\|==\|!=\|<=\|>=\|<<%\=\|>>%\=\|[-+*]%\|[-+*/<>]"
+" There is no `++`, `--`, `+=` or `-=` (LN-316): defined last, they win.
+syn match laneOperatorError  "++\|--\|+=\|-="
+" A `:` separates a dimension's name from its size or position (R56).
+syn match laneDimension      ":\(=\)\@!"
 
 " --- Comments (last, so `//` wins over the `/` operator) ------------------
 syn keyword laneTodo contained TODO FIXME XXX
@@ -115,6 +119,7 @@ hi def link laneHole                Identifier
 hi def link laneHoleError           Error
 hi def link laneOperatorSymbol      Operator
 hi def link laneOperatorError       Error
+hi def link laneDimension           Delimiter
 hi def link laneTodo                Todo
 hi def link laneComment             Comment
 hi def link laneDocComment          SpecialComment

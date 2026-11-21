@@ -744,6 +744,7 @@ impl Checker {
     fn ty_of(&self, e: &Expr, proofs: bool) -> Ty {
         let proven = |e: &Expr| proofs && path_of(e).is_some_and(|p| self.proven.contains(&p));
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             // Units are checked after this checker (a conversion is never
             // written, R25).
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
@@ -1463,6 +1464,34 @@ impl Checker {
             Some(b) => b,
             None => anchored_text(i),
         };
+        // `x[first + context_x.restarts()]`: a pass number is a count, not an
+        // anchor (LN-316), so the reader needn't know it starts at 0.
+        let restarts = match &i.kind {
+            ExprKind::Restarts(c) => Some(c),
+            ExprKind::Binary {
+                op: BinOp::Add | BinOp::Sub,
+                lhs,
+                ..
+            } => match &lhs.kind {
+                ExprKind::Restarts(c) => Some(c),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(c) = restarts {
+            self.err_help(
+                "L0827",
+                i.span,
+                format!(
+                    "`{shown}[{written}{tail}]`: `{}.restarts()` is a count of passes, not an anchor (R99)",
+                    c.text
+                ),
+                format!(
+                    "write `{shown}[{better}{tail}]`: positions count from `first`, so nobody needs to know where counting starts"
+                ),
+            );
+            return;
+        }
         self.err_help(
             "L0827",
             i.span,
@@ -1470,7 +1499,7 @@ impl Checker {
                 "`{shown}[{written}{tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
             ),
             format!(
-                "write `{shown}[{better}{tail}]`; the anchors are `first`, `last`, `x.size()`, and `context_x.restarts()`, plus or minus a count"
+                "write `{shown}[{better}{tail}]`; the anchors are `first`, `last`, and `x.size()`, plus or minus a count"
             ),
         );
     }
@@ -1543,7 +1572,7 @@ impl Checker {
     /// too: `first + y + 1`).
     fn is_anchored(&self, e: &Expr) -> bool {
         let is_anchor = |e: &Expr| match &e.kind {
-            ExprKind::First | ExprKind::Last { .. } | ExprKind::Restarts(_) => true,
+            ExprKind::First | ExprKind::Last { .. } => true,
             // `x.size()` of an array or text, not of a collection.
             ExprKind::Length { base, used: true } => {
                 !matches!(self.ty_of(base, true).kind, Kind::Collection(..))
@@ -5320,6 +5349,7 @@ impl Checker {
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)
             }
@@ -6074,6 +6104,7 @@ fn rounding_quotient(op: BinOp, l: i128, r: i128) -> i128 {
 /// names), for the initialization order (L0626).
 fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
     match &e.kind {
+        ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
             names_in_expr(value, out)
         }
@@ -6319,11 +6350,7 @@ fn anchored_text(i: &Expr) -> String {
             op: BinOp::Add,
             lhs,
             rhs,
-        } if matches!(
-            rhs.kind,
-            ExprKind::First | ExprKind::Last { .. } | ExprKind::Restarts(_)
-        ) =>
-        {
+        } if matches!(rhs.kind, ExprKind::First | ExprKind::Last { .. }) => {
             format!("{} + {}", show(rhs), show(lhs))
         }
         ExprKind::Binary { op: BinOp::Add, .. } => format!("first + {}", show(i)),
@@ -6544,6 +6571,7 @@ impl Lower {
 
     fn expr(&self, e: &mut Expr) {
         match &mut e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::RecordLit { fields, .. } => {
                 fields.iter_mut().for_each(|f| self.init(&mut f.init))
             }

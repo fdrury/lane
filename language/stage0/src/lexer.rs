@@ -292,6 +292,8 @@ pub enum Tok {
     /// A text literal with at least one hole (LN-253).
     Holes(Vec<LexPart>),
     Assign, // :=
+    /// `:` between a dimension's name and its size or position (R56).
+    Colon,
     EqEq,
     NotEq,
     Lt,
@@ -341,6 +343,7 @@ impl Tok {
             Tok::Int(s) | Tok::Decimal(s) => format!("number `{s}`"),
             Tok::Str(_) | Tok::Holes(_) => "string".to_string(),
             Tok::Assign => "`:=`".into(),
+            Tok::Colon => "`:`".into(),
             Tok::EqEq => "`==`".into(),
             Tok::NotEq => "`!=`".into(),
             Tok::Lt => "`<`".into(),
@@ -861,12 +864,9 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     c.bump();
                     Tok::Assign
                 } else {
-                    let t = make(&c, Tok::Assign);
-                    diags.push(
-                        Diagnostic::error("L0109", t.span, "expected `:=`")
-                            .with_help("assignment is written `:=`"),
-                    );
-                    Tok::Assign
+                    // A dimension's name and its position (R56); anywhere
+                    // else the parser reports L0109.
+                    Tok::Colon
                 }
             }
             b'=' => {

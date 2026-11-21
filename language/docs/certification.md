@@ -67,7 +67,7 @@ compiles to code:
 
 - a declaration whose initializer runs at run time (`variable`, or a
   `constant` whose value isn't folded when checking);
-- an assignment, `x++;`, `x--;`, `x += term;`, `x -= term;`;
+- an assignment (there is no `++` or `+=`, LN-316);
 - a procedure call, and `null := f(...);`;
 - `leave`, `restart`, `return`, each with or without a guard;
 - a context's `start` line (entering the context: its restart count is

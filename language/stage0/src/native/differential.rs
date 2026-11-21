@@ -379,14 +379,14 @@ constant BITS16_WIDTH__COUNT_I := 16;
 constant TOP_BIT__COUNT_I := 63;
 
 procedure add_to_totals(slot__count_i range -1_000_000_000 to 1_000_000_000, amount__count_i range -1_000_000_000 to 1_000_000_000) {
-    totals__count_i[first + slot__count_i] += amount__count_i;
+    totals__count_i[first + slot__count_i] := totals__count_i[first + slot__count_i] + amount__count_i;
     return;
 }
 
 function sum_all__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     variable sum__count_i range -1_000_000_000 to 1_000_000_000 := 0;
     start context_each for value__count_i in values__count_i {
-        sum__count_i += value__count_i;
+        sum__count_i := sum__count_i + value__count_i;
         restart context_each;
     } end context_each
     return sum__count_i;
@@ -411,7 +411,7 @@ function shout__text(word__text[]) {
 procedure main(void) {
     variable order__count_i[4] range ? := PRIMES__COUNT_I;
     variable flags__flag[3] := { all true };
-    variable grid__character[2][3] := { all "x" };
+    variable grid__character[x: 2, y: 3] := { all "x" };
     variable empty__text[4] := "";
     variable small__bits8 := HIGH_NIBBLE__BITS8;
     variable wide__bits64 := ALL_ONES__BITS64;
@@ -419,7 +419,7 @@ procedure main(void) {
     variable half__bits16 := to_bits16(HALF_VALUE__COUNT_I);
     // The for-each walks a copy, so the procedure's changes don't show.
     start context_walk for total__count_i in totals__count_i {
-        add_to_totals((LIMIT__COUNT_I - 1) - context_walk.restarts(), PRIMES__COUNT_I[context_walk.restarts()]);
+        add_to_totals((LIMIT__COUNT_I - 1) - context_walk.restarts(), PRIMES__COUNT_I[first + context_walk.restarts()]);
         add_to_totals(0, total__count_i);
         restart context_walk;
     } end context_walk
@@ -482,7 +482,7 @@ procedure main(void) {
     } end context_shown_125
     write_output("}}");
     write_output("\n");
-    grid__character[first + 1][first] := "y";
+    grid__character[x: first + 1, y: first] := "y";
     write_output("{{");
     start context_shown_130 for shown_130__character in grid__character {
         start context_shown_132 if context_shown_130.restarts() > 0 {
@@ -625,7 +625,7 @@ procedure main(void) {
     fails("to_bits", to_bits, &[], "L1017", 4);
     let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(to_count(a__bits32 << n__count_i));\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 5);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[2][3] range ? := { all 0 };\n    variable i__count_i range ? := -1;\n    write_output(grid__count_i[first + 1][first + i__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all 0 };\n    variable i__count_i range ? := -1;\n    write_output(grid__count_i[x: first + 1, y: first + i__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     let compare = "procedure main(void) {\n    start context_shown_20 if \"ab\" == \"ab\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20\n    write_output(\"\\n\");\n    write_output(\"ab\" == \"abc\");\n    return;\n}\n";
     fails("text_compare", compare, &[], "L1011", 10);
@@ -804,7 +804,7 @@ record Cell {
     best__count_ni range -1_000_000_000 to 1_000_000_000;
     near__point_n;
     label__text[6];
-    grid__count_i[2][3] range -1_000_000_000 to 1_000_000_000;
+    grid__count_i[x: 2, y: 3] range -1_000_000_000 to 1_000_000_000;
     path__point[2];
     marks__count_ni[3] range -1_000_000_000 to 1_000_000_000;
 }
@@ -843,8 +843,8 @@ variable last__point_n := null;
 
 function moved__point(from__point, dx__count_i range -1_000_000_000 to 1_000_000_000, dy__count_i range -1_000_000_000 to 1_000_000_000) {
     variable to__point := from__point;
-    to__point.x__count_i += dx__count_i;
-    to__point.y__count_i += dy__count_i;
+    to__point.x__count_i := to__point.x__count_i + dx__count_i;
+    to__point.y__count_i := to__point.y__count_i + dy__count_i;
     return to__point;
 }
 
@@ -861,7 +861,7 @@ function farther__point_n(a__point, b__point) {
 }
 
 procedure visit(at__point) {
-    visits__count_i++;
+    visits__count_i := visits__count_i + 1;
     last__point_n := at__point;
     return;
 }
@@ -969,7 +969,7 @@ variable home__point := ORIGIN__POINT.moved__point(HOME_X__COUNT_I, HOME_Y__COUN
 
 // The argument is a copy: changing `home__point` doesn't change it.
 procedure drift(from__point) {
-    home__point.x__count_i += DRIFT__COUNT_I;
+    home__point.x__count_i := home__point.x__count_i + DRIFT__COUNT_I;
     write_output("{from__point.x__count_i}\n");
     write_output("{home__point.x__count_i}\n");
     return;
@@ -1077,7 +1077,7 @@ procedure main(void) {
         write_output("\n");
         c__cell.best__count_ni := BEST__COUNT_I;
         c__cell.near__point_n := c__cell.at__point;
-        c__cell.grid__count_i[first + 1][first + GRID_COLUMN__COUNT_I] := GRID_MARK__COUNT_I;
+        c__cell.grid__count_i[x: first + 1, y: first + GRID_COLUMN__COUNT_I] := GRID_MARK__COUNT_I;
         c__cell.marks__count_ni[first + 1] := MARK__COUNT_I;
         c__cell.path__point[first + 1].y__count_i := PATH_Y__COUNT_I;
         c__cell.label__text := "ab";
@@ -1085,7 +1085,7 @@ procedure main(void) {
         c__cell.seen__flag := not c__cell.seen__flag;
         show_cell(c__cell);
         write_output("{{");
-        start context_shown_113 for shown_113__count_i in c__cell.grid__count_i[first + 1] {
+        start context_shown_113 for shown_113__count_i in c__cell.grid__count_i[x: first + 1, y: all] {
             start context_shown_114 if context_shown_113.restarts() > 0 {
                 write_output(", ");
                 leave context_shown_114;
@@ -1708,14 +1708,14 @@ fn block_views_match_the_vm() {
     // A fill value stored into a view meets the array's range (L1020).
     ok(
         "block_view_fill",
-        &v::view_store("    grid__count_i[all][first + 1] := { all n__count_i };\n"),
+        &v::view_store("    grid__count_i[x: all, y: first + 1] := { all n__count_i };\n"),
         "main",
         &[],
         "{{1, 7, 1}, {1, 7, 1}}\n",
     );
     fails(
         "block_view_fill_range",
-        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[all][first + 1] := { all n__count_i };\n"),
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all, y: first + 1] := { all n__count_i };\n"),
         &[],
         "L1020",
         9,
@@ -1723,10 +1723,10 @@ fn block_views_match_the_vm() {
     // A text helper reads characters side by side: on a column it isn't
     // compiled natively yet (LN-270), and neither is a parameter that a
     // column may be passed to.
-    let column = "procedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    start context_dot if lines__text[all][first + 1].starts_with(\".\") {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
+    let column = "procedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all \"a.b\" };\n    start context_dot if lines__text[x: all, y: first + 1].starts_with(\".\") {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
     let e = build(column, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
-    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    start context_dot if dotted__flag(lines__text[all][first + 1]) {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
+    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all \"a.b\" };\n    start context_dot if dotted__flag(lines__text[x: all, y: first + 1]) {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
     let e = build(passed, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
 }
@@ -1823,7 +1823,7 @@ procedure show_count(n__count_ni range -1_000_000_000 to 1_000_000_000, if_null_
 function total__count_i(items__count_i_queue range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     variable sum__count_i range -1_000_000_000 to 1_000_000_000 := 0;
     start context_each for n__count_i in items__count_i_queue {
-        sum__count_i += n__count_i;
+        sum__count_i := sum__count_i + n__count_i;
         restart context_each;
     } end context_each
     return sum__count_i;
@@ -2374,7 +2374,7 @@ constant GREETING_CODE__COUNT_I := 72;
 function row_total__count_i(row__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
     variable total__count_i range -1_000_000_000 to 1_000_000_000 := 0;
     start context_each for n__count_i in row__count_i {
-        total__count_i += n__count_i;
+        total__count_i := total__count_i + n__count_i;
         restart context_each;
     } end context_each
     return total__count_i;
@@ -2411,7 +2411,7 @@ function shout__tag(name__tag) {
 }
 
 procedure main(void) {
-    variable grid__count_i[3][4] range ? := { all 1 };
+    variable grid__count_i[x: 3, y: 4] range ? := { all 1 };
     variable line__text[20] := "  12 -7 abc 0042";
     variable names__tag[3] := {
         "a",
@@ -2428,12 +2428,12 @@ procedure main(void) {
     };
     variable counts__tag_to_count_i_map[3] range ? := {};
     variable word__text[8] := line__text[first + POSITIVE_AT__COUNT_I for NUMBER_LENGTH__COUNT_I];
-    grid__count_i[first + 1][first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
-    grid__count_i[first + LAST_ROW__COUNT_I][first] := CORNER_MARK__COUNT_I;
-    write_output(row_total__count_i(grid__count_i[first + 1][first + 1 for ROW_TAIL__COUNT_I]));
+    grid__count_i[x: first + 1, y: first + MARKED_COLUMN__COUNT_I] := MARK__COUNT_I;
+    grid__count_i[x: first + LAST_ROW__COUNT_I, y: first] := CORNER_MARK__COUNT_I;
+    write_output(row_total__count_i(grid__count_i[x: first + 1, y: first + 1 for ROW_TAIL__COUNT_I]));
     write_output("\n");
     write_output("{{");
-    start context_shown_106 for shown_106__count_i in grid__count_i[first + 1 for LOWER_ROWS__COUNT_I] {
+    start context_shown_106 for shown_106__count_i in grid__count_i[x: first + 1 for LOWER_ROWS__COUNT_I, y: all] {
         start context_shown_109 if context_shown_106.restarts() > 0 {
             write_output(", ");
             leave context_shown_109;
@@ -2452,7 +2452,7 @@ procedure main(void) {
     } end context_shown_106
     write_output("}}");
     write_output("\n");
-    start context_rows for row__count_i in grid__count_i[first + 1 for all] {
+    start context_rows for row__count_i in grid__count_i[x: first + 1 for all, y: all] {
         write_output(row_total__count_i(row__count_i));
         write_output("\n");
         restart context_rows;
@@ -3383,7 +3383,7 @@ procedure main__main_status(void) {
             empty__flag := true;
             leave context_empty;
         } end context_empty
-        k__count_i++;
+        k__count_i := k__count_i + 1;
         restart context_args;
     } end context_args
     write_error(\"done \");
@@ -3459,7 +3459,7 @@ procedure copy(file__count_i range 0 to 9_223_372_036_854_775_807) {
     start context_read on got__read_result {
         DATA__READ_RESULT {
             write_output(got__read_result.data__byte[first for got__read_result.size__count_i]);
-            total__count_i += got__read_result.size__count_i;
+            total__count_i := total__count_i + got__read_result.size__count_i;
             got__read_result := read_chunk(file__count_i);
             restart context_read;
         }
@@ -3595,7 +3595,7 @@ procedure main(void) {
         m__count_i_to_count_i_map := {};
         write_output(q__count_i_queue.size() + s__count_i_set.size() + m__count_i_to_count_i_map.size());
         write_output(\"\\n\");
-        round__count_i++;
+        round__count_i := round__count_i + 1;
         restart context_round;
     } end context_round
     return;
@@ -4062,10 +4062,10 @@ fn no_value_refill_and_escapes_match_the_vm() {
     // A refilled row checks its index first, as the VM does.
     let row = "constant SIZE__COUNT_I := 2;
 procedure main(void) {
-    variable grid__count_i[SIZE__COUNT_I][SIZE__COUNT_I] range 0 to 9;
+    variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 to 9;
     variable at__count_i range ? := SIZE__COUNT_I;
     grid__count_i := { all 0 };
-    grid__count_i[first + at__count_i] := { all 1 };
+    grid__count_i[x: first + at__count_i, y: all] := { all 1 };
     return;
 }
 ";
@@ -4320,7 +4320,7 @@ procedure walk(xs__count_i[] range 0 to 9) {
     start context_walk if i__count_i <= xs__count_i.length {
         write_output(xs__count_i[first + i__count_i]);
         write_output(\"\\n\");
-        i__count_i++;
+        i__count_i := i__count_i + 1;
         restart context_walk;
     } end context_walk
     return;
@@ -4343,7 +4343,7 @@ procedure main(void) {
     start context_down if d__count_i >= 0 {
         write_output(TEN__COUNT_I rem d__count_i);
         write_output(\"\\n\");
-        d__count_i--;
+        d__count_i := d__count_i - 1;
         restart context_down;
     } end context_down
     return;
@@ -4471,7 +4471,7 @@ fn argument_positions_need_a_bound() {
     start context_args if k__count_i <= argument_count() {
         write_output(argument(k__count_i).length);
         write_output(\"\\n\");
-        k__count_i++;
+        k__count_i := k__count_i + 1;
         restart context_args;
     } end context_args
     return;
@@ -4546,4 +4546,27 @@ procedure main(void) {
         "{}",
         bounds.message
     );
+}
+
+/// Named dimensions (R56) and text over several lines (LN-343): every
+/// form, on the VM, natively on Windows, and on Linux; and a named
+/// position past its dimension stops the same way everywhere.
+#[test]
+fn named_dimensions_match_the_vm() {
+    let o = same_with(
+        "named_dimensions",
+        crate::tests_dims::NAMED_DIMENSIONS,
+        &crate::tests_dims::dims_recipes(),
+        "main",
+        &[],
+    );
+    assert_eq!(
+        (o.stdout.as_str(), o.exit),
+        (crate::tests_dims::NAMED_DIMENSIONS_OUTPUT, 0),
+        "{}",
+        o.stderr
+    );
+    let past = "constant FOUR__COUNT_I := 4;\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all 0 };\n    variable at__count_i range 0 to 9 := FOUR__COUNT_I;\n    write_output(grid__count_i[x: first + 1, y: first + at__count_i]);\n    return;\n}\n";
+    let o = fails("named_past_end", past, &[], "L1001", 5);
+    assert!(o.stderr.contains("index 4 is outside 0..2"), "{}", o.stderr);
 }

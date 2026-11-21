@@ -200,6 +200,14 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
                 }
             }
         }
+        ExprKind::Named { base, parts } => {
+            v.expr(base);
+            for part in parts {
+                for e in part.exprs_mut() {
+                    v.expr(e);
+                }
+            }
+        }
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => v.expr(value),
     }
 }

@@ -1,0 +1,371 @@
+//! Named dimensions (R56), no increment or compound assignment (LN-316),
+//! the restart index written from `first` (LN-316), and text over several
+//! lines (LN-343): programs that run the same on every engine (natively
+//! too, in `native::differential`), and each rule's targeted error.
+
+use crate::tests::{main_with, run_in};
+use crate::Recipe;
+
+fn codes(src: &str) -> Vec<&'static str> {
+    crate::front_end_with(src, &[])
+        .1
+        .iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| d.code)
+        .collect()
+}
+
+/// The output on every engine (they must agree), or the error codes.
+fn run(recipes: &[Recipe], src: &str) -> Result<String, Vec<&'static str>> {
+    run_in(recipes, src, "main", ".".into())
+}
+
+/// A record with an array field whose dimensions are named.
+pub(crate) fn dims_recipes() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "dims.recipe".into(),
+        source: "record Board {
+    cells__count_i[row: 3, column: 4] range 0 to 99;
+    moves__count_i range 0 to 99;
+}
+"
+        .into(),
+    }]
+}
+
+/// Every form of R56 and LN-343, with its output.
+pub(crate) const NAMED_DIMENSIONS: &str = "constant ROWS__COUNT_I := 3;
+constant COLUMNS__COUNT_I := 4;
+constant LAYERS__COUNT_I := 2;
+constant TWO__COUNT_I := 2;
+constant SEVEN__COUNT_I := 7;
+constant NINE__COUNT_I := 9;
+constant SQUARE__COUNT_I[row: 2, column: 2] := {
+    {
+        1,
+        2,
+    },
+    {
+        3,
+        4,
+    },
+};
+
+// The sum of a block, whatever its lengths.
+function total__count_i(block__count_i[row:, column:] range 0 to 99) range 0 to 10_000 {
+    variable sum__count_i range 0 to 10_000 := 0;
+    start context_rows for line__count_i in block__count_i {
+        start context_columns for cell__count_i in line__count_i {
+            sum__count_i := sum__count_i + cell__count_i;
+            restart context_columns;
+        } end context_columns
+        restart context_rows;
+    } end context_rows
+    return sum__count_i;
+}
+
+// The sum of a row or a column: one dimension, so no names.
+function line_total__count_i(line__count_i[] range 0 to 99) range 0 to 10_000 {
+    variable sum__count_i range 0 to 10_000 := 0;
+    start context_cells for cell__count_i in line__count_i {
+        sum__count_i := sum__count_i + cell__count_i;
+        restart context_cells;
+    } end context_cells
+    return sum__count_i;
+}
+
+// A grid whose cell is its row times 10 plus its column; its result's
+// dimensions are named after the array it returns.
+function made_grid__count_i(void) range 0 to 99 {
+    constant TEN__COUNT_I := 10;
+    variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all 0 };
+    start context_rows if context_rows.restarts() < made__count_i.row.length {
+        start context_columns if context_columns.restarts() < made__count_i.column.length {
+            made__count_i[row: first + context_rows.restarts(), column: first + context_columns.restarts()] := (context_rows.restarts() * TEN__COUNT_I) + context_columns.restarts();
+            restart context_columns;
+        } end context_columns
+        restart context_rows;
+    } end context_rows
+    return made__count_i;
+}
+
+procedure main(void) {
+    constant GRID__COUNT_I := made_grid__count_i();
+    constant REPORT__TEXT :=
+            \"rows {ROWS__COUNT_I}, \"
+            \"columns {COLUMNS__COUNT_I}\\n\";
+    variable copy__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := GRID__COUNT_I;
+    variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all 1 };
+    variable names__character[name: ROWS__COUNT_I, letter: COLUMNS__COUNT_I] := { all \" \" };
+    variable board__board := Board {
+        cells__count_i := GRID__COUNT_I,
+        moves__count_i := 0,
+    };
+    variable at__count_i range ? := 0;
+    write_output(REPORT__TEXT);
+    write_output(GRID__COUNT_I.row.length);
+    write_output(\" by \");
+    write_output(GRID__COUNT_I.column.length);
+    write_output(\"\\n\");
+    at__count_i := GRID__COUNT_I[row: first + 1, column: last];
+    write_output(\"{at__count_i}\\n\");
+    at__count_i := made_grid__count_i()[row: last, column: last - 1];
+    write_output(\"{at__count_i}\\n\");
+    at__count_i := line_total__count_i(GRID__COUNT_I[row: first + TWO__COUNT_I, column: all]);
+    write_output(\"row {at__count_i}\\n\");
+    at__count_i := line_total__count_i(GRID__COUNT_I[row: all, column: first + 1]);
+    write_output(\"column {at__count_i}\\n\");
+    at__count_i := total__count_i(GRID__COUNT_I[row: first + 1 for TWO__COUNT_I, column: first + 1 for TWO__COUNT_I]);
+    write_output(\"block {at__count_i}\\n\");
+    at__count_i := total__count_i(SQUARE__COUNT_I);
+    write_output(\"square {at__count_i}\\n\");
+    copy__count_i[row: all, column: last] := { all NINE__COUNT_I };
+    copy__count_i[row: first, column: all] := { all SEVEN__COUNT_I };
+    at__count_i := total__count_i(copy__count_i);
+    write_output(\"copy {at__count_i}\\n\");
+    cube__count_i[layer: last, row: all, column: first + 1] := { all NINE__COUNT_I };
+    at__count_i := total__count_i(cube__count_i[layer: last, row: all, column: all]);
+    write_output(\"layer {at__count_i}\\n\");
+    names__character[name: first + 1, letter: all] := \"abc\";
+    names__character[name: last, letter: first] := \"z\";
+    write_output(names__character[name: first + 1, letter: all]);
+    write_output(\".\\n\");
+    board__board.cells__count_i[row: first, column: first + 1] := NINE__COUNT_I;
+    at__count_i := total__count_i(board__board.cells__count_i);
+    write_output(\"board {at__count_i} \");
+    at__count_i := board__board.cells__count_i[row: first, column: first + 1];
+    write_output(\"{at__count_i}\\n\");
+    start context_walk if context_walk.restarts() < GRID__COUNT_I.row.length {
+        at__count_i := GRID__COUNT_I[row: first + context_walk.restarts(), column: first];
+        write_output(\"{at__count_i} \");
+        restart context_walk;
+    } end context_walk
+    write_output(\"\\n\");
+    return;
+}
+";
+
+pub(crate) const NAMED_DIMENSIONS_OUTPUT: &str = "rows 3, columns 4
+3 by 4
+13
+22
+row 86
+column 33
+block 66
+square 10
+copy 142
+layer 36
+abc .
+board 146 9
+0 10 20 \n";
+
+#[test]
+fn named_dimensions_run_the_same_on_every_engine() {
+    assert_eq!(
+        run(&dims_recipes(), NAMED_DIMENSIONS),
+        Ok(NAMED_DIMENSIONS_OUTPUT.to_string())
+    );
+}
+
+/// The errors of `body` inside `main`, with their messages and help.
+fn errors(body: &str) -> Vec<(&'static str, String, Option<String>)> {
+    let (_, diags) = crate::front_end(&main_with(body));
+    diags
+        .into_iter()
+        .filter(|d| d.severity == crate::diag::Severity::Error)
+        .map(|d| (d.code, d.message, d.help))
+        .collect()
+}
+
+const GRID: &str = "    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all 0 };\n";
+
+#[test]
+fn every_dimension_is_named_in_declaration_order() {
+    let one = |body: &str| {
+        let e = errors(&format!("{GRID}{body}"));
+        assert_eq!(e.len(), 1, "{body}: {e:#?}");
+        e.into_iter().next().unwrap()
+    };
+    // Missing: the fix-it writes the missing one `all`.
+    let (code, message, help) = one("    grid__count_i[x: first] := 1;\n");
+    assert_eq!(code, "L0633");
+    assert_eq!(
+        message,
+        "`grid__count_i` has the dimensions `x` and `y`, and this doesn't name `y` (R56)"
+    );
+    assert_eq!(
+        help.unwrap(),
+        "every dimension is named: `grid__count_i[x: first, y: all]` (`all` is the whole dimension)"
+    );
+    // Unknown, with the names it has.
+    let (code, message, help) = one("    grid__count_i[x: first, z: first] := 1;\n");
+    assert_eq!(code, "L0634");
+    assert_eq!(message, "`grid__count_i` has no dimension `z` (R56)");
+    assert_eq!(help.unwrap(), "its dimensions are `x` and `y`");
+    // Repeated.
+    let (code, message, _) = one("    grid__count_i[x: first, x: last] := 1;\n");
+    assert_eq!(code, "L0635");
+    assert_eq!(message, "the dimension `x` is named twice (R56)");
+    // Out of order: the fix-it gives the declared order.
+    let (code, _, help) = one("    grid__count_i[y: first + 1, x: last] := 1;\n");
+    assert_eq!(code, "L0636");
+    assert_eq!(
+        help.unwrap(),
+        "write `grid__count_i[x: last, y: first + 1]`: one order, so each element is written one way"
+    );
+    // Positions in brackets of their own, and a row.
+    let (code, _, help) = one("    grid__count_i[first + 1][first] := 1;\n");
+    assert_eq!(code, "L0633");
+    assert!(help
+        .unwrap()
+        .starts_with("write `grid__count_i[x: first + 1, y: first]`"));
+    let (code, _, help) = one("    grid__count_i[all][first + 1] := { all 1 };\n");
+    assert_eq!(code, "L0633");
+    assert!(help
+        .unwrap()
+        .starts_with("write `grid__count_i[x: all, y: first + 1]`"));
+    // A length says whose.
+    let (code, _, help) = one("    write_output(grid__count_i.length);\n");
+    assert_eq!(code, "L0633");
+    assert_eq!(
+        help.unwrap(),
+        "write `grid__count_i.x.length` or `grid__count_i.y.length`"
+    );
+    let (code, message, _) = one("    write_output(grid__count_i.z.length);\n");
+    assert_eq!(
+        (code, message.as_str()),
+        ("L0634", "`grid__count_i` has no dimension `z` (R56)")
+    );
+    let (code, _, _) = one("    write_output(grid__count_i.x);\n");
+    assert_eq!(code, "L0634");
+    // A one-dimensional array names nothing.
+    let (code, message, help) = one("    variable row__count_i[x: 4] range 0 to 9 := { all 0 };\n");
+    assert_eq!(code, "L0638");
+    assert_eq!(
+        message,
+        "`row__count_i` has one dimension, which has no name (R56)"
+    );
+    assert!(help.unwrap().starts_with("write `row__count_i[4]`"));
+    let (code, _, help) = one(
+        "    variable row__count_i[4] range 0 to 9 := { all 0 };\n    row__count_i[x: first] := 1;\n",
+    );
+    assert_eq!(code, "L0638");
+    assert!(help.unwrap().starts_with("write `row__count_i[first]`"));
+    // A declaration names every dimension, each once, never a keyword.
+    let (code, _, help) = one("    variable old__count_i[4][3] range 0 to 9 := { all 0 };\n");
+    assert_eq!(code, "L0633");
+    assert!(help
+        .unwrap()
+        .starts_with("write `old__count_i[x: 4, y: 3]`"));
+    let (code, _, _) = one("    variable dup__count_i[x: 4, x: 3] range 0 to 9 := { all 0 };\n");
+    assert_eq!(code, "L0635");
+    let (code, message, _) =
+        one("    variable kw__count_i[set: 4, y: 3] range 0 to 9 := { all 0 };\n");
+    assert_eq!(
+        (code, message.as_str()),
+        (
+            "L0634",
+            "`set` is a keyword, so it can't name a dimension (R56)"
+        )
+    );
+    let (code, _, _) = one("    variable half__count_i[x: 4, 3] range 0 to 9 := { all 0 };\n");
+    assert_eq!(code, "L0633");
+    // Every dimension whole is the array itself.
+    let (code, _, help) =
+        one("    write_output(grid__count_i[x: all, y: all] == grid__count_i);\n");
+    assert_eq!(
+        (code, help.unwrap().as_str()),
+        ("L0823", "write `grid__count_i`")
+    );
+}
+
+#[test]
+fn arguments_name_their_parameters_dimensions() {
+    let program = |param: &str, body: &str| {
+        format!(
+            "function first__count_i(grid__count_i{param} range 0 to 9) range 0 to 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3, x: 4] range 0 to 9 := {{ all 0 }};\n    variable n__count_i range 0 to 9 := 0;\n{body}    return;\n}}\n"
+        )
+    };
+    assert!(codes(&program(
+        "[x:, y:]",
+        "    n__count_i := first__count_i(grid__count_i);\n"
+    ))
+    .is_empty());
+    // Other names, or the same in another order.
+    let (_, diags) = crate::front_end(&program(
+        "[x:, y:]",
+        "    n__count_i := first__count_i(turned__count_i);\n",
+    ));
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].code, "L0637");
+    assert_eq!(
+        diags[0].message,
+        "the parameter `grid__count_i` of `first__count_i` names its dimensions `x` and `y` in that order, and this array names them `y` and `x` (R56)"
+    );
+    assert_eq!(
+        codes(&program(
+            "[a:, b:]",
+            "    n__count_i := first__count_i(grid__count_i);\n"
+        )),
+        vec!["L0637"]
+    );
+    // A method passes its receiver as the first argument.
+    assert_eq!(
+        codes(&program(
+            "[a:, b:]",
+            "    n__count_i := grid__count_i.first__count_i();\n"
+        )),
+        vec!["L0637"]
+    );
+    // A whole array assigned to one with other names.
+    assert_eq!(
+        codes(&program(
+            "[x:, y:]",
+            "    turned__count_i := grid__count_i;\n"
+        )),
+        vec!["L0637"]
+    );
+    // A parameter names its dimensions, without sizes.
+    assert_eq!(
+        codes(&program(
+            "[][]",
+            "    n__count_i := first__count_i(grid__count_i);\n"
+        )),
+        vec!["L0633"]
+    );
+    assert_eq!(
+        codes(&program(
+            "[x: 4, y:]",
+            "    n__count_i := first__count_i(grid__count_i);\n"
+        )),
+        vec!["L0413"]
+    );
+    assert_eq!(
+        codes(&program("[x:, x:]", "    n__count_i := 0;\n")),
+        vec!["L0635"]
+    );
+}
+
+#[test]
+fn named_dimensions_have_explanations() {
+    for code in [
+        "L0633", "L0634", "L0635", "L0636", "L0637", "L0638", "L0117",
+    ] {
+        let text = crate::diag::explain(code).unwrap();
+        assert!(text.contains("R56") || text.contains("LN-343"), "{code}");
+    }
+}
+
+/// LN-343: adjacent literals are one text; holes work in every part.
+#[test]
+fn text_goes_over_several_lines() {
+    let src = main_with(
+        "    constant N__COUNT_I := 7;\n    constant JOINED__TEXT :=\n            \"one {N__COUNT_I}\\n\"\n            \"two\"\n            \" {N__COUNT_I}\\n\";\n    constant PLAIN__TEXT :=\n            \"ab\"\n            \"c\";\n    write_output(JOINED__TEXT);\n    write_output(\"{PLAIN__TEXT} \");\n    write_output(PLAIN__TEXT.length);\n    write_output(\"\\n\");\n    write_output(\n            \"x\"\n            \"y\\n\");\n",
+    );
+    assert_eq!(run(&[], &src), Ok("one 7\ntwo 7\nabc 3\nxy\n".to_string()));
+    // Two literals on one line are one literal.
+    let e = errors("    write_output(\"a\" \"b\");\n");
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!(e[0].0, "L0117");
+    assert_eq!(e[0].1, "two text literals on one line: write them as one");
+}

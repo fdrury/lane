@@ -158,9 +158,9 @@
         { "name": "keyword.operator.bitwise.rotate.lane", "match": "<<%|>>%" },
         { "name": "keyword.operator.bitwise.shift.lane", "match": "<<|>>" },
         { "name": "keyword.operator.assignment.lane", "match": ":=" },
-        { "name": "keyword.operator.assignment.compound.lane", "match": "\\+=|-=" },
+        { "name": "invalid.illegal.operator.lane", "match": "\\+\\+|--|\\+=|-=" },
+        { "name": "punctuation.separator.dimension.lane", "match": ":(?!=)" },
         { "name": "keyword.operator.comparison.lane", "match": "==|!=|<=|>=|<|>" },
-        { "name": "keyword.operator.increment.lane", "match": "\\+\\+|--" },
         { "name": "keyword.operator.arithmetic.wrapping.lane", "match": "\\+%|-%|\\*%" },
         { "name": "keyword.operator.arithmetic.lane", "match": "\\+|-|\\*|/" },
         { "name": "invalid.illegal.operator.lane", "match": "%|=|!" }

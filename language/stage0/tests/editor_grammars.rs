@@ -358,6 +358,19 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         ":==keyword.operator.assignment 12_345.678_9=constant.numeric.decimal \
          ;=punctuation.terminator.statement",
     ),
+    // A dimension's name and its size or position (R56).
+    (
+        "g[x: 0]",
+        "[=punctuation.section.brackets :=punctuation.separator.dimension \
+         0=constant.numeric.integer ]=punctuation.section.brackets",
+    ),
+    // There is no `++` or `+=` (LN-316).
+    (
+        "x++; y += 1;",
+        "++=invalid.illegal.operator ;=punctuation.terminator.statement \
+         +==invalid.illegal.operator 1=constant.numeric.integer \
+         ;=punctuation.terminator.statement",
+    ),
     (
         "x := 12_ + 3ab;",
         ":==keyword.operator.assignment 12_=invalid.illegal.numeric \

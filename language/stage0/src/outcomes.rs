@@ -96,6 +96,7 @@ pub fn lower(program: &mut Program) {
             span: tag.span,
             name: tag,
             dims: Vec::new(),
+            names: Vec::new(),
             range: None,
         }];
         for p in o.members.iter().flat_map(|m| &m.payloads) {
@@ -103,6 +104,7 @@ pub fn lower(program: &mut Program) {
                 span: p.name.span,
                 name: p.name.clone(),
                 dims: p.dims.clone(),
+                names: p.names.clone(),
                 // A whole-number payload keeps its range (R22).
                 range: p.range.clone(),
             });

@@ -300,6 +300,73 @@ fn import_cycles_are_named() {
     );
 }
 
+/// A `.liner`'s constants are shared (LN-340), a constant array keeps
+/// its dimensions' names, and a parameter's names cross the boundary
+/// (R56): the importer's argument must name them, and the body repeats
+/// them exactly (L0848).
+#[test]
+fn shared_constants_and_named_dimensions_cross_a_boundary() {
+    let spec = "constant SIDE__COUNT_I := 2;
+constant SQUARE__COUNT_I[x: 2, y: 2] := {
+    {
+        1,
+        2,
+    },
+    {
+        3,
+        4,
+    },
+};
+function corner__count_i(grid__count_i[x:, y:] range 0 to 9) range 0 to 9;
+";
+    let body = "function corner__count_i(grid__count_i[x:, y:] range 0 to 9) range 0 to 9 {
+    return grid__count_i[x: last, y: first];
+}
+";
+    let main = "use local common.grids { SIDE__COUNT_I, SQUARE__COUNT_I, corner__count_i };
+
+procedure main(void) {
+    variable grid__count_i[x: SIDE__COUNT_I, y: SIDE__COUNT_I] range 0 to 9 := SQUARE__COUNT_I;
+    write_output(\"{SIDE__COUNT_I} \");
+    write_output(corner__count_i(grid__count_i));
+    write_output(\" \");
+    write_output(SQUARE__COUNT_I[x: first, y: last]);
+    write_output(\"\\n\");
+    return;
+}
+";
+    let files = |name, spec: &str, body: &str, main: &str| {
+        Project::new(
+            name,
+            &[
+                BAKERY,
+                ("common/grids.liner", spec),
+                ("common/grids.lane", body),
+                ("app/main.lane", main),
+            ],
+        )
+    };
+    let p = files("shared_named", spec, body, main);
+    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    assert_eq!(vm.0, "2 3 2\n", "{}", vm.1);
+    // The importer's array names other dimensions.
+    let turned = main
+        .replace("grid__count_i[x: SIDE", "grid__count_i[y: SIDE")
+        .replace(", y: SIDE__COUNT_I] range", ", x: SIDE__COUNT_I] range");
+    let p = files("shared_turned", spec, body, &turned);
+    let err = p.check("app");
+    assert!(err.contains("[L0637]"), "{err}");
+    // The body names its parameter's dimensions differently.
+    let other = body.replace("grid__count_i[x:, y:]", "grid__count_i[a:, b:]");
+    let other = other.replace("[x: last, y: first]", "[a: last, b: first]");
+    let p = files("shared_spec_names", spec, &other, main);
+    let err = p.check("app");
+    assert!(
+        err.contains("[L0848]") && err.contains("parameters differ"),
+        "{err}"
+    );
+}
+
 #[test]
 fn the_body_matches_its_spec() {
     let spec = SPEC.1.replace(

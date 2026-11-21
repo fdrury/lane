@@ -437,6 +437,7 @@ impl Analysis {
 
     fn read(&mut self, e: &Expr, st: &mut State) {
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Name(n) => self.name(n, st, false),
             ExprKind::Index { base, indices } => {
                 self.name(base, st, false);

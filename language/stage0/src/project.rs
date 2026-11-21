@@ -657,10 +657,14 @@ impl Loader {
             if kind(f) != kind(s) {
                 problems.push(format!("it is a {} in the body", kind(f)));
             }
-            let params = |f: &Function| -> Vec<(String, usize)> {
+            // A parameter's dimensions' names are part of it (R56).
+            let params = |f: &Function| -> Vec<(String, usize, Vec<String>)> {
                 f.params
                     .iter()
-                    .map(|p| (p.name.norm.clone(), p.dims.len()))
+                    .map(|p| {
+                        let names = p.names.iter().map(|n| n.norm.clone()).collect();
+                        (p.name.norm.clone(), p.dims.len(), names)
+                    })
                     .collect()
             };
             if params(f) != params(s) {

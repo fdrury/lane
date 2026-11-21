@@ -4742,6 +4742,7 @@ impl<'p> Cg<'p> {
     /// Evaluate a scalar expression into rax.
     fn expr(&mut self, e: &'p Expr) -> CR<Val> {
         match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Convert {
                 value,
                 num,
@@ -5850,6 +5851,7 @@ fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
     let any = |es: &[Expr]| es.iter().any(|e| expr_uses_restarts(e, ctx));
     let init = |i: &Init| init_uses_restarts(i, ctx);
     match &e.kind {
+        ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
         ExprKind::Restarts(n) => n.norm == ctx,
         ExprKind::Int(_)
         | ExprKind::Bits(_)

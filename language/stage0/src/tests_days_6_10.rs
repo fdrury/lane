@@ -97,13 +97,13 @@ procedure main(void) {
     // A loop over the lines, each a view to the end of the text.
     start context_lines if start__count_i < input__text.size() {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i for all]);
-        lines__count_i++;
-        letters__count_i += LENGTH__COUNT_I;
+        lines__count_i := lines__count_i + 1;
+        letters__count_i := letters__count_i + LENGTH__COUNT_I;
         write_output(input__text[first + start__count_i for LENGTH__COUNT_I]);
         write_output("\n");
-        start__count_i += (LENGTH__COUNT_I + 1);
+        start__count_i := start__count_i + (LENGTH__COUNT_I + 1);
         start context_crlf if input__text[first + start__count_i] == "\n" {
-            start__count_i++;
+            start__count_i := start__count_i + 1;
             leave context_crlf;
         } end context_crlf
         restart context_lines;
@@ -347,7 +347,7 @@ procedure main(void) {
         copy__letter_count_set := copy__letter_count_set.without_first();
         leave context_drain if NEXT__LETTER_COUNT_N is null;
         write_output("{NEXT__LETTER_COUNT_N.letter__character}\n");
-        kept__count_i++;
+        kept__count_i := kept__count_i + 1;
         restart context_drain;
     } end context_drain
     write_output("{kept__count_i}\n");
