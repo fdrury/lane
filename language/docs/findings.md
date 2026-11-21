@@ -1638,7 +1638,7 @@ Appel ch. 5, Aho et al. ch. 5-6: semantic analysis should produce one attributed
 Cousot & Cousot interval domains; CompCert's verified-validator pattern. `ranges.rs` widens and narrows with no written soundness argument and no independent check, against notes 12.1 (code generation must not depend on proof results). Recommendation: document the domain and transfer functions; emit a certificate per removed check, re-checked by a small separate tool; a VM audit mode that runs every removed check and reports any that fire, over the whole test corpus.
 
 #### LN-322: The engines share no IR
-- Status: fixed (6bdffac, e2e3f3b, d32dd52, 280ae69, ad69a0e, 3bd41ec): one typed, linear IR (notes 13.11), lowered once after every lowering decision (checks kept or left out with their proofs, for-each copies, restart counters, `on` compares, result destinations' facts, steps of views), is run by the VM, compiled by native code (byte-identical output) and probed by Taster; `lane ir` prints it; each engine's own lowering is deleted. What remains engine-specific is LN-440
+- Status: fixed (0a6727a, 0caa0d1, 1ad141b, dc2b8da, 604e4cc, de2b6b0): one typed, linear IR (notes 13.11), lowered once after every lowering decision (checks kept or left out with their proofs, for-each copies, restart counters, `on` compares, result destinations' facts, steps of views), is run by the VM, compiled by native code (byte-identical output) and probed by Taster; `lane ir` prints it; each engine's own lowering is deleted. What remains engine-specific is LN-440
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-159
 
@@ -2196,7 +2196,7 @@ expression's address. Fix: lower after resolving, or resolve the written
 program first and keep node numbers through the lowerings (with LN-373).
 
 #### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
-- Status: open; native code now compiles the shared IR (280ae69), which gives every instruction its static type and every slot its name and type, but it still works out its own machine types from names and from what it compiled (LN-443)
+- Status: open; native code now compiles the shared IR (dc2b8da), which gives every instruction its static type and every slot its name and type, but it still works out its own machine types from names and from what it compiled (LN-443)
 - Source: LN-357 build
 - Rules: related LN-322, LN-357
 
@@ -2967,7 +2967,7 @@ is independent. A separate, qualified checker must confirm each
 instruction against its template.
 
 #### LN-154: Template IDs per source operation
-- Status: fixed (6bdffac): every IR instruction has a template ID, its opcode and machine type (`add/i64`, `store_index/char`), shown by `lane ir`; native code has one template per ID (notes 13.11). Tagging each listed instruction with its ID is part of LN-323
+- Status: fixed (0a6727a): every IR instruction has a template ID, its opcode and machine type (`add/i64`, `store_index/char`), shown by `lane ir`; native code has one template per ID (notes 13.11). Tagging each listed instruction with its ID is part of LN-323
 - Source: certification 4.7 item 2
 
 #### LN-155: The condition table for Taster
@@ -2991,7 +2991,7 @@ evidence.
 - Source: certification 4.7 item 6
 
 #### LN-159: Taster measures the VM, not the executable
-- Status: fixed in part (ad69a0e): Taster measures the shared IR, which without its probes is exactly what native code compiles (a test checks it on every project program); object-code coverage (the templates' own branches, the runtime) is still not measured (certification 7.2, 7.7)
+- Status: fixed in part (604e4cc): Taster measures the shared IR, which without its probes is exactly what native code compiles (a test checks it on every project program); object-code coverage (the templates' own branches, the runtime) is still not measured (certification 7.2, 7.7)
 - Source: certification 7.7
 
 #### LN-160: Requirement IDs and the test harness
