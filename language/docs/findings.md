@@ -1449,6 +1449,69 @@ per-project escape table in the bakery would make the same literal mean
 different things in different projects. `echo -e` reading backslashes in
 its *input* is the tool's own job, separate from Lane's literals.
 
+#### LN-310: Types from names rule out abstraction
+- Status: decision needed
+- Source: language-design review (literature), 2026-11-20
+- Rules: R1, R16, R70; related LN-002
+
+Parnas's information hiding and Ada's private types: representation and unit live in every client's identifiers, so changing an integer to fixed point renames every use, two quantities in one unit can't be distinct types, and ranges can't be named (the same 64-bit range repeats across coreutils signatures). Recommendation: named domain types in recipes (unit, range, representation) that names are checked against, and unit variables in signatures (erased, one body, so R16's reasons don't apply). The owner decided names carry the type (LN-002); this asks to revisit.
+
+#### LN-311: Any context can loop; mark loops at the head
+- Status: decision needed
+- Source: language-design review (literature), 2026-11-20
+- Rules: R7, R27, R46; related LN-012
+
+`restart` is legal in any arm, so a reader must scan every arm to know whether a context repeats, and `restart` means re-test in one place and next element in a for-each. Recommendation: mark looping contexts at the head with a mandatory variant, allow `restart` only there, and let non-looping arms end implicitly (183 `leave`s in 406 contexts in AoC 2016).
+
+#### LN-312: In-place update is an optimisation, not a rule
+- Status: decision needed
+- Source: language-design review (literature), 2026-11-20
+- Rules: R5, R37, R110; related LN-112, LN-263
+
+`x := x.add(...)` runs in place by an optimisation the source doesn't show, so stack and timing claims rest on something hidden. Recommendation: make a checked `x := f(x)` in-place form part of the semantics.
+
+#### LN-313: A module's meaning depends on context outside it
+- Status: decision needed
+- Source: language-design review (literature), 2026-11-20
+- Rules: R26, R53; related LN-237, LN-249
+
+Recipes are inherited from parent folders and formats are bakery-only, so a library's holes resolve against whichever bakery builds it, against Ada's rule that a unit depends only on what it imports. Recommendation: formats in recipes or modules; recipes visible only through explicit imports.
+
+#### LN-314: Features are piling up in small rules
+- Status: open
+- Source: language-design review (literature), 2026-11-20
+- Rules: R27; related LN-187, LN-248
+
+About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about 30 proposed (Ada 2012 has 73). Recommendation (Hoare, Wirth): freeze the keyword count, write the formal grammar before adding more, measure rules per feature.
+
+#### LN-315: Outcomes cost enough that programs use sentinels
+- Status: open
+- Source: language-design review (literature), 2026-11-20
+- Rules: R38, R82
+
+`tr` codes errors as `problem__count_i range 0 to 7`, `fold`/`cut` use `-1` sentinels, `Escape` uses `256` for none. Recommendation: choices and outcomes declared in modules, and a lint for ranges starting at -1 and integer-coded failure fields.
+
+#### LN-316: "One way to do each thing" still leaks
+- Status: open
+- Source: language-design review (literature), 2026-11-20
+- Rules: R51, R99; related LN-005, LN-011
+
+`x[ctx.restarts()]` (61) and `x[first + ctx.restarts()]` (23); `x++`, `x += 1` and `x := x + 1`; four ways to prove presence; `argument(k)` takes a bare position. Recommendation: an `index` unit per array and one spelling for the restart anchor.
+
+#### LN-317: The literal `1` and `++` depend on the unit's scale
+- Status: decision needed
+- Source: language-design review (literature), 2026-11-20
+- Rules: R4, R108
+
+`d__metres_i++` adds one metre; change the unit to feet and the meaning changes with no error (Kennedy). Recommendation: only `0` takes any unit; `1` and `++` apply only to `count`.
+
+#### LN-318: Steelman and Ravenscar gaps
+- Status: open
+- Source: language-design review (literature), 2026-11-20
+- Rules: R23, R100; related LN-071, LN-080
+
+Concurrency, real-time and calibration are only proposed; bit packing is deferred though interface records (CAN signals) need it; there are no representation clauses; the main safety claim depends on a prover not built yet, while R100 already removes defensive checks.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
