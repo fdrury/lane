@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **87** | **75** | **19** | **58** | **3** | **242** |
+| **Total** | | **86** | **77** | **21** | **62** | **3** | **249** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -120,6 +120,8 @@ and naming.
 53. LN-039: no parentheses around comparisons inside `and` and `or`.
 54. LN-067: renderings for units with SI prefixes.
 55. LN-075: complexity limits (R41).
+56. LN-301: the encoding syntax for a choice's outside values (provisional).
+57. LN-300: an order on choices for `minimum` and `maximum`.
 
 ### Not in the register
 
@@ -916,7 +918,7 @@ shown or not, and what happens when the result doesn't fit the target's
 capacity (an outcome, or a compile error when it can be known).
 
 #### LN-197: The start procedure returns the exit status
-- Status: fixed (R37, a7066e0): the start procedure's result is the exit status, a whole number in the unit `exit_status` with a declared range inside 0 to 255 (`procedure main__exit_status_i(void) range 0 to 1`); a start that gives nothing exits 0; a function can't be the start (L0623); `set_exit_status` is removed (L0632)
+- Status: fixed (R37, a7066e0): the start procedure's result is the exit status; a start that gives nothing exits 0; a function can't be the start (L0623); `set_exit_status` is removed (L0632). Since 47c0cad the result is a status choice the program declares, with an encoding to exit codes (LN-255, R122)
 - Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
 - Rules: R37
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 3; decisions LN-238 and LN-239
@@ -1146,12 +1148,12 @@ work this way, and helpers can give back failures instead of setting a
 program-wide status.
 
 #### LN-239: Exit status values
-- Status: decision needed (the range inside 0 to 255, checked when compiling, and 0 for a start that gives nothing are built, a7066e0; a run-time stop still exits with 1)
+- Status: decision needed (exit codes in 0 to 255, checked in the status's encoding when compiling, 47c0cad, and 0 for a start that gives nothing, a7066e0, are built; a run-time stop still exits with 1)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.3, 3.6
 - Rules: R22, R103, R115
 
-The start's declared range must lie in 0 to 255, and a start with no
-result exits 0. A run-time stop in a development build gives: (a) 70,
+Each exit code in the start's status encoding lies in 0 to 255 (LN-255,
+L0836), and a start with no result exits 0. A run-time stop in a development build gives: (a) 70,
 `EX_SOFTWARE`; (b) 1, as today, the same as an ordinary failure; (c)
 101, as a Rust panic. Recommended: (a).
 
@@ -1325,7 +1327,7 @@ LN-150. `false` failed on one check alone, `set_exit_status`'s range
 result, `range 1 to 1` (LN-197), it passes too.
 
 #### LN-222: A collection can't be emptied with `{}` by assignment
-- Status: decided (owner, 2026-11-20): `q := {}` empties a collection, the one way to do it; being built
+- Status: fixed (R121, 47c0cad): `q := {};` empties a queue, set, or map, which keeps its capacity, on every engine and natively; a fill or a list in an assignment is still refused (L0616)
 - Source: R113 build
 - Rules: R92, R113
 
@@ -1355,12 +1357,12 @@ allowed. Recommendation: (a), which keeps "certified" meaning no
 inserted stop at all.
 
 #### LN-260: The start's name changes with its result
-- Status: open
+- Status: fixed (47c0cad): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery naming each start (R45) is still to come. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
 - Source: LN-197 build (`projects/coreutils/tests/compare.sh`)
 - Rules: R37, R45, R66; LN-249
 
-A start that gives the exit status carries its unit in its name
-(`main__exit_status_i`), and one that gives nothing doesn't (`main`, for
+A start that gave the exit status carried its unit in its name
+(`main__exit_status_i`), and one that gave nothing didn't (`main`, for
 `true` and `echo`). So `--start` differs between tools, and
 `compare.sh` finds each tool's start by searching its source. The bakery
 naming each program's start (R45, proposal section 3.5) removes the
@@ -1413,14 +1415,14 @@ characters and text. Bytes have no default format: a byte in a hole must
 name a bakery format. Other kinds get defaults only if the owner adds them.
 
 #### LN-254: `[all]` for a whole dimension of a view
-- Status: decided (owner, 2026-11-20); being built
+- Status: fixed (R84, 47c0cad): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same
 - Source: owner, 2026-11-20
 - Rules: R84
 
 `grid[all][first + x]` is a column; `[first for all]` is no longer written.
 
 #### LN-255: Exit status as a choice each program declares
-- Status: decided (owner, 2026-11-20); being built; replaces the built-in `exit_status` unit
+- Status: fixed (R122, 47c0cad): the built-in `exit_status` unit is gone; a recipe declares the status choice and `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }` (provisional syntax, LN-301), covering every member once, each in 0 to 255 (L0836); a start whose result isn't such a choice is L0631; every coreutils tool declares its own (`projects/coreutils/status.recipe`), with GNU's exit codes
 - Source: owner, 2026-11-20; related LN-197, LN-239
 - Rules: R37, R80
 
@@ -1740,6 +1742,40 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 ## Compiler and checker
+
+
+#### LN-300: Choices have no order for `minimum` and `maximum`
+- Status: decision needed
+- Source: LN-255 build (`projects/coreutils/`)
+- Rules: R80, R88
+
+A tool that runs several steps fails if any step failed. With a whole
+number it took `maximum(status, step)`; with a status choice, `maximum`
+refuses the choice (L0810), so nine coreutils each declare the same
+helper, `function worse__cat_status(a__cat_status, b__cat_status)`,
+built from `==` and `or`. Options: (a) `minimum` and `maximum` (and `<`)
+on two members of one choice, by member order, as sets already sort
+choices (R88), so a status lists its members from best to worst; (b)
+keep choices unordered, as Ada's `'Max` orders enumerations but C's
+switch-only enums don't, and keep the helpers; (c) a standard library
+function per status. Recommended: (a), declaring the order on purpose.
+
+#### LN-301: The encoding syntax for a choice's outside values
+- Status: decision needed (built provisionally)
+- Source: LN-255 build
+- Rules: R80, R96, R122
+
+Built: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0,
+FAILED__HEAD_STATUS is 1, }` in a recipe, one member per line, every
+member once, values as written numbers (recipes have no constants),
+`exit_code` the one boundary. Compared: Ada declares the values apart
+from the type (`for Head_Status use (Success => 0, Failed => 1);`),
+which this follows (R80); C (`enum { SUCCESS = 0 }`) and Rust
+(`#[repr(u8)] enum Status { Success = 0 }`) number the type itself. Open,
+for when recipe and bakery syntax are revisited: the word order (`as
+exit_code`), whether the bakery or an interface declares boundaries, other
+boundaries (wire formats, register fields, R80's "interfaces"), and
+named values in recipes.
 
 #### LN-079: Names without `__` skip the type rules
 - Status: open
