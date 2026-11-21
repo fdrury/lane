@@ -220,11 +220,14 @@ impl<'a> Vm<'a> {
                     self.stack.push(Value::Bool((v == Value::Null) != *negated));
                 }
                 Op::First => self.stack.push(Value::Int(0)),
-                Op::Last => {
-                    let n = self.pop();
-                    let v = operators::binary(BinOp::Sub, n, Value::Int(1), span)?;
-                    self.stack.push(v);
-                }
+                Op::Last => match self.pop() {
+                    // A length is never negative, so this can't overflow.
+                    Value::Int(n) => self.stack.push(Value::Int(n - 1)),
+                    n => {
+                        let v = operators::binary(BinOp::Sub, n, Value::Int(1), span)?;
+                        self.stack.push(v);
+                    }
+                },
                 Op::MakeRecord(record, layout) => {
                     let info = self.ir.records[*record as usize].clone();
                     let layout = &self.ir.layouts[*layout as usize];

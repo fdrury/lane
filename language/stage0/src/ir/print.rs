@@ -207,6 +207,21 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
             let f = &ir.failures[*id as usize];
             with(format!("{} {:?}", f.code, f.message))
         }
+        Op::CounterReset(c, t) => with(format!("L{c} -> {t}")),
+        Op::CounterStep(c) | Op::OnValue(c) => with(format!("L{c}")),
+        Op::EachStart(items, copy) => {
+            with(format!("L{items}{}", if *copy { " copied" } else { "" }))
+        }
+        Op::EachTest(items, c) => with(format!("L{items}[L{c}]")),
+        Op::EachItem(items, c, item) => with(format!("L{item} := L{items}[L{c}]")),
+        Op::OnTest(slot, set, t) => {
+            let label = match &ir.label_sets[*set as usize][0] {
+                OnLabel::Member(m) => m.text.clone(),
+                OnLabel::Null(_) => "null".into(),
+                OnLabel::NotNull(_) => "not null".into(),
+            };
+            with(format!("L{slot} {label} -> {t}"))
+        }
         Op::CheckParamLen(k, depth) => with(format!("L{k} depth {depth}")),
         Op::FitText(k, depth, n) => with(format!("L{k} text{n}@{depth}")),
         Op::CharAsText(k) => with(format!("L{k}")),

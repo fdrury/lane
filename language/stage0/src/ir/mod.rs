@@ -716,21 +716,29 @@ impl Program {
     /// it is chosen by (LN-154).
     pub fn template(&self, at: u32, operands: &[u32]) -> (&'static str, String) {
         let op = &self.code[at as usize];
+        let first = operands.first().map(|&o| self.ty(o));
+        let last = operands.last().map(|&o| self.ty(o));
         let ty = match op {
-            Op::Binary(_) | Op::LogicEnd(_) | Op::Store(_) | Op::Set(_) | Op::Declare(..) => {
-                operands.last().map(|&o| self.ty(o)).unwrap_or(self.ty(at))
-            }
-            Op::StoreIndex(..) | Op::StorePath(..) | Op::ReturnValue | Op::MapStore(_) => {
-                operands.last().map(|&o| self.ty(o)).unwrap_or(self.ty(at))
-            }
-            _ => self.ty(at),
+            // An operator's template is chosen by what it works on (a
+            // comparison's result is always a flag).
+            Op::Binary(_) | Op::LogicEnd(_) => first,
+            // A store's by what it stores: the value comes first ...
+            Op::StorePath(..) | Op::MapStore(_) | Op::ViewStore(..) => first,
+            // ... or last.
+            Op::Store(_)
+            | Op::Set(_)
+            | Op::Declare(..)
+            | Op::StoreIndex(..)
+            | Op::ReturnValue
+            | Op::EachStart(..)
+            | Op::OnValue(_)
+            | Op::Pop
+            | Op::JumpIfFalse(_)
+            | Op::JumpIfTrue(_)
+            | Op::Check(_) => last,
+            _ => None,
         };
-        let ty = match (op, operands.first()) {
-            // A comparison's template is chosen by what it compares.
-            (Op::Binary(_), Some(&l)) => self.ty(l),
-            _ => ty,
-        };
-        (opcode(op), machine_type(ty))
+        (opcode(op), machine_type(ty.unwrap_or(self.ty(at))))
     }
 }
 

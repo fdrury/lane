@@ -8,10 +8,10 @@
 //! (`ArrRef::steps` is `None`), so the fast paths for whole arrays apply.
 //! Any other view has steps of its own, and so has a parameter that may be
 //! passed one: such a parameter takes a step per dimension after its
-//! lengths. Which parameters may be is found before any function is
-//! compiled (the lowering decides it, `ir::FuncInfo::strided`), since each function is compiled once for
-//! all its callers (R75); every other parameter keeps the natural layout
-//! and its calls pass no steps.
+//! lengths. Which parameters may be is decided before any function is
+//! compiled, by the lowering for all calls (`ir::FuncInfo::strided`),
+//! since each function is compiled once for all its callers (R75); every
+//! other parameter keeps the natural layout and its calls pass no steps.
 //!
 //! The bounds of every bracket are checked when the view is made (L1001),
 //! except where a constant or the ranges prove them (R100, `lane ranges`).
