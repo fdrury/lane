@@ -1,68 +1,17 @@
 //! Recursive-descent parser for the stage 0 subset.
 //!
-//! Grammar (provisional, see docs/design-notes.md):
+//! The syntax it reads is `language/docs/grammar.md`, which is normative
+//! (LN-326): change the grammar there first, and keep this parser in
+//! agreement with it. `tests/grammar.rs` checks the grammar and parses
+//! every project file with a table-driven parser built from it.
 //!
-//! ```text
-//! program   := use* item*
-//! use       := "use" ("local" | "lib") NAME ("." NAME)* "{" NAME ("," NAME)* "}" ";"
-//!              -- every item listed (R26); `lib` is not supported yet
-//! spec      := (decl | signature)*                   -- `.liner` files (R43)
-//! signature := ("function" | "procedure") NAME "(" params ")" range? order? (";" | contract+)
-//! recipe    := (record | choice | outcome | texttype | unit | encoding)*  -- `.recipe` files
-//! outcome   := "outcome" TYPE "{" (NAME ("gives" (payload | "(" payload ("," payload)* ")"))? ",")+ "}"  -- R38
-//! payload   := NAME ("[" INT "]")* range?
-//! record    := "record" TYPE "{" (NAME ("[" (INT | TYPE) "]")* range? ";")+ "}"
-//! choice    := "choice" TYPE "{" (NAME ",")+ "}"   -- members NAME__CHOICE
-//! encoding  := "encoding" NAME "of" TYPE "{" (NAME "is" INT ",")+ "}"
-//!              -- a choice's outside values (R80, R122; provisional)
-//! texttype  := "type" NAME "is" "text" "[" INT "]" ";"
-//! unit      := "unit" NAME ("is" expr | "equals" expr expr
-//!                          | "is" "reading" "of" NAME ("offset" expr)?)? ";"
-//!              -- units, `*`, `/` (R96); factor (R25); a reading scale (R101)
-//! item      := decl | function
-//! decl      := ("constant" | "variable") NAME ("[" expr "]")* range? order? ":=" init ";"
-//!                                          -- a size, or a choice's name (R102)
-//! range     := "range" expr "to" expr | "range" "?"   -- whole numbers (R22, R98)
-//! order     := "order" "(" key ("," key)* ")"        -- a set's sort order (R103)
-//! key       := NAME ("ascending" | "descending")    -- a set of records
-//!            | ("ascending" | "descending")         -- a set of single values
-//! init      := expr | "{" "all" expr "}" | "{" (init ",")* "}"
-//!            | "{" (NAME ":=" init ",")+ "}"  -- one item per choice member (R102)
-//! function  := "function" NAME "(" params ")" range? order? contract* block   -- NAME carries the result unit (R66)
-//!            | "procedure" NAME "(" params ")" range? order? contract* block
-//!              -- a procedure with a unit in its NAME gives a result (R37)
-//! params    := "void" | param ("," param)* ","?     -- always by value
-//! param     := NAME ("[" "]")* range? order?
-
-//! contract  := ("requires" | "ensures") expr ";"
-//! block     := "{" stmt* "}"
-//! stmt      := decl
-//!            | "start" NAME (block | arms | on) "end" NAME
-//!            | ("leave" | "restart") NAME ("if" expr)? ";"
-//!            | "return" expr? ("if" expr)? ";"     -- a guard (R91)
-//!            | place ":=" expr ";"
-//!            | "null" ":=" call ";"                -- discard a result
-//!            | call ";"
-//! arms      := "if" expr block ("else" "if" expr block)* ("else" block)?
-//! on        := "on" expr "{" (label ("," label)* block)+ "}"
-//! label     := NAME | "null" | "not" "null"
-//! expr      := operand (BINOP operand)*    -- no precedence: see R14
-//! operand   := unary ("is" "not"? "null")?
-//! unary     := "-" primary | "not" primary | primary
-//! primary   := base ("." NAME ("(" args ")")? | bracket+)*
-//! bracket   := "[" expr "]" | "[" expr "for" (expr | "all") "]"   -- a view (R84)
-//!            | "[" "all" "]"                -- a whole dimension of a view
-//!              -- the checker requires an anchor: `first`, `last`, `x.size()`,
-//!              -- or `context_x.restarts()`, then `+ term` or `- term` (R99)
-//! base      := INT | DECIMAL | STRING | "true" | "false" | "null" | "(" expr ")"
-//!            | "first" | "last"             -- in an index or view start (R99)
-//!            | NAME ("(" args ")" | bracket+)?
-//!            | TYPE "{" (NAME ":=" init ",")+ "}"  -- record literal
-//!
-//! A record literal is not recognized directly in a `start` line's
-//! condition, `on` value, or `for` array (as in Rust), where `name {`
-//! begins the block; put it in parentheses there.
-//! ```
+//! The parser reads some forms outside the grammar only to explain them
+//! (grammar.md section 7), and leaves a few rules the grammar states to
+//! the checker: declarations first in a block (R97, L0627), `else` at the
+//! end of an `else if` chain (R49, L0211), and a module-level variable's
+//! value (R112, L0629). Where the grammar decides on one token, the parser
+//! sometimes peeks at two (LN-395), and it keeps a flag (`no_record`)
+//! where the grammar has header expressions (LN-391).
 
 use crate::ast::*;
 use crate::diag::{renamed_rounding, Diagnostic};

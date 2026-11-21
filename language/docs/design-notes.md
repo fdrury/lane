@@ -5,6 +5,20 @@ kept up to date: superseded text is deleted, not struck through. **Git
 history is the historical record.** The adversarial review of
 2026-11-18 is in [review-2026-11-18.md](review-2026-11-18.md).
 
+**The syntax is in [grammar.md](grammar.md), and it is normative**
+(LN-314, LN-326): it gives every form a `.lane` program, a `.recipe`
+file, a `.liner` spec, and the bakery may take, in EBNF, and marks each
+rule the compiler enforces beyond it with the rule number here and its
+diagnostic code. This document keeps the meaning and the semantic rules;
+the examples here follow the grammar. The parser must agree with the
+grammar: a file the compiler accepts is a sentence of it, and a sentence
+of it is accepted unless a semantic rule stated here rejects it. A
+change to the syntax changes `grammar.md` first. `tests/grammar.rs`
+enforces this: it reads the grammar from `grammar.md`, checks that it is
+well formed and LL(1) apart from its listed conflicts (LN-390), checks
+its keywords and symbols against the lexer, and parses every Advent of
+Code and coreutils file with a table-driven parser built from it.
+
 Status labels used below:
 - **Decided**: settled by the language owner.
 - **Proposed**: a worked-out suggestion awaiting a decision.
@@ -2625,7 +2639,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 
 `language/stage0` is Rust with zero dependencies:
 - **Front end and checker:** names, scopes, contexts, arms, terminators,
-  arrays, purity, recursion, and layout rules.
+  arrays, purity, recursion, and layout rules. The parser is recursive
+  descent and follows [grammar.md](grammar.md); `tests/grammar.rs` checks
+  the grammar and parses every project file with a table-driven LL(1)
+  parser built from it.
 - **Lane IR and VM (the reference engine):** the compiler resolves every
   name to a numbered slot and turns contexts into jumps; a stack VM runs
   the flat instruction list (MD5: 0.048 ms per hash), and reaches a
@@ -3136,4 +3153,6 @@ design", to be addressed together):
 25. Sorting arrays and a `remove(key)` for sets and maps (the containers
     themselves are R92) (LN-134, LN-057).
 26. Conflicts between libraries' recipes (LN-073).
-27. Writing a formal grammar and a compact language reference (LN-187).
+27. A compact language reference (LN-187). The formal grammar is
+    written ([grammar.md](grammar.md)); its open points are LN-390 to
+    LN-395.

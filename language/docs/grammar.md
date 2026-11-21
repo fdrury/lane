@@ -1,0 +1,791 @@
+# Lane grammar
+
+This is Lane's **normative** syntax (LN-314, LN-326). It defines every
+form a `.lane` program, a `.recipe` file, a `.liner` spec, and the
+bakery may take. The design notes keep the meaning and the semantic
+rules; this file keeps the shape. When the two disagree, this file is
+right about syntax and the design notes are right about meaning. The
+parser must agree with this grammar, and `language/stage0/tests/grammar.rs`
+enforces that: it reads the grammar from this file, checks that it is
+well formed and LL(1) apart from the conflicts listed in section 6,
+checks its words and symbols against the lexer, and parses every Advent
+of Code and coreutils file with a table-driven parser built from it.
+
+Contents:
+
+1. Notation
+2. Lexical grammar
+3. Name structure (checked, not lexed)
+4. Programs (`.lane`)
+5. Recipes (`.recipe`), specs (`.liner`), and the bakery
+6. LL(1): conflicts and left-factorings
+7. Outside the grammar: layout, and what the parser reads only to explain
+
+---
+
+## 1. Notation
+
+The grammar is written in Wirth's EBNF, the notation of the Oberon report
+and of Go's specification, with two additions from ISO 14977 that only
+the lexical grammar uses: `-` (except) and `? ... ?` (a character named
+in words). Each production is a name, `=`, an expression, and `.`:
+
+| Form | Meaning |
+|------|---------|
+| `"while"` or `'"'` | A terminal: a keyword or symbol in the syntax, characters in the lexical grammar |
+| `a b` | `a` followed by `b` |
+| `a \| b` | `a` or `b` |
+| `[ a ]` | `a` or nothing |
+| `{ a }` | `a` repeated zero or more times |
+| `( a )` | grouping |
+| `"a" .. "z"` | one character in the range (lexical only) |
+| `a - b` | what `a` matches, except what `b` matches (lexical only) |
+| `? text ?` | a character described in words (lexical only) |
+| `(* text *)` | a comment: the note on the production after it |
+
+Names written in **CamelCase** are syntactic productions, built from
+tokens. Names in **lower_snake_case** are lexical productions, built from
+characters; the syntax uses five of them as token classes: `name`,
+`whole_number`, `decimal_number`, `bit_pattern`, and `text_literal`.
+Every production has a note. A note that starts **Checked:** names a
+rule the compiler enforces beyond the grammar: it is semantic, it stays
+in the design notes, and the note gives its rule and diagnostic code.
+Everything else in a note is syntactic.
+
+**Why this notation.** Ada's reference manual writes its syntax in a BNF
+variant (`::=`, `[ ]`, `{ }`), one rule at a time inside the prose, with
+italic prefixes such as *subtype_*`name` that hint at a semantic category
+without changing the syntax; legality rules come after each rule, in
+their own paragraph. Go's specification writes Wirth's EBNF in small
+blocks beside the prose for each construct, lower-case names for tokens
+and CamelCase for syntax, and resolves its one ambiguity (a composite
+literal in an `if` header) in prose. Wirth's Oberon report uses the same
+EBNF, very compactly, and collects the whole syntax again in an appendix.
+This file follows Go: the same notation and naming, small blocks per
+construct, and Ada's separation of syntax from legality as the
+**Checked:** notes. Unlike Go it resolves the header ambiguity in the
+grammar itself (section 6), so a table-driven parser needs no flag.
+
+The start symbols are `Program` (a `.lane` file), `Recipe`, `Spec` (a
+`.liner` file), and `Bakery` for the syntax, and `source_text` and
+`name_structure` for the lexical grammar.
+
+---
+
+## 2. Lexical grammar
+
+Source text is 7-bit ASCII (R21). The lexer reads the longest token it
+can at each point (`<<%` before `<<`, `<=` before `<`, a keyword before a
+name). Spaces, tabs, line ends, and comments separate tokens and are
+otherwise insignificant (R40); the layout rules of section 7 are checked
+separately.
+
+```ebnf
+(* A source file: tokens separated by white space and comments. Any
+   other character, and any character outside 7-bit ASCII, even in a
+   comment, is L0101. *)
+source_text = { white_space | comment | token } .
+
+(* Space, tab, and line ends separate tokens and mean nothing else (R40). *)
+white_space = " " | tab | line_feed | carriage_return .
+
+(* The horizontal tab. *)
+tab = ? character 9, horizontal tab ? .
+
+(* A line feed ends a line, and ends a comment. *)
+line_feed = ? character 10, line feed ? .
+
+(* A carriage return, as in a Windows line end. *)
+carriage_return = ? character 13, carriage return ? .
+
+(* A comment runs from `//` to the end of the line (R40). `///` is a
+   comment too (Cookbook doc comments are proposed). There are no block
+   comments: `/*` is L0108. Checked: an `else` that only exits needs a
+   comment saying why (R49, L0210). *)
+comment = "//" { comment_character } .
+
+(* Anything but a line feed. *)
+comment_character = printable | tab | carriage_return .
+
+(* The printable ASCII characters, space to tilde. *)
+printable = " " .. "~" .
+
+(* One token. Where two could match, the longer one wins. *)
+token = keyword | name | whole_number | decimal_number | bit_pattern
+      | text_literal | operator | error_token .
+
+(* An ASCII letter. *)
+letter = "A" .. "Z" | "a" .. "z" .
+
+(* A decimal digit. *)
+digit = "0" .. "9" .
+
+(* A word: a letter, then letters, digits, and underscores. *)
+word = letter { letter | digit | "_" } .
+
+(* A name: any word that isn't a keyword. Names and keywords ignore case
+   (R28): `Airspeed__KNOTS_q` is `airspeed__knots_q`, and `END` is the
+   keyword `end`. Section 3 gives a name's inner structure. *)
+name = word - keyword .
+
+(* The keywords, reserved everywhere: none is ever a name (R93). They are
+   the lexer's `KEYWORDS` table, which `lane keywords` prints. *)
+keyword = "all" | "and" | "ascending" | "choice" | "constant"
+        | "descending" | "else" | "encoding" | "end" | "ensures"
+        | "equals" | "false" | "first" | "for" | "function" | "gives"
+        | "if" | "in" | "is" | "last" | "leave" | "lib" | "local"
+        | "mod" | "not" | "null" | "of" | "offset" | "on" | "or"
+        | "order" | "outcome" | "procedure" | "range" | "reading" | "record"
+        | "rem" | "requires" | "restart" | "return" | "start" | "to"
+        | "true" | "type" | "unit" | "use" | "variable" | "void"
+        | "xor" | reserved_word .
+
+(* Keywords no syntax uses: `compare` waits for R20's three-way
+   comparison (L0202); `queue`, `set`, and `map` are only ever the last
+   word of a collection's name (R89); `out` is reserved so that `in`/`out`
+   parameter modes get a clear error (L0624). *)
+reserved_word = "compare" | "map" | "out" | "queue" | "set" .
+
+(* A whole number. Up to four digits have no `_`; five or more are
+   grouped by threes from the right (R105): `9999`, `10_000`,
+   `4_294_967_295`. Other grouping is L0107. A letter or `_` straight
+   after a number is L0106: there are no suffixes. Checked: outside a
+   constant's value, a range, and a size, only 0 and 1 may be written
+   (R108, L0851). *)
+whole_number = short_digits | grouped_digits .
+
+(* One to four digits. *)
+short_digits = digit [ digit [ digit [ digit ] ] ] .
+
+(* Five or more digits in groups of three from the right. *)
+grouped_digits = digit digit [ digit ] "_" three_digits { "_" three_digits }
+               | digit "_" three_digits "_" three_digits { "_" three_digits } .
+
+(* Exactly three digits. *)
+three_digits = digit digit digit .
+
+(* A decimal number: digits on both sides of the point (`1.` is L0106).
+   The fraction groups by threes from the point (R105): `0.000_25`. *)
+decimal_number = whole_number "." fraction .
+
+(* A fraction's digits: up to four with no `_`, more in threes from the
+   point, the last group shorter. *)
+fraction = short_digits
+         | three_digits "_" digit digit
+         | three_digits "_" three_digits { "_" three_digits }
+           [ "_" digit [ digit [ digit ] ] ] .
+
+(* A bit pattern (R61, R63): hex after `0x`, binary after `0b`, at most
+   64 bits (L0106). More than four digits are grouped by fours from the
+   right (R105, L0107): `0xFFFF_FFFF`. *)
+bit_pattern = "0x" hex_digits | "0b" binary_digits .
+
+(* Hex digits, grouped by fours. *)
+hex_digits = hex_digit [ hex_digit [ hex_digit [ hex_digit ] ] ]
+             { "_" hex_digit hex_digit hex_digit hex_digit } .
+
+(* A hex digit, in either case. *)
+hex_digit = digit | "A" .. "F" | "a" .. "f" .
+
+(* Binary digits, grouped by fours. *)
+binary_digits = binary_digit [ binary_digit [ binary_digit [ binary_digit ] ] ]
+                { "_" binary_digit binary_digit binary_digit binary_digit } .
+
+(* A binary digit. *)
+binary_digit = "0" | "1" .
+
+(* A text literal, on one line (an unclosed one is L0102). There is no
+   separate character literal: `"0"` is a text of one character, and
+   the checker gives it the type its place needs (R21). Adjacent
+   literals are joined by the syntax (`TextLiteral`, LN-343). *)
+text_literal = '"' { text_character | escape | brace | hole } '"' .
+
+(* Any printable character but the quote, the backslash, and the braces;
+   a tab too. *)
+text_character = printable - ( '"' | "\" | "{" | "}" ) | tab .
+
+(* An escape (LN-211): backslash, quote, line feed `n`, tab `t`, carriage
+   return `r`, bell `a`, backspace `b`, escape `e`, form feed `f`,
+   vertical tab `v`. Any other is L0103. *)
+escape = "\" ( "\" | '"' | "n" | "t" | "r" | "a" | "b" | "e" | "f" | "v" ) .
+
+(* A brace in text is written twice (LN-253); a lone `}` is L0115. *)
+brace = "{{" | "}}" .
+
+(* A hole (LN-253): a name or a field path whose value is written into
+   the text, `{distance__kilometres_i}` or `{car.speed__count_i}`. It
+   holds no expression (L0115). Checked: the value can be shown as text
+   (R120). *)
+hole = "{" word { "." word } "}" .
+
+(* The symbols of the syntax. *)
+operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
+         | "*" | "/" | "+%" | "-%" | "*%" | "<<" | ">>" | "<<%" | ">>%"
+         | "." | "," | ";" | "?" | "(" | ")" | "[" | "]" | "{" | "}" .
+
+(* Symbols the lexer reads only so that the error can name the fix: `++`
+   and `--` (L0111) and `+=` and `-=` (L0110) were removed (LN-316), and
+   there is no `%` (L0116, R64). No syntax uses them. *)
+error_token = "++" | "--" | "+=" | "-=" | "%" .
+```
+
+The lexer also reads `=`, `!`, `/=`, and `*=` (L0104, L0105, L0110)
+and stands in another token so that one mistake gives one error; they
+are not tokens of Lane.
+
+---
+
+## 3. Name structure (checked, not lexed)
+
+To the lexer and the parser every name is one `name` token. Its inner
+structure, `description__unit` and its endings (R1, R3, R29, R44, R70,
+R82, R89), is checked by the checker (`names.rs`), because splitting the
+part after `__` needs the units the recipes declare. The grammar below
+is as much of it as is syntactic; it is not part of the token grammar.
+
+```ebnf
+(* Every name is one of these two shapes. Checked: shape rules, no
+   trailing `_`, no `___`, at most one `__` (L0403); constants UPPER and
+   other names lower snake case, records also Capitalized_Words (R31,
+   R79, warnings L0901, L0902). *)
+name_structure = value_name | plain_name .
+
+(* A value's name: free description, `__`, then its unit and endings
+   (R3, R29). Checked: the unit after `__` is declared in a recipe or
+   built in (R96); a function's name has one, as its result's unit (R66,
+   L0405). *)
+value_name = description "__" unit_part .
+
+(* A name with no unit: a procedure that gives nothing, a context
+   (`context_` and at least one more word, R39, L0401, L0402), a type, a
+   unit, a dimension (R56, L0634), a module. *)
+plain_name = letter { letter | digit } { "_" name_word } .
+
+(* The words before `__`, starting with a letter. *)
+description = letter { letter | digit } { "_" name_word } .
+
+(* The unit and its endings: the unit's own words (`metres_per_second`),
+   then `_` and the representation letter, `i`, `q`, `r`, or `f`, for a
+   number (R70, L0409), with `n` before it when nullable (`_ni`), or `_n`
+   alone for other nullable values (R82); a collection's kind comes last
+   (`_queue`, `_set`, `_map`), and a map's key and value types are joined
+   by `_to_` (R89, R95). Checked: the checker splits it, using the
+   recipe's units. *)
+unit_part = name_word { "_" name_word } .
+
+(* One word of a name: letters and digits. *)
+name_word = ( letter | digit ) { letter | digit } .
+```
+
+---
+
+## 4. Programs (`.lane`)
+
+### 4.1 Files and declarations
+
+```ebnf
+(* A `.lane` file: its `use` lines first (R26, L0840), then its
+   constants, variables, functions, and procedures. Records, choices,
+   outcomes, encodings, text types, and units belong in a recipe
+   (L0802). *)
+Program = { UseLine } { Item } .
+
+(* An import: `use local common.parsing { line_length__count_i };`. Every
+   imported item is listed, with no wildcard and no trailing comma
+   (R26, L0840). Checked: `lib` libraries aren't supported yet (L0847);
+   every item is public, used, and doesn't clash (L0843, L0845, L0846);
+   no cycles (L0844). *)
+UseLine = "use" ( "local" | "lib" ) ModulePath "{" name { "," name } "}" ";" .
+
+(* A module's path from the project root, `common.parsing` for
+   `common/parsing.lane` (R26). *)
+ModulePath = name { "." name } .
+
+(* A declaration at the top of a file. *)
+Item = ConstantDeclaration | ModuleVariable | Routine .
+
+(* A constant always has its value (L0629). Checked: its size may come
+   from its value (R109, L0852). *)
+ConstantDeclaration = "constant" DeclaredName ":=" Initializer ";" .
+
+(* A variable at the top of a file has its value where it is declared,
+   since any procedure may read it (R112, L0629). *)
+ModuleVariable = "variable" DeclaredName ":=" Initializer ";" .
+
+(* A variable in a block may be declared with no value (R112). Checked:
+   it is assigned on every path before it is read (L0628). *)
+LocalVariable = "variable" DeclaredName [ ":=" Initializer ] ";" .
+
+(* A declaration in a block. *)
+LocalDeclaration = ConstantDeclaration | LocalVariable .
+
+(* A declared name with its sizes, then its range, then a set's order,
+   in that order (L0722). Checked: whole numbers declare a range where
+   R22 requires one (L0720-L0725). *)
+DeclaredName = name [ Sizes ] [ Range ] [ Order ] .
+
+(* An array's sizes, or a collection's capacity, in one bracket: one
+   size `[64]`, a choice's name `[Heading]` (R102), or every dimension
+   named, `[x: 140, y: 140]` (R56). The first dimension's name is read
+   as an expression so the grammar stays LL(1) (LN-392). Checked: it is
+   a plain word, not a value's name or a keyword (L0634); names are
+   unique (L0635); one dimension has no name (L0638); two or more must
+   be named (L0633); a collection has one capacity (L0820). *)
+Sizes = "[" Expression [ ":" Expression { "," name ":" Expression } ] "]" .
+
+(* A whole number's range (R22): `range -10 to 10`, or `range ?` for a
+   range the compiler calculates (R98). The bounds are header
+   expressions (section 6), so a function's result range may be
+   followed by its body's `{`. Checked: the bounds are constant and in
+   order (L0722); `?` only on locals (L0721), and calculable (L0723). *)
+Range = "range" ( "?" | HeaderExpression "to" HeaderExpression ) .
+
+(* A set's sort order (R103): `order (count__count_i descending,
+   letter__character ascending)`, or `order (descending)`. Checked: every
+   field once, each with its direction; not the default order (L0833). *)
+Order = "order" "(" OrderKey { "," OrderKey } ")" .
+
+(* A field and its direction, or a direction alone for a set of single
+   values. Checked: which of the two a set needs, and a missing
+   direction (L0833). *)
+OrderKey = name [ Direction ] | Direction .
+
+(* A sort direction. *)
+Direction = "ascending" | "descending" .
+
+(* A declaration's value, or the value of an assignment: an expression,
+   or a list in braces (R42, R113). *)
+Initializer = Expression | InitList .
+
+(* A list in braces: empty `{}` for a collection (R83, R121), a fill
+   `{ all 0 }`, or items, each followed by a comma, the last too
+   (L0602). *)
+InitList = "{" [ ListBody ] "}" .
+
+(* A fill, or items. Either every item names its choice member, `{
+   NORTH__HEADING := EAST__HEADING, ... }` (R102), or none does (L0828).
+   The first item is left-factored, so its key is read as an expression
+   (LN-393). Checked: that key is a choice member's name; every member
+   once (L0828). *)
+ListBody = "all" Expression
+         | InitList "," PlainItems
+         | Expression ( "," PlainItems | ":=" Initializer "," KeyedItems ) .
+
+(* The rest of a list without keys. *)
+PlainItems = { Initializer "," } .
+
+(* The rest of a list with keys. *)
+KeyedItems = { name ":=" Initializer "," } .
+```
+
+### 4.2 Functions and procedures
+
+```ebnf
+(* A function or procedure with its contracts and body. *)
+Routine = RoutineHeader { Contract } Block .
+
+(* A routine's name, parameters, and result range and order. Checked:
+   a function's name carries its result's unit (R66, L0405); a
+   procedure's carries one only if it gives a result (R37); one name
+   only (L0407); `function void` is a procedure (L0208). *)
+RoutineHeader = ( "function" | "procedure" ) name "(" Parameters ")"
+                [ Range ] [ Order ] .
+
+(* `void` for none (an empty `()` is L0201), or a list. *)
+Parameters = "void" | ParameterList .
+
+(* Parameters separated by commas, with an optional trailing comma,
+   written so a comma's follower needs one token (LN-394). *)
+ParameterList = Parameter [ "," [ ParameterList ] ] .
+
+(* A parameter, always by value: there are no `in`/`out` modes (R37,
+   L0624). Checked: whole numbers declare a range (R22). *)
+Parameter = name [ ParameterShape ] [ Range ] [ Order ] .
+
+(* An array parameter takes any length (R75): `name[]`, or every
+   dimension named with no size, `grid__flag[x:, y:]` (R56). Checked: a
+   size is L0413; one dimension has no name (L0638); several brackets
+   are L0633. *)
+ParameterShape = "[" ( "]" | name ":" { "," name ":" } "]" ) .
+
+(* A precondition or postcondition, each on its own line. Checked: a
+   flag; `ensures` may name the result by the function's name (R66). *)
+Contract = ( "requires" | "ensures" ) Expression ";" .
+```
+
+### 4.3 Blocks and statements
+
+```ebnf
+(* A block: its declarations first, then its statements (R97). Checked:
+   the parser reads a declaration anywhere and the checker reports one
+   after a statement (L0627); a name doesn't reuse an enclosing one
+   (L0607); every path through a context ends in `leave`, `restart`, or
+   `return` (R7). *)
+Block = "{" { LocalDeclaration } { Statement } "}" .
+
+(* A statement. There is no bare `if` (L0209), no `for` outside a start
+   line (L0212), and no loop keyword: loops are contexts (R7). *)
+Statement = Context | Exit | Return | Discard | CallOrAssignment .
+
+(* `leave context_x;` or `restart context_x;`, with an optional guard
+   (R8, R47). Checked: the name is an enclosing context (R8). *)
+Exit = ( "leave" | "restart" ) name [ "if" Expression ] ";" .
+
+(* `return`, with a value in a function or a procedure that gives one,
+   and an optional guard: `return null if x__count_ni is null;` (R47,
+   R91). *)
+Return = "return" [ Expression ] [ "if" Expression ] ";" .
+
+(* `null := f(x);` deliberately drops a result. *)
+Discard = "null" ":=" Expression ";" .
+
+(* A call of a procedure, `write_output(line__text);`, or an assignment
+   to a place, `grid__flag[x: first, y: last] := true;`. There is no
+   statement `x.f(args);` (R85, L0809) and no `x++` or `x += 1` (L0111,
+   L0110). Checked: the place is a variable, an element, a field, or a
+   view of a variable (R84, R113); a call's result isn't dropped
+   (L0612). *)
+CallOrAssignment = name ( Arguments | { PlaceStep } ":=" Initializer ) ";" .
+
+(* One step into a place: an index, view, or named bracket, or a field. *)
+PlaceStep = Bracket | "." name .
+```
+
+### 4.4 Contexts
+
+```ebnf
+(* A named context (R7, R39): `start context_x ... end context_x`, with
+   no `;` after it. Checked: the name starts with `context_` (L0401),
+   and `end` repeats it (L0404). *)
+Context = "start" name ContextBody "end" name .
+
+(* What a context does: run a block, take one of its arms (R46, R47),
+   run once per item (R76), or act on each case of a value (R81). *)
+ContextBody = Block | IfArms | ForEach | OnBranches .
+
+(* Arms on the start line: `if a { ... }`, optionally `else { ... }`. A
+   chain with `else if` ends in `else` (R49). Checked: the parser reads a
+   chain without it and the checker reports it (L0211); `else` that only
+   exits has a comment (L0210). *)
+IfArms = "if" HeaderExpression Block [ "else" ( Block | ElseIfArms ) ] .
+
+(* An `else if` arm, after which the chain must still end in `else`. *)
+ElseIfArms = "if" HeaderExpression Block "else" ( Block | ElseIfArms ) .
+
+(* `for item__unit in array { ... }` (R76): the item is a read-only copy
+   of each element in turn. *)
+ForEach = "for" name "in" HeaderExpression Block .
+
+(* `on value { ... }` (R81). Checked: every case handled exactly once
+   (L0811 for `else`, L0829-L0832). *)
+OnBranches = "on" HeaderExpression "{" { OnBranch } "}" .
+
+(* One branch: its cases, shared by listing them (R81), then its block. *)
+OnBranch = OnLabel { "," OnLabel } Block .
+
+(* A choice or outcome member, `null`, or `not null` (R94). *)
+OnLabel = name | "null" | "not" "null" .
+```
+
+### 4.5 Expressions
+
+Lane has no operator precedence (R14): a chain of operands may repeat one
+associative operator, and anything else takes parentheses. The grammar
+states this directly, so `a + b - c` is not a sentence of Lane (the
+parser reports it as L0301, and `a - b - c` as L0302).
+
+The expressions after `range`, after `if` and `on` on a start line, and
+after `for ... in` are **header expressions**: the same as an expression
+except that a record literal (`Point { ... }`) may not stand at their
+top level, because there `name {` begins the block. Inside parentheses,
+brackets, and arguments it may (section 6, LN-391).
+
+```ebnf
+(* An expression: an operand, or a chain. *)
+Expression = Operand [ Chain ] .
+
+(* A chain of one associative operator, or a single other operator and
+   its right operand (R14). *)
+Chain = "+" Operand { "+" Operand }
+      | "*" Operand { "*" Operand }
+      | "+%" Operand { "+%" Operand }
+      | "*%" Operand { "*%" Operand }
+      | "and" Operand { "and" Operand }
+      | "or" Operand { "or" Operand }
+      | "xor" Operand { "xor" Operand }
+      | SingleOperator Operand .
+
+(* Operators that can't be chained: subtraction, division (which says how
+   it rounds, R104), remainder and modulo (R64), wrapping subtraction,
+   comparisons (R19), shifts and rotations (R63). Checked: the operand
+   types (R4, R17, R63); `and` and `or` stop early (R106). *)
+SingleOperator = "-" | "/" | "rem" | "mod" | "-%" | "==" | "!=" | "<" | "<="
+               | ">" | ">=" | "<<" | ">>" | "<<%" | ">>%" .
+
+(* An operand, optionally tested for null (R94): `x is null`, `x is not
+   null`. Checked: `== null` is an error (R94). *)
+Operand = Unary [ NullTest ] .
+
+(* The null test's words. *)
+NullTest = "is" [ "not" ] "null" .
+
+(* An optional `-` or `not` applies to one primary: `- -x` takes
+   parentheses. *)
+Unary = [ "-" | "not" ] Primary .
+
+(* An atom followed by indexes, views, fields, and method calls. *)
+Primary = Atom { Suffix } .
+
+(* A name, a call `f(x)`, a record literal `Point { ... }` (R87), or a
+   common atom. *)
+Atom = name [ Arguments | RecordBody ] | CommonAtom .
+
+(* A header expression: an expression with no record literal at its top
+   level. *)
+HeaderExpression = HeaderOperand [ HeaderChain ] .
+
+(* A chain in a header expression. *)
+HeaderChain = "+" HeaderOperand { "+" HeaderOperand }
+            | "*" HeaderOperand { "*" HeaderOperand }
+            | "+%" HeaderOperand { "+%" HeaderOperand }
+            | "*%" HeaderOperand { "*%" HeaderOperand }
+            | "and" HeaderOperand { "and" HeaderOperand }
+            | "or" HeaderOperand { "or" HeaderOperand }
+            | "xor" HeaderOperand { "xor" HeaderOperand }
+            | SingleOperator HeaderOperand .
+
+(* An operand in a header expression. *)
+HeaderOperand = HeaderUnary [ NullTest ] .
+
+(* A unary in a header expression. *)
+HeaderUnary = [ "-" | "not" ] HeaderPrimary .
+
+(* A primary in a header expression. *)
+HeaderPrimary = HeaderAtom { Suffix } .
+
+(* An atom in a header expression: no record literal. *)
+HeaderAtom = name [ Arguments ] | CommonAtom .
+
+(* The atoms both kinds share: a literal, a parenthesized expression, and
+   the anchors of an index (R99). Checked: `first` and `last` stand only
+   in an index or a view's start (L0826). *)
+CommonAtom = Literal | "(" Expression ")" | "first" | "last" .
+
+(* A literal. Checked: whole and decimal numbers only where R108 allows
+   them (L0851). *)
+Literal = whole_number | decimal_number | bit_pattern | TextLiteral
+        | "true" | "false" | "null" .
+
+(* A text, perhaps written over several lines as adjacent literals, which
+   are joined (R21, LN-343). Checked: one part per line (L0117). *)
+TextLiteral = text_literal { text_literal } .
+
+(* A call's arguments, perhaps none. *)
+Arguments = "(" [ ArgumentList ] ")" .
+
+(* Arguments separated by commas, with an optional trailing comma
+   (LN-394). *)
+ArgumentList = Expression [ "," [ ArgumentList ] ] .
+
+(* A record literal's fields, each with a comma (L0602). Checked: every
+   field named exactly once (R87). *)
+RecordBody = "{" { name ":=" Initializer "," } "}" .
+
+(* An index, view, or named bracket, or `.` and a member. *)
+Suffix = Bracket | "." Member .
+
+(* A field, `.length`, or a method: `x.f(args)` means `f(x, args)` (R85).
+   After `.`, `first` and `last` are the collection methods `first()`
+   and `last()` (R92). Checked: `.length` has no parentheses and
+   `.size()` has them (R58, L0215); `.restarts()` belongs to a context
+   (R77, L0202). *)
+Member = ( name | "first" | "last" ) [ Arguments ] .
+
+(* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84), or
+   every dimension named, `[x: first + 3, y: all]` (R56). The first
+   dimension's name is read as an expression (LN-392). Checked: an index
+   or view start is anchored (R99, L0827, L0826); the dimension names
+   are the array's, all of them, in order (L0633-L0637); a choice index
+   is a choice value (R102). *)
+Bracket = "[" ( "all"
+              | Expression ( ":" DimensionPart { "," name ":" DimensionPart }
+                           | [ "for" Length ] ) )
+          "]" .
+
+(* One named dimension's position, range, or `all`. Checked: `first for
+   all` is written `all` (L0823). *)
+DimensionPart = "all" | Expression [ "for" Length ] .
+
+(* A view's length: a count, or `all` to the end (R84). Checked: not
+   `first` or `last` (L0826). *)
+Length = "all" | Expression .
+```
+
+---
+
+## 5. Recipes (`.recipe`), specs (`.liner`), and the bakery
+
+```ebnf
+(* A recipe declares types and units for its folder and those below
+   (R48, R96). It holds no constants or code (L0801). *)
+Recipe = { RecipeItem } .
+
+(* One declaration in a recipe. *)
+RecipeItem = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
+           | EncodingDeclaration | TextTypeDeclaration | UnitDeclaration .
+
+(* A record, `record Wheel_State { ... }` (R79), one field per line. *)
+RecordDeclaration = "record" name "{" { FieldDeclaration } "}" .
+
+(* A field, its sizes and range. Checked: whole numbers declare a range
+   (R22). *)
+FieldDeclaration = name [ Sizes ] [ Range ] ";" .
+
+(* A choice (R80): members with no values, each with a comma (L0602),
+   numbered in order. *)
+ChoiceDeclaration = "choice" name "{" { name "," } "}" .
+
+(* An outcome (R38), one member per line. *)
+OutcomeDeclaration = "outcome" name "{" { OutcomeMember } "}" .
+
+(* A member with no payload, one, or several in parentheses:
+   `DATA__READ_RESULT gives (data__byte[65_536], size__count_i range 1
+   to 65_536),`. *)
+OutcomeMember = name [ "gives" Payloads ] "," .
+
+(* One payload, or several in parentheses. *)
+Payloads = Payload | "(" Payload { "," Payload } ")" .
+
+(* A payload: a name, its sizes, and its range. *)
+Payload = name [ Sizes ] [ Range ] .
+
+(* A choice's outside values (R80, R122; provisional, LN-301): `encoding
+   exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`. Each value is
+   a whole-number literal: recipes have no constants. Checked: every
+   member once, each value in 0 to 255 for `exit_code` (L0836). *)
+EncodingDeclaration = "encoding" name "of" name "{" { name "is" whole_number "," } "}" .
+
+(* A named text type (R95): `type wire_name is text[2];`. Checked: the
+   base is `text`. *)
+TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
+
+(* A unit (R96): `unit metres;`, a compound unit `unit
+   metres_per_second is metres / seconds;`, a reading scale `unit
+   celsius is reading of kelvin offset 27_315/100;` (R101), or a
+   conversion `unit feet equals 381/1250 metres;` (R25). The conversion
+   writes two expressions side by side, which is not LL(1) (LN-390).
+   Checked: a definition holds only units; a factor is an exact positive
+   number followed by units; `is point of` is L0850. *)
+UnitDeclaration = "unit" name [ UnitDefinition ] ";" .
+
+(* What a unit is defined as. *)
+UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression )
+               | "equals" Expression [ Expression ] .
+
+(* A module's spec (R43): its public constants, with their values, and
+   the signatures of its public functions and procedures. Types go in
+   recipes and bodies in the `.lane` file (L0848). Checked: the body
+   matches each signature exactly (L0848). *)
+Spec = { ConstantDeclaration | Signature } .
+
+(* A signature ends with `;`, or with its last contract's `;`. A body is
+   L0848. *)
+Signature = RoutineHeader ( ";" | Contract { Contract } ) .
+
+(* `lane.bakery` marks a project's root folder; for now it holds only
+   comments (L0841). *)
+Bakery = .
+```
+
+---
+
+## 6. LL(1): conflicts and left-factorings
+
+The test computes FIRST and FOLLOW sets over the syntax above (sections
+4 and 5), with each `[ ]`, `{ }`, and inner `( | )` turned into a helper
+production, and checks that every choice can be made from one token.
+The grammar is LL(1) except for the conflicts in 6.1, all caused by one
+production. A table-driven parser built from it takes the longer choice
+at a conflict, as the recursive-descent parser does.
+
+### 6.1 Conflicts
+
+| Production | Choice | Token | Register |
+|------------|--------|-------|----------|
+| `Expression` | `[ Chain ]` | `-` | LN-390 |
+| `Atom` | `[ Arguments \| RecordBody ]` | `(` | LN-390 |
+| `Member` | `[ Arguments ]` | `(` | LN-390 |
+| `TextLiteral` | `{ text_literal }` | `text_literal` | LN-390 |
+
+All four come from `"equals" Expression [ Expression ]` in
+`UnitDefinition`: since a second expression may follow the first, every
+token that can start an expression can also follow one. So in `unit
+feet equals 2 - metres;` the `-` could continue the factor or start the
+units, and in `equals HALF (metres)` the `(` could call `HALF`. Both
+parsers read the longer form: `2 - metres` is the factor, and the
+checker says the units are missing. The fix needs a syntax change
+(LN-390): a symbol between the two, `unit feet equals 381/1250 * metres;`,
+makes the conversion one expression, which the checker already splits
+into a number and units.
+
+### 6.2 Left-factorings
+
+These forms needed two tokens of lookahead as first written (or still do
+in the recursive-descent parser). The grammar is written so one token
+decides, without changing the language:
+
+- **Named dimensions (LN-392).** `[x: 3]` and `[i]` both start `[ name`.
+  `Sizes` and `Bracket` read the first item as an expression and then
+  look for `:`; the checker requires a plain word before it (L0634).
+  Later dimensions start `name ":"` directly. `ParameterShape` needs no
+  factoring: `]` or a name follows `[`.
+- **Keyed list items (LN-393).** `{ NORTH__HEADING := EAST__HEADING, }`
+  and `{ a__count_i, }` both start `{ name`. `ListBody` reads the first
+  item as an expression and then sees `:=` or `,`; after that the list
+  is keyed or plain, so later items need one token. This also makes "all
+  keyed or none" (L0828) part of the grammar.
+- **Record literals in start lines and ranges (LN-391).** `if a {` must
+  open the block, so the header productions (`HeaderExpression` to
+  `HeaderAtom`) repeat the expression productions without a record
+  literal at the top level. The recursive-descent parser keeps a flag
+  for this; a table-driven parser needs only the separate productions.
+- **Trailing commas in parameters and arguments (LN-394).** `{ "," X } [
+  "," ]` needs two tokens after a comma; `X [ "," [ List ] ]` needs one.
+- **`null :=` (LN-395).** Not a conflict: no other statement starts with
+  `null`, so `Discard` is chosen on `null` alone. The recursive-descent
+  parser still peeks two tokens here, and for `is reading` and `[all]`,
+  which the grammar also decides on one token (`reading` and `all` can't
+  start an expression); it only changes which error a mistake gets. (No
+  Advent of Code or coreutils file writes `null :=`.)
+- **Assignments and calls.** Both start with a name; `CallOrAssignment`
+  decides on the next token: `(` is a call, anything else a place.
+- **`else if`.** `IfArms` and `ElseIfArms` decide after `else` on `if`
+  or `{`.
+
+---
+
+## 7. Outside the grammar: layout, and what the parser reads only to explain
+
+**Layout.** Newlines are insignificant to the grammar (R40). These rules
+are checked on the token positions, after or beside parsing:
+
+- one statement or declaration per line (R13, L0904);
+- one member, field, or encoded value per line, and the closing `}` of a
+  record, choice, outcome, or encoding on its own line (L0603);
+- one text literal part per line (L0117);
+- a missing `;` at the end of a line is reported there (L0213);
+- the canonical form, K&R braces, 4 spaces, at most 90 characters per
+  line, is the formatter's (R11, R117);
+- the parser stops at 256 levels of nesting (R5, L0120).
+
+**Read only to explain.** The parser also reads some forms outside the
+grammar so that the error can say what to write instead; each is an
+error, so it changes nothing the compiler accepts: `x++`, `++x`, `x += 1`
+(L0111, L0110); words from other languages such as `while`, `elif`, or
+`var` (L0212); `if`, `else`, and `for` as statements (L0209, L0207,
+L0212); recipe declarations in a `.lane` file (L0802); `use` after the
+first declaration (L0840); `function void` (L0208); `in` and `out`
+before a parameter (L0624); a size in a parameter's bracket (L0413);
+several positional brackets on a declaration (L0633); `otherwise`
+(L0825); `is point of` (L0850); `on ... { else }` (L0811); and a lone
+`:` for `:=` (L0109).

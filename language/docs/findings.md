@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **121** | **84** | **27** | **82** | **4** | **318** |
+| **Total** | | **125** | **86** | **27** | **82** | **4** | **324** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -123,6 +123,8 @@ and naming.
 56. LN-301: the encoding syntax for a choice's outside values (provisional).
 57. LN-300: an order on choices for `minimum` and `maximum`.
 58. LN-207: bit packing for interface records (proposal; LN-273 to LN-279).
+59. LN-390: a unit conversion as one expression (`381/1250 * metres`), or a literal factor.
+60. LN-394: one rule for a trailing comma in parameters and arguments.
 
 ### Not in the register
 
@@ -1587,7 +1589,7 @@ Parnas's information hiding and Ada's private types: representation and unit liv
 Recipes are inherited from parent folders and formats are bakery-only, so a library's holes resolve against whichever bakery builds it, against Ada's rule that a unit depends only on what it imports. Recommendation: formats in recipes or modules; recipes visible only through explicit imports.
 
 #### LN-314: Features are piling up in small rules
-- Status: decided (owner, 2026-11-20): write the normative grammar; the owner will review keywords by hand
+- Status: decided (owner, 2026-11-20): write the normative grammar; the owner will review keywords by hand. The grammar is written (`grammar.md`, LN-326); the keyword review is the owner's
 - Source: language-design review (literature), 2026-11-20
 - Rules: R27; related LN-187, LN-248
 
@@ -1663,7 +1665,7 @@ Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native 
 Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
 
 #### LN-326: The grammar isn't normative or quite LL(1); stage 1 can't use recursive descent
-- Status: decided via LN-314 (owner, 2026-11-20): normative EBNF, checked mechanically
+- Status: fixed in part: the normative EBNF is `grammar.md` (121 productions, 82 of them syntactic; 49 keywords and 29 symbols), and `tests/grammar.rs` checks it: well formed, LL(1) but for four conflicts from one production (LN-390), its terminals the lexer's, and all 103 project files parsed by a table-driven parser built from it (decided via LN-314, owner, 2026-11-20). Open: LN-390 to LN-395, and stage 1's parser
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-187
 
@@ -2049,6 +2051,99 @@ characters (72 of their originals already were), such as
 `brightness__count_i[x: first + x__count_i, y: first + y__count_i] :=
 ...`. The formatter (Tin) would break them before an operator; until it
 exists they are left as written.
+
+#### LN-390: A unit conversion writes two expressions side by side
+- Status: decision needed
+- Source: grammar check (LN-326), 2026-11-21
+- Rules: R25, R96; related LN-326, LN-370
+
+`unit feet equals 381/1250 metres;` is `"equals" Expression [ Expression
+]`, so every token that can start an expression can also follow one.
+This one production causes all four of the grammar's LL(1) conflicts
+(`grammar.md` 6.1): `-` after an operand, `(` after a name or a method,
+and a second text literal. Both parsers take the longer form, so `unit
+feet equals 2 - metres;` reads `2 - metres` as the factor and the
+checker reports the units missing. Options: (a) `unit feet equals
+381/1250 * metres;`, one expression that the checker splits into the
+number and the units, as it already checks each; (b) a literal factor,
+`whole_number [ "/" whole_number ] | decimal_number`, since recipes have
+no constants (LN-370); (c) keep it, with the four conflicts resolved by
+the longer match.
+
+#### LN-391: A record literal can't stand in a start line or a range
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20 (LN-326); grammar check, 2026-11-21
+- Rules: R22, R46, R76, R81, R87
+
+In `start context_x if a {` the `{` opens the block, so after `if`,
+`else if`, `on`, `for ... in`, and `range` the parser keeps a flag
+(`no_record`) that stops `name {` being read as a record literal; inside
+parentheses, brackets, and arguments one may stand. `grammar.md` states
+this without a flag: six header productions (`HeaderExpression` to
+`HeaderAtom`) repeat the expression productions without a record literal
+at the top level, so the grammar is LL(1) here, at the cost of 6 of its
+82 syntactic productions. Remaining: the parser (and stage 1's
+table-driven one) follows the separate productions. No syntax change is
+needed; one that marked a record literal before its `{` would remove the
+six productions.
+
+#### LN-392: A named dimension and an index both start `[ name`
+- Status: open
+- Source: grammar check (LN-326), 2026-11-21
+- Rules: R56, R99, R102
+
+`grid__flag[x: first + 3, y: last]` and `line__text[line__text.size()]`
+(or a size `[LIMIT__COUNT_I]`, or a choice index `[kind__gate]`) both
+start with `[` and a name, so the parser looks at the third token for
+`:` (`at_named_bracket`). `grammar.md` left-factors `Sizes` and
+`Bracket`: the first item is read as an expression, then `:` or not, and
+later dimensions start `name :`. Remaining: the parser decides as the
+grammar does, and checks that the expression before `:` is a plain word
+(L0634, which `dimension_name` reports today). `ParameterShape` needs no
+change: `]` or a name follows its `[`.
+
+#### LN-393: A keyed list item and a plain one both start `{ name`
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20 (LN-326); grammar check, 2026-11-21
+- Rules: R42, R102
+
+`{ NORTH__HEADING := EAST__HEADING, ... }` and `{ a__count_i, ... }`
+need a second token to tell apart, and the parser peeks at it for every
+item. `grammar.md` left-factors `ListBody`: the first item is read as an
+expression, then `:=` or `,` decides, and every later item is keyed or
+plain to match, so "all keyed or none" (L0828) is part of the grammar.
+Remaining: the parser decides on one token and checks that the first
+key is a bare name.
+
+#### LN-394: Lists have three rules for a trailing comma
+- Status: decision needed
+- Source: grammar check (LN-326), 2026-11-21
+- Rules: R26, R42, R80; related LN-326
+
+Members and items need a comma after every one, the last too (choices,
+outcomes, encodings, list initializers, record literals: L0602); a `use`
+list forbids a trailing one (L0840); parameters and arguments allow one
+but don't need it, so `f(a, b)` and `f(a, b,)` are two spellings of one
+call. The optional comma is also the only list that needed
+left-factoring (`Parameter [ "," [ ParameterList ] ]`). No Advent of Code
+or coreutils file writes one. Options: (a) forbid it in parameters and
+arguments, as in `use` lists, whose items share a line; (b) keep the
+three rules.
+
+#### LN-395: The parser peeks two tokens where the grammar needs one
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20 (LN-326); grammar check, 2026-11-21
+- Rules: related LN-326, LN-392, LN-393
+
+The parser looks at a second token for `null :=` (a discarded result),
+`is reading` (a reading scale), `[all]` and `x: all`, `[name :`
+(LN-392), and a keyed first item (LN-393). `grammar.md` decides each on
+one token: no other statement starts with `null`, and `reading` and
+`all` start no expression. The review counted `null :=` as needing two
+tokens; in the grammar it doesn't. Remaining: the parser decides as the
+grammar does, keeping its messages (the hints for words from other
+languages may still peek, since they only choose a message), so that
+stage 1 can use the table-driven parser LN-326 recommends.
 
 ## Compiler and checker
 
@@ -2967,7 +3062,7 @@ questions from the AoC 2015 samples still list `return … if` (LN-042)
 and say the VM copies each argument (it shares them, 13.7).
 
 #### LN-187: No normative specification or formal grammar
-- Status: open
+- Status: open in part: the formal grammar is written and normative (`grammar.md`, LN-326); a normative specification of the meaning is not
 - Source: review 11-18 #15, #16; safety native, next 3; notes OQ 27; certification section 5
 
 The design notes describe the language, but no normative specification

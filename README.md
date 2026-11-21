@@ -6,7 +6,8 @@ Lane is a programming language for safety-critical systems in automotive
 Status: **early design**. The Stage 0 bootstrap can check and run simple
 programs. The current design is in
 [language/docs/design-notes.md](language/docs/design-notes.md), and git
-history holds earlier versions. The adversarial design review is in
+history holds earlier versions. The normative syntax, in EBNF, is
+[language/docs/grammar.md](language/docs/grammar.md). The adversarial design review is in
 [language/docs/review-2026-11-18.md](language/docs/review-2026-11-18.md).
 
 ## Why Lane
@@ -53,7 +54,7 @@ those standards want, and builds it in:
 
 | Path | Contents |
 |------|----------|
-| `language/docs/` | Design notes and, later, the language reference |
+| `language/docs/` | Design notes, the normative grammar, and, later, the language reference |
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
 | `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |
