@@ -1149,7 +1149,7 @@ work this way, and helpers can give back failures instead of setting a
 program-wide status.
 
 #### LN-239: Exit status values
-- Status: fixed (e7e64d9): (a), a run-time stop exits with 70 (`EX_SOFTWARE`) on every engine and natively (LN-358); exit codes in 0 to 255 are checked in the status's encoding (c120c6f), and a start that gives nothing exits 0 (a7066e0)
+- Status: fixed (7afffdf): (a), a run-time stop exits with 70 (`EX_SOFTWARE`) on every engine and natively (LN-358); exit codes in 0 to 255 are checked in the status's encoding (c120c6f), and a start that gives nothing exits 0 (a7066e0)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.3, 3.6
 - Rules: R22, R103, R115
 
@@ -1340,7 +1340,7 @@ emptied only by assigning another empty collection. Options: allow
 changing only through their methods and a method `.cleared()`.
 
 #### LN-223: Do checks of outside values count against a certified build?
-- Status: fixed (8b68378): outside-world failures handled through outcomes (`open_file`, `read_chunk`, `write_file`) don't count against `--proven`; a built-in that stops the program on one (`read_file`, `file_length`, and `argument` past 65,536 bytes) is refused once per call (L0872), naming the outcome-giving built-in to use. Proven-build counts: 1,532 unproven checks (was 2,138) and 306 refused calls (`argument` 256, `read_file` 50); the 350 file checks are gone (design notes 5.2a)
+- Status: fixed (729891a): outside-world failures handled through outcomes (`open_file`, `read_chunk`, `write_file`) don't count against `--proven`; a built-in that stops the program on one (`read_file`, `file_length`, and `argument` past 65,536 bytes) is refused once per call (L0872), naming the outcome-giving built-in to use. Proven-build counts: 1,532 unproven checks (was 2,138) and 306 refused calls (`argument` 256, `read_file` 50); the 350 file checks are gone (design notes 5.2a)
 - Source: R115 build
 - Rules: R100, R115
 
@@ -1540,7 +1540,7 @@ outside encodings are declared separately). Programs that never exit, such
 as embedded tasks, declare none.
 
 #### LN-256: The proof flag's name: `--certified` overstates it
-- Status: fixed (e7e64d9): the flag is `--proven` in the CLI, help, explanations, docs, and tests
+- Status: fixed (7afffdf): the flag is `--proven` in the CLI, help, explanations, docs, and tests
 - Source: owner, 2026-11-20
 - Rules: R115
 
@@ -1783,47 +1783,47 @@ Examples become 500-character lines or chains of `with_line__text` (2015 day 13)
 Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `compare.sh` on Linux.
 
 #### LN-350: The VM uses 128-bit whole numbers, native 64-bit; a checked program crashes the VM
-- Status: fixed (127e2d6): every whole number and intermediate is 64-bit on every engine (`semantics.rs`, used by both interpreters, constant folding, the ranges' 64-bit test, and conversions); overflow is L1009 everywhere, and boundary tests run on the VM, the tree-walker, natively, and on Linux
+- Status: fixed (527f712): every whole number and intermediate is 64-bit on every engine (`semantics.rs`, used by both interpreters, constant folding, the ranges' 64-bit test, and conversions); overflow is L1009 everywhere, and boundary tests run on the VM, the tree-walker, natively, and on Linux
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R86; related LN-324
 
 `interp.rs:26`, `vm.rs:2293`, `native/codegen.rs:5537`. `(a*a*b) rem c` with `range ?` values near the 64-bit minimum passes `lane check`, panics the VM and tree-walker ("remainder with overflow"), and stops natively with L1009. `differential.rs:585` pins a divergence as expected. Fix: one 64-bit arithmetic module, checked against 64-bit bounds, used by every engine and constant folding.
 
 #### LN-351: Deep nesting overflows the compiler's own stack
-- Status: fixed (e7e64d9): a nesting limit of 256 (`limits.rs`, L0120: parentheses, brackets, calls, each operator in a chain, postfix steps, lists, blocks), with a 256 MiB compiler thread as a backstop; 1,000 nested parentheses or a 1,000-term sum is one diagnostic
+- Status: fixed (7afffdf): a nesting limit of 256 (`limits.rs`, L0120: parentheses, brackets, calls, each operator in a chain, postfix steps, lists, blocks), with a 256 MiB compiler thread as a backstop; 1,000 nested parentheses or a 1,000-term sum is one diagnostic
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5
 
 `lane check` crashes (exit 127) on 500 nested parentheses or a 1,000-term sum; the parser and later passes recurse with no depth limit. Fix: a nesting limit with a diagnostic (about 128), plus a large-stack thread as a backstop; the limit also gives the self-hosted compiler its static bound.
 
 #### LN-352: The VM refuses arrays of more than 8 dimensions; other engines accept them
-- Status: fixed (e7e64d9): at most 8 dimensions, a named text type's characters included, enforced by the checker (L0870) and shared with the VM's buffer
+- Status: fixed (7afffdf): at most 8 dimensions, a named text type's characters included, enforced by the checker (L0870) and shared with the VM's buffer
 - Source: Rust compiler code review, 2026-11-20
 
 `vm.rs:32` `MAX_INDICES = 8`; the checker has no limit. Fix: one limit enforced by the checker, or no fixed buffer.
 
 #### LN-353: Array sizes have no upper bound when checking
-- Status: fixed (e7e64d9): at most 2^27 elements in all, or items in a collection, checked when compiling (L0871), with the count and the sizes in the message
+- Status: fixed (7afffdf): at most 2^27 elements in all, or items in a collection, checked when compiling (L0871), with the count and the sizes in the message
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5
 
 A `[N][N][N]` array with N = 2^32 checks clean, then the VM aborts on allocation and native reports a misleading message. Fix: a checker diagnostic for the total element count against one shared limit.
 
 #### LN-354: A single value initializing an array passes `lane check`
-- Status: fixed (e7e64d9): a single value as an array's starting value is L0834
+- Status: fixed (7afffdf): a single value as an array's starting value is L0834
 - Source: Rust compiler code review, 2026-11-20
 
 `variable g__count_i[2][2][2] … := ZERO__COUNT_I;` checks clean, then every VM run stops with L1010 and native refuses to build. Fix: the shape check at check time (L0834).
 
 #### LN-355: The tree-walker and VM have drifted, and the tests can't see it
-- Status: fixed (8b68378): one built-in table and implementation (`builtins::run`, every error at the call) for the VM and the tree-walker; the dual-engine tests compare rendered diagnostics, which found and fixed the `character_from_code` column drift
+- Status: fixed (729891a): one built-in table and implementation (`builtins::run`, every error at the call) for the VM and the tree-walker; the dual-engine tests compare rendered diagnostics, which found and fixed the `character_from_code` column drift
 - Source: Rust compiler code review, 2026-11-20
 - Rules: related LN-324
 
 Both implement every built-in separately; a `file_length` error points at different columns. The dual-engine tests compare only error codes, and the engines share `Interp::binary`, so LN-350 isn't caught. Fix: one built-in table; compare rendered diagnostics.
 
 #### LN-356: The compiler's own overflow checks are off in release builds
-- Status: fixed (8b68378): `overflow-checks = true` for release; the PE and ELF writers report offsets past 4 GiB (`PeError::TooLarge`) and the project loader more than 65,535 files as errors
+- Status: fixed (729891a): `overflow-checks = true` for release; the PE and ELF writers report offsets past 4 GiB (`PeError::TooLarge`) and the project loader more than 65,535 files as errors
 - Source: Rust compiler code review, 2026-11-20
 
 `Cargo.toml` has no `overflow-checks = true` for release; arithmetic like `pe.rs:186` (u32) and `project.rs:175` (`as u16`) can wrap silently. Fix: enable overflow checks; use `checked_add` and `try_from`.
@@ -1836,7 +1836,7 @@ Both implement every built-in separately; a `file_length` error points at differ
 `native/codegen.rs:108` and `:5278-5310` decide types from what `Interp::binary` returns on sample values, so build errors depend on sample choice; the checker's types are discarded. Fix: a typed IR from the checker (LN-320, LN-322).
 
 #### LN-358: Smaller compiler issues from the code review
-- Status: fixed in part (e7e64d9, 8b68378): VM fields by a position found when compiling, and the header comment corrected; a bad character poisons its statement (one L0101); `lane` exits 64 (usage), 65 (compile errors), 66 (input unreadable), 70 (a run-time check failed, every engine and natively), 73 (output unwritable), 101 (internal error), or the program's own status; dead code and clippy warnings gone. Open: Taster measures VM instructions; tests read files outside the crate and skip Linux silently; long files and functions
+- Status: fixed in part (7afffdf, 729891a): VM fields by a position found when compiling, and the header comment corrected; a bad character poisons its statement (one L0101); `lane` exits 64 (usage), 65 (compile errors), 66 (input unreadable), 70 (a run-time check failed, every engine and natively), 73 (output unwritable), 101 (internal error), or the program's own status; dead code and clippy warnings gone. Open: Taster measures VM instructions; tests read files outside the crate and skip Linux silently; long files and functions
 - Source: Rust compiler code review, 2026-11-20
 
 VM fields are looked up by name on every access, and a header comment wrongly says native consumes the VM's IR; cascade suppression is a hard-coded list (`print('é')` reports a wrong argument-count error before the lexer error); compile errors, run-time errors and a program status of 1 all exit 1; dead code and 12 clippy warnings; Taster measures VM instructions, not native code; tests read files outside the crate and skip Linux silently without WSL. Files over 6,000 lines (`check.rs`, `native/codegen.rs`) and functions over 400 lines should be split.
