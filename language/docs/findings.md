@@ -122,6 +122,7 @@ and naming.
 55. LN-075: complexity limits (R41).
 56. LN-301: the encoding syntax for a choice's outside values (provisional).
 57. LN-300: an order on choices for `minimum` and `maximum`.
+58. LN-207: bit packing for interface records (proposal; LN-273 to LN-279).
 
 ### Not in the register
 
@@ -1858,14 +1859,110 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
 #### LN-207: Bit packing for interface records
-- Status: decision needed (proposal being drafted)
+- Status: decision needed (proposal drafted for the owner to iterate on)
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
+- Proposal: [bit-packing.md](proposals/bit-packing.md); decisions LN-273 to LN-279
 
 Specifying bits is optional on a record field, not a new kind of record.
 The owner prefers syntax close to `this.bits[0 to 11] := message`, made
 consistent with Lane's views. Byte order (most or least significant byte
 first) and bit numbering must be explicit. To iterate a few times.
+
+#### LN-273: Bit packing: which syntax
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 3, 5.1; related LN-207, LN-301
+- Rules: R23, R80, R84, R122
+
+Options: (a) bit views in code (`frame__byte.bits(order,
+numbering)[first + 3 for 12]`), with no declarations; (b) placement on
+the fields of a record (`speed__... is bits[first + 3 for 12];`), one
+layout per record; (c) a bit encoding of an ordinary record, in the form
+of R122's `encoding exit_code of ...`, one per boundary, so one record
+can have an Intel and a Motorola layout. Also: whether bit views come
+later for layouts that depend on values (IPv4 options). Recommended:
+(c), with views deferred.
+
+#### LN-274: How byte order and bit numbering are spelled and paired
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 4.1, 4.2, 4.4; related LN-207
+- Rules: R27, R93, R96
+
+Options: (a) the values of two built-in choices,
+`LEAST_SIGNIFICANT_FIRST__BYTE_ORDER` or `MOST_SIGNIFICANT_FIRST__BYTE_ORDER`
+and `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` or
+`ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING`, both required on every layout,
+with only the two pairs where a field is a run of consecutive positions
+(Intel, Motorola) allowed; (b) the same with all four pairs; (c) new
+keywords; (d) one word per pair. No project default and never the
+target's order. Recommended: (a).
+
+#### LN-275: DBC Motorola start bits and mixed-order frames
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 4.3, 4.4; related LN-207
+- Rules: R84, R99
+
+DBC numbers every bit from the least significant bit of its byte and
+gives a Motorola signal's most significant bit, so a signal Lane writes
+`bits[first + 3 for 12]` is `4|12@0+` in DBC. Options: (a) Lane's
+positions only, a DBC importer converts, and `lane layout` shows the DBC
+start bit beside each field; (b) also accept DBC's numbering in an
+encoding. Frames that mix Intel and Motorola signals: refuse them, or
+allow a per-field order whose positions count in its own numbering.
+Recommended: (a), and refuse mixed frames until a real one needs them.
+
+#### LN-276: Raw values with no meaning when decoding
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 3.3 (cover check); related LN-207, LN-018
+- Rules: R38, R82, R100
+
+Options: (a) every raw pattern of every field must decode to a value in
+the field's range, a member, or `null` in a nullable field (`null is 3`
+in a choice's encoding), checked when compiling, so `decoded` never
+fails and needs no check when the program runs; (b) `decoded` gives an
+outcome naming the field that failed. Also: how a number's "not
+available" code (DBC's 0xFFF) is written on its line. Recommended: (a).
+
+#### LN-277: Signedness, scale and offset of packed fields
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 3.1, 3.3; related LN-207, LN-070
+- Rules: R25, R27, R101, R103
+
+Options: (a) the scale only through the field's unit
+(`unit sixteenth_kilometres_per_hour equals 1/16 kilometres_per_hour;`),
+a physical offset through a reading unit, `offset` on a field line only
+for a bias (a prescaler's "+ 1"), and `TWOS_COMPLEMENT__SIGNEDNESS` on
+the line of a field whose range has negative values (unsigned written
+nowhere); (b) `scale` and `offset` clauses on each field line, as DBC
+writes them. Whether `offset` on a field line keeps one meaning with a
+reading's `offset` (R27). Recommended: (a).
+
+#### LN-278: Reserved and fixed bits
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
+- Rules: R100
+
+Options: (a) every bit of a layout is a field or a fixed value, with no
+gaps or overlaps; `0 is bits[first + 15 for all]` writes 0 and ignores
+the bits when read; bits that must be checked are fields of a bit
+pattern the program compares; (b) unlisted bits are reserved; (c) a
+separate form for must-be-zero bits that `decoded` checks. Also: SVD's
+"preserve when written" for registers. Recommended: (a).
+
+#### LN-279: The conversion built-ins, the frame's shape, and arrays
+- Status: decision needed
+- Source: [proposal](proposals/bit-packing.md) 3.4, 3.5; related LN-207, LN-301, LN-035
+- Rules: R16, R56, R80, R122
+
+Options: (a) `encoded(value, boundary)` and `decoded(frame, boundary)`,
+the shape (`byte[8]`, `bits32`) on the encoding's first line, and an
+array field split evenly over its run in the order of its named
+dimensions; (b) each boundary declared once, in the bakery or an
+interface (LN-301), with its shape and order. Also: whether a choice's
+codes can be shared between boundaries rather than repeated per bus.
+Register access (volatile, width, order, read-modify-write, fields that
+clear) stays with LN-035. Recommended: (a) for now, (b) once LN-301 is
+settled.
 
 ## Compiler and checker
 
