@@ -6,7 +6,12 @@
 //! Types come from names (R1, R3): a value whose unit (after `__`) is a
 //! record or choice from a recipe holds that record or choice, and a unit
 //! with `n` before the representation letter (`_ni`) or a final `_n` is
-//! nullable (R82). Other values are "plain" and checked at run time.
+//! nullable (R82). Any other value is a single value (`Kind::Scalar`): a
+//! whole number, a flag, a character, a bit pattern, or a byte, with the
+//! type its unit or literal gives (`types.rs`). This checker works on the
+//! program as written, before lowering; the type table of the lowered
+//! program (`typed.rs`) has every expression's type, and the type errors
+//! of single values are reported from it (`scalars.rs`).
 //!
 //! Nullable values: a nullable value may be used only where it is known to
 //! be present. The analysis is deliberately simple (see `lane explain
@@ -32,6 +37,22 @@ use crate::diag::Diagnostic;
 use crate::names::{self, CollKind};
 use crate::span::Span;
 use crate::start::EXIT_CODE;
+use crate::types::Type;
+
+/// The single-value type a plain unit gives (an element's, for text).
+fn scalar_of_unit(unit: &str) -> Type {
+    match unit {
+        "flag" => Type::Flag,
+        "character" | "text" => Type::Character,
+        "bits8" => Type::Bits(8),
+        "bits16" => Type::Bits(16),
+        "bits32" => Type::Bits(32),
+        "bits64" => Type::Bits(64),
+        "byte" => Type::Byte,
+        u if u.ends_with("_i") => Type::Whole,
+        _ => Type::Unknown,
+    }
+}
 
 /// The call-graph node of module-level initializers (`constant X :=
 /// f(3);`). It can't be a function's name, and it is never a root of the
@@ -51,8 +72,12 @@ enum SymKind {
 enum Kind {
     /// Not known (a name without a unit, a built-in's result).
     Unknown,
-    /// Numbers, flags, characters, text, bit patterns: checked at run time.
-    Plain,
+    /// A single value (an element, for text and other arrays): a whole
+    /// number, a flag, a character, a bit pattern, or a byte, with its type
+    /// as the name's unit or the literal gives it (`Type::Unknown` where
+    /// this checker doesn't work it out). Single values of any two types
+    /// meet the same rules here; `scalars.rs` checks their types.
+    Scalar(Type),
     Record(String),
     Choice(String),
     /// An outcome (R38): handled only with `on`.
@@ -77,9 +102,9 @@ struct Ty {
 }
 
 impl Ty {
-    fn plain(dims: usize) -> Ty {
+    fn scalar(t: Type, dims: usize) -> Ty {
         Ty {
-            kind: Kind::Plain,
+            kind: Kind::Scalar(t),
             nullable: false,
             dims: Some(dims),
             unit: None,
@@ -464,7 +489,7 @@ impl Checker {
     /// gives text (or a single character, which is a text of one).
     fn is_text(&self, ty: &Ty) -> bool {
         let texty = |u: &str| u == "text" || u == "character" || self.texts.contains_key(u);
-        matches!(ty.kind, Kind::Plain | Kind::Unknown)
+        matches!(ty.kind, Kind::Scalar(_) | Kind::Unknown)
             && match ty.dims {
                 Some(1) => ty.unit.as_deref().is_none_or(texty),
                 None => ty.unit.as_deref().is_some_and(texty),
@@ -488,10 +513,16 @@ impl Checker {
             return (k, false, Some(unit.to_string()));
         }
         if let Some(base) = names::nullable_base(unit) {
-            let kind = self.type_kind(&base).unwrap_or(Kind::Plain);
+            let kind = self
+                .type_kind(&base)
+                .unwrap_or_else(|| Kind::Scalar(scalar_of_unit(&base)));
             return (kind, true, Some(base));
         }
-        (Kind::Plain, false, Some(unit.to_string()))
+        (
+            Kind::Scalar(scalar_of_unit(unit)),
+            false,
+            Some(unit.to_string()),
+        )
     }
 
     fn name_full_ty(&self, norm: &str, dims: usize) -> Ty {
@@ -721,7 +752,7 @@ impl Checker {
                 },
                 _ => "collection".into(),
             },
-            Kind::Plain => match &ty.unit {
+            Kind::Scalar(_) => match &ty.unit {
                 Some(u) => format!("`__{u}` value"),
                 None => "plain value".into(),
             },
@@ -750,12 +781,13 @@ impl Checker {
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.ty_of(value, proofs)
             }
-            ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_) => {
-                Ty::plain(0)
-            }
-            ExprKind::Str(s) => Ty::plain(if s.len() == 1 { 0 } else { 1 }),
+            ExprKind::Int(_) => Ty::scalar(Type::Whole, 0),
+            ExprKind::Bits(_) => Ty::scalar(Type::Bits(0), 0),
+            ExprKind::Bool(_) => Ty::scalar(Type::Flag, 0),
+            ExprKind::Decimal(_) => Ty::scalar(Type::Unknown, 0),
+            ExprKind::Str(s) => Ty::scalar(Type::Character, if s.len() == 1 { 0 } else { 1 }),
             // Never a character, even with one hole (LN-253).
-            ExprKind::Holes { .. } => Ty::plain(1),
+            ExprKind::Holes { .. } => Ty::scalar(Type::Character, 1),
             ExprKind::Null => Ty {
                 kind: Kind::Null,
                 nullable: true,
@@ -887,7 +919,7 @@ impl Checker {
             // An argument's bytes, exactly as long as it is: an array of
             // `byte` whose length is known only when the program runs.
             ExprKind::Call { callee, .. } if callee.norm == "argument" => Ty {
-                kind: Kind::Plain,
+                kind: Kind::Scalar(Type::Byte),
                 nullable: false,
                 dims: Some(1),
                 unit: Some("byte".to_string()),
@@ -909,7 +941,7 @@ impl Checker {
                     // so its result is unknown: no follow-on errors.
                     None => Ty::unknown(),
                     _ => Ty {
-                        kind: Kind::Plain,
+                        kind: Kind::Scalar(Type::Unknown),
                         ..Ty::unknown()
                     },
                 }
@@ -926,17 +958,18 @@ impl Checker {
             ExprKind::Restarts(_)
             | ExprKind::Length { .. }
             | ExprKind::First
-            | ExprKind::Last { .. }
-            | ExprKind::Unary { .. }
-            | ExprKind::Binary { .. }
-            | ExprKind::IsNull { .. } => Ty::plain(0),
+            | ExprKind::Last { .. } => Ty::scalar(Type::Whole, 0),
+            ExprKind::IsNull { .. } => Ty::scalar(Type::Flag, 0),
+            // Their types are the rules' (`types.rs`), checked on the
+            // lowered program (`scalars.rs`).
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } => Ty::scalar(Type::Unknown, 0),
         }
     }
 
     /// The type of a language-provided method's result.
     fn lang_method_ty(&self, receiver: &Expr, m: Method) -> Ty {
         let plain = |unit: Option<&str>, nullable: bool| Ty {
-            kind: Kind::Plain,
+            kind: Kind::Scalar(unit.map_or(Type::Whole, scalar_of_unit)),
             nullable,
             dims: Some(0),
             unit: unit.map(str::to_string),
@@ -1264,7 +1297,7 @@ impl Checker {
         for d in divisions {
             self.division(d);
         }
-        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
         match fold_constant(e, &value_of)? {
             Ok(v) => Some(v),
             Err((span, msg)) => {
@@ -1295,7 +1328,7 @@ impl Checker {
         if bits(self, lhs) || bits(self, rhs) {
             return;
         }
-        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
         if let Some(d) = unproved_division(e, &value_of) {
             self.diags.push(d);
         }
@@ -2993,7 +3026,7 @@ impl Checker {
         }
         let mismatch = match (&want.kind, &got.kind) {
             (Kind::Unknown, _) | (_, Kind::Unknown) => false,
-            (Kind::Plain, Kind::Plain) => false,
+            (Kind::Scalar(_), Kind::Scalar(_)) => false,
             (a, b) => a != b,
         };
 
@@ -4235,7 +4268,7 @@ impl Checker {
             return None;
         };
         let (sizes, _) = self.target_sizes(base)?;
-        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|s| s.int_value);
         let constant = |e: &Expr| fold_constant(e, &value_of).and_then(Result::ok);
         let offset = |e: &Expr| -> Option<i128> {
             match &e.kind {
@@ -4799,7 +4832,7 @@ impl Checker {
         }
         // A character, or one element of text (`line__text[first + 3]`).
         let character = t.dims == Some(0)
-            && t.kind == Kind::Plain
+            && matches!(t.kind, Kind::Scalar(_))
             && t.unit
                 .as_deref()
                 .is_none_or(|u| u == "character" || u == "text");
@@ -5005,7 +5038,7 @@ impl Checker {
                         let got = self.ty_of(receiver, false);
                         let kinds_differ = match (&first.kind, &got.kind) {
                             (Kind::Unknown, _) | (_, Kind::Unknown) => false,
-                            (Kind::Plain, Kind::Plain) => {
+                            (Kind::Scalar(_), Kind::Scalar(_)) => {
                                 first.unit.is_some() && got.unit.is_some() && first.unit != got.unit
                             }
                             (a, b) => a != b,
@@ -5958,7 +5991,7 @@ impl Checker {
 /// or L1002.) `value_of` gives the constants' values.
 pub(crate) fn unproved_division(
     e: &Expr,
-    value_of: &dyn Fn(&str) -> Option<i128>,
+    value_of: &dyn Fn(&Name) -> Option<i128>,
 ) -> Option<Diagnostic> {
     let ExprKind::Binary {
         op: BinOp::Div(Rounding::Exact),
@@ -6016,7 +6049,7 @@ pub(crate) fn constant_divisions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
 /// The engines evaluate the same expression with the same arithmetic.
 pub(crate) fn fold_constant(
     e: &Expr,
-    value_of: &dyn Fn(&str) -> Option<i128>,
+    value_of: &dyn Fn(&Name) -> Option<i128>,
 ) -> Option<Result<i128, (Span, String)>> {
     let fits = |v: i128| i64::try_from(v).is_ok();
     let out_of_range = |v: i128| {
@@ -6027,7 +6060,7 @@ pub(crate) fn fold_constant(
     };
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok().map(Ok),
-        ExprKind::Name(n) => value_of(&n.norm).map(Ok),
+        ExprKind::Name(n) => value_of(n).map(Ok),
         // `to_count(EGGNOG__LITRES_I) + 1`: stripping a unit keeps the value.
         ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
             fold_constant(&args[0], value_of)

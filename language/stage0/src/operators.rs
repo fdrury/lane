@@ -1,8 +1,7 @@
 //! The operators on values: comparison, arithmetic, bit patterns, unit
-//! conversions, and range checks. One definition, used by the VM, native
-//! code generation's sample evaluation (`native/codegen.rs`), and the
-//! checker's scalar folding (`scalars.rs`). Whole-number arithmetic itself
-//! is `semantics.rs`.
+//! conversions, and range checks, as the VM runs them. Their typing rules
+//! (what each gives, and the type errors) are `types.rs`, checked against
+//! these by its tests. Whole-number arithmetic itself is `semantics.rs`.
 
 use crate::ast::{BinOp, Rounding};
 use crate::span::Span;

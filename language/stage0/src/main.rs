@@ -265,10 +265,10 @@ pub fn check_parsed(
     // Every name resolved and every expression typed (LN-320, LN-325),
     // for the checks below; again at the end, once range checks and
     // starting values are in.
-    let table = typed::analyse(&mut program);
+    program.typed = typed::analyse(&mut program);
     // The type errors the VM would stop at every time (R100).
     if certain {
-        let found = scalars::check(&program, &table);
+        let found = scalars::check(&program, &program.typed);
         c.diags.splice(certain_at..certain_at, found);
     }
     // Ranges (R22, R98) are checked on the program as the engines will

@@ -228,7 +228,7 @@ impl Pass {
     }
 
     fn int_of(&self, e: &Expr) -> Option<i128> {
-        let value_of = |n: &str| self.lookup(n).and_then(|v| v.int);
+        let value_of = |n: &Name| self.lookup(&n.norm).and_then(|v| v.int);
         fold_constant(e, &value_of)?.ok()
     }
 

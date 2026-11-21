@@ -28,6 +28,7 @@ use crate::names;
 use crate::operators;
 use crate::process::Process;
 use crate::span::Span;
+use crate::typed::{SymKind, SymbolId, Table};
 use crate::value::{
     self, bits_width, field_ref, label_matches, mask, navigate_mut, program_types, rt, RecordInfo,
     RecordValue, Step, Value, R,
@@ -70,7 +71,7 @@ enum CutKind {
 
 /// One step of a path: `n` indices (popped from the stack), or a field:
 /// its name, and its position in every record type that has a field of
-/// that name, when they agree (`Compiler::field_positions`), so running
+/// that name, from the field's symbol (`typed.rs`), so running
 /// never compares names (LN-358).
 #[derive(Debug, Clone)]
 enum PStep {
@@ -281,16 +282,17 @@ struct ContextLabel {
     leaves: Vec<usize>,
 }
 
-struct Compiler {
+struct Compiler<'p> {
     ir: Ir,
+    /// Every name's symbol (`typed.rs`): names resolve to slots by it.
+    table: &'p Table,
     global_slots: HashMap<String, u32>,
-    scopes: Vec<HashMap<String, u32>>,
+    /// The slot of each local symbol of the function being compiled.
+    locals: HashMap<SymbolId, u32>,
     next_local: u32,
     contexts: Vec<ContextLabel>,
     /// For `return` in the function being compiled: (result slot, ensures).
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
-    /// The function's result name, visible only inside `ensures`.
-    result_name: Option<String>,
     record_index: HashMap<String, u32>,
     record_decls: HashMap<String, RecordDecl>,
     members: HashMap<String, Value>,
@@ -300,9 +302,6 @@ struct Compiler {
     cov: Option<probes::Cover>,
     /// Record types by name, for the fields a set's order names (R103).
     record_infos: HashMap<String, Rc<RecordInfo>>,
-    /// Each field name's position, if every record type that has a field
-    /// of that name has it at the same position (`None` if they differ).
-    field_positions: HashMap<String, Option<u32>>,
 }
 
 pub fn compile(program: &Program) -> Ir {
@@ -340,18 +339,17 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             globals: 0,
             init_entry: 0,
         },
+        table: &program.typed,
         global_slots: HashMap::new(),
-        scopes: Vec::new(),
+        locals: HashMap::new(),
         next_local: 0,
         contexts: Vec::new(),
         ensures: None,
-        result_name: None,
         record_index: HashMap::new(),
         record_decls: HashMap::new(),
         members: types.members,
         texts: types.texts,
         cov,
-        field_positions: field_positions(&record_infos),
         record_infos: record_infos.clone(),
     };
     for item in &program.items {
@@ -398,7 +396,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
     (c.ir, c.cov)
 }
 
-impl Compiler {
+impl Compiler<'_> {
     fn emit(&mut self, op: Op, span: Span) -> usize {
         if self.cov.is_some() {
             self.cov_site(&op, span);
@@ -434,34 +432,37 @@ impl Compiler {
         (self.ir.failures.len() - 1) as u32
     }
 
-    fn declare_local(&mut self, norm: &str) -> u32 {
+    /// A new local slot for the symbol `name` declares.
+    fn declare_local(&mut self, name: &Name) -> u32 {
         let slot = self.next_local;
         self.next_local += 1;
-        self.scopes
-            .last_mut()
-            .expect("scope")
-            .insert(norm.to_string(), slot);
+        self.bind_local(name, slot);
         slot
     }
 
-    fn resolve(&self, norm: &str) -> Slot {
-        for scope in self.scopes.iter().rev() {
-            if let Some(&s) = scope.get(norm) {
-                return Slot::Local(s);
-            }
+    fn bind_local(&mut self, name: &Name, slot: u32) {
+        if let Some(s) = self.table.symbol_of(name) {
+            self.locals.insert(s, slot);
+        }
+    }
+
+    /// The slot of the value `name` refers to, by its symbol.
+    fn resolve(&self, name: &Name) -> Slot {
+        if let Some(&s) = self.table.symbol_of(name).and_then(|s| self.locals.get(&s)) {
+            return Slot::Local(s);
         }
         // The checker has already verified that every name is declared.
-        Slot::Global(*self.global_slots.get(norm).expect("checked name"))
+        Slot::Global(*self.global_slots.get(&name.norm).expect("checked name"))
     }
 
     fn function(&mut self, f: &Function) {
         let index = self.ir.func_index[&f.name.norm] as usize;
         self.ir.funcs[index].entry = self.here();
         self.cov_entry(f);
-        self.scopes = vec![HashMap::new()];
+        self.locals.clear();
         self.next_local = 0;
         for p in &f.params {
-            self.declare_local(&p.name.norm);
+            self.declare_local(&p.name);
         }
         // A single character passed as text is a text of one (R21).
         for (k, p) in f.params.iter().enumerate() {
@@ -497,15 +498,9 @@ impl Compiler {
         self.ensures = if f.ensures.is_empty() {
             None
         } else {
-            let slot = f.result.as_ref().map(|r| {
-                self.scopes.push(HashMap::new());
-                let s = self.declare_local(&r.norm);
-                self.scopes.pop();
-                s
-            });
+            let slot = f.result.as_ref().map(|r| self.declare_local(r));
             Some((slot, f.ensures.clone(), f.name.text.clone()))
         };
-        self.result_name = f.result.as_ref().map(|r| r.norm.clone());
         self.block(&f.body);
         let id = self.failure(
             "L0504",
@@ -526,11 +521,6 @@ impl Compiler {
         if let (true, Some(slot)) = (has_value, slot) {
             self.emit(Op::Set(Slot::Local(slot)), span);
         }
-        let mut scope = HashMap::new();
-        if let (Some(slot), Some(name)) = (slot, self.result_name.clone()) {
-            scope.insert(name, slot);
-        }
-        self.scopes.push(scope);
         self.cov_quiet(true);
         for c in &ensures {
             self.expr(c);
@@ -538,18 +528,15 @@ impl Compiler {
             self.emit(Op::Check(id), c.span);
         }
         self.cov_quiet(false);
-        self.scopes.pop();
         if let (true, Some(slot)) = (has_value, slot) {
             self.emit(Op::Load(Slot::Local(slot)), span);
         }
     }
 
     fn block(&mut self, b: &Block) {
-        self.scopes.push(HashMap::new());
         for s in &b.stmts {
             self.stmt(s);
         }
-        self.scopes.pop();
     }
 
     /// The collection a value name holds, with a set's order (R103),
@@ -674,17 +661,21 @@ impl Compiler {
     /// from, or `None` after pushing the computed value it starts from.
     fn path_parts(&mut self, e: &Expr, steps: &mut Vec<PStep>) -> Option<Slot> {
         match &e.kind {
-            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(&n.norm)),
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(n)),
             ExprKind::Index { base, indices } => {
                 for i in indices {
                     self.expr(i);
                 }
                 steps.push(PStep::Index(indices.len()));
-                Some(self.resolve(&base.norm))
+                Some(self.resolve(base))
             }
             ExprKind::Field { base, field } => {
                 let root = self.path_parts(base, steps);
-                let at = self.field_positions.get(&field.norm).copied().flatten();
+                // The field's position in its record, from its symbol.
+                let at = match self.table.sym(field).map(|s| &s.kind) {
+                    Some(SymKind::Field { position }) => Some(*position),
+                    _ => None,
+                };
                 steps.push(PStep::Field(field.norm.clone(), at));
                 root
             }
@@ -817,10 +808,7 @@ impl Compiler {
                 let slot = self.next_local;
                 self.next_local += 1;
                 self.decl(d, Slot::Local(slot));
-                self.scopes
-                    .last_mut()
-                    .expect("scope")
-                    .insert(d.name.norm.clone(), slot);
+                self.bind_local(&d.name, slot);
             }
             StmtKind::Assign { target, value }
                 if crate::builtins::in_place_method(target, value).is_some() =>
@@ -831,7 +819,7 @@ impl Compiler {
                 for a in args {
                     self.expr(a);
                 }
-                let slot = self.resolve(&x.norm);
+                let slot = self.resolve(x);
                 self.emit(Op::MethodInPlace(slot, m, args.len() as u8), value.span);
             }
             StmtKind::Assign { target, value } => {
@@ -840,12 +828,12 @@ impl Compiler {
                         // `m[key] := value;` (R92): the value, then the key.
                         self.expr(value);
                         self.expr(&indices[0]);
-                        let slot = self.resolve(&base.norm);
+                        let slot = self.resolve(base);
                         self.emit(Op::MapStore(slot), target.span);
                     }
                     ExprKind::Name(n) => {
                         self.expr(value);
-                        let slot = self.resolve(&n.norm);
+                        let slot = self.resolve(n);
                         self.emit(Op::Store(slot), target.span);
                     }
                     ExprKind::View { .. } => {
@@ -857,7 +845,7 @@ impl Compiler {
                             self.expr(i);
                         }
                         self.expr(value);
-                        let slot = self.resolve(&base.norm);
+                        let slot = self.resolve(base);
                         self.emit(Op::StoreIndex(slot, indices.len() as u8), target.span);
                     }
                     _ => {
@@ -876,7 +864,7 @@ impl Compiler {
             StmtKind::AssignList { target, init } => match &target.kind {
                 ExprKind::Name(n) => {
                     self.list_value(target, init, s.span);
-                    let slot = self.resolve(&n.norm);
+                    let slot = self.resolve(n);
                     self.emit(Op::Store(slot), target.span);
                 }
                 ExprKind::View { .. } => {
@@ -889,7 +877,7 @@ impl Compiler {
                         self.expr(i);
                     }
                     self.list_value(target, init, s.span);
-                    let slot = self.resolve(&base.norm);
+                    let slot = self.resolve(base);
                     self.emit(Op::StoreIndex(slot, indices.len() as u8), target.span);
                 }
                 _ => {
@@ -1071,14 +1059,11 @@ impl Compiler {
                     let item = self.next_local;
                     self.next_local += 1;
                     self.emit(Op::Set(Slot::Local(item)), fe.item.span);
-                    let mut scope = HashMap::new();
-                    scope.insert(fe.item.norm.clone(), item);
-                    self.scopes.push(scope);
+                    self.bind_local(&fe.item, item);
                     if let Some(d) = default {
                         self.block(d);
                         to_end.push(self.emit(Op::Jump(0), d.close));
                     }
-                    self.scopes.pop();
                 } else {
                     for (k, arm) in arms.iter().enumerate() {
                         self.cov_condition(&arm.cond, || crate::taster::DecisionKind::Arm {
@@ -1118,7 +1103,7 @@ impl Compiler {
     /// is evaluated first, then the arguments.
     fn method(&mut self, receiver: &Expr, m: Method, args: &[Expr], span: Span) {
         let at = match &receiver.kind {
-            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(&n.norm)),
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(n)),
             _ => {
                 self.expr(receiver);
                 None
@@ -1248,7 +1233,7 @@ impl Compiler {
                 if let Some(v) = self.members.get(&n.norm).cloned() {
                     self.constant(v, e.span);
                 } else {
-                    let slot = self.resolve(&n.norm);
+                    let slot = self.resolve(n);
                     self.emit(Op::Load(slot), e.span);
                 }
             }
@@ -1278,7 +1263,7 @@ impl Compiler {
                 // followed last.
                 let op = match &base.kind {
                     ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
-                        Some(Op::ViewAt(self.resolve(&n.norm), 0))
+                        Some(Op::ViewAt(self.resolve(n), 0))
                     }
                     ExprKind::Index { base: b, .. } if self.is_collection(&b.norm) => None,
                     ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::Element { .. } => {
@@ -1341,26 +1326,26 @@ impl Compiler {
             ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
                 // `m[key]`: the value, or null (R92).
                 self.expr(&indices[0]);
-                let slot = self.resolve(&base.norm);
+                let slot = self.resolve(base);
                 self.emit(Op::MapLoad(slot), e.span);
             }
             ExprKind::Index { base, indices } => {
                 for i in indices {
                     self.expr(i);
                 }
-                let slot = self.resolve(&base.norm);
+                let slot = self.resolve(base);
                 self.emit(Op::LoadIndex(slot, indices.len() as u8), e.span);
             }
             ExprKind::Length { base, used } => match &base.kind {
                 ExprKind::Name(n) => {
-                    let slot = self.resolve(&n.norm);
+                    let slot = self.resolve(n);
                     self.emit(Op::LengthOf(slot, 0, *used), e.span);
                 }
                 ExprKind::Index { base: arr, indices } => {
                     for i in indices {
                         self.expr(i);
                     }
-                    let slot = self.resolve(&arr.norm);
+                    let slot = self.resolve(arr);
                     self.emit(Op::LengthOf(slot, indices.len() as u8, *used), e.span);
                 }
                 _ => {
@@ -2159,25 +2144,6 @@ fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v
         }
     }
     Ok(v)
-}
-
-/// Each field name's position, if every record type that has a field of
-/// that name has it at the same position.
-fn field_positions(records: &HashMap<String, Rc<RecordInfo>>) -> HashMap<String, Option<u32>> {
-    let mut at: HashMap<String, Option<u32>> = HashMap::new();
-    for info in records.values() {
-        for (k, f) in info.fields.iter().enumerate() {
-            let k = u32::try_from(k).ok();
-            at.entry(f.clone())
-                .and_modify(|seen| {
-                    if *seen != k {
-                        *seen = None;
-                    }
-                })
-                .or_insert(k);
-        }
-    }
-    at
 }
 
 /// Field `f` of a record, by its position `at` when compiling found one.

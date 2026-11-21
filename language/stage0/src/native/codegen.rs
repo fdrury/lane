@@ -1,18 +1,18 @@
 //! Lane to x86-64: static types and template code generation.
 //!
 //! The checked syntax tree is compiled in one pass. Each value's machine
-//! type is known at compile time (see `README.md` in this folder): it comes
-//! from the value's declaration (its initializer, as in `lane run`) and,
-//! for parameters, from the name. Every operation is emitted from one fixed
-//! template, with its run-time check, so the output can be read against
-//! the source line by line.
+//! type is known at compile time (see `README.md` in this folder): every
+//! name is found by its symbol and every declaration's type is read from
+//! the type table (`typed.rs`), and the machine type is the static type's
+//! (`sc_of`). Every operation is emitted from one fixed template, with its
+//! run-time check, so the output can be read against the source line by
+//! line.
 //!
 //! Semantics follow the Lane VM (`vm.rs`). Where the VM would stop with a
 //! type error (L1010, L1017) that is decided by types alone, nothing is
 //! compiled: the checker reports it (L0834), or the build stops with the
-//! VM's message, computed here by asking the reference semantics
-//! (`operators::binary` and friends) about sample values of the static
-//! types. Code that can never run, such as a check that can't fail, isn't
+//! VM's message, given by the typing rules of the operators (`types.rs`,
+//! pure functions of types). Code that can never run, such as a check that can't fail, isn't
 //! emitted (R100); every instruction is tagged with the source line or
 //! the inserted code it belongs to, for `lane build --listing`
 //! (`listing.rs`).
@@ -53,11 +53,12 @@ use crate::builtins::Method;
 use crate::collections::SortKey;
 use crate::diag::{render_human, Diagnostic};
 use crate::names::{self, CollKind};
-use crate::operators;
 use crate::ranges::Obligation;
 use crate::semantics::Fault;
 use crate::span::Span;
-use crate::value::{self, mask, Value};
+use crate::typed::{SymKind, SymbolId, Table};
+use crate::types::{self, Operand, Type};
+use crate::value::mask;
 
 use Reg::*;
 use Width::*;
@@ -69,6 +70,8 @@ type ViewProof = (Option<String>, Option<String>);
 const OS_STACK_BYTES: u64 = 0x4_0000;
 /// Largest stack frame or array the back end accepts.
 const MAX_OBJECT: u64 = 0x6000_0000;
+/// The key of a name with no symbol (none in a checked program).
+const NO_SYMBOL: SymbolId = SymbolId::MAX;
 
 // ---------------------------------------------------------------------------
 // Static types
@@ -110,43 +113,39 @@ impl Sc {
         matches!(self, Sc::Agg(..))
     }
 
-    /// A value of this type, for asking the reference semantics (never
-    /// asked for values kept in memory).
-    fn sample(self, lit: Option<u64>) -> Value {
+    /// What the typing rules (`types.rs`) see for a value of this type,
+    /// with a bit-pattern literal's value. A value kept in memory is
+    /// compared and stored by code of its own, never by the rules: it is
+    /// `null` to them, which they let through.
+    fn operand(self, lit: Option<u64>) -> Operand {
         match self {
-            Sc::Int => Value::Int(1),
-            Sc::Char => Value::Char(b'a'),
-            Sc::Bool => Value::Bool(true),
-            Sc::Bits(width) => Value::Bits {
-                value: lit.unwrap_or(0),
+            Sc::Int => Operand::Whole,
+            Sc::Char => Operand::Character,
+            Sc::Bool => Operand::Flag,
+            Sc::Bits(width) => Operand::Bits {
                 width,
+                literal: lit,
             },
-            Sc::Choice(_) => Value::Choice {
-                index: 0,
-                member: Rc::from(""),
-            },
-            Sc::Agg(..) => Value::Null,
+            Sc::Choice(_) => Operand::Choice,
+            Sc::Agg(..) => Operand::Null,
         }
     }
 
-    fn of(v: &Value) -> Option<Sc> {
-        match v {
-            Value::Int(_) => Some(Sc::Int),
-            Value::Char(_) => Some(Sc::Char),
-            Value::Bool(_) => Some(Sc::Bool),
-            Value::Bits { width, .. } => Some(Sc::Bits(*width)),
-            Value::Array(_)
-            | Value::Null
-            | Value::Choice { .. }
-            | Value::Record(_)
-            | Value::Collection(_) => None,
+    /// The type of a single value the rules give.
+    fn of(o: Operand) -> Option<Sc> {
+        match o {
+            Operand::Whole => Some(Sc::Int),
+            Operand::Character => Some(Sc::Char),
+            Operand::Flag => Some(Sc::Bool),
+            Operand::Bits { width, .. } => Some(Sc::Bits(width)),
+            _ => None,
         }
     }
 
     fn kind(self) -> &'static str {
         match self {
             Sc::Agg(..) => "record",
-            other => other.sample(None).kind(),
+            other => other.operand(None).kind(),
         }
     }
 
@@ -551,13 +550,16 @@ struct FnState<'p> {
     name: String,
     frame: u64,
     out_words: u32,
-    scopes: Vec<HashMap<String, VarInfo>>,
+    /// Each block's values, by symbol (`typed.rs`).
+    scopes: Vec<HashMap<SymbolId, VarInfo>>,
     contexts: Vec<Ctx>,
     stubs: Vec<Stub>,
     /// Compiling module-level declarations: they go to static memory.
     is_init: bool,
     result: Option<Ty>,
     result_name: Option<String>,
+    /// The result as `ensures` names it.
+    result_sym: Option<SymbolId>,
     /// A record or nullable result, from the function's name.
     result_agg: Option<Sc>,
     result_slot: Option<Loc>,
@@ -620,7 +622,10 @@ struct Cg<'p> {
     files: Vec<(String, String)>,
     funcs: Vec<FnEntry<'p>>,
     fn_index: HashMap<String, usize>,
-    globals: HashMap<String, VarInfo>,
+    /// Module-level values, by symbol.
+    globals: HashMap<SymbolId, VarInfo>,
+    /// Every name's symbol and every expression's type (`typed.rs`).
+    table: &'p Table,
     f: FnState<'p>,
     records: HashMap<Vec<u8>, Symbol>,
     strings: HashMap<Vec<u8>, Symbol>,
@@ -739,6 +744,7 @@ pub fn build_files_for(
         funcs: Vec::new(),
         fn_index: HashMap::new(),
         globals: HashMap::new(),
+        table: &program.typed,
         f: FnState::default(),
         records: HashMap::new(),
         strings: HashMap::new(),
@@ -1120,6 +1126,40 @@ impl<'p> Cg<'p> {
         plain_unit(unit, name)
     }
 
+    /// The machine type of a single value of static type `t`: `None` for
+    /// an array, a collection, or no value.
+    fn sc_of(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
+        Ok(Some(match t {
+            Type::Whole => Sc::Int,
+            Type::Character => Sc::Char,
+            Type::Flag => Sc::Bool,
+            Type::Bits(w) => Sc::Bits(*w),
+            // A byte (raw data, LN-246) is held as an 8-bit pattern.
+            Type::Byte => Sc::Bits(8),
+            Type::Choice(c) => match self.choice_ids.get(&**c) {
+                Some(&id) => Sc::Choice(id),
+                None => return Ok(None),
+            },
+            Type::Record(r) => return self.record_type(r, at),
+            Type::Nullable(b) => match self.sc_of(b, at)? {
+                Some(b) => self.nullable(b),
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        }))
+    }
+
+    /// The element type a declared name has in the type table.
+    fn declared_elem(&mut self, name: &Name) -> CR<Option<Sc>> {
+        let Some(t) = self.table.sym(name).map(|s| s.ty.clone()) else {
+            return Ok(None);
+        };
+        match &t {
+            Type::Array(e, _) => self.sc_of(e, name.span),
+            t => self.sc_of(t, name.span),
+        }
+    }
+
     /// The type of a parameter, from its name. Names that say nothing are
     /// whole numbers.
     fn param_ty(&mut self, p: &Param) -> CR<Ty> {
@@ -1426,17 +1466,34 @@ impl<'p> Cg<'p> {
         }
     }
 
-    fn lookup(&self, norm: &str) -> Option<&VarInfo> {
+    /// The value `n` names, by its symbol.
+    fn lookup(&self, n: &Name) -> Option<&VarInfo> {
+        let s = self.table.symbol_of(n)?;
         for scope in self.f.scopes.iter().rev() {
-            if let Some(v) = scope.get(norm) {
+            if let Some(v) = scope.get(&s) {
                 return Some(v);
             }
         }
-        self.globals.get(norm)
+        self.globals.get(&s)
+    }
+
+    /// The symbol `n` names (`NO_SYMBOL` if none).
+    fn sym(&self, n: &Name) -> SymbolId {
+        self.table.symbol_of(n).unwrap_or(NO_SYMBOL)
+    }
+
+    /// The choice member `n` names: its choice and position (R80).
+    fn member(&self, n: &Name) -> Option<(u16, u32)> {
+        let s = self.table.sym(n)?;
+        let SymKind::Member { position } = s.kind else {
+            return None;
+        };
+        let choice = &self.table.symbol(s.owner?).norm;
+        Some((*self.choice_ids.get(choice)?, position))
     }
 
     fn var(&self, n: &Name) -> CR<VarInfo> {
-        self.lookup(&n.norm).cloned().ok_or_else(|| {
+        self.lookup(n).cloned().ok_or_else(|| {
             unsupported(
                 n.span,
                 format!(
@@ -1449,12 +1506,15 @@ impl<'p> Cg<'p> {
     }
 
     fn declare(&mut self, name: &Name, info: VarInfo) {
+        let Some(s) = self.table.symbol_of(name) else {
+            return;
+        };
         match self.f.scopes.last_mut() {
             Some(scope) => {
-                scope.insert(name.norm.clone(), info);
+                scope.insert(s, info);
             }
             None => {
-                self.globals.insert(name.norm.clone(), info);
+                self.globals.insert(s, info);
             }
         }
     }
@@ -1528,6 +1588,7 @@ impl<'p> Cg<'p> {
             scopes: vec![HashMap::new()],
             ensures: &f.ensures,
             result_name: f.result.as_ref().map(|r| r.norm.clone()),
+            result_sym: f.result.as_ref().and_then(|r| self.table.symbol_of(r)),
             result_agg,
             ..FnState::default()
         };
@@ -1661,6 +1722,15 @@ impl<'p> Cg<'p> {
         e.stack = stack;
         e.result = self.f.result.clone();
         e.status = Status::Done;
+        // No `return` compiled (each one is after a statement that always
+        // stops): a single value's type is in the type table.
+        if f.result.is_some() && self.funcs[idx].result.is_none() {
+            let t = self.table.sym(&f.name).map(|s| s.ty.clone());
+            if let Some(sc) = t.map_or(Ok(None), |t| self.sc_of(&t, f.name.span))? {
+                self.funcs[idx].result = Some(Ty::S(sc));
+            }
+        }
+        let e = &mut self.funcs[idx];
         if f.result.is_some() && e.result.is_none() {
             return Err(unsupported(
                 f.name.span,
@@ -2080,7 +2150,7 @@ impl<'p> Cg<'p> {
             };
             let mut scope = HashMap::new();
             scope.insert(
-                fe.item.norm.clone(),
+                self.sym(&fe.item),
                 VarInfo {
                     var,
                     global: false,
@@ -2316,7 +2386,7 @@ impl<'p> Cg<'p> {
                     }
                 };
                 self.a.store(W64, slot.mem(0), Rax);
-                if let Some(name) = self.f.result_name.clone() {
+                if let Some(name) = self.f.result_sym {
                     scope.insert(
                         name,
                         VarInfo {
@@ -2353,7 +2423,7 @@ impl<'p> Cg<'p> {
 
     /// The value of constant arithmetic, folded as the checker folds it.
     fn fold(&self, e: &Expr) -> Option<i128> {
-        let value_of = |norm: &str| self.lookup(norm).and_then(|v| v.konst);
+        let value_of = |n: &Name| self.lookup(n).and_then(|v| v.konst);
         crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
     }
 
@@ -2567,7 +2637,8 @@ impl<'p> Cg<'p> {
                     Some(Implied::Coll(_)) => {
                         return Err(unsupported(d.name.span, "a collection is not an array"))
                     }
-                    None => list_elem_guess(d.value()),
+                    // A name without a unit: its type is its value's.
+                    None => self.declared_elem(&d.name)?.unwrap_or(Sc::Int),
                 };
                 let r = self.alloc_array(elem, &dims, d.span)?;
                 let mut index = 0u64;
@@ -2599,7 +2670,7 @@ impl<'p> Cg<'p> {
     /// sizing bit-pattern literals as the VM does.
     fn decl_scalar(&mut self, d: &Decl, v: Val) -> CR<Sc> {
         if let Some(Implied::Sc(Sc::Bits(w))) = self.implied(&d.name, d.name.span)? {
-            value::size_bits(v.sc.sample(v.lit), w, d.span).map_err(type_error)?;
+            types::size_bits(v.sc.operand(v.lit), w).map_err(|f| type_error(f.at(d.span)))?;
             self.fit_check(v, w, d.span);
             return Ok(Sc::Bits(w));
         }
@@ -2659,7 +2730,8 @@ impl<'p> Cg<'p> {
                 let sc = match elem {
                     // A name without a unit takes the width of its first item.
                     Sc::Bits(w) if w != 0 => {
-                        value::size_bits(v.sc.sample(v.lit), w, e.span).map_err(type_error)?;
+                        types::size_bits(v.sc.operand(v.lit), w)
+                            .map_err(|f| type_error(f.at(e.span)))?;
                         self.fit_check(v, w, span);
                         elem
                     }
@@ -3118,8 +3190,8 @@ impl<'p> Cg<'p> {
     /// The VM's assignment rules for a scalar (`store_into`), with the
     /// value in rax.
     fn store_check(&mut self, target: Sc, v: Val, span: Span) -> CR<()> {
-        let mut t = target.sample(None);
-        value::store_into(&mut t, v.sc.sample(v.lit), span).map_err(type_error)?;
+        types::store(target.operand(None), v.sc.operand(v.lit))
+            .map_err(|f| type_error(f.at(span)))?;
         if let Sc::Bits(w) = target {
             if w == 0 && v.sc == Sc::Bits(0) && v.lit.is_none() {
                 // Only 0 fits in a width-0 pattern (VM: `size_bits`).
@@ -3585,19 +3657,19 @@ impl<'p> Cg<'p> {
         };
         Ok(match &e.kind {
             ExprKind::Name(n) => {
-                if self.members.contains_key(&n.norm) {
+                if self.member(n).is_some() {
                     return Ok(Shape::Scalar);
                 }
-                match self.lookup(&n.norm).map(|v| &v.var) {
+                match self.lookup(n).map(|v| &v.var) {
                     Some(Var::Array(_)) => Shape::Array,
                     Some(Var::Obj(o)) => Shape::Obj(o.sc),
                     Some(Var::Coll(c)) => Shape::Coll(c.ty),
                     _ => Shape::Scalar,
                 }
             }
-            ExprKind::Index { base, .. } if self.is_coll_name(&base.norm) => {
+            ExprKind::Index { base, .. } if self.is_coll_name(base) => {
                 // `m[key]`: the value, or null (R92).
-                let c = self.coll_ty_of(&base.norm).expect("a collection");
+                let c = self.coll_ty_of(base).expect("a collection");
                 Shape::Obj(self.nullable(c.value))
             }
             ExprKind::MethodCall {
@@ -3607,7 +3679,7 @@ impl<'p> Cg<'p> {
                 self.lang_shape(m, receiver)?
             }
             ExprKind::View { .. } => Shape::Array,
-            ExprKind::Index { base, indices } => match self.lookup(&base.norm).map(|v| &v.var) {
+            ExprKind::Index { base, indices } => match self.lookup(base).map(|v| &v.var) {
                 Some(Var::Array(r)) if indices.len() < r.dims.len() => Shape::Array,
                 Some(Var::Array(r)) => of(r.elem),
                 _ => Shape::Scalar,
@@ -3953,7 +4025,7 @@ impl<'p> Cg<'p> {
     fn obj(&mut self, e: &'p Expr) -> CR<ObjRef> {
         let not = || unsupported(e.span, "a record or nullable value is needed here");
         match &e.kind {
-            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => match self.var(n)?.var {
+            ExprKind::Name(n) if !self.member(n).is_some() => match self.var(n)?.var {
                 Var::Obj(o) => Ok(o),
                 _ => Err(not()),
             },
@@ -4066,7 +4138,7 @@ impl<'p> Cg<'p> {
     /// type must match, as for declarations.
     fn init_check(&mut self, want: Sc, v: Val, span: Span) -> CR<()> {
         if let (Sc::Bits(w), Sc::Bits(_)) = (want, v.sc) {
-            value::size_bits(v.sc.sample(v.lit), w, span).map_err(type_error)?;
+            types::size_bits(v.sc.operand(v.lit), w).map_err(|f| type_error(f.at(span)))?;
             self.fit_check(v, w, span);
             return Ok(());
         }
@@ -4192,7 +4264,7 @@ impl<'p> Cg<'p> {
                     self.lang_obj(e, Some(dst))?;
                     return Ok(());
                 }
-                ExprKind::Index { base, indices } if exact && self.is_coll_name(&base.norm) => {
+                ExprKind::Index { base, indices } if exact && self.is_coll_name(base) => {
                     let Var::Coll(c) = self.var(base)?.var else {
                         unreachable!("a collection")
                     };
@@ -4717,7 +4789,7 @@ impl<'p> Cg<'p> {
     }
 
     fn arg_is_global(&self, arg: &Expr) -> bool {
-        root(arg).is_some_and(|base| self.lookup(&base.norm).is_some_and(|v| v.global))
+        root(arg).is_some_and(|base| self.lookup(base).is_some_and(|v| v.global))
     }
 
     // ----- expressions -------------------------------------------------------
@@ -4820,7 +4892,7 @@ impl<'p> Cg<'p> {
                 Ok(Val::of(Sc::Char))
             }
             ExprKind::Name(n) => {
-                if let Some(&(id, k)) = self.members.get(&n.norm) {
+                if let Some((id, k)) = self.member(n) {
                     // A choice member: its position (R80).
                     self.imm(Rax, k as i64);
                     return Ok(Val::of(Sc::Choice(id)));
@@ -4838,7 +4910,7 @@ impl<'p> Cg<'p> {
                     Var::Coll(_) => Err(unsupported(e.span, "a collection can't be used here")),
                 }
             }
-            ExprKind::Index { base, .. } if self.is_coll_name(&base.norm) => {
+            ExprKind::Index { base, .. } if self.is_coll_name(base) => {
                 // A map's value, known present here.
                 let o = self.obj(e)?;
                 self.addr_of(Rax, o.base);
@@ -5066,15 +5138,10 @@ impl<'p> Cg<'p> {
                     }
                     return Ok(Val::of(Sc::Bool));
                 }
-                return Err(self.sample_error(
-                    op,
-                    Value::array(vec![]),
-                    Value::array(vec![]),
-                    span,
-                ));
+                return Err(self.type_fault(op, Operand::Array, Operand::Array, span));
             }
             let r = self.expr(rhs)?;
-            return Err(self.sample_error(op, Value::array(vec![]), r.sc.sample(r.lit), span));
+            return Err(self.type_fault(op, Operand::Array, r.sc.operand(r.lit), span));
         }
         let l = self.expr(lhs)?;
         let t = self.temp();
@@ -5121,15 +5188,10 @@ impl<'p> Cg<'p> {
         Ok(Val::of(Sc::Bool))
     }
 
-    /// The error the VM reports for `op` on these values.
-    fn sample_error(&self, op: BinOp, l: Value, r: Value, span: Span) -> CErr {
-        let e = if matches!(op, BinOp::And | BinOp::Or) {
-            operators::bits_op(op, l, r, span)
-        } else {
-            operators::binary(op, l, r, span)
-        };
-        match e {
-            Err(d) => type_error(d),
+    /// The error the VM reports for `op` on operands of these types.
+    fn type_fault(&self, op: BinOp, l: Operand, r: Operand, span: Span) -> CErr {
+        match binary_rule(op, l, r) {
+            Err(f) => type_error(f.at(span)),
             Ok(_) => unsupported(span, format!("`{}` on these values", op.symbol())),
         }
     }
@@ -5144,17 +5206,12 @@ impl<'p> Cg<'p> {
         let (l, t) = left.expect("left operand");
         if self.is_array(rhs)? {
             self.arr(rhs)?;
-            return Err(self.sample_error(op, l.sc.sample(l.lit), Value::array(vec![]), span));
+            return Err(self.type_fault(op, l.sc.operand(l.lit), Operand::Array, span));
         }
         let r = self.expr(rhs)?;
-        let (ls, rs) = (l.sc.sample(l.lit), r.sc.sample(r.lit));
-        let result = if matches!(op, BinOp::And | BinOp::Or) {
-            operators::bits_op(op, ls, rs, span)
-        } else {
-            operators::binary(op, ls, rs, span)
-        };
-        let result = result.map_err(type_error)?;
-        let rsc = Sc::of(&result).ok_or_else(|| unsupported(span, "unexpected array result"))?;
+        let result = binary_rule(op, l.sc.operand(l.lit), r.sc.operand(r.lit))
+            .map_err(|f| type_error(f.at(span)))?;
+        let rsc = Sc::of(result).ok_or_else(|| unsupported(span, "unexpected array result"))?;
         self.a.mov_rr(W64, Rcx, Rax);
         self.a.load(W64, Rax, t.mem(0));
         match (l.sc, r.sc) {
@@ -5608,11 +5665,12 @@ impl<'p> Cg<'p> {
                 a => Err(expected("a character", a)),
             },
             "minimum" | "maximum" => {
-                let sample = |a: &Arg| match a {
-                    Arg::S(v, _) => v.sc.sample(v.lit),
-                    Arg::A => Value::array(vec![]),
+                let operand = |a: &Arg| match a {
+                    Arg::S(v, _) => v.sc.operand(v.lit),
+                    Arg::A => Operand::Array,
                 };
-                operators::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(type_error)?;
+                types::less(operand(&vals[0]), operand(&vals[1]))
+                    .map_err(|f| type_error(f.at(span)))?;
                 let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {
                     unreachable!("less accepts scalars only")
                 };
@@ -5759,6 +5817,16 @@ fn params_dims(ty: &Ty) -> usize {
     }
 }
 
+/// The rule for `op` (`and` and `or` here are on bit patterns: on
+/// conditions they stop early and are compiled apart).
+fn binary_rule(op: BinOp, l: Operand, r: Operand) -> types::Rule {
+    if matches!(op, BinOp::And | BinOp::Or) {
+        types::bits(op, l, r)
+    } else {
+        types::binary(op, l, r)
+    }
+}
+
 fn is_shift(op: BinOp) -> bool {
     matches!(
         op,
@@ -5776,19 +5844,6 @@ fn negate(c: Cond) -> Cond {
 
 /// The element type of a `{ ... }` list whose name says nothing: that of
 /// its first item.
-fn list_elem_guess(init: &Init) -> Sc {
-    match init {
-        Init::List { items, .. } => items.first().map_or(Sc::Int, list_elem_guess),
-        Init::Fill { .. } => Sc::Int,
-        Init::Expr(e) => match &e.kind {
-            ExprKind::Str(s) if s.len() == 1 => Sc::Char,
-            ExprKind::Bool(_) => Sc::Bool,
-            ExprKind::Bits(_) => Sc::Bits(0),
-            _ => Sc::Int,
-        },
-    }
-}
-
 /// The variable a place starts from: `x`, `x[i]`, `x.f[i].g`.
 fn root(e: &Expr) -> Option<&Name> {
     match &e.kind {

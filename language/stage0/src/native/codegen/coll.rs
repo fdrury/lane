@@ -604,12 +604,12 @@ impl<'p> Cg<'p> {
         }
     }
 
-    pub(super) fn is_coll_name(&self, norm: &str) -> bool {
-        self.coll_ty_of(norm).is_some()
+    pub(super) fn is_coll_name(&self, n: &Name) -> bool {
+        self.coll_ty_of(n).is_some()
     }
 
-    pub(super) fn coll_ty_of(&self, norm: &str) -> Option<CollTy> {
-        match self.lookup(norm).map(|v| &v.var) {
+    pub(super) fn coll_ty_of(&self, n: &Name) -> Option<CollTy> {
+        match self.lookup(n).map(|v| &v.var) {
             Some(Var::Coll(c)) => Some(c.ty),
             _ => None,
         }
@@ -1407,7 +1407,7 @@ impl<'p> Cg<'p> {
         };
         let mut scope = HashMap::new();
         scope.insert(
-            fe.item.norm.clone(),
+            self.sym(&fe.item),
             VarInfo {
                 var,
                 global: false,

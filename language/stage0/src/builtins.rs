@@ -318,7 +318,7 @@ use crate::span::Span;
 use crate::value::{mask, rt, RecordInfo, Value, R};
 
 /// A built-in, as the VM runs it (LN-355): one table and one
-/// implementation, which native code's sample evaluation shares.
+/// implementation. Their typing rules are `types::builtin`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
     ReadFile,

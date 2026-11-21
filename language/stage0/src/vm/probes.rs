@@ -193,7 +193,7 @@ fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
     })
 }
 
-impl Compiler {
+impl Compiler<'_> {
     /// Add an instruction with no inserted check of its own: a probe, or
     /// compiler glue (restart counters, a for-each's position, `last`).
     pub(super) fn emit_plain(&mut self, op: Op, span: Span) -> usize {

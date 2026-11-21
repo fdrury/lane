@@ -1,9 +1,9 @@
 //! Values as the engines hold them, and the rules for storing them.
 //!
-//! The VM (`vm.rs`), the built-ins (`builtins.rs`), the collections, the
-//! process interface, and native code generation's sample evaluation all
-//! use these, so a value means one thing everywhere. The operators on
-//! values are in `operators.rs`.
+//! The VM (`vm.rs`), the built-ins (`builtins.rs`), the collections, and
+//! the process interface all use these, so a value means one thing
+//! everywhere. The operators on values are in `operators.rs`; the typing
+//! rules of storing are `types.rs`.
 
 use std::collections::HashMap;
 use std::rc::Rc;

@@ -424,10 +424,13 @@ standard output, writes the record to standard error, and exits with 70.
 Type errors that the VM finds while running (L1010, L1017: `"a" + 1`, a
 number as a condition, `+` on bit patterns) depend only on types here,
 so they are never compiled into a stop, code with no other path (R100).
-The checker reports the ones certain from the program, L0834, asking the
-VM's own semantics (`Interp::binary`, `store_into`, `size_bits`) about
-sample values of the static types (`scalars.rs`); any other is a build
-error here, with the VM's message (`Interp::binary` asked the same way).
+The checker reports the ones certain from the names' units and the
+literals, L0834 (`scalars.rs`); any other is a build error here, with the
+VM's message. Both take it from the typing rules of the operators,
+storing and the built-ins (`types.rs`), pure functions of types that the
+tests check against the VM's own operators; nothing evaluates a sample
+value. Names are found by their symbols, and a declaration's type is
+read from the type table (`typed.rs`).
 A length or size known when compiling not to fit (L1011, L0620, a
 literal beyond 64 bits) is still a compiled stop at the same point as
 the VM's, and the code after it is not compiled.

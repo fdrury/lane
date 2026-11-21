@@ -973,7 +973,7 @@ impl<'p> Typer<'p> {
     }
 
     fn fold(&self, e: &Expr) -> Option<i128> {
-        let value_of = |n: &str| self.value_of(n);
+        let value_of = |n: &Name| self.value_of(&n.norm);
         crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
     }
 

@@ -73,6 +73,7 @@ use crate::diag::{Diagnostic, Severity};
 use crate::names::{self, CollKind};
 use crate::semantics;
 use crate::span::Span;
+use crate::typed::{SymbolId, Table};
 use crate::units::show;
 
 /// The "array" `argument_count()` is the length of, in relational bounds.
@@ -348,15 +349,9 @@ fn record_unit(norm: &str) -> Option<String> {
     Some(names::nullable_base(unit).unwrap_or_else(|| unit.to_string()))
 }
 
-type Key = (u16, u32, u32);
-
-fn key(s: Span) -> Key {
-    (s.file, s.line, s.col)
-}
-
 /// Fold a constant expression (R22: range bounds are folded when
-/// compiling).
-fn fold(e: &Expr, consts: &dyn Fn(&str) -> Option<i128>) -> Option<i128> {
+/// compiling). `consts` gives a constant's value by its name.
+fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
     match &e.kind {
         ExprKind::Int(s) => s.parse::<i128>().ok(),
         ExprKind::Unary {
@@ -375,7 +370,7 @@ fn fold(e: &Expr, consts: &dyn Fn(&str) -> Option<i128>) -> Option<i128> {
                 _ => None,
             }
         }
-        ExprKind::Name(n) => consts(&n.norm),
+        ExprKind::Name(n) => consts(n),
         ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
             fold(&args[0], consts)
         }
@@ -955,12 +950,6 @@ struct Site<'p> {
     what: String,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Bind {
-    Var(usize),
-    Ctx(usize),
-}
-
 struct Fa<'p, 'g> {
     g: &'g Globals,
     title: String,
@@ -969,9 +958,13 @@ struct Fa<'p, 'g> {
     vars: Vec<Var<'p>>,
     ctxs: Vec<Ctx<'p>>,
     sites: Vec<Site<'p>>,
-    bind: HashMap<Key, Bind>,
-    scopes: Vec<HashMap<String, usize>>,
-    consts: Vec<HashMap<String, i128>>,
+    /// Every name's symbol (`typed.rs`).
+    table: &'p Table,
+    /// The variable each local symbol is, and the context.
+    sym_vars: HashMap<SymbolId, usize>,
+    sym_ctxs: HashMap<SymbolId, usize>,
+    /// Local constants' values, by symbol.
+    consts: HashMap<SymbolId, i128>,
     stack: Vec<usize>,
     r: Vec<Option<Iv>>,
     frozen: Vec<bool>,
@@ -1002,18 +995,19 @@ struct Fa<'p, 'g> {
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
-    fn new(g: &'g Globals, title: String, span: Span, quiet: bool) -> Self {
+    fn new(g: &'g Globals, table: &'p Table, title: String, span: Span, quiet: bool) -> Self {
         Fa {
             g,
+            table,
             title,
             span,
             result: None,
             vars: Vec::new(),
             ctxs: Vec::new(),
             sites: Vec::new(),
-            bind: HashMap::new(),
-            scopes: vec![HashMap::new()],
-            consts: vec![HashMap::new()],
+            sym_vars: HashMap::new(),
+            sym_ctxs: HashMap::new(),
+            consts: HashMap::new(),
             stack: Vec::new(),
             r: Vec::new(),
             frozen: Vec::new(),
@@ -1032,45 +1026,36 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    fn const_of(&self, norm: &str) -> Option<i128> {
-        for c in self.consts.iter().rev() {
-            if let Some(v) = c.get(norm) {
-                return Some(*v);
-            }
+    fn const_of(&self, n: &Name) -> Option<i128> {
+        if let Some(v) = self.table.symbol_of(n).and_then(|s| self.consts.get(&s)) {
+            return Some(*v);
         }
-        self.g.consts.get(norm).copied()
+        self.g.consts.get(&n.norm).copied()
     }
 
     fn fold(&self, e: &Expr) -> Option<i128> {
         fold(e, &|n| self.const_of(n))
     }
 
-    fn lookup(&self, norm: &str) -> Option<usize> {
-        self.scopes.iter().rev().find_map(|s| s.get(norm).copied())
-    }
-
+    /// The local variable `n` names, by its symbol.
     fn var_of(&self, n: &Name) -> Option<usize> {
-        match self.bind.get(&key(n.span)) {
-            Some(Bind::Var(v)) => Some(*v),
-            _ => None,
-        }
+        let s = self.table.symbol_of(n)?;
+        self.sym_vars.get(&s).copied()
     }
 
+    /// The context `n` names, by its symbol.
     fn ctx_of(&self, n: &Name) -> Option<usize> {
-        match self.bind.get(&key(n.span)) {
-            Some(Bind::Ctx(c)) => Some(*c),
-            _ => None,
-        }
+        let s = self.table.symbol_of(n)?;
+        self.sym_ctxs.get(&s).copied()
     }
 
     // ----- walking a body: names, facts, contexts, and stores ----------------
 
     fn declare(&mut self, var: Var<'p>) -> usize {
         let id = self.vars.len();
-        self.scopes
-            .last_mut()
-            .expect("scope")
-            .insert(var.name.norm.clone(), id);
+        if let Some(s) = self.table.symbol_of(&var.name) {
+            self.sym_vars.insert(s, id);
+        }
         self.vars.push(var);
         self.r.push(None);
         self.frozen.push(false);
@@ -1157,25 +1142,9 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
-            ExprKind::Name(n) => {
-                if let Some(v) = self.lookup(&n.norm) {
-                    self.bind.insert(key(n.span), Bind::Var(v));
-                }
-            }
-            ExprKind::Restarts(n) => {
-                if let Some(c) = self
-                    .stack
-                    .iter()
-                    .rev()
-                    .find(|&&c| self.ctxs[c].name.norm == n.norm)
-                {
-                    self.bind.insert(key(n.span), Bind::Ctx(*c));
-                }
-            }
-            ExprKind::Index { base, indices } => {
-                if let Some(v) = self.lookup(&base.norm) {
-                    self.bind.insert(key(base.span), Bind::Var(v));
-                }
+            // Names are bound by their symbols (`var_of`, `ctx_of`).
+            ExprKind::Name(_) | ExprKind::Restarts(_) => {}
+            ExprKind::Index { indices, .. } => {
                 for i in indices {
                     self.scan(i, facts);
                 }
@@ -1490,13 +1459,9 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     fn block(&mut self, b: &'p Block, facts: &mut Vec<Fact<'p>>) {
-        self.scopes.push(HashMap::new());
-        self.consts.push(HashMap::new());
         for s in &b.stmts {
             self.stmt(s, facts);
         }
-        self.scopes.pop();
-        self.consts.pop();
     }
 
     fn decl(&mut self, d: &'p Decl, facts: &mut Vec<Fact<'p>>, module_level: bool) {
@@ -1563,17 +1528,14 @@ impl<'p, 'g> Fa<'p, 'g> {
         if let (true, Some(init)) = (whole, &d.init) {
             self.init_sites(init, d.dims.len(), coll, facts, Dest::Var(id), &what);
         }
-        self.scopes
-            .last_mut()
-            .expect("scope")
-            .insert(d.name.norm.clone(), id);
+        let sym = self.table.symbol_of(&d.name);
+        if let Some(s) = sym {
+            self.sym_vars.insert(s, id);
+        }
         if d.is_const && d.dims.is_empty() {
-            if let Some(Init::Expr(e)) = &d.init {
+            if let (Some(Init::Expr(e)), Some(s)) = (&d.init, sym) {
                 if let Some(v) = self.fold(e) {
-                    self.consts
-                        .last_mut()
-                        .expect("scope")
-                        .insert(d.name.norm.clone(), v);
+                    self.consts.insert(s, v);
                 }
             }
         }
@@ -1589,8 +1551,8 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// `x`, `x[i]`, `x.f`, `x.f[i]`.
     fn root(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
-            ExprKind::Name(n) => self.lookup(&n.norm),
-            ExprKind::Index { base, .. } => self.lookup(&base.norm),
+            ExprKind::Name(n) => self.var_of(n),
+            ExprKind::Index { base, .. } => self.var_of(base),
             ExprKind::Field { base, .. }
             | ExprKind::Element { base, .. }
             | ExprKind::View { base, .. } => self.root(base),
@@ -1779,6 +1741,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.scan(&fe.array, &entry);
         }
         let id = self.ctxs.len();
+        if let Some(s) = self.table.symbol_of(name) {
+            self.sym_ctxs.insert(s, id);
+        }
         self.ctxs.push(Ctx {
             name: name.clone(),
             each: each.map(|fe| (&fe.array, entry.clone())),
@@ -1788,7 +1753,6 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.stack.push(id);
         if let Some(fe) = each {
             // The item: a read-only copy of each element.
-            self.scopes.push(HashMap::new());
             let whole = holds_whole(&fe.item.norm);
             let dims = self.item_dims(&fe.array);
             let lens = (1..=dims.len())
@@ -1815,7 +1779,6 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let mut f = entry.clone();
                 self.block(b, &mut f);
             }
-            self.scopes.pop();
         } else if let Some(branches) = branches {
             for b in branches {
                 let mut f = entry.clone();
@@ -1905,7 +1868,7 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     fn declared_dims(&self, e: &Expr) -> Vec<Option<i128>> {
         match &e.kind {
-            ExprKind::Name(n) => match self.var_of(n).or_else(|| self.lookup(&n.norm)) {
+            ExprKind::Name(n) => match self.var_of(n) {
                 Some(v) => self.vars[v].dims.clone(),
                 None => self
                     .g
@@ -1914,7 +1877,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     .map_or(Vec::new(), |g| g.dims.clone()),
             },
             ExprKind::Index { base, indices } => {
-                let dims = match self.var_of(base).or_else(|| self.lookup(&base.norm)) {
+                let dims = match self.var_of(base) {
                     Some(v) => self.vars[v].dims.clone(),
                     None => self
                         .g
@@ -1977,7 +1940,7 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     fn is_aggregate(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Name(n) => match self.var_of(n).or_else(|| self.lookup(&n.norm)) {
+            ExprKind::Name(n) => match self.var_of(n) {
                 Some(v) => self.vars[v].rank > 0 || self.vars[v].coll,
                 None => self
                     .g
@@ -2046,7 +2009,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             _ => return None,
         };
         let what = format!("`{}`", n.text);
-        match self.lookup(&n.norm) {
+        match self.var_of(n) {
             Some(v) => {
                 let var = &self.vars[v];
                 let whole = !matches!(var.kind, VarKind::Plain) && !var.coll;
@@ -2071,7 +2034,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
             }
             ExprKind::Name(n) => {
-                if let Some(v) = self.lookup(&n.norm) {
+                if let Some(v) = self.var_of(n) {
                     if matches!(self.vars[v].kind, VarKind::Plain) {
                         return;
                     }
@@ -2133,7 +2096,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             ExprKind::Index { base, indices } => {
                 let what = format!("`{}`", base.text);
-                let (dest, rank, coll, whole) = match self.lookup(&base.norm) {
+                let (dest, rank, coll, whole) = match self.var_of(base) {
                     Some(v) => {
                         let var = &self.vars[v];
                         (
@@ -2734,7 +2697,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     fn array_var(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
             ExprKind::Name(n) => {
-                let a = self.var_of(n).or_else(|| self.lookup(&n.norm))?;
+                let a = self.var_of(n)?;
                 (!self.vars[a].coll).then_some(a)
             }
             _ => None,
@@ -2748,7 +2711,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         let unknown = self.unknown_len();
         let declared = self.dims_of(e);
         let from_var = |n: &Name, skip: usize| -> Vec<Iv> {
-            let v = self.var_of(n).or_else(|| self.lookup(&n.norm));
+            let v = self.var_of(n);
             declared
                 .iter()
                 .enumerate()
@@ -4074,13 +4037,15 @@ impl Validator<'_> {
         crate::check::constant_divisions(low, &mut divisions);
         crate::check::constant_divisions(high, &mut divisions);
         for e in divisions {
-            if let Some(mut d) = crate::check::unproved_division(e, &|n| self.const_of(n)) {
+            if let Some(mut d) =
+                crate::check::unproved_division(e, &|n: &Name| self.const_of(&n.norm))
+            {
                 d.file.clone_from(file);
                 self.diags.push(d);
             }
         }
-        let l = fold(low, &|n| self.const_of(n));
-        let h = fold(high, &|n| self.const_of(n));
+        let l = fold(low, &|n: &Name| self.const_of(&n.norm));
+        let h = fold(high, &|n: &Name| self.const_of(&n.norm));
         let (Some(l), Some(h)) = (l, h) else {
             let at = if l.is_none() { low.span } else { high.span };
             bad(
@@ -4239,7 +4204,7 @@ impl Validator<'_> {
                     self.decl(d, false);
                     if d.is_const && d.dims.is_empty() {
                         if let Some(Init::Expr(e)) = &d.init {
-                            if let Some(v) = fold(e, &|n| self.const_of(n)) {
+                            if let Some(v) = fold(e, &|n: &Name| self.const_of(&n.norm)) {
                                 self.local
                                     .last_mut()
                                     .expect("scope")
@@ -4348,7 +4313,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
 
     for item in &all {
         if let Item::TextType(t) = item {
-            if let Some(size) = fold(&t.size, &|_| None) {
+            if let Some(size) = fold(&t.size, &|_: &Name| None) {
                 g.text_sizes.insert(t.name.norm.clone(), size);
             }
         }
@@ -4358,7 +4323,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         if let Item::Decl(d) = item {
             if d.is_const && d.dims.is_empty() {
                 if let Some(Init::Expr(e)) = &d.init {
-                    if let Some(v) = fold(e, &|n| g.consts.get(n).copied()) {
+                    if let Some(v) = fold(e, &|n: &Name| g.consts.get(&n.norm).copied()) {
                         g.consts.insert(d.name.norm.clone(), v);
                     }
                 }
@@ -4406,7 +4371,11 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         &format!("{} range LOW to HIGH;", f.name.text),
                         &r.file,
                     );
-                    let dims = f.dims.iter().map(|d| fold(d, &|n| v.const_of(n))).collect();
+                    let dims = f
+                        .dims
+                        .iter()
+                        .map(|d| fold(d, &|n: &Name| v.const_of(&n.norm)))
+                        .collect();
                     fields.insert(
                         f.name.norm.clone(),
                         FieldSig {
@@ -4429,7 +4398,11 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                     GVar {
                         whole: holds_whole(&d.name.norm),
                         iv,
-                        dims: d.dims.iter().map(|x| fold(x, &|n| v.const_of(n))).collect(),
+                        dims: d
+                            .dims
+                            .iter()
+                            .map(|x| fold(x, &|n: &Name| v.const_of(&n.norm)))
+                            .collect(),
                         coll: is_coll(&d.name.norm),
                     },
                 );
@@ -4524,7 +4497,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
             continue;
         }
         let iv = {
-            let fa = Fa::new(&g, String::new(), d.span, true);
+            let fa = Fa::new(&g, &program.typed, String::new(), d.span, true);
             d.init.as_ref().and_then(|i| init_iv(&fa, i))
         };
         if let Some(gv) = g.vars.get_mut(&d.name.norm) {
@@ -4534,7 +4507,13 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
 
     // Module level: the stores into module-level variables.
     {
-        let mut fa = Fa::new(&g, "module level".into(), Span::default(), quiet);
+        let mut fa = Fa::new(
+            &g,
+            &program.typed,
+            "module level".into(),
+            Span::default(),
+            quiet,
+        );
         let mut facts = Vec::new();
         for item in &program.items {
             if let Item::Decl(d) = item {
@@ -4611,7 +4590,13 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         } else {
             "procedure"
         };
-        let mut fa = Fa::new(&g, format!("{kind} {}", f.name.text), f.name.span, quiet);
+        let mut fa = Fa::new(
+            &g,
+            &program.typed,
+            format!("{kind} {}", f.name.text),
+            f.name.span,
+            quiet,
+        );
         fa.function(f);
         fa.solve();
         fa.decide(&mut plan, &mut report);
@@ -4679,7 +4664,7 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
             }
         };
         {
-            let mut fa = Fa::new(g, String::new(), Span::default(), true);
+            let mut fa = Fa::new(g, &program.typed, String::new(), Span::default(), true);
             let mut facts = Vec::new();
             for item in &program.items {
                 if let Item::Decl(d) = item {
@@ -4690,7 +4675,7 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
         }
         for item in &program.items {
             let Item::Function(f) = item else { continue };
-            let mut fa = Fa::new(g, String::new(), f.span, true);
+            let mut fa = Fa::new(g, &program.typed, String::new(), f.span, true);
             fa.function(f);
             fa.solve();
             collect(&fa);
@@ -4950,7 +4935,7 @@ pub fn constants(program: &Program) -> HashMap<String, i128> {
         if let Item::Decl(d) = item {
             if d.is_const && d.dims.is_empty() {
                 if let Some(Init::Expr(e)) = &d.init {
-                    if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
+                    if let Some(v) = fold(e, &|n: &Name| consts.get(&n.norm).copied()) {
                         consts.insert(d.name.norm.clone(), v);
                     }
                 }
@@ -4966,7 +4951,7 @@ pub fn constants(program: &Program) -> HashMap<String, i128> {
 pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     let consts = constants(program);
     let number = |e: &mut Expr| {
-        if let Some(v) = fold(e, &|n| consts.get(n).copied()) {
+        if let Some(v) = fold(e, &|n: &Name| consts.get(&n.norm).copied()) {
             e.kind = ExprKind::Int(v.to_string());
         }
     };
