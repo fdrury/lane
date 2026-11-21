@@ -417,3 +417,76 @@ fn dead_code_program_matches_the_vm() {
     );
     assert_eq!(o.status.code(), Some(0));
 }
+
+/// Views whose brackets constants or ranges prove inside their arrays,
+/// and one they don't (R84, R100).
+const VIEW_CHECKS: &str = "constant SIZE__COUNT_I := 10;
+constant NEAR__COUNT_I := 3;
+constant STARTS__COUNT_I := 8;
+constant COLUMN__COUNT_I := 2;
+function lit_in__count_i(block__flag[][]) range 0 to 100 {
+    variable lit__count_i range 0 to 100 := 0;
+    start context_rows for row__flag in block__flag {
+        start context_lights for light__flag in row__flag {
+            start context_lit if light__flag {
+                lit__count_i++;
+                leave context_lit;
+            } end context_lit
+            restart context_lights;
+        } end context_lights
+        restart context_rows;
+    } end context_rows
+    return lit__count_i;
+}
+function corner__count_i(block__flag[][]) range 0 to 100 {
+    return lit_in__count_i(block__flag[first + 1 for NEAR__COUNT_I][first for NEAR__COUNT_I]);
+}
+procedure main(void) {
+    variable grid__flag[SIZE__COUNT_I][SIZE__COUNT_I] := { all true };
+    start context_rows if context_rows.restarts() < STARTS__COUNT_I {
+        print(lit_in__count_i(grid__flag[first + context_rows.restarts() for NEAR__COUNT_I][first + 1 for NEAR__COUNT_I]));
+        restart context_rows;
+    } end context_rows
+    print(grid__flag[first for all][first + COLUMN__COUNT_I]);
+    print(corner__count_i(grid__flag));
+    return;
+}
+";
+
+#[test]
+fn listing_catalogues_view_checks() {
+    for &target in ALL {
+        let (out, ranges) = build(VIEW_CHECKS, &[], "main", target);
+        let json = render(&out, &ranges, true);
+        assert_eq!(
+            listing::listed_bytes(&json),
+            code_section(&out.exe, target),
+            "{target:?}"
+        );
+        let text = render(&out, &ranges, false);
+        // The ranges prove the block's start and length.
+        assert!(
+            text.contains("the start is 0 to 7, inside 0 to 10 (`lane ranges`)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("which end inside an array of 10 (`lane ranges`)"),
+            "{text}"
+        );
+        // A constant column of a declared array, and a constant block.
+        assert!(
+            text.contains("a constant position 2, inside 0..9 of a declared array"),
+            "{text}"
+        );
+        assert!(
+            text.contains("a constant view [1 for 3] inside a declared array of 10"),
+            "{text}"
+        );
+        // A view of a parameter of any size keeps its checks, listed.
+        let kept = text
+            .lines()
+            .filter(|l| l.contains("kept     L1001") && l.contains(":20:"))
+            .count();
+        assert_eq!(kept, 4, "{text}");
+    }
+}

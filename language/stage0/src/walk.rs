@@ -181,11 +181,18 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
             base,
             start,
             length,
+            rest,
         } => {
             v.expr(base);
             v.expr(start);
             if let Some(l) = length {
                 v.expr(l);
+            }
+            for part in rest {
+                v.expr(&mut part.start);
+                if let Some(Some(l)) = &mut part.length {
+                    v.expr(l);
+                }
             }
         }
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => v.expr(value),

@@ -836,10 +836,16 @@ impl Checker {
             } if Rounding::from_method(&method.norm).is_some() => self.ty_of(receiver, proofs),
             // A view of an array of nullable values holds nullable values,
             // as the array does; any other view is present once checked.
-            ExprKind::View { base, .. } => Ty {
-                nullable: self.nullable_elements(base) && self.ty_of(base, proofs).nullable,
-                ..self.ty_of(base, proofs)
-            },
+            // An index after the first range drops a dimension (R84).
+            ExprKind::View { base, rest, .. } => {
+                let b = self.ty_of(base, proofs);
+                let dropped = rest.iter().filter(|p| !p.is_range()).count();
+                Ty {
+                    nullable: self.nullable_elements(base) && b.nullable,
+                    dims: b.dims.map(|d| d.saturating_sub(dropped)),
+                    ..b
+                }
+            }
             // `WIRE__PARSED_LINE(next__instruction)`: an outcome (R38).
             ExprKind::Call { callee, .. } if self.outcome_member(&callee.norm).is_some() => {
                 let (o, _) = self.outcome_member(&callee.norm).expect("checked");
@@ -2508,6 +2514,8 @@ impl Checker {
                 Some(_),
             ) => {
                 self.read(e);
+                // A view is copied into an array of its shape (R84).
+                self.view_dims(Some(sizes.len()), e, what);
                 self.check_store(want, e, what, true);
             }
             (Init::Expr(e), Some(_)) => {
@@ -2730,6 +2738,26 @@ impl Checker {
                 format!("`{what}` holds a {w}, but this is a {g}"),
                 "records and choices have no conversions: the name's unit says which type a value holds",
             );
+        }
+    }
+
+    /// A view has as many dimensions as it keeps (R84): it is stored only
+    /// where that many are held (`want`; a single value is L0823 where it
+    /// is stored, and an argument L0411).
+    fn view_dims(&mut self, want: Option<usize>, e: &Expr, what: &str) {
+        let got = self.ty_of(e, true).dims;
+        if let (ExprKind::View { .. }, Some(w), Some(g)) = (&e.kind, want, got) {
+            if w != g && w != 0 && w != usize::MAX && g != usize::MAX {
+                self.err_help(
+                    "L0823",
+                    e.span,
+                    format!(
+                        "{} has {g} dimension(s), and `{what}` has {w}",
+                        self.show(e)
+                    ),
+                    "a view keeps a dimension for each range and drops one for each index: `grid[first for all][first + x]` is a column, `grid[first + y for 3][first + x for 3]` a block",
+                );
+            }
         }
     }
 
@@ -3169,6 +3197,7 @@ impl Checker {
                 self.read(value);
                 let want = self.target_ty(target);
                 self.check_store(&want, value, &target_text(target), true);
+                self.view_dims(want.dims, value, &target_text(target));
                 if matches!(value.kind, ExprKind::View { .. }) && want.dims == Some(0) {
                     self.err_help(
                         "L0823",
@@ -3688,6 +3717,32 @@ impl Checker {
             );
             return;
         }
+        if let ExprKind::View { .. } = &target.kind {
+            // A view's place (R84, R113): `{ all v }` fills it; a list
+            // needs every length known when compiling, to be checked as a
+            // declaration's is.
+            let elem = Ty {
+                dims: Some(0),
+                ..want.clone()
+            };
+            match (init, self.view_sizes(target)) {
+                (Init::Fill { value, .. }, _) => {
+                    self.expr(value);
+                    self.check_store(&elem, value, &what, true);
+                }
+                (_, Some(sizes)) => {
+                    let choices = vec![None; sizes.len()];
+                    self.check_init(init, &sizes, &choices, &elem, &what);
+                }
+                (_, None) => self.err_help(
+                    "L0823",
+                    init.span(),
+                    format!("a list fills `{what}` only when its lengths are known when compiling"),
+                    "give the view constant lengths, `x[first + i for 3][first + j for 2]`, or fill it with `{ all v }`, or assign an array of its shape",
+                ),
+            }
+            return;
+        }
         let Some((sizes, choices)) = self.target_sizes(target) else {
             if want.dims == Some(0) {
                 self.err_help(
@@ -3704,6 +3759,52 @@ impl Checker {
             ..want
         };
         self.check_init(init, &sizes, &choices, &elem, &what);
+    }
+
+    /// The lengths of a view of a variable's array, when all are known
+    /// when compiling: a range's constant length (or, for `for all`, the
+    /// dimension's size less a constant start), and the dimensions not
+    /// written. An index drops its dimension.
+    fn view_sizes(&self, view: &Expr) -> Option<Vec<usize>> {
+        let ExprKind::View {
+            base,
+            start,
+            length,
+            rest,
+        } = &view.kind
+        else {
+            return None;
+        };
+        let (sizes, _) = self.target_sizes(base)?;
+        let value_of = |norm: &str| self.lookup(norm).and_then(|s| s.int_value);
+        let constant = |e: &Expr| fold_constant(e, &value_of).and_then(Result::ok);
+        let offset = |e: &Expr| -> Option<i128> {
+            match &e.kind {
+                ExprKind::First => Some(0),
+                ExprKind::Binary {
+                    op: BinOp::Add,
+                    lhs,
+                    rhs,
+                } if matches!(lhs.kind, ExprKind::First) => constant(rhs),
+                _ => None,
+            }
+        };
+        let range = |size: usize, start: &Expr, length: Option<&Expr>| -> Option<usize> {
+            let n = match length {
+                Some(l) => constant(l)?,
+                None => size as i128 - offset(start)?,
+            };
+            usize::try_from(n).ok()
+        };
+        let mut out = vec![range(*sizes.first()?, start, length.as_deref())?];
+        for (k, part) in rest.iter().enumerate() {
+            let size = *sizes.get(k + 1)?;
+            if let Some(l) = &part.length {
+                out.push(range(size, &part.start, l.as_ref())?);
+            }
+        }
+        out.extend(sizes.iter().skip(1 + rest.len()));
+        Some(out)
     }
 
     /// The sizes (and the choices that index them, R102) of the array an
@@ -3833,14 +3934,33 @@ impl Checker {
                 return;
             }
             ExprKind::Index { base, indices } => (base, &indices[..]),
-            ExprKind::View { .. } => {
+            ExprKind::View { base, .. } => {
+                // A view written as the place of `:=` is a window of a
+                // variable's array, written in place (R84, R113): the
+                // array's elements change, and the view itself is never a
+                // value that outlives the statement.
                 self.view(target);
-                self.err_help(
-                    "L0823",
-                    target.span,
-                    "a view is read-only, so it can't be assigned to",
-                    "assign to the array's elements, or build the new text in a variable",
-                );
+                if self.through_collection(base) {
+                    self.err_help(
+                        "L0822",
+                        target.span,
+                        "a map's value is changed as a whole",
+                        "read it into a variable, change that, and store it back: `m[key] := value;`",
+                    );
+                    return;
+                }
+                match root_name(base) {
+                    Some(root) => {
+                        let root = root.clone();
+                        self.writable(&root);
+                    }
+                    _ => self.err_help(
+                        "L0823",
+                        target.span,
+                        "only a view of a variable's array can be assigned to",
+                        "assign to a view of a variable, such as `grid__count_i[first + 2 for 3][first + 4 for 5] := { all 0 };`",
+                    ),
+                }
                 return;
             }
             ExprKind::Field { base, field }
@@ -4012,6 +4132,7 @@ impl Checker {
             base,
             start,
             length,
+            rest,
         } = &e.kind
         else {
             return;
@@ -4086,6 +4207,80 @@ impl Checker {
         }
         if let Some(l) = length {
             self.count(l);
+        }
+        self.view_rest(e, base, length.is_none() && rest.is_empty(), start, rest);
+    }
+
+    /// The brackets of a view after its first range (R84), one per
+    /// following dimension of what is viewed: an index drops the dimension
+    /// (`grid[first for all][first + 2]`, a column), a range keeps it
+    /// (`grid[first + 2 for 3][first + 4 for 5]`, a block). Dimensions not
+    /// written are whole, so a last bracket `[first for all]` adds nothing
+    /// and is refused: one way to write each view.
+    fn view_rest(&mut self, e: &Expr, base: &Expr, alone: bool, start: &Expr, rest: &[ViewPart]) {
+        let b = self.ty_of(base, true);
+        if let Some(dims) = b.dims {
+            if dims > 0 && rest.len() >= dims {
+                self.err_help(
+                    "L0609",
+                    rest[dims - 1].start.span,
+                    format!(
+                        "{} has {dims} dimension(s), and this view has {} bracket(s) for them",
+                        self.show(base),
+                        rest.len() + 1
+                    ),
+                    "write one bracket per dimension, from the first: an index drops a dimension, `[start for length]` keeps it, and dimensions left out are whole",
+                );
+                return;
+            }
+        }
+        let choices = self.expr_choices(base);
+        for (k, part) in rest.iter().enumerate() {
+            let choice = choices.get(k + 1).cloned().flatten();
+            match (&part.length, choice) {
+                (None, choice) => self.index_at(base, &part.start, choice),
+                (Some(_), Some(c)) => {
+                    let (text, _) = self.choice_words(&c);
+                    self.err_help(
+                        "L0828",
+                        part.start.span,
+                        format!(
+                            "this dimension of `{}` is indexed by the choice `{text}`, so it has no positions to view",
+                            crate::units::show(base)
+                        ),
+                        "index it by member, or leave it out to keep it whole (R102)",
+                    );
+                    self.value(&part.start);
+                }
+                (Some(l), None) => {
+                    let tail = match l {
+                        Some(l) => format!(" for {}", crate::units::show(l)),
+                        None => " for all".to_string(),
+                    };
+                    self.position(base, &part.start, &tail);
+                    if let Some(l) = l {
+                        self.count(l);
+                    }
+                }
+            }
+        }
+        // `[first for all]` last covers the whole of its dimension, which
+        // is what leaving it out says.
+        let (last_start, whole_last) = match rest.last() {
+            Some(p) => (&p.start, matches!(p.length, Some(None))),
+            None => (start, alone),
+        };
+        if whole_last && matches!(last_start.kind, ExprKind::First) {
+            let mut shorter = crate::units::show(e);
+            if let Some(k) = shorter.rfind('[') {
+                shorter.truncate(k);
+            }
+            self.err_help(
+                "L0823",
+                last_start.span,
+                "`[first for all]` at the end of a view covers the whole dimension, which leaving it out already says",
+                format!("drop it: `{shorter}`; a view's dimensions that aren't written are whole"),
+            );
         }
     }
 
@@ -5421,11 +5616,18 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
             base,
             start,
             length,
+            rest,
         } => {
             names_in_expr(base, out);
             names_in_expr(start, out);
             if let Some(l) = length {
                 names_in_expr(l, out);
+            }
+            for part in rest {
+                names_in_expr(&part.start, out);
+                if let Some(l) = part.count() {
+                    names_in_expr(l, out);
+                }
             }
         }
     }
@@ -5515,7 +5717,9 @@ fn root_name(e: &Expr) -> Option<&Name> {
     match &e.kind {
         ExprKind::Name(n) => Some(n),
         ExprKind::Index { base, .. } => Some(base),
-        ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => root_name(base),
+        ExprKind::Field { base, .. }
+        | ExprKind::Element { base, .. }
+        | ExprKind::View { base, .. } => root_name(base),
         _ => None,
     }
 }
@@ -5854,11 +6058,18 @@ impl Lower {
                 base,
                 start,
                 length,
+                rest,
             } => {
                 self.expr(base);
                 self.expr(start);
                 if let Some(l) = length {
                     self.expr(l);
+                }
+                for part in rest {
+                    self.expr(&mut part.start);
+                    if let Some(Some(l)) = &mut part.length {
+                        self.expr(l);
+                    }
                 }
             }
             ExprKind::Int(_)

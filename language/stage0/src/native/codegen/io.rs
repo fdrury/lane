@@ -150,6 +150,7 @@ impl<'p> Cg<'p> {
                     "bytes (`bits8`) or text are needed here",
                 ));
             }
+            self.needs_rows(&r, e.span, "writing")?;
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
             self.dim(Rdx, r.dims[0]);

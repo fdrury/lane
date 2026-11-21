@@ -580,34 +580,149 @@ pub fn items_of(v: Value, span: Span) -> R<Arr> {
     }
 }
 
-/// `array[start for length]` (or `[start for all]`): the window, read in
-/// place (a pointer and a length, R84): nothing is copied, so a view to
-/// the end of a large array costs no more than a short one.
-pub fn view(base: &Value, start: i128, length: Option<i128>, span: Span) -> R<Value> {
-    let Value::Array(items) = base else {
-        return Err(rt(
-            "L1010",
-            span,
-            format!("a view needs an array, found a {}", base.kind()),
-        ));
+/// One bracket of a view, evaluated (R84): an index, which drops its
+/// dimension, or a range's start and length (`None`: to the end).
+#[derive(Debug, Clone, Copy)]
+pub enum Cut {
+    Index(i128),
+    Range(i128, Option<i128>),
+}
+
+/// A view's bracket, checked against its dimension.
+#[derive(Debug, Clone, Copy)]
+pub enum Sel {
+    Index(usize),
+    Range(usize, usize),
+}
+
+/// Check a view's brackets against the dimensions of `base`, in order
+/// (L1001): each range inside its dimension, each index a position of
+/// it. Every row of a dimension has the same length, so a dimension's
+/// length is its first row's (or 0 when the dimension before it is
+/// empty).
+pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
+    let mut sels = Vec::with_capacity(cuts.len());
+    // `None` once a dimension is empty: those after it have no positions.
+    let mut at = Some(base);
+    for &cut in cuts {
+        let n = match at {
+            Some(Value::Array(items)) => items.len() as i128,
+            None => 0,
+            Some(v) => {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("a view needs an array, found a {}", v.kind()),
+                ))
+            }
+        };
+        sels.push(match cut {
+            Cut::Index(i) => {
+                if i < 0 || i >= n {
+                    return Err(rt("L1001", span, crate::interp::outside(i, n as usize)));
+                }
+                Sel::Index(i as usize)
+            }
+            Cut::Range(start, length) => {
+                if start < 0 || start > n {
+                    return Err(rt(
+                        "L1001",
+                        span,
+                        format!("a view starts at {start}, outside 0..{n}"),
+                    ));
+                }
+                let length = length.unwrap_or(n - start);
+                if length < 0 || start + length > n {
+                    return Err(rt(
+                        "L1001",
+                        span,
+                        format!(
+                            "the view [{start} for {length}] goes past the end of an array of {n}"
+                        ),
+                    ));
+                }
+                Sel::Range(start as usize, length as usize)
+            }
+        });
+        at = match at {
+            Some(Value::Array(items)) => items.first(),
+            _ => None,
+        };
+    }
+    Ok(sels)
+}
+
+/// The view `sels` selects in `base` (R84). A window of one dimension
+/// shares its array's items (a pointer and a length); a view of more
+/// dimensions holds a window of each row it takes, so no element is
+/// copied; a column holds its elements, one from each row.
+pub fn view_read(base: &Value, sels: &[Sel]) -> Value {
+    let Some((sel, rest)) = sels.split_first() else {
+        return base.clone();
     };
-    let n = items.len() as i128;
-    if start < 0 || start > n {
-        return Err(rt(
-            "L1001",
-            span,
-            format!("a view starts at {start}, outside 0..{n}"),
-        ));
+    let Value::Array(items) = base else {
+        return Value::array(Vec::new());
+    };
+    match *sel {
+        Sel::Index(i) => view_read(&items[i], rest),
+        Sel::Range(s, l) if rest.is_empty() => Value::Array(items.window(s, l)),
+        Sel::Range(s, l) => Value::array((s..s + l).map(|k| view_read(&items[k], rest)).collect()),
     }
-    let length = length.unwrap_or(n - start);
-    if length < 0 || start + length > n {
-        return Err(rt(
-            "L1001",
-            span,
-            format!("the view [{start} for {length}] goes past the end of an array of {n}"),
-        ));
+}
+
+/// Write `value` into the view `sels` selects in `place` (R84, R113): a
+/// view assigned to changes its array's elements. `value` has the view's
+/// shape; text is padded as any text is (R21), and another length is
+/// L1011.
+pub fn view_write(place: &mut Value, sels: &[Sel], value: Value, span: Span) -> R<()> {
+    let Some((sel, rest)) = sels.split_first() else {
+        return Interp::store_into(place, value, span);
+    };
+    let Value::Array(items) = place else {
+        return Err(rt("L1010", span, "a view needs an array"));
+    };
+    match *sel {
+        Sel::Index(i) => view_write(&mut items.make_mut()[i], rest, value, span),
+        Sel::Range(s, l) if rest.is_empty() => {
+            // The window as an array, stored into as an array is (text
+            // padded, lengths checked), then written back.
+            let mut window = Value::array(items[s..s + l].to_vec());
+            Interp::store_into(&mut window, value, span)?;
+            let Value::Array(new) = window else {
+                unreachable!("an array stays an array")
+            };
+            let items = items.make_mut();
+            for (k, v) in new.iter().enumerate() {
+                items[s + k] = v.clone();
+            }
+            Ok(())
+        }
+        Sel::Range(s, l) => {
+            let rows = match value {
+                Value::Array(rows) => rows,
+                v => {
+                    return Err(rt(
+                        "L1010",
+                        span,
+                        format!("cannot store a {} where an array is held", v.kind()),
+                    ))
+                }
+            };
+            if rows.len() != l {
+                return Err(rt(
+                    "L1011",
+                    span,
+                    format!("cannot store {} items into an array of {l}", rows.len()),
+                )
+                .with_help("text longer than its array is never truncated silently"));
+            }
+            let items = items.make_mut();
+            for (k, row) in rows.iter().enumerate() {
+                view_write(&mut items[s + k], rest, row.clone(), span)?;
+            }
+            Ok(())
+        }
     }
-    Ok(Value::Array(items.window(start as usize, length as usize)))
 }
 
 /// The characters of a text that are data. Trailing spaces are padding

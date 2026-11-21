@@ -87,6 +87,15 @@ struct DeclInfo {
     text: Option<(u8, u32)>,
 }
 
+/// One bracket of a view (R84): an index, a range to the end, or a range
+/// with a length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CutKind {
+    Index,
+    All,
+    Count,
+}
+
 /// One step of a path: `n` indices (popped from the stack), or a field.
 #[derive(Debug, Clone)]
 enum PStep {
@@ -187,17 +196,21 @@ enum Op {
     MethodInPlace(Slot, Method, u8),
     /// Pop the arguments, then the receiver; push the method's result.
     MethodTop(Method, u8),
-    /// Pop the length (if `true`) and the start; push a view of the array
-    /// in the slot (R84).
-    ViewAt(Slot, bool),
-    /// Pop the length (if `true`), the start, and an array; push a view.
-    ViewTop(bool),
-    /// Pop the length (if `true`), the start, and the indices of view
-    /// `views[id]`'s path; push a view of the array at the path from the
-    /// slot, read in place.
-    ViewPath(Slot, u32, bool),
+    /// Pop the brackets of view shape `shapes[id]`; push a view of the
+    /// array in the slot (R84).
+    ViewAt(Slot, u32),
+    /// Pop the brackets of a view shape, then an array; push a view.
+    ViewTop(u32),
+    /// Pop the brackets of a view shape (the second number), then the
+    /// indices of view `views[id]`'s path; push a view of the array at the
+    /// path from the slot, read in place.
+    ViewPath(Slot, u32, u32),
     /// Like `ViewPath`, from a value popped after the path's indices.
-    ViewPathTop(u32, bool),
+    ViewPathTop(u32, u32),
+    /// Pop the brackets of a view shape (the second number), the indices
+    /// of path `paths[id]`, then a value; write the value into that view
+    /// of the array at the path from the slot (R84, R113).
+    ViewStore(Slot, u32, u32),
     /// Pop an array or collection; push the items a for-each visits.
     Items,
     /// Pop a number; push it converted by `conversions[id]` (R25).
@@ -255,6 +268,8 @@ pub struct Ir {
     /// For each view read in place through a path: the path, and the span
     /// of the array expression (for errors while following the path).
     views: Vec<(u32, Span)>,
+    /// The brackets of each view (R84), in order.
+    shapes: Vec<Vec<CutKind>>,
     /// The labels of each `on` branch.
     label_sets: Vec<Vec<OnLabel>>,
     /// The kind of each collection made by `MakeCollection`.
@@ -337,6 +352,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             layouts: Vec::new(),
             paths: Vec::new(),
             views: Vec::new(),
+            shapes: Vec::new(),
             label_sets: Vec::new(),
             specs: Vec::new(),
             conversions: Vec::new(),
@@ -700,6 +716,55 @@ impl Compiler {
         }
     }
 
+    /// Push a view's brackets in order (R84) and give its shape's number.
+    fn view_brackets(&mut self, e: &Expr) -> u32 {
+        let ExprKind::View {
+            start,
+            length,
+            rest,
+            ..
+        } = &e.kind
+        else {
+            unreachable!("a view")
+        };
+        self.expr(start);
+        let mut shape = vec![match length {
+            Some(l) => {
+                self.expr(l);
+                CutKind::Count
+            }
+            None => CutKind::All,
+        }];
+        for part in rest {
+            self.expr(&part.start);
+            shape.push(match &part.length {
+                None => CutKind::Index,
+                Some(None) => CutKind::All,
+                Some(Some(l)) => {
+                    self.expr(l);
+                    CutKind::Count
+                }
+            });
+        }
+        self.ir.shapes.push(shape);
+        (self.ir.shapes.len() - 1) as u32
+    }
+
+    /// `view := value;` (R84, R113), with the value on the stack: the
+    /// path's indices and the view's brackets, then the store.
+    fn view_store(&mut self, target: &Expr) {
+        let ExprKind::View { base, .. } = &target.kind else {
+            unreachable!("a view")
+        };
+        let mut steps = Vec::new();
+        let slot = self
+            .path_parts(base, &mut steps)
+            .expect("checked assignment target");
+        let id = self.add_path(steps);
+        let shape = self.view_brackets(target);
+        self.emit(Op::ViewStore(slot, id, shape), target.span);
+    }
+
     fn add_path(&mut self, steps: Vec<PStep>) -> u32 {
         self.ir.paths.push(steps);
         (self.ir.paths.len() - 1) as u32
@@ -796,6 +861,10 @@ impl Compiler {
                         let slot = self.resolve(&n.norm);
                         self.emit(Op::Store(slot), target.span);
                     }
+                    ExprKind::View { .. } => {
+                        self.expr(value);
+                        self.view_store(target);
+                    }
                     ExprKind::Index { base, indices } => {
                         for i in indices {
                             self.expr(i);
@@ -822,6 +891,10 @@ impl Compiler {
                     self.list_value(target, init, s.span);
                     let slot = self.resolve(&n.norm);
                     self.emit(Op::Store(slot), target.span);
+                }
+                ExprKind::View { .. } => {
+                    self.list_value(target, init, s.span);
+                    self.view_store(target);
                 }
                 ExprKind::Index { base, indices } => {
                     // A row: the indices, the value, then the store.
@@ -1182,19 +1255,15 @@ impl Compiler {
                 Some(m) => self.method(receiver, m, args, e.span),
                 None => self.call_on(Some(receiver), method, args, e.span),
             },
-            ExprKind::View {
-                base,
-                start,
-                length,
-            } => {
+            ExprKind::View { base, .. } => {
                 // An array read through a variable (`line__text`, a row
                 // `grid[1]`, a field) is read in place, not copied first,
                 // so a view costs only its window (R84). Indices are
-                // evaluated first, then the start and length, and the path
-                // is followed last, as in the tree-walker.
+                // evaluated first, then the brackets, and the path is
+                // followed last, as in the tree-walker.
                 let op = match &base.kind {
                     ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
-                        Some(Op::ViewAt(self.resolve(&n.norm), length.is_some()))
+                        Some(Op::ViewAt(self.resolve(&n.norm), 0))
                     }
                     ExprKind::Index { base: b, .. } if self.is_collection(&b.norm) => None,
                     ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::Element { .. } => {
@@ -1204,8 +1273,8 @@ impl Compiler {
                         self.ir.views.push((path, base.span));
                         let id = (self.ir.views.len() - 1) as u32;
                         Some(match root {
-                            Some(slot) => Op::ViewPath(slot, id, length.is_some()),
-                            None => Op::ViewPathTop(id, length.is_some()),
+                            Some(slot) => Op::ViewPath(slot, id, 0),
+                            None => Op::ViewPathTop(id, 0),
                         })
                     }
                     _ => None,
@@ -1213,11 +1282,13 @@ impl Compiler {
                 if op.is_none() {
                     self.expr(base);
                 }
-                self.expr(start);
-                if let Some(l) = length {
-                    self.expr(l);
-                }
-                let op = op.unwrap_or(Op::ViewTop(length.is_some()));
+                let shape = self.view_brackets(e);
+                let op = match op {
+                    Some(Op::ViewAt(slot, _)) => Op::ViewAt(slot, shape),
+                    Some(Op::ViewPath(slot, id, _)) => Op::ViewPath(slot, id, shape),
+                    Some(Op::ViewPathTop(id, _)) => Op::ViewPathTop(id, shape),
+                    _ => Op::ViewTop(shape),
+                };
                 self.emit(op, e.span);
             }
             ExprKind::RecordLit { ty, fields, .. } => {
@@ -1825,35 +1896,44 @@ impl<'a> Vm<'a> {
                     let v = collections::read(*m, &receiver, &args, span)?;
                     self.stack.push(v);
                 }
-                Op::ViewAt(slot, has_length) => {
-                    let (start, length) = self.view_bounds(*has_length, span)?;
-                    let v = collections::view(self.slot_ref(*slot), start, length, span)?;
+                Op::ViewAt(slot, shape) => {
+                    let cuts = self.view_bounds(*shape, span)?;
+                    let v = view_of(self.slot_ref(*slot), &cuts, span)?;
                     self.stack.push(v);
                 }
-                Op::ViewTop(has_length) => {
-                    let (start, length) = self.view_bounds(*has_length, span)?;
+                Op::ViewTop(shape) => {
+                    let cuts = self.view_bounds(*shape, span)?;
                     let base = self.pop();
-                    let v = collections::view(&base, start, length, span)?;
+                    let v = view_of(&base, &cuts, span)?;
                     self.stack.push(v);
                 }
-                Op::ViewPath(slot, id, has_length) => {
-                    let (start, length) = self.view_bounds(*has_length, span)?;
+                Op::ViewPath(slot, id, shape) => {
+                    let cuts = self.view_bounds(*shape, span)?;
                     let (path, base_span) = self.ir.views[*id as usize];
                     let steps = &self.ir.paths[path as usize];
                     let idx = self.pop_path_indices(steps, base_span)?;
                     let array = walk(self.slot_ref(*slot), steps, &idx, base_span)?;
-                    let v = collections::view(array, start, length, span)?;
+                    let v = view_of(array, &cuts, span)?;
                     self.stack.push(v);
                 }
-                Op::ViewPathTop(id, has_length) => {
-                    let (start, length) = self.view_bounds(*has_length, span)?;
+                Op::ViewPathTop(id, shape) => {
+                    let cuts = self.view_bounds(*shape, span)?;
                     let (path, base_span) = self.ir.views[*id as usize];
                     let steps = &self.ir.paths[path as usize];
                     let idx = self.pop_path_indices(steps, base_span)?;
                     let base = self.pop();
                     let array = walk(&base, steps, &idx, base_span)?;
-                    let v = collections::view(array, start, length, span)?;
+                    let v = view_of(array, &cuts, span)?;
                     self.stack.push(v);
+                }
+                Op::ViewStore(slot, path, shape) => {
+                    let cuts = self.view_bounds(*shape, span)?;
+                    let steps = &self.ir.paths[*path as usize];
+                    let idx = self.pop_path_indices(steps, span)?;
+                    let v = self.pop();
+                    let array = walk_mut(self.slot_mut(*slot), steps, &idx, span)?;
+                    let sels = collections::view_cuts(array, &cuts, span)?;
+                    collections::view_write(array, &sels, v, span)?;
                 }
                 Op::Items => {
                     let v = self.pop();
@@ -1939,8 +2019,8 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Pop a view's length (if it has one) and start.
-    fn view_bounds(&mut self, has_length: bool, span: Span) -> R<(i128, Option<i128>)> {
+    /// Pop a view's brackets (R84), pushed in order, as its shape says.
+    fn view_bounds(&mut self, shape: u32, span: Span) -> R<Vec<collections::Cut>> {
         let int = |v: Value| match v {
             Value::Int(i) => Ok(i),
             v => Err(rt(
@@ -1949,13 +2029,19 @@ impl<'a> Vm<'a> {
                 format!("expected a number, found a {}", v.kind()),
             )),
         };
-        let length = if has_length {
-            Some(int(self.pop())?)
-        } else {
-            None
-        };
-        let start = int(self.pop())?;
-        Ok((start, length))
+        let kinds = &self.ir.shapes[shape as usize];
+        let mut cuts = vec![collections::Cut::Index(0); kinds.len()];
+        for k in (0..kinds.len()).rev() {
+            cuts[k] = match kinds[k] {
+                CutKind::Index => collections::Cut::Index(int(self.pop())?),
+                CutKind::All => collections::Cut::Range(int(self.pop())?, None),
+                CutKind::Count => {
+                    let length = int(self.pop())?;
+                    collections::Cut::Range(int(self.pop())?, Some(length))
+                }
+            };
+        }
+        Ok(cuts)
     }
 
     /// Pop the indices of a path (pushed root first).
@@ -2134,6 +2220,12 @@ fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i128], span: Span) -> R<&'
         }
     }
     Ok(v)
+}
+
+/// The view `cuts` takes of `array` (R84), checked when it is made.
+fn view_of(array: &Value, cuts: &[collections::Cut], span: Span) -> R<Value> {
+    let sels = collections::view_cuts(array, cuts, span)?;
+    Ok(collections::view_read(array, &sels))
 }
 
 /// `walk`, for writing.

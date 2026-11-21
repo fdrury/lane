@@ -610,11 +610,18 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
             base,
             start,
             length,
+            rest,
         } => {
             apply_expr(base, at);
             apply_expr(start, at);
             if let Some(l) = length {
                 apply_expr(l, at);
+            }
+            for part in rest {
+                apply_expr(&mut part.start, at);
+                if let Some(Some(l)) = &mut part.length {
+                    apply_expr(l, at);
+                }
             }
         }
     }
@@ -2222,7 +2229,9 @@ impl UnitChecker {
             }
             ExprKind::Element { base, indices } => self.rank(base).saturating_sub(indices.len()),
             ExprKind::Field { field, .. } => of(&field.norm),
-            ExprKind::View { .. } => 1,
+            ExprKind::View { base, rest, .. } => self
+                .rank(base)
+                .saturating_sub(rest.iter().filter(|p| !p.is_range()).count()),
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
                 usize::from(self.array_fns.contains(&callee.norm))
             }
@@ -2476,11 +2485,24 @@ impl UnitChecker {
                 base,
                 start,
                 length,
+                rest,
             } => {
+                // A view holds its array's elements, with their unit.
                 let b = self.expr(base);
                 self.index(start, "a view's start");
                 if let Some(len) = length {
                     self.index(len, "a view's length");
+                }
+                for part in rest {
+                    match &part.length {
+                        None => self.index(&part.start, "an index"),
+                        Some(len) => {
+                            self.index(&part.start, "a view's start");
+                            if let Some(len) = len {
+                                self.index(len, "a view's length");
+                            }
+                        }
+                    }
                 }
                 b
             }
@@ -3050,11 +3072,23 @@ pub fn show(e: &Expr) -> String {
             base,
             start,
             length,
-        } => format!(
-            "{}[{} for {}]",
-            show(base),
-            show(start),
-            length.as_ref().map_or("all".into(), |l| show(l))
-        ),
+            rest,
+        } => {
+            let range = |start: &Expr, length: Option<&Expr>| {
+                format!(
+                    "[{} for {}]",
+                    show(start),
+                    length.map_or("all".into(), show)
+                )
+            };
+            let mut out = format!("{}{}", show(base), range(start, length.as_deref()));
+            for part in rest {
+                match &part.length {
+                    None => out.push_str(&format!("[{}]", show(&part.start))),
+                    Some(l) => out.push_str(&range(&part.start, l.as_ref())),
+                }
+            }
+            out
+        }
     }
 }

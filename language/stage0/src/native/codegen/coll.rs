@@ -1,6 +1,6 @@
-//! Named text types (R95), views (R84), the text helpers (10.6), and
-//! collections (R88, R92), compiled with the same templates as the rest of
-//! `codegen.rs`. The semantics are those of `crate::collections`, which the
+//! Named text types (R95), the text helpers (10.6), and collections
+//! (R88, R92), compiled with the same templates as the rest of
+//! `codegen.rs` (views, R84, are in `views.rs`). The semantics are those of `crate::collections`, which the
 //! VM and the tree-walker share.
 //!
 //! **Collection layout.** A collection is one block of memory:
@@ -130,6 +130,7 @@ impl<'p> Cg<'p> {
             Source::Scalar(v, t)
                 if v.sc == Sc::Char && dst.elem == Sc::Char && dst.dims.len() == 1 =>
             {
+                self.needs_rows(dst, span, "storing a character in text")?;
                 self.char_text(dst.base, dst.dims[0], t);
                 Ok(())
             }
@@ -180,6 +181,7 @@ impl<'p> Cg<'p> {
         if r.elem != Sc::Char || r.dims.len() != 1 {
             return Err(trap("L1010", span, "expected text, found a array"));
         }
+        self.needs_rows(&r, span, "a named text")?;
         let help = "text longer than its type is never truncated silently";
         let msg = |m: &str| format!("text of {m} characters doesn't fit in a text of {n}");
         match r.dims[0] {
@@ -269,6 +271,7 @@ impl<'p> Cg<'p> {
                     base,
                     elem: Sc::Char,
                     dims: full,
+                    steps: None,
                 };
                 self.copy_array(&src, &dst, span, StoreMode::Declare)
             }
@@ -333,7 +336,7 @@ impl<'p> Cg<'p> {
     // ----- views (R84) --------------------------------------------------------
 
     /// A whole number operand (a view's start or length) into a slot.
-    fn int_operand(&mut self, e: &'p Expr) -> CR<Loc> {
+    pub(super) fn int_operand(&mut self, e: &'p Expr) -> CR<Loc> {
         if self.is_array(e)? {
             self.arr(e)?;
             return Err(trap("L1010", e.span, "expected a number, found a array"));
@@ -349,111 +352,6 @@ impl<'p> Cg<'p> {
         let t = self.temp();
         self.a.store(W64, t.mem(0), Rax);
         Ok(t)
-    }
-
-    /// `base[start for length]` or `base[start for all]`: a pointer into
-    /// the array and a length, checked when the view is made (L1001).
-    pub(super) fn view(
-        &mut self,
-        base: &'p Expr,
-        start: &'p Expr,
-        length: Option<&'p Expr>,
-        span: Span,
-    ) -> CR<ArrRef> {
-        let b = self.arr(base)?;
-        // Known when compiling: the start and length, and the array's.
-        let size = match b.dims[0] {
-            DimV::K(n) => Some(n as i128),
-            DimV::At(_) => None,
-        };
-        let first = self.const_position(start)?;
-        let count = match length {
-            Some(l) => self.const_position(l)?,
-            None => None,
-        };
-        let s = self.int_operand(start)?;
-        let l = match length {
-            Some(l) => Some(self.int_operand(l)?),
-            None => None,
-        };
-        let (p, n, len, ptr) = (self.temp(), self.temp(), self.temp(), self.temp());
-        self.addr_of(Rax, b.base);
-        self.a.store(W64, p.mem(0), Rax);
-        self.dim(Rax, b.dims[0]);
-        self.a.store(W64, n.mem(0), Rax);
-        let fail = self.rt.fail;
-        self.a.load(W64, Rdx, s.mem(0));
-        self.a.load(W64, R8, n.mem(0));
-        match (first, size) {
-            (Some(k), Some(n)) if (0..=n).contains(&k) => self.omit(
-                "L1001 view start",
-                start.span,
-                format!("a constant start {k}, inside 0..{n} of a declared array"),
-            ),
-            _ => {
-                let outside = format!("a view starts at {}, outside 0..{}", ph('d', 0), ph('d', 1));
-                let d = Diagnostic::error("L1001", span, outside);
-                let stub = self.stub(&d, fail, vec![]);
-                let old = self.tag_item(Ins::Check("L1001"));
-                // Unsigned: a negative start is above any length.
-                self.a.cmp_rr(W64, Rdx, R8);
-                self.a.jcc(Cond::A, stub);
-                self.untag(old);
-            }
-        }
-        match l {
-            Some(l) => {
-                self.a.load(W64, R8, l.mem(0));
-                match (first, count, size) {
-                    (Some(k), Some(c), Some(n))
-                        if (0..=n).contains(&k) && (0..=n - k).contains(&c) =>
-                    {
-                        self.omit(
-                            "L1001 view length",
-                            span,
-                            format!("a constant view [{k} for {c}] inside a declared array of {n}"),
-                        );
-                    }
-                    _ => {
-                        let past = format!(
-                            "the view [{} for {}] goes past the end of an array of {}",
-                            ph('d', 0),
-                            ph('d', 1),
-                            ph('d', 2)
-                        );
-                        let d = Diagnostic::error("L1001", span, past);
-                        let stub = self.stub(&d, fail, vec![]);
-                        let old = self.tag_item(Ins::Check("L1001"));
-                        self.a.load(W64, R9, n.mem(0));
-                        self.a.test_rr(W64, R8, R8);
-                        self.a.jcc(Cond::S, stub);
-                        self.a.mov_rr(W64, Rax, R9);
-                        self.a.alu_rr(Alu::Sub, W64, Rax, Rdx);
-                        self.a.cmp_rr(W64, R8, Rax);
-                        self.a.jcc(Cond::G, stub);
-                        self.untag(old);
-                    }
-                }
-                self.a.store(W64, len.mem(0), R8);
-            }
-            None => {
-                self.a.alu_rr(Alu::Sub, W64, R8, Rdx);
-                self.a.store(W64, len.mem(0), R8);
-            }
-        }
-        let rest = b.dims[1..].to_vec();
-        self.stride(Rcx, &rest, b.elem);
-        self.a.load(W64, Rax, s.mem(0));
-        self.a.imul_rr(W64, Rax, Rcx);
-        self.a.alu_rm(Alu::Add, W64, Rax, p.mem(0));
-        self.a.store(W64, ptr.mem(0), Rax);
-        let mut dims = vec![DimV::At(len)];
-        dims.extend(rest);
-        Ok(ArrRef {
-            base: ABase::Via(ptr),
-            elem: b.elem,
-            dims,
-        })
     }
 
     // ----- language methods (R85, R92, 10.6) -------------------------------------
@@ -1529,6 +1427,7 @@ impl<'p> Cg<'p> {
                 base: ABase::Via(slot),
                 elem: Sc::Char,
                 dims: vec![DimV::K(n as u64)],
+                steps: None,
             })
         } else if item.is_agg() {
             self.a.store(W64, slot.mem(0), Rax);

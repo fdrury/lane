@@ -171,7 +171,7 @@ meaning.
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (read-only windows into an array, internally pointer + length, existing only for the duration of a call): `line__text[first + 6 for 7]` (7 elements from 6 after `first`) and `line__text[first + 6 for all]` (to the end; `all` is already a keyword). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[first for all][first + 2]` a column, and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -200,7 +200,7 @@ meaning.
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
-| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, and text |
+| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; implemented in stage 0 (13.1): `lane build --certified` and `lane check --certified --start` list each check the listing keeps (L0853), for a person or as JSON; no Advent of Code day or coreutils tool passes yet, mostly for overflow checks (LN-221) |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
@@ -1562,7 +1562,8 @@ constant LABEL__TEXT := "volts";
   missing, repeated, or foreign member is L0828, which lists them, as
   `on` does (L0811). It is read and written with a value of that choice,
   `x[kind__gate]`; a choice isn't a position, so the anchors of R99
-  don't apply, the dimension has no views, and a choice indexes no other
+  don't apply, a view takes no range of the dimension (it may index it
+  by member), and a choice indexes no other
   array (L0828). `.length` is the number of members, a for-each visits
   the elements in member order, and the array passes to a `name[]`
   parameter like any other. After checking, the dimension becomes the
@@ -1649,35 +1650,103 @@ constant LABEL__TEXT := "volts";
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
 `line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]` is a
-read-only window of `DATE_LENGTH__COUNT_I` elements starting
-`DATE__COUNT_I` after the first position; `line__text[first +
-DATE__COUNT_I for all]` runs to the end (R108 names both numbers). The start is a position, written from an anchor (R99);
-the length is a count. A row of a multi-dimensional array can be viewed
-too: `grid__count_i[first + 1][first for 3]`.
-- A view is read where it is written: as an argument (a `name[]`
-  parameter, a text method, `print`), as the array of a for-each, on the
-  right of `:=` to copy into an array (text is padded, R21), and in `==`
-  / `!=` (equal lengths). It can't be stored as a value, returned,
-  assigned to, or made from a single value (L0823).
+window of `DATE_LENGTH__COUNT_I` elements starting `DATE__COUNT_I`
+after the first position; `line__text[first + DATE__COUNT_I for all]`
+runs to the end (R108 names both numbers). The start is a position,
+written from an anchor (R99); the length is a count.
+
+**Every array has views (LN-250).** Each bracket is one dimension of
+the array, from the first: an index drops the dimension, a range
+`[start for length]` (or `for all`) keeps it, and the dimensions not
+written are whole:
+```
+grid__count_i[first + y]                                a row: an index, not a view
+grid__count_i[first + 1][first for 3]                   3 elements of a row
+grid__count_i[first + 2 for 3]                          3 whole rows
+grid__count_i[first + 2 for 3][first + 4 for 5]         a block of 3 rows of 5
+grid__count_i[first for all][first + x]                 a column
+cube__count_i[first + 1][first for all][first + 2]      a column of one layer
+```
+There is one way to write each: a row is its index, and a last bracket
+`[first for all]` is refused (L0823), since leaving the dimension out
+already says it is whole. More brackets than dimensions is L0609; a
+range of a dimension indexed by a choice is L0828 (an index by member
+is allowed). `last` in a bracket is that dimension's last position.
+Compared: NumPy (`a[2:5, 4:9]`, `a[:, 2]`), Fortran array sections
+(`a(3:5, 5:9)`, `a(:, 3)`), Julia, and Rust's ndarray (`s![2..5, 4..9]`,
+`s![.., 2]`) all drop a dimension for an index and keep it for a range,
+as Lane does; MATLAB keeps every dimension (`A(:, 3)` is a 4 by 1
+matrix), and Ada slices only one-dimensional arrays, so a column needs a
+loop. Lane writes a bracket per dimension, as it indexes, and keeps
+Fortran's model of a section, a pointer with a length and a step per
+dimension, rather than NumPy's views that outlive the expression.
+
+- **Read where it is written:** as an argument (a parameter with as many
+  dimensions, `block__count_i[][]` for a block, `name[]` for a column, a
+  text method, `print`), as the array of a for-each, on the right of `:=`
+  to copy into an array of its shape (text is padded, R21), and in `==`
+  / `!=` (equal lengths). Another number of dimensions is L0823 (L0411
+  for an argument). It can't be stored as a value, returned, or made
+  from a single value (L0823).
+- **For-each goes row by row:** a for-each over a view visits its first
+  dimension in order, as over an array; each item of a block is a row of
+  the block (a view of one fewer dimension), so two nested for-eaches
+  visit every element, row after row.
+- **A view of a variable is a place:** `grid__count_i[first + 2 for
+  3][first + 4 for 5] := { all 0 };` writes the array's elements in place,
+  with the forms of R113: `{ all v }`, an array or view of the view's
+  shape (another length is L1011, text is padded), or a list when every
+  length is a constant (checked as a declaration's list, L0601; otherwise
+  L0823). The value is evaluated first, then the view (its brackets
+  checked), then the store; a value read from the same array is copied
+  apart first, so overlapping views assign as if the value were a copy.
+  A view of a parameter or a constant is read-only (L0606), as they are,
+  and a view of a call's result is no place (L0823). Writing is allowed
+  because the view is a place, not a value: it never outlives the
+  statement, so it can't alias anything, exactly as a row `grid[first +
+  y] := ...;` is written today; without it, filling a rectangle needs two
+  nested loops whose bounds are written by hand, which is what views are
+  for (2016 day 8's `rect` is one statement).
 - A view of an array of nullable values holds nullable values and is
   read as the array is, by `for` or as an argument to a parameter whose
   elements are nullable (the array itself is never null, as in Swift or
   Kotlin, where a slice of `[Int?]` is `[Int?]`); a nullable text's view
   needs the text checked first.
-- Bounds are checked when the view is made: `0 <= start` and
-  `start + length <= array.length`, otherwise L1001 (the prover will
-  rule this out).
-- A view is a pointer and a length on every engine: nothing is copied
-  when it is made or passed, so a view to the end of a long text costs
-  no more than a short one, and a loop over the lines of an input
-  (`input__text[first + start__count_i for all]`) costs the lines, not
-  lines × capacity. An array reached through a variable (a name, a row
-  `grid[first + 1]`, a field, or an element of an array field) is viewed
-  in place; a view of a call's result views that result. A view stored
-  with `:=` (into an array, a field, or a collection) copies only its
-  window. The text helpers (10.6) read a view only as far as they need:
-  `find` and `starts_with` from its start up to the match, so finding
-  the line break near the start of a long view is quick.
+- **Units and ranges:** a view holds its array's elements, with their
+  unit (a column of `grid__metres_i` is metres, L0713 where seconds are
+  wanted) and their range (a block of a `range 0 to 100` array copied
+  whole into a `range 0 to 5` one is L0725). Its starts, lengths, and
+  indices are counts (L0714).
+- **Bounds are checked when the view is made,** bracket by bracket: a
+  range's `0 <= start <= n` and `start + length <= n`, an index's `0 <=
+  index < n`, otherwise L1001 with the VM's message. Natively, a check
+  that a constant proves (a constant start, length, or index in a
+  declared array) or that the ranges prove (`lane ranges`: every start
+  and length the intervals allow fits the dimension) is left out (R100),
+  and `lane build --listing` lists each one kept or left out, with the
+  reason. 2015 day 18's 3 by 3 neighbourhoods keep none.
+- **Representation:** natively, a view is a pointer, a length per
+  dimension, and a step in bytes per dimension, read and written in
+  place: nothing is copied to make, pass, or loop over it. A view whose
+  only range is its first bracket, of an array laid out row after row,
+  is laid out row after row too and keeps the fast paths for whole
+  arrays. A parameter that may be passed a block or a column (found by
+  following the calls before compiling, since each function is compiled
+  once for every caller, R75) takes a step per dimension after its
+  lengths; every other parameter keeps the natural layout, so its calls
+  and its code are as before. Text helpers, `.size()`, and named text
+  types read characters side by side, so natively they aren't compiled
+  for a column yet (LN-270). In the tree-walker and the VM, which keep
+  an array as rows, a view of one dimension is a pointer and a length
+  into its array's items; a view of more holds a window of each row it
+  takes, and a column holds the element of each row (LN-272), so no row
+  is copied and making a column costs its length. An array reached
+  through a variable (a name, a row `grid[first + 1]`, a field, or an
+  element of an array field) is viewed in place; a view of a call's
+  result views that result. A view stored with `:=` (into an array, a
+  field, or a collection) copies only its window. The text helpers
+  (10.6) read a view only as far as they need: `find` and `starts_with`
+  from its start up to the match.
 
 
 ### 10.5 Collections (R83, R88, R89, R92, R95, implemented in stage 0 and natively)
@@ -2270,7 +2339,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   Arrays, records, and collections are shared when copied (`Rc`, copied
   on the first change while shared), so arguments and loads cost a
   reference count (R37, 7.2). An array value may be a window of a
-  larger one, which is how a view is a pointer and a length (10.4).
+  larger one, which is how a view of one dimension is a pointer and a
+  length; a view of more holds a window of each row it takes, and a
+  column the element of each row (10.4, LN-272).
 
 - **Not yet:** quantity kinds and domain types in
   recipes, fixed point, `compare`, pinned libraries (`use lib`), and the

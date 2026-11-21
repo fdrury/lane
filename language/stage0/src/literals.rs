@@ -252,11 +252,18 @@ impl Checker {
                 base,
                 start,
                 length,
+                rest,
             } => {
                 self.expr(base, None);
                 self.expr(start, None);
                 if let Some(l) = length {
                     self.expr(l, None);
+                }
+                for part in rest {
+                    self.expr(&part.start, None);
+                    if let Some(l) = part.count() {
+                        self.expr(l, None);
+                    }
                 }
             }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {

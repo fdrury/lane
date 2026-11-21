@@ -1247,6 +1247,55 @@ fn views_match_the_vm() {
     }
 }
 
+/// Blocks, columns, and rows of more dimensions (R84, LN-250), read and
+/// written in place with steps of their own, passed to parameters that
+/// take steps, and their bounds checked when they are made.
+#[test]
+fn block_views_match_the_vm() {
+    use crate::tests_views as v;
+    ok(
+        "block_views",
+        v::BLOCK_VIEWS,
+        "main",
+        &[],
+        v::BLOCK_VIEWS_OUTPUT,
+    );
+    for (k, (src, _)) in v::block_views_out_of_bounds().into_iter().enumerate() {
+        fails(&format!("block_view_bounds{k}"), &src, &[], "L1001", 3);
+    }
+    fails(
+        "block_view_shape",
+        v::BLOCK_VIEW_WRONG_SHAPE,
+        &[],
+        "L1011",
+        4,
+    );
+    // A fill value stored into a view meets the array's range (L1020).
+    ok(
+        "block_view_fill",
+        &v::view_store("    grid__count_i[first for all][first + 1] := { all n__count_i };\n"),
+        "main",
+        &[],
+        "{{1, 7, 1}, {1, 7, 1}}\n",
+    );
+    fails(
+        "block_view_fill_range",
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[first for all][first + 1] := { all n__count_i };\n"),
+        &[],
+        "L1020",
+        9,
+    );
+    // A text helper reads characters side by side: on a column it isn't
+    // compiled natively yet (LN-270), and neither is a parameter that a
+    // column may be passed to.
+    let column = "procedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(lines__text[first for all][first + 1].starts_with(\".\"));\n    return;\n}\n";
+    let e = build(column, "main").unwrap_err();
+    assert!(e.starts_with("error[L0701]"), "{e}");
+    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[2][3] := { all \"a.b\" };\n    print(dotted__flag(lines__text[first for all][first + 1]));\n    return;\n}\n";
+    let e = build(passed, "main").unwrap_err();
+    assert!(e.starts_with("error[L0701]"), "{e}");
+}
+
 #[test]
 fn text_helpers_match_the_vm() {
     let (src, out) = shared::text_helpers_program();

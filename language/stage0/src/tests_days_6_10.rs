@@ -268,7 +268,9 @@ fn a_view_is_a_window_not_a_copy() {
     // A view of a long array shares its items (R84, 10.4): a pointer and a
     // length, whatever the length.
     let long = Value::array(vec![Value::Char(b'x'); 100_000]);
-    let view = crate::collections::view(&long, 99_990, None, Span::default()).unwrap();
+    let cuts = [crate::collections::Cut::Range(99_990, None)];
+    let sels = crate::collections::view_cuts(&long, &cuts, Span::default()).unwrap();
+    let view = crate::collections::view_read(&long, &sels);
     let (Value::Array(whole), Value::Array(window)) = (&long, &view) else {
         panic!("arrays");
     };

@@ -1561,6 +1561,19 @@ ID used as a rotation), all fixed in the programs.
 Overflows, negative spans and walks off the grid that went on silently
 are now malformed lines or L1020 stops.
 
+#### LN-271: The dimensions of a stored array aren't checked
+- Status: open
+- Source: LN-250 build
+- Rules: R75, R84, R113
+
+`variable block__count_i[2][2] := row__count_i;` (a one-dimensional
+array into a two-dimensional one) passes the checker and runs on the
+tree-walker and the VM, which hold the row; the native back end refuses
+to build it (L0701). An argument's dimensions are checked (L0411), and a
+view's now are where it is stored (L0823), but not a whole array's in a
+declaration or an assignment. Proposed: the same check for every array
+value, L0823's message without the view.
+
 ---
 
 ## Engines and native
@@ -1707,6 +1720,35 @@ bits) still compiles to a stop. They should be check errors.
 Template code may cost two to five times `-O2`. Decided: optimisations
 are allowed only when they keep the tracing to source and are documented
 and verified; the compiler reports other opportunities.
+
+#### LN-270: Text helpers on a column aren't compiled natively
+- Status: open
+- Source: LN-250 build
+- Rules: R84, R85, R95
+
+A column of a character grid (`lines__text[first for all][first + 2]`)
+is text with a step between its characters. The tree-walker and the VM
+run `find`, `starts_with`, `find_last`, `parse_integer`, `.size()`, and
+a store into a named text type on it, but natively those read
+characters side by side, so the build stops (L0701), also for a function
+whose text parameter may be passed a column. Options: gather the column
+into room as long as the longest column the program can make (every
+array's size is known when compiling), or give the text routines a step.
+
+#### LN-272: A column copies its elements in the tree-walker and the VM
+- Status: open
+- Source: LN-250 build
+- Rules: R84
+
+Natively a view is a pointer with a length and a step per dimension.
+The tree-walker and the VM keep an array as rows, so a view of more than
+one dimension holds a window of each row it takes, and a column holds
+the element of each row: no row is copied, but making a column costs its
+length, not a constant. A dimension after an empty one has no length
+there (its rows aren't kept), so a bracket of it can only be empty;
+natively it is checked against its declared size. Options: flat arrays
+with steps in the engines too, or keep rows (the engines are the
+reference, not the fast path).
 
 ---
 

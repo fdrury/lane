@@ -1880,7 +1880,20 @@ impl<'a> Parser<'a> {
                     };
                     let (index, tail) = self.bracket(of)?;
                     if tail.is_some() {
-                        view = Some((index, tail));
+                        let base = e.clone();
+                        let rows = indices.clone();
+                        let rest = self.view_rest(&|ix| {
+                            let mut all = rows.clone();
+                            all.extend(ix);
+                            Expr {
+                                span: base.span,
+                                kind: ExprKind::Element {
+                                    base: Box::new(base.clone()),
+                                    indices: all,
+                                },
+                            }
+                        })?;
+                        view = Some((index, tail, rest));
                         break;
                     }
                     indices.push(index);
@@ -1895,8 +1908,8 @@ impl<'a> Parser<'a> {
                         span,
                     };
                 }
-                if let Some((start, tail)) = view {
-                    e = self.make_view(e, start, tail);
+                if let Some((start, tail, rest)) = view {
+                    e = self.make_view(e, start, tail, rest);
                 }
                 continue;
             }
@@ -2065,16 +2078,45 @@ impl<'a> Parser<'a> {
         Ok((index, tail))
     }
 
-    fn make_view(&mut self, base: Expr, start: Expr, tail: Option<Option<Expr>>) -> Expr {
+    fn make_view(
+        &mut self,
+        base: Expr,
+        start: Expr,
+        tail: Option<Option<Expr>>,
+        rest: Vec<ViewPart>,
+    ) -> Expr {
         let span = base.span.to(self.prev_span());
         Expr {
             kind: ExprKind::View {
                 base: Box::new(base),
                 start: Box::new(start),
                 length: tail.flatten().map(Box::new),
+                rest,
             },
             span,
         }
+    }
+
+    /// The brackets of a view after its first range, one per following
+    /// dimension (R84): an index drops the dimension, a range keeps it.
+    /// `row(ix)` is a row of the viewed array, `ix.len()` dimensions past
+    /// the first range; its `.length` is what `last` means in the next
+    /// bracket (R99). Every row of a dimension has the same length, so the
+    /// first is used.
+    fn view_rest(&mut self, row: &dyn Fn(Vec<Expr>) -> Expr) -> PResult<Vec<ViewPart>> {
+        let mut rest = Vec::new();
+        while *self.peek() == Tok::LBracket {
+            let span = self.prev_span();
+            let ix: Vec<Expr> = (0..=rest.len())
+                .map(|_| Expr {
+                    kind: ExprKind::First,
+                    span,
+                })
+                .collect();
+            let (start, length) = self.bracket(row(ix))?;
+            rest.push(ViewPart { start, length });
+        }
+        Ok(rest)
     }
 
     /// Arguments after `(`, up to and including `)`.
@@ -2307,7 +2349,20 @@ impl<'a> Parser<'a> {
                         };
                         let (index, tail) = self.bracket(of)?;
                         if tail.is_some() {
-                            view = Some((index, tail));
+                            let rows = indices.clone();
+                            let array = name.clone();
+                            let rest = self.view_rest(&|ix| {
+                                let mut all = rows.clone();
+                                all.extend(ix);
+                                Expr {
+                                    span: array.span,
+                                    kind: ExprKind::Index {
+                                        base: array.clone(),
+                                        indices: all,
+                                    },
+                                }
+                            })?;
+                            view = Some((index, tail, rest));
                             break;
                         }
                         indices.push(index);
@@ -2328,7 +2383,7 @@ impl<'a> Parser<'a> {
                         }
                     };
                     return Ok(match view {
-                        Some((first, tail)) => self.make_view(base, first, tail),
+                        Some((first, tail, rest)) => self.make_view(base, first, tail, rest),
                         None => base,
                     });
                 }

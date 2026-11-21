@@ -742,6 +742,53 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// A view's brackets, evaluated in order: the first range's start and
+    /// length, then each later bracket's (R84).
+    fn view_brackets(&mut self, e: &Expr) -> R<Vec<collections::Cut>> {
+        let ExprKind::View {
+            start,
+            length,
+            rest,
+            ..
+        } = &e.kind
+        else {
+            return Ok(Vec::new());
+        };
+        let start = self.int(start)?;
+        let length = match length {
+            Some(l) => Some(self.int(l)?),
+            None => None,
+        };
+        let mut cuts = vec![collections::Cut::Range(start, length)];
+        for part in rest {
+            let s = self.int(&part.start)?;
+            cuts.push(match &part.length {
+                None => collections::Cut::Index(s),
+                Some(None) => collections::Cut::Range(s, None),
+                Some(Some(l)) => collections::Cut::Range(s, Some(self.int(l)?)),
+            });
+        }
+        Ok(cuts)
+    }
+
+    /// `view := value;` (R84, R113): the view's array changes in place.
+    /// The path's indices, then the brackets, are evaluated after the
+    /// value, as for any other place.
+    fn write_view(&mut self, target: &Expr, value: Value) -> R<()> {
+        let ExprKind::View { base, .. } = &target.kind else {
+            return Err(rt("L0621", target.span, "not a writable place"));
+        };
+        let p = self.place(base)?;
+        let cuts = self.view_brackets(target)?;
+        let span = target.span;
+        let root = self
+            .get_mut(&p.name)
+            .ok_or_else(|| rt("L0605", span, format!("`{}` is not declared", p.name)))?;
+        let array = navigate_mut(root, &p.steps, base.span)?;
+        let sels = collections::view_cuts(array, &cuts, span)?;
+        collections::view_write(array, &sels, value, span)
+    }
+
     fn place(&mut self, e: &Expr) -> R<Place> {
         let mut steps = Vec::new();
         match self.path(e, &mut steps)? {
@@ -969,6 +1016,10 @@ impl<'a> Interp<'a> {
                         return Ok(Flow::Normal);
                     }
                 }
+                if matches!(target.kind, ExprKind::View { .. }) {
+                    self.write_view(target, v)?;
+                    return Ok(Flow::Normal);
+                }
                 let p = self.place(target)?;
                 self.write_place(&p, v)?;
                 Ok(Flow::Normal)
@@ -986,6 +1037,13 @@ impl<'a> Interp<'a> {
                         Self::fitted_like(&current, raw, s.span)?
                     }
                 };
+                // A view's window shares its array's rows: let it go before
+                // writing them, so they aren't copied first.
+                drop(current);
+                if matches!(target.kind, ExprKind::View { .. }) {
+                    self.write_view(target, v)?;
+                    return Ok(Flow::Normal);
+                }
                 let p = self.place(target)?;
                 self.write_place(&p, v)?;
                 Ok(Flow::Normal)
@@ -1784,16 +1842,12 @@ impl<'a> Interp<'a> {
                     .call_on(Some(receiver), method, args, e.span)?
                     .ok_or_else(|| rt("L0611", e.span, "procedure has no value")),
             },
-            ExprKind::View {
-                base,
-                start,
-                length,
-            } => {
+            ExprKind::View { base, .. } => {
                 // An array read through a variable (`line__text`, a row
                 // `grid[1]`, a field) is read in place, not copied first,
                 // so a view costs only its window (R84). Indices are
-                // evaluated first, then the start and length, and the path
-                // is followed last. Anything else is evaluated as a value.
+                // evaluated first, then the brackets, and the path is
+                // followed last. Anything else is evaluated as a value.
                 let in_place = match &base.kind {
                     ExprKind::Index { base: b, .. } => {
                         !matches!(self.get(&b.norm), Some(Value::Collection(_)))
@@ -1807,11 +1861,7 @@ impl<'a> Interp<'a> {
                 } else {
                     Base::Value(self.arg_value(base)?)
                 };
-                let start = self.int(start)?;
-                let length = match length {
-                    Some(l) => Some(self.int(l)?),
-                    None => None,
-                };
+                let cuts = self.view_brackets(e)?;
                 let array = match &root {
                     Base::Value(v) => navigate(v, &steps, base.span)?,
                     Base::Var(name, span) => {
@@ -1821,7 +1871,8 @@ impl<'a> Interp<'a> {
                         navigate(v, &steps, base.span)?
                     }
                 };
-                collections::view(array, start, length, e.span)
+                let sels = collections::view_cuts(array, &cuts, e.span)?;
+                Ok(collections::view_read(array, &sels))
             }
             ExprKind::RecordLit { ty, fields, .. } => {
                 let (Some(info), Some(decl)) = (

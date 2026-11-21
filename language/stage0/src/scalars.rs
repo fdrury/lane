@@ -427,11 +427,18 @@ impl Pass {
                 base,
                 start,
                 length,
+                rest,
             } => {
                 self.ty(base);
                 self.ty(start);
                 if let Some(l) = length {
                     self.ty(l);
+                }
+                for part in rest {
+                    self.ty(&part.start);
+                    if let Some(l) = part.count() {
+                        self.ty(l);
+                    }
                 }
                 T::Unknown
             }

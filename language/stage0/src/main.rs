@@ -45,6 +45,8 @@ mod tests_numbers;
 mod tests_outcomes;
 #[cfg(test)]
 mod tests_ranges;
+#[cfg(test)]
+mod tests_views;
 mod units;
 mod vm;
 mod walk;
@@ -3174,7 +3176,8 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
             assert_eq!(more_run(&src).unwrap_err(), vec!["L1001"], "{src}");
         }
         // Views are read where they are written: never stored, returned,
-        // assigned to, or made from a single value.
+        // or made from a single value. A view of a variable may be the
+        // place of `:=`, which writes its array (R84, R113).
         let check = |body: &str| {
             more_codes(&main_with(&format!(
                 "    variable line__text[16] := \"turn on\";\n{body}"
@@ -3182,7 +3185,32 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
         };
         assert_eq!(
             check("    constant PAIR__COUNT_I := 2;\n    line__text[first for PAIR__COUNT_I] := \"ab\";\n"),
+            Vec::<&str>::new()
+        );
+        // `[first for all]` last adds nothing: the dimension is whole
+        // when it is left out.
+        assert_eq!(
+            check("    print(line__text[first for all]);\n"),
             vec!["L0823"]
+        );
+        // One bracket per dimension.
+        assert_eq!(
+            check("    print(line__text[first for 1][first]);\n"),
+            vec!["L0609"]
+        );
+        // A list fills a view only when its lengths are known.
+        assert_eq!(
+            check("    variable at__count_i range 0 to 2 := 1;\n    line__text[first + at__count_i for all] := {\n        \"a\",\n    };\n"),
+            vec!["L0823"]
+        );
+        assert_eq!(
+            check("    line__text[first + 1 for all] := {\n        \"a\",\n    };\n"),
+            vec!["L0601"]
+        );
+        // A parameter's view is read-only, as the parameter is.
+        assert_eq!(
+            more_codes("constant PAIR__COUNT_I := 2;\nprocedure f(t__text[]) {\n    t__text[first for PAIR__COUNT_I] := \"ab\";\n    return;\n}\n"),
+            vec!["L0606"]
         );
         assert_eq!(
             check("    variable c__character := line__text[first for 1];\n"),

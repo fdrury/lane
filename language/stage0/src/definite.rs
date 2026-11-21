@@ -479,11 +479,18 @@ impl Analysis {
                 base,
                 start,
                 length,
+                rest,
             } => {
                 self.read(base, st);
                 self.read(start, st);
                 if let Some(l) = length {
                     self.read(l, st);
+                }
+                for part in rest {
+                    self.read(&part.start, st);
+                    if let Some(l) = part.count() {
+                        self.read(l, st);
+                    }
                 }
             }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
@@ -505,7 +512,9 @@ impl Analysis {
 fn root_name(e: &Expr) -> Option<&Name> {
     match &e.kind {
         ExprKind::Name(n) | ExprKind::Index { base: n, .. } => Some(n),
-        ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => root_name(base),
+        ExprKind::Field { base, .. }
+        | ExprKind::Element { base, .. }
+        | ExprKind::View { base, .. } => root_name(base),
         _ => None,
     }
 }

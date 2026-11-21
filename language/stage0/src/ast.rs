@@ -173,11 +173,17 @@ pub enum ExprKind {
     },
     /// `line__text[6 for 7]` or `line__text[6 for all]` (`length` is
     /// `None`): a read-only window into an array (R84). It is read where it
-    /// is written and never stored.
+    /// is written and never stored, and written to only as the place of
+    /// `:=`. `base` holds any indices before the first range (a row:
+    /// `grid[first + 1][first for 3]`); `start` and `length` are the first
+    /// range; `rest` the brackets after it, one per following dimension
+    /// (`grid[first + 2 for 3][first + 4 for 5]`, a block; `grid[first for
+    /// all][first + 2]`, a column). Dimensions not written are whole.
     View {
         base: Box<Expr>,
         start: Box<Expr>,
         length: Option<Box<Expr>>,
+        rest: Vec<ViewPart>,
     },
     /// A unit conversion (R25, R101), never written: the unit checker wraps
     /// a value stored where a unit of the same dimension but another scale
@@ -345,6 +351,27 @@ pub struct FieldInit {
     pub name: Name,
     pub init: Init,
     pub span: Span,
+}
+
+/// A bracket of a view after its first range (R84): an index, which drops
+/// that dimension (`grid[first for all][first + 2]`, a column), or a range,
+/// which keeps it (`grid[first + 2 for 3][first + 4 for 5]`, a block).
+#[derive(Debug, Clone)]
+pub struct ViewPart {
+    pub start: Expr,
+    /// `None`: an index. `Some(None)`: `for all`. `Some(Some(n))`: `for n`.
+    pub length: Option<Option<Expr>>,
+}
+
+impl ViewPart {
+    pub fn is_range(&self) -> bool {
+        self.length.is_some()
+    }
+
+    /// The length, for a range with one.
+    pub fn count(&self) -> Option<&Expr> {
+        self.length.as_ref().and_then(|l| l.as_ref())
+    }
 }
 
 #[derive(Debug, Clone)]

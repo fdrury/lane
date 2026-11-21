@@ -593,7 +593,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (fewer indices, `grid__each_i[first + y__count_i]`) is a whole array: it can be assigned \
       (`grid__each_i[first + y__count_i] := row__each_i;`, same length; text is padded) and read where an \
       array is read (a `name[]` parameter, `print`, `for`, the right of `:=`, `==`, a \
-      text method, a view).",
+      text method, a view). A view has one bracket per dimension too, at most as many as the array has \
+      dimensions (R84).",
     ),
     (
         "L0611",
@@ -1248,12 +1249,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0823",
         "View misuse",
-        "A view (R84) is a read-only window into an array: `line__text[first + at__count_i for WIDTH__COUNT_I]` is the \
-      `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i for all]` runs to the end. It is read \
-      where it is written: passed to a `name[]` parameter or a text method, looped over \
-      with `for`, compared with `==` / `!=` (equal lengths), or copied into an array on \
-      the right of `:=` (text is padded). It can't be stored, returned, assigned to, or \
-      made from a single value. Its bounds are checked when it is made (L1001).",
+        "A view (R84) is a window into an array: `line__text[first + at__count_i for WIDTH__COUNT_I]` is the \
+      `WIDTH__COUNT_I` elements from `at__count_i` after `first`, and `line__text[first + at__count_i for all]` runs to the end. \
+      Each bracket is one dimension, from the first: an index drops its dimension, a range keeps it, and dimensions left \
+      out are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[first for all][first + x]` a \
+      column, and a row is an index, `grid[first + y]`. So `[first for all]` as the last bracket adds nothing and is \
+      refused (`grid[first + y][first for all]` is `grid[first + y]`). A view is read where it is written: passed to a \
+      parameter with as many dimensions (`b[][]` for a block) or a text method, looped over with `for` (row by row: \
+      each item is a row of the view, or an element of a one-dimensional view), compared with `==` / `!=` (same \
+      lengths), or copied into an array of its shape on the right of `:=` (text is padded). A view of a variable's \
+      array may be the place of `:=`, which writes the array's elements in place: `grid[first + 2 for 3][first + 4 \
+      for 5] := { all 0 };`, an array or view of the same shape, or a list when its lengths are constants. It can't \
+      be stored, returned, or made from a single value, and a view of a parameter or a call's result can't be \
+      assigned to. Its bounds are checked when it is made (L1001).",
     ),
     (
         "L0824",

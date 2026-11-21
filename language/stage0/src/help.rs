@@ -322,6 +322,25 @@ POSITIONS: ANCHORED INDICES
   `line__text[first + COMMA__COUNT_I + 1 for all]`. An index past either
   end is an error, never a wrap-around.
 
+VIEWS: WINDOWS INTO ARRAYS
+  A view is a window into an array, read and written in place. Each
+  bracket is one dimension, from the first: an
+  index drops the dimension, a range `[start for length]` (or `for
+  all`, to the end) keeps it, and dimensions left out are whole:
+      line__text[first + 6 for 7]          7 characters from the 7th
+      grid[first + y]                      a row (an index, not a view)
+      grid[first + 2 for 3]                3 whole rows
+      grid[first + 2 for 3][first + 4 for 5]
+                                           a block of 3 rows of 5
+      grid[first for all][first + x]       a column
+  A view is passed to a parameter with as many dimensions (`b[][]` for
+  a block), looped over with `for` (row by row: each item is a row of
+  the view), compared with `==`, copied into an array of its shape
+  (`variable b__count_i[3][5] := grid[...][...];`), and assigned to,
+  which writes the array: `grid[first + 2 for 3][first + 4 for 5] :=
+  { all 0 };`. It is never stored. Its bounds are checked when it is
+  made (L1001), unless constants or ranges prove them (`lane ranges`).
+
 ARRAYS INDEXED BY A CHOICE
   A dimension may be a choice instead of a size, one element per member:
       constant RIGHT_OF__HEADING[Heading] := {

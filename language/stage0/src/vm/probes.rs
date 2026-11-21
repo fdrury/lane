@@ -159,9 +159,11 @@ fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         Op::LoadPath(_, p) | Op::PathTop(p) | Op::StorePath(_, p) if has_index(p) => {
             CheckKind::Index
         }
-        Op::ViewAt(..) | Op::ViewTop(..) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
-            CheckKind::Index
-        }
+        Op::ViewAt(..)
+        | Op::ViewTop(..)
+        | Op::ViewPath(..)
+        | Op::ViewPathTop(..)
+        | Op::ViewStore(..) => CheckKind::Index,
         Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul) | Op::Negate | Op::Convert(_) => {
             CheckKind::Overflow
         }

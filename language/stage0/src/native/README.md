@@ -25,7 +25,8 @@ installed (otherwise those runs are skipped, with a note).
 | File | Role |
 |------|------|
 | `codegen.rs` | Static types and template code generation |
-| `codegen/coll.rs` | Named text types, views, the text helpers, and collections |
+| `codegen/coll.rs` | Named text types, the text helpers, and collections |
+| `codegen/views.rs` | Views (R84): blocks, columns, and rows with steps of their own, and which parameters take steps |
 | `codegen/io.rs` | The process built-ins (provisional, design notes 13.10) |
 | `runtime.rs` | Support routines that don't depend on the system: buffered output, number printing, text helpers, error reports, the entry point |
 | `windows.rs` | The Windows part of the runtime: writing, exiting, `read_file`, the entry point (kernel32) |
@@ -130,7 +131,7 @@ Each value's machine type is fixed when compiling:
 | a record (`__wheel_state`) | its fields in memory (below) |
 | nullable (`_ni`, `_n`) | the value, then a presence byte (below) |
 | a collection (`__point_queue`, R92) | a block of memory: a header, then its items (below) |
-| a view (`line__text[6 for 7]`, R84) | a pointer and a length, like an array parameter |
+| a view (`line__text[6 for 7]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2 for 3][first + 4 for 5]`, `grid[first for all][first + 2]`) has a step per dimension too (`codegen/views.rs`) |
 
 A declaration's type is its initializer's type, as in the VM; the name
 must agree with it (a mismatch is a build error, L0701), and `__bitsN`
@@ -229,11 +230,18 @@ register:
   as one value) and a presence byte; where it is known present it is
   used as its array of characters.
 - **Views** (R84) are made only where they are read (an argument, a
-  for-each, the right of `:=`, `==`, a text method, `print`): a pointer
-  into the array and a length slot, like an array parameter's. The
-  bounds are checked when the view is made, with the VM's messages
-  (L1001). A view declared into a text array is padded; longer stops
-  with L0620, as in the VM.
+  for-each, the right of `:=`, `==`, a text method, `print`) or written
+  (the place of `:=`): a pointer into the array and a length slot per
+  dimension, like an array parameter's. A view whose only range is its
+  first bracket keeps the array's layout; a block or a column has a
+  step in bytes per dimension (`ArrRef::steps`), and is read, copied,
+  compared, filled, printed, and looped over element by element in
+  place (`codegen/views.rs`). Each bracket is checked when the view is
+  made, with the VM's messages (L1001), unless a constant or the ranges
+  (`lane ranges`) prove it inside. A view declared into a text array is
+  padded; longer stops with L0620, as in the VM. Text helpers,
+  `.size()`, and named text types read characters side by side, so a
+  column of characters isn't compiled for them yet (LN-270).
 - **Arrays indexed by a choice** (R102) arrive as plain arrays (the
   checker replaces the dimension with the member count and puts the list
   in member order); a choice index is its member's position.
@@ -310,7 +318,12 @@ register:
 
 Arrays have static sizes from their declarations. A `name[]` parameter
 takes any length: the caller passes a pointer and one length per
-dimension, and the parameter is read-only. An array result uses a result
+dimension, and the parameter is read-only. A parameter that may be
+passed a block or a column (R84; found before compiling by following
+the calls from every view with a bracket after its first range) takes
+a step in bytes per dimension after its lengths; the caller computes
+them for an array laid out row after row. Every other parameter takes
+no steps, so its calls and its code are as they were. An array result uses a result
 slot: the caller passes the destination's address. If the destination is
 also named in the arguments (`grid := step(grid);`), or is module-level,
 the result goes to a temporary first and is copied once. `return f(x);`
@@ -449,7 +462,9 @@ arrays).
   nullable characters, record fields whose names don't say their
   type, a collection result returned from a parameter (its capacity
   isn't known), `ensures` on a function with a collection result, a
-  for-each over a view of an array that its body changes, and an array
+  for-each over a view of an array that its body changes when the
+  view's lengths aren't constants, text helpers, `.size()`, and named
+  text types on a column of characters (LN-270), and an array
   of named text started from texts of another length.
 - An assignment to a nullable named text (`x__wire_name_n := "a";`, a
   field, or a result) fits the text to its type natively, as a

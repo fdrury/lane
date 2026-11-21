@@ -22,19 +22,22 @@
 //! temporaries, `[rsp + 8k]` outgoing argument words (at least 32 bytes,
 //! which doubles as the shadow space for runtime calls). A scalar argument
 //! is one word; an array argument is a pointer plus one word per
-//! dimension; a function with an array result takes the destination's
-//! address as its last word. Scalar results return in rax.
+//! dimension (and, for a parameter that may be passed a block or a column
+//! of a view, one step per dimension after them, `codegen/views.rs`); a
+//! function with an array result takes the destination's address as its
+//! last word. Scalar results return in rax.
 //!
 //! Records and nullable values live in memory (see `README.md`): they are
 //! passed by address, and returned through a result slot like arrays.
-//! Choices are scalars (the member's position). Named text types, views,
-//! the text helpers, and collections are in `coll.rs`.
+//! Choices are scalars (the member's position). Named text types, the
+//! text helpers, and collections are in `coll.rs`; views in `views.rs`.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 mod coll;
 mod io;
+mod views;
 
 use coll::{Source, CAPACITY, COUNT};
 
@@ -345,9 +348,26 @@ struct ArrRef {
     base: ABase,
     elem: Sc,
     dims: Vec<DimV>,
+    /// Bytes from one position to the next in each dimension, for an
+    /// array not laid out row after row: a view's block or column, or a
+    /// parameter that may be passed one (R84). `None`: the natural layout,
+    /// where a dimension's step is the product of the dimensions after it
+    /// times the element's size.
+    steps: Option<Vec<DimV>>,
 }
 
 impl ArrRef {
+    /// The rows `n` dimensions in, starting at `base`: their dimensions
+    /// and steps.
+    fn rows(&self, n: usize, base: ABase) -> ArrRef {
+        ArrRef {
+            base,
+            elem: self.elem,
+            dims: self.dims[n..].to_vec(),
+            steps: self.steps.as_ref().map(|s| s[n..].to_vec()),
+        }
+    }
+
     fn ty(&self) -> Ty {
         Ty::A(
             self.elem,
@@ -485,6 +505,10 @@ struct FnEntry<'p> {
     has_contracts: bool,
     /// Bytes of stack this function needs, including its callees.
     stack: u64,
+    /// For each parameter: may it be passed a view laid out with steps of
+    /// its own (a block or a column, R84)? Such a parameter takes a step
+    /// per dimension after its lengths (`views.rs`).
+    strided: Vec<bool>,
 }
 
 struct Ctx {
@@ -624,6 +648,10 @@ struct Cg<'p> {
     section: u32,
     /// Failure paths, by label: (label, code, position).
     stub_labels: Vec<(Label, &'static str, Span)>,
+    /// View brackets the ranges prove inside their dimensions (R100), by
+    /// the view's position and the bracket: why the start (or index) and
+    /// the length can't be outside.
+    view_proofs: HashMap<(u16, u32, u32, usize), (Option<String>, Option<String>)>,
 }
 
 /// A compiled program.
@@ -711,6 +739,17 @@ pub fn build_files_for(
         tracer,
         section: runtime,
         stub_labels: Vec::new(),
+        view_proofs: program
+            .ranges
+            .views
+            .iter()
+            .map(|v| {
+                (
+                    (v.span.file, v.span.line, v.span.col, v.bracket),
+                    (v.start.clone(), v.length.clone()),
+                )
+            })
+            .collect(),
     };
     for item in &program.items {
         match item {
@@ -735,6 +774,7 @@ pub fn build_files_for(
             _ => {}
         }
     }
+    let strided = views::strided_params(program);
     for item in &program.items {
         if let Item::Function(f) = item {
             let label = cg.a.new_label();
@@ -747,6 +787,7 @@ pub fn build_files_for(
                 result: None,
                 has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
                 stack: 0,
+                strided: strided.get(&f.name.norm).cloned().unwrap_or_default(),
             });
         }
     }
@@ -1273,6 +1314,7 @@ impl<'p> Cg<'p> {
             base: ABase::At(loc),
             elem,
             dims: dims.iter().map(|&d| DimV::K(d)).collect(),
+            steps: None,
         })
     }
 
@@ -1481,7 +1523,8 @@ impl<'p> Cg<'p> {
         self.a.name_label(self.funcs[idx].label, &f.name.text);
         let patch = self.prologue();
         let mut word = 0i32;
-        for (p, ty) in f.params.iter().zip(&params) {
+        let strided = self.funcs[idx].strided.clone();
+        for (k, (p, ty)) in f.params.iter().zip(&params).enumerate() {
             let at = |w: i32| Loc::Frame(16 + 8 * w);
             let var = match ty {
                 Ty::S(s) if s.is_agg() => {
@@ -1517,10 +1560,22 @@ impl<'p> Cg<'p> {
                         })
                         .collect();
                     word += 1 + params_dims(ty) as i32;
+                    // A parameter that may be passed a block or a column
+                    // takes the step of each dimension too (R84).
+                    let steps = if self.takes_steps(&strided, k, ty) {
+                        let s = (0..params_dims(ty))
+                            .map(|j| DimV::At(at(word + j as i32)))
+                            .collect();
+                        word += params_dims(ty) as i32;
+                        Some(s)
+                    } else {
+                        None
+                    };
                     Var::Array(ArrRef {
                         base,
                         elem: *e,
                         dims,
+                        steps,
                     })
                 }
             };
@@ -1980,7 +2035,7 @@ impl<'p> Cg<'p> {
             self.a.cmp_rr(W64, Rcx, Rdx);
             self.a.jcc(Cond::Ge, end);
             let rest = arr.dims[1..].to_vec();
-            self.stride(R10, &rest, arr.elem);
+            self.step(R10, &arr, 0);
             self.a.imul_rr(W64, Rcx, R10);
             self.addr_of(Rax, arr.base);
             self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
@@ -1997,11 +2052,7 @@ impl<'p> Cg<'p> {
                 Var::Scalar(arr.elem, slot)
             } else {
                 self.a.store(W64, slot.mem(0), Rax);
-                Var::Array(ArrRef {
-                    base: ABase::Via(slot),
-                    elem: arr.elem,
-                    dims: rest,
-                })
+                Var::Array(arr.rows(1, ABase::Via(slot)))
             };
             let mut scope = HashMap::new();
             scope.insert(
@@ -2215,6 +2266,7 @@ impl<'p> Cg<'p> {
                 base: q,
                 elem,
                 dims: dims.iter().map(|&d| DimV::K(d)).collect(),
+                steps: None,
             };
             return self.display_array(&r, span);
         }
@@ -2232,6 +2284,10 @@ impl<'p> Cg<'p> {
                 span,
                 "printing an array of nullable characters is not supported natively yet",
             ));
+        }
+        if r.dims.len() == 1 && r.elem == Sc::Char && r.steps.is_some() {
+            self.display_text_strided(r);
+            return Ok(());
         }
         if r.dims.len() == 1 && r.elem == Sc::Char {
             match r.dims[0] {
@@ -2275,7 +2331,7 @@ impl<'p> Cg<'p> {
         self.out_static(b", ");
         self.a.bind(first);
         let rest = r.dims[1..].to_vec();
-        self.stride(Rcx, &rest, r.elem);
+        self.step(Rcx, r, 0);
         self.a.load(W64, Rax, i.mem(0));
         self.a.imul_rr(W64, Rax, Rcx);
         self.a.alu_rm(Alu::Add, W64, Rax, p.mem(0));
@@ -2288,11 +2344,7 @@ impl<'p> Cg<'p> {
         } else {
             let q = self.temp();
             self.a.store(W64, q.mem(0), Rax);
-            let row = ArrRef {
-                base: ABase::Via(q),
-                elem: r.elem,
-                dims: rest,
-            };
+            let row = r.rows(1, ABase::Via(q));
             self.display_array(&row, span)?;
         }
         self.a.load(W64, Rax, i.mem(0));
@@ -2359,6 +2411,7 @@ impl<'p> Cg<'p> {
                 base: ABase::Via(hidden),
                 elem: *elem,
                 dims: fixed.iter().map(|&d| DimV::K(d)).collect(),
+                steps: None,
             };
             if let ExprKind::Call { callee, .. } = &e.kind {
                 if self.fn_index.contains_key(&callee.norm) {
@@ -2831,6 +2884,7 @@ impl<'p> Cg<'p> {
                     base: self.offset_base(base, offset),
                     elem,
                     dims: vec![DimV::K(dims[0])],
+                    steps: None,
                 };
                 match &e.kind {
                     ExprKind::Str(s) if elem == Sc::Char => {
@@ -3011,11 +3065,8 @@ impl<'p> Cg<'p> {
                     let idx = self.indices(indices)?;
                     let src = self.text_source(value)?;
                     self.index_addr(&r, &idx, target.span);
-                    let row = ArrRef {
-                        base: self.rax_base(),
-                        elem: r.elem,
-                        dims: r.dims[indices.len()..].to_vec(),
-                    };
+                    let at = self.rax_base();
+                    let row = r.rows(indices.len(), at);
                     return self.store_source(src, &row, target.span);
                 }
                 let idx = self.indices(indices)?;
@@ -3055,6 +3106,7 @@ impl<'p> Cg<'p> {
                 Ok(())
             }
             ExprKind::Field { .. } | ExprKind::Element { .. } => self.assign_path(target, value),
+            ExprKind::View { .. } => self.assign_view(target, value),
             _ => Err(unsupported(
                 target.span,
                 "only a variable, an array element, or a field can be assigned",
@@ -3071,13 +3123,42 @@ impl<'p> Cg<'p> {
             return Err(unsupported(target.span, "an array is needed here"));
         };
         let dst = self.list_place(target)?;
-        let Some(dims) = dst.fixed_dims() else {
+        let dims = dst.fixed_dims();
+        if dims.is_none() && !matches!(init, Init::Fill { .. }) {
             return Err(unsupported(
                 target.span,
                 "an array of known sizes is needed here",
             ));
-        };
+        }
+        let dims = dims.unwrap_or_default();
         match init {
+            Init::Fill { value, .. } if dst.steps.is_some() || dst.fixed_dims().is_none() => {
+                // A block or a column (R84): each element in place.
+                let v = self.temp();
+                if dst.elem.is_agg() {
+                    let t = self.temp_obj(dst.elem, span)?;
+                    if self.shape(value)? == Shape::Null {
+                        if self.nullable_base(dst.elem).is_none() {
+                            return Err(unsupported(
+                                value.span,
+                                "`null` goes only into nullable values",
+                            ));
+                        }
+                        self.zero(ABase::At(t), dst.elem.size() as u64);
+                    } else {
+                        self.store_value(ABase::At(t), dst.elem, value, true, span)?;
+                    }
+                    self.a.lea(Rax, t.mem(0));
+                } else {
+                    if self.shape(value)? != Shape::Scalar {
+                        return Err(unsupported(value.span, "fill values are single values"));
+                    }
+                    let val = self.expr(value)?;
+                    self.store_check(dst.elem, val, span)?;
+                }
+                self.a.store(W64, v.mem(0), Rax);
+                self.fill_strided(&dst, v)
+            }
             Init::Fill { value, .. } => {
                 if dst.elem.is_agg() {
                     return self.fill_agg(&dst, value, span);
@@ -3097,6 +3178,9 @@ impl<'p> Cg<'p> {
                 let tmp = self.alloc_array(dst.elem, &dims, span)?;
                 let mut index = 0u64;
                 self.init_list((name, span), init, &dims, dst.elem, tmp.base, &mut index)?;
+                if dst.steps.is_some() {
+                    return self.copy_strided(&tmp, &dst, false);
+                }
                 let bytes = dims.iter().product::<u64>() * dst.elem.size() as u64;
                 self.copy_bytes(tmp.base, dst.base, bytes);
                 Ok(())
@@ -3122,16 +3206,15 @@ impl<'p> Cg<'p> {
                 }
                 let idx = self.indices(indices)?;
                 self.index_addr(&r, &idx, target.span);
-                Ok(ArrRef {
-                    base: self.rax_base(),
-                    elem: r.elem,
-                    dims: r.dims[indices.len()..].to_vec(),
-                })
+                let at = self.rax_base();
+                Ok(r.rows(indices.len(), at))
             }
             ExprKind::Field { .. } | ExprKind::Element { .. } => match self.place(target)? {
                 Place::Arr(a) => Ok(a),
                 Place::Elem(..) => Err(not_array()),
             },
+            // A view of a variable's array (R84), checked when it is made.
+            ExprKind::View { .. } => self.arr(target),
             _ => Err(not_array()),
         }
     }
@@ -3192,6 +3275,7 @@ impl<'p> Cg<'p> {
                         base: at,
                         elem: f.elem,
                         dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
+                        steps: None,
                     })
                 })
             }
@@ -3206,11 +3290,7 @@ impl<'p> Cg<'p> {
                 Ok(if indices.len() == r.dims.len() {
                     Place::Elem(at, r.elem)
                 } else {
-                    Place::Arr(ArrRef {
-                        base: at,
-                        elem: r.elem,
-                        dims: r.dims[indices.len()..].to_vec(),
-                    })
+                    Place::Arr(r.rows(indices.len(), at))
                 })
             }
             _ => Err(unsupported(target.span, "not a field")),
@@ -3336,6 +3416,10 @@ impl<'p> Cg<'p> {
                         .jcc(if k == 0 && is_text { Cond::A } else { Cond::Ne }, stub);
                 }
             }
+        }
+        if src.steps.is_some() || dst.steps.is_some() {
+            // A block or a column (R84): element by element, in place.
+            return self.copy_strided(src, dst, is_text);
         }
         self.addr_of(Rsi, src.base);
         self.addr_of(Rdi, dst.base);
@@ -3464,6 +3548,7 @@ impl<'p> Cg<'p> {
             if r.elem != Sc::Char || r.dims.len() != 1 {
                 return Err(unsupported(e.span, "text is needed here"));
             }
+            self.needs_rows(&r, e.span, "a text helper")?;
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
             self.dim(Rdx, r.dims[0]);
@@ -3587,16 +3672,28 @@ impl<'p> Cg<'p> {
                 }
                 (None, None) => unreachable!("a stub for every unproved index"),
             }
-            if k == 0 {
+            if let Some(steps) = &r.steps {
+                // A view's own steps (R84): each position times its step.
+                let s = steps[k];
+                self.dim(Rcx, s);
+                self.a.imul_rr(W64, Rdx, Rcx);
+                if k == 0 {
+                    self.a.mov_rr(W64, R10, Rdx);
+                } else {
+                    self.a.alu_rr(Alu::Add, W64, R10, Rdx);
+                }
+            } else if k == 0 {
                 self.a.mov_rr(W64, R10, Rdx);
             } else {
                 self.a.imul_rr(W64, R10, R8);
                 self.a.alu_rr(Alu::Add, W64, R10, Rdx);
             }
         }
-        let rest = r.dims[idx.len()..].to_vec();
-        self.stride(Rcx, &rest, r.elem);
-        self.a.imul_rr(W64, R10, Rcx);
+        if r.steps.is_none() {
+            let rest = r.dims[idx.len()..].to_vec();
+            self.stride(Rcx, &rest, r.elem);
+            self.a.imul_rr(W64, R10, Rcx);
+        }
         self.addr_of(Rax, r.base);
         self.a.alu_rr(Alu::Add, W64, Rax, R10);
     }
@@ -3760,10 +3857,23 @@ impl<'p> Cg<'p> {
             }
         }
         match &e.kind {
-            ExprKind::View { base, .. } => match self.array_ty(base)? {
-                Ty::A(elem, mut dims) if !dims.is_empty() => {
-                    dims[0] = Dim::Dynamic;
-                    Ok(Ty::A(elem, dims))
+            ExprKind::View {
+                base,
+                start,
+                length,
+                rest,
+            } => match self.array_ty(base)? {
+                Ty::A(elem, dims) if dims.len() > rest.len() => {
+                    // A range keeps its dimension (its length, when known
+                    // when compiling); an index drops it (R84).
+                    let mut out = vec![self.view_length_ty(start, length.as_deref(), dims[0])?];
+                    for (k, part) in rest.iter().enumerate() {
+                        if let Some(l) = &part.length {
+                            out.push(self.view_length_ty(&part.start, l.as_ref(), dims[k + 1])?);
+                        }
+                    }
+                    out.extend_from_slice(&dims[1 + rest.len()..]);
+                    Ok(Ty::A(elem, out))
                 }
                 _ => Err(unsupported(e.span, "a view needs an array")),
             },
@@ -3823,6 +3933,7 @@ impl<'p> Cg<'p> {
                     base: o.base,
                     elem: Sc::Char,
                     dims: vec![DimV::K(n as u64)],
+                    steps: None,
                 });
             }
         }
@@ -3831,7 +3942,8 @@ impl<'p> Cg<'p> {
                 base,
                 start,
                 length,
-            } => self.view(base, start, length.as_deref(), e.span),
+                rest,
+            } => self.view(base, start, length.as_deref(), rest, e.span),
             ExprKind::Name(n) => match self.var(n)?.var {
                 Var::Array(r) => Ok(r),
                 _ => Err(unsupported(e.span, "not an array")),
@@ -3848,11 +3960,7 @@ impl<'p> Cg<'p> {
                 self.index_addr(&r, &idx, e.span);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
-                Ok(ArrRef {
-                    base: ABase::Via(slot),
-                    elem: r.elem,
-                    dims: r.dims[indices.len()..].to_vec(),
-                })
+                Ok(r.rows(indices.len(), ABase::Via(slot)))
             }
             ExprKind::Str(s) => {
                 let sym = self.string(s.as_bytes());
@@ -3860,6 +3968,7 @@ impl<'p> Cg<'p> {
                     base: ABase::At(Loc::Sym(sym, 0)),
                     elem: Sc::Char,
                     dims: vec![DimV::K(s.len() as u64)],
+                    steps: None,
                 })
             }
             ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
@@ -3928,6 +4037,10 @@ impl<'p> Cg<'p> {
                     self.a.jcc(Cond::Ne, stub);
                 }
             }
+        }
+        if l.steps.is_some() || r.steps.is_some() {
+            // A block or a column (R84): element by element, in place.
+            return self.equal_strided(l, r);
         }
         let rest = l.dims[1..].to_vec();
         self.stride(R10, &rest, l.elem);
@@ -4284,6 +4397,7 @@ impl<'p> Cg<'p> {
                     base: at,
                     elem: f.elem,
                     dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
+                    steps: None,
                 };
                 self.init_array(&fi.name, &fi.init, &r, fi.span)?;
             }
@@ -4600,6 +4714,23 @@ impl<'p> Cg<'p> {
                             DimV::At(loc) => Word::Slot(loc),
                         });
                     }
+                    let strided = self.funcs[idx].strided.clone();
+                    if self.takes_steps(&strided, k, pty) {
+                        for d in self.steps_of(&r) {
+                            words.push(match d {
+                                DimV::K(n) => Word::K(n as i64),
+                                DimV::At(loc) => Word::Slot(loc),
+                            });
+                        }
+                    } else if r.steps.is_some() {
+                        return Err(unsupported(
+                            arg.span,
+                            format!(
+                                "argument {} of `{fname}` is a view with steps of its own, which this parameter wasn't compiled to take",
+                                k + 1
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -4649,6 +4780,7 @@ impl<'p> Cg<'p> {
                     base,
                     elem: *elem,
                     dims: fixed.iter().map(|&d| DimV::K(d)).collect(),
+                    steps: None,
                 }));
             }
             Some(Ty::S(s)) if s.is_agg() => {
@@ -4993,6 +5125,7 @@ impl<'p> Cg<'p> {
         if r.elem != Sc::Char || r.dims.len() != 1 {
             return Err(trap("L1010", span, "`.size()` is for text; use `.length`"));
         }
+        self.needs_rows(&r, span, "`.size()`")?;
         self.addr_of(Rcx, r.base);
         self.dim(Rdx, r.dims[0]);
         self.a.call(self.rt.text_size);
@@ -5802,10 +5935,14 @@ fn mentions(e: &Expr, norm: &str) -> bool {
             base,
             start,
             length,
+            rest,
         } => {
             mentions(base, norm)
                 || mentions(start, norm)
                 || length.as_ref().is_some_and(|l| mentions(l, norm))
+                || rest.iter().any(|p| {
+                    mentions(&p.start, norm) || p.count().is_some_and(|l| mentions(l, norm))
+                })
         }
         _ => false,
     }
@@ -5846,10 +5983,15 @@ fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
             base,
             start,
             length,
+            rest,
         } => {
             expr_uses_restarts(base, ctx)
                 || expr_uses_restarts(start, ctx)
                 || length.as_ref().is_some_and(|l| expr_uses_restarts(l, ctx))
+                || rest.iter().any(|p| {
+                    expr_uses_restarts(&p.start, ctx)
+                        || p.count().is_some_and(|l| expr_uses_restarts(l, ctx))
+                })
         }
     }
 }

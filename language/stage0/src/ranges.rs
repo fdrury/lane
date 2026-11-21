@@ -507,6 +507,22 @@ pub struct Report {
     pub sections: Vec<Section>,
     pub checks: Vec<CheckEntry>,
     pub failures: Vec<(String, Span, Why)>,
+    /// The brackets of views (R84) whose bounds the ranges prove, so their
+    /// checks are left out natively (R100).
+    pub views: Vec<ViewProof>,
+}
+
+/// A bracket of a view proved inside its dimension by the ranges: why its
+/// start (or index) and its length can't be outside. `None` where the
+/// ranges don't prove it (or it has no length).
+#[derive(Debug, Clone)]
+pub struct ViewProof {
+    /// The whole view.
+    pub span: Span,
+    /// Which bracket, counting from the view's first range.
+    pub bracket: usize,
+    pub start: Option<String>,
+    pub length: Option<String>,
 }
 
 /// Where `apply` puts run-time checks: by the address of the stored value.
@@ -692,6 +708,8 @@ struct Fa<'p, 'g> {
     /// variable, and how many times.
     notes: HashMap<usize, String>,
     failures: Vec<(usize, Why)>,
+    /// Each view read (R84), with what is known where it is read.
+    views: Vec<(&'p Expr, Vec<Fact<'p>>)>,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -718,6 +736,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             quiet,
             notes: HashMap::new(),
             failures: Vec::new(),
+            views: Vec::new(),
         }
     }
 
@@ -914,11 +933,19 @@ impl<'p, 'g> Fa<'p, 'g> {
                 base,
                 start,
                 length,
+                rest,
             } => {
+                self.views.push((e, facts.to_vec()));
                 self.scan(base, facts);
                 self.scan(start, facts);
                 if let Some(l) = length {
                     self.scan(l, facts);
+                }
+                for part in rest {
+                    self.scan(&part.start, facts);
+                    if let Some(l) = part.count() {
+                        self.scan(l, facts);
+                    }
                 }
             }
             ExprKind::Int(_)
@@ -1199,7 +1226,9 @@ impl<'p, 'g> Fa<'p, 'g> {
         match &e.kind {
             ExprKind::Name(n) => self.lookup(&n.norm),
             ExprKind::Index { base, .. } => self.lookup(&base.norm),
-            ExprKind::Field { base, .. } | ExprKind::Element { base, .. } => self.root(base),
+            ExprKind::Field { base, .. }
+            | ExprKind::Element { base, .. }
+            | ExprKind::View { base, .. } => self.root(base),
             _ => None,
         }
     }
@@ -1581,6 +1610,13 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// the place's whole numbers, the place's rank, and its description.
     /// `None` if it holds none.
     fn list_dest(&self, target: &Expr) -> Option<(Dest, usize, String)> {
+        // A view's place (R84) holds its array's elements, one dimension
+        // fewer for each index after its first range.
+        if let ExprKind::View { base, rest, .. } = &target.kind {
+            let (dest, rank, what) = self.list_dest(base)?;
+            let dropped = rest.iter().filter(|p| !p.is_range()).count();
+            return Some((dest, rank.saturating_sub(dropped), what));
+        }
         let (n, indices) = match &target.kind {
             ExprKind::Name(n) => (n, 0),
             ExprKind::Index { base, indices } => (base, indices.len()),
@@ -1620,6 +1656,13 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     fn assign(&mut self, target: &'p Expr, value: &'p Expr, facts: &[Fact<'p>]) {
         match &target.kind {
+            // An array or view stored into a view (R84): whole, so its
+            // range lies inside the array's (L0725).
+            ExprKind::View { base, .. } => {
+                if let Some((dest, _, what)) = self.list_dest(base) {
+                    self.site(value, facts, dest, true, what);
+                }
+            }
             ExprKind::Name(n) => {
                 if let Some(v) = self.lookup(&n.norm) {
                     if matches!(self.vars[v].kind, VarKind::Plain) {
@@ -2019,11 +2062,18 @@ impl<'p, 'g> Fa<'p, 'g> {
                 base,
                 start,
                 length,
+                rest,
             } => {
                 self.each_name(base, f);
                 self.each_name(start, f);
                 if let Some(l) = length {
                     self.each_name(l, f);
+                }
+                for part in rest {
+                    self.each_name(&part.start, f);
+                    if let Some(l) = part.count() {
+                        self.each_name(l, f);
+                    }
                 }
             }
             ExprKind::RecordLit { fields, .. } => {
@@ -2646,7 +2696,99 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     // ----- deciding the checks ----------------------------------------------------
 
+    /// Which brackets of each view the ranges prove inside their
+    /// dimensions (R100): a start in `0..=n` and a length up to what is
+    /// left, or an index in `0..n`, for every value the intervals allow.
+    fn decide_views(&self, report: &mut Report) {
+        for (e, facts) in &self.views {
+            let ExprKind::View {
+                base,
+                start,
+                length,
+                rest,
+            } = &e.kind
+            else {
+                continue;
+            };
+            let mut brackets: Vec<(&Expr, Option<Option<&Expr>>)> =
+                vec![(start, Some(length.as_deref()))];
+            for p in rest {
+                brackets.push((&p.start, p.length.as_ref().map(|l| l.as_ref())));
+            }
+            let dims = self.dims_of(base);
+            let show = |iv: Iv| match iv.lo == iv.hi {
+                true => iv.lo.to_string(),
+                false => iv.show(),
+            };
+            for (k, (s, l)) in brackets.into_iter().enumerate() {
+                let size = if k == 0 {
+                    let whole = self.length(base, facts);
+                    (whole.lo == whole.hi && whole.hi < INF).then_some(whole.lo)
+                } else {
+                    dims.get(k).copied().flatten()
+                };
+                let (Some(n), Some(si)) = (size, self.eval(s, facts)) else {
+                    continue;
+                };
+                let (start_ok, length_ok) = match l {
+                    None => {
+                        let ok = si.lo >= 0 && si.hi < n;
+                        let why = format!(
+                            "the index is {}, inside 0 to {} (`lane ranges`)",
+                            show(si),
+                            n - 1
+                        );
+                        (ok.then_some(why), None)
+                    }
+                    Some(l) => {
+                        let ok = si.lo >= 0 && si.hi <= n;
+                        let why =
+                            format!("the start is {}, inside 0 to {n} (`lane ranges`)", show(si));
+                        let length = l.and_then(|l| {
+                            let li = self.eval(l, facts)?;
+                            (ok && li.lo >= 0 && si.hi + li.hi <= n).then(|| {
+                                format!(
+                                    "the start is {} and the length {}, which end inside an array of {n} (`lane ranges`)",
+                                    show(si),
+                                    show(li)
+                                )
+                            })
+                        });
+                        (ok.then_some(why), length)
+                    }
+                };
+                if start_ok.is_none() && length_ok.is_none() {
+                    continue;
+                }
+                // A view read on several paths is proved only if it is on
+                // every one.
+                let span = e.span;
+                match report
+                    .views
+                    .iter_mut()
+                    .find(|v| v.span == span && v.bracket == k)
+                {
+                    Some(v) => {
+                        if start_ok.is_none() {
+                            v.start = None;
+                        }
+                        if length_ok.is_none() {
+                            v.length = None;
+                        }
+                    }
+                    None => report.views.push(ViewProof {
+                        span,
+                        bracket: k,
+                        start: start_ok,
+                        length: length_ok,
+                    }),
+                }
+            }
+        }
+    }
+
     fn decide(&mut self, plan: &mut Plan, report: &mut Report) {
+        self.decide_views(report);
         for s in 0..self.sites.len() {
             let site = self.sites[s].clone();
             let range = match site.dest {
