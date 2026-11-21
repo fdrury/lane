@@ -10,11 +10,34 @@
 
 use super::*;
 
+/// A part of a text with holes: written text, or the instruction that
+/// gives a hole's value.
+pub(super) enum HolePart {
+    Text(String),
+    Value(X),
+}
+
 impl<'p> Cg<'p> {
+    /// The parts of the text with holes `x` (an IR `Holes`), in order.
+    fn hole_parts(&self, x: X) -> Vec<HolePart> {
+        let Op::Holes(id) = self.op(x) else {
+            unreachable!("text with holes")
+        };
+        let mut values = self.argv(x).into_iter();
+        self.ir.holes[*id as usize]
+            .0
+            .iter()
+            .map(|p| match p {
+                Some(t) => HolePart::Text(t.clone()),
+                None => HolePart::Value(values.next().expect("a hole")),
+            })
+            .collect()
+    }
+
     /// `write_output(...)` or `write_error(...)` of a literal with holes:
     /// every part, exactly.
-    pub(super) fn holes_write(&mut self, error: bool, parts: &'p [HolePart]) -> CR<()> {
-        for part in parts {
+    pub(super) fn holes_write(&mut self, error: bool, x: X) -> CR<()> {
+        for part in self.hole_parts(x) {
             match part {
                 HolePart::Text(t) => {
                     let sym = self.string(t.as_bytes());
@@ -56,7 +79,7 @@ impl<'p> Cg<'p> {
                         }
                         other => {
                             return Err(unsupported(
-                                h.span,
+                                self.sp(h),
                                 format!(
                                     "a hole shows a whole number, a character, or text, not {}",
                                     other.describe()
@@ -73,7 +96,7 @@ impl<'p> Cg<'p> {
     /// Whether a hole holds text: an array of characters, or a named text
     /// kept as one value (a field, an item, or a nullable one known
     /// present, whose characters start at offset 0).
-    fn hole_is_text(&mut self, h: &'p Expr) -> CR<bool> {
+    fn hole_is_text(&mut self, h: X) -> CR<bool> {
         Ok(match self.shape(h)? {
             Shape::Array => true,
             Shape::Obj(s) => self.text_len(s).is_some(),
@@ -82,7 +105,7 @@ impl<'p> Cg<'p> {
     }
 
     /// A text hole as (slot holding its address, slot holding its length).
-    fn hole_text(&mut self, h: &'p Expr) -> CR<(Loc, Loc)> {
+    fn hole_text(&mut self, h: X) -> CR<(Loc, Loc)> {
         if let Shape::Obj(s) = self.shape(h)? {
             let n = self.text_len(s).expect("checked by hole_is_text");
             let o = self.obj(h)?;
@@ -94,7 +117,10 @@ impl<'p> Cg<'p> {
         }
         let r = self.arr(h)?;
         if r.dims.len() != 1 || r.elem != Sc::Char {
-            return Err(unsupported(h.span, "a hole shows text, not another array"));
+            return Err(unsupported(
+                self.sp(h),
+                "a hole shows text, not another array",
+            ));
         }
         if r.steps.is_none() {
             let (p, len) = (self.temp(), self.temp());
@@ -108,12 +134,12 @@ impl<'p> Cg<'p> {
         // characters are copied together first.
         let DimV::K(n) = r.dims[0] else {
             return Err(unsupported(
-                h.span,
+                self.sp(h),
                 "a hole of text with steps of its own and a length known only when the program runs is not supported natively yet",
             ));
         };
-        let copy = self.temp_array(Sc::Char, &[n.max(1)], h.span)?;
-        self.copy_array(&r, &copy, h.span, StoreMode::Declare)?;
+        let copy = self.temp_array(Sc::Char, &[n.max(1)], self.sp(h))?;
+        self.copy_array(&r, &copy, self.sp(h), StoreMode::Declare)?;
         let (p, len) = (self.temp(), self.temp());
         self.addr_of(Rcx, copy.base);
         self.a.store(W64, p.mem(0), Rcx);
@@ -134,12 +160,8 @@ impl<'p> Cg<'p> {
     /// A literal with holes as a value: text of `cap` characters, padded
     /// with spaces. With `used`, also a slot holding how many characters
     /// the parts filled (for a process built-in, which takes them exactly).
-    pub(super) fn holes_value(
-        &mut self,
-        parts: &'p [HolePart],
-        cap: Option<usize>,
-        span: Span,
-    ) -> CR<(ArrRef, Loc)> {
+    pub(super) fn holes_value(&mut self, x: X, id: u32) -> CR<(ArrRef, Loc)> {
+        let (span, cap) = (self.sp(x), self.ir.holes[id as usize].1);
         let Some(cap) = cap else {
             return Err(unsupported(
                 span,
@@ -156,7 +178,7 @@ impl<'p> Cg<'p> {
         self.a.rep_stos(1);
         self.addr_of(Rdi, r.base);
         self.a.store(W64, cursor.mem(0), Rdi);
-        for part in parts {
+        for part in self.hole_parts(x) {
             match part {
                 HolePart::Text(t) => {
                     let sym = self.string(t.as_bytes());
@@ -193,7 +215,7 @@ impl<'p> Cg<'p> {
                         }
                         other => {
                             return Err(unsupported(
-                                h.span,
+                                self.sp(h),
                                 format!(
                                     "a hole shows a whole number, a character, or text, not {}",
                                     other.describe()

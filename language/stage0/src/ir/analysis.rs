@@ -4,7 +4,10 @@
 //! calls a procedure. Each answer becomes a decision recorded in the IR,
 //! so no engine asks again.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::ast::*;
+use crate::walk::{self, VisitMut};
 
 /// Does any statement in `stmts` mention `norm`?
 pub(super) fn stmts_mention(stmts: &[Stmt], norm: &str) -> bool {
@@ -239,4 +242,107 @@ pub(super) fn calls_procedure(stmts: &[Stmt], is_procedure: &dyn Fn(&str) -> boo
             .any(|b| calls_procedure(&b.body.stmts, is_procedure)),
         _ => false,
     })
+}
+
+/// For each function, which parameters may be passed a view with steps of
+/// its own: a view with a bracket after its first range, or a parameter,
+/// for-each item, or row of one that may be such a view. Calls are
+/// followed until nothing changes.
+pub(super) fn strided_params(program: &Program) -> HashMap<String, Vec<bool>> {
+    let funcs: Vec<&Function> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Function(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    let mut flags: HashMap<String, Vec<bool>> = funcs
+        .iter()
+        .map(|f| (f.name.norm.clone(), vec![false; f.params.len()]))
+        .collect();
+    loop {
+        let mut changed = false;
+        for f in &funcs {
+            let mut vars: HashSet<String> = f
+                .params
+                .iter()
+                .zip(&flags[&f.name.norm])
+                .filter(|(_, s)| **s)
+                .map(|(p, _)| p.name.norm.clone())
+                .collect();
+            let mut calls = Vec::new();
+            let mut copy = (*f).clone();
+            let mut c = Collect {
+                vars: &mut vars,
+                calls: &mut calls,
+            };
+            walk::walk_function(&mut c, &mut copy);
+            for (callee, k) in calls {
+                if let Some(v) = flags.get_mut(&callee) {
+                    if k < v.len() && !v[k] {
+                        v[k] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return flags;
+        }
+    }
+}
+
+/// The calls of one function that pass what may be a view with steps.
+struct Collect<'a> {
+    vars: &'a mut HashSet<String>,
+    calls: &'a mut Vec<(String, usize)>,
+}
+
+impl VisitMut for Collect<'_> {
+    fn stmt(&mut self, s: &mut Stmt) {
+        if let StmtKind::Context { each: Some(fe), .. } = &s.kind {
+            if maybe_strided(&fe.array, self.vars) {
+                self.vars.insert(fe.item.norm.clone());
+            }
+        }
+        walk::walk_stmt(self, s);
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        match &e.kind {
+            ExprKind::Call { callee, args } => {
+                for (k, a) in args.iter().enumerate() {
+                    if maybe_strided(a, self.vars) {
+                        self.calls.push((callee.norm.clone(), k));
+                    }
+                }
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                // `x.f(args)` is `f(x, args)` (R85).
+                for (k, a) in std::iter::once(&**receiver).chain(args).enumerate() {
+                    if maybe_strided(a, self.vars) {
+                        self.calls.push((method.norm.clone(), k));
+                    }
+                }
+            }
+            _ => {}
+        }
+        walk::walk_expr(self, e);
+    }
+}
+
+/// May `e` be an array with steps of its own?
+fn maybe_strided(e: &Expr, vars: &HashSet<String>) -> bool {
+    match &e.kind {
+        ExprKind::View { base, rest, .. } => !rest.is_empty() || maybe_strided(base, vars),
+        ExprKind::Name(n) => vars.contains(&n.norm),
+        ExprKind::Index { base, .. } => vars.contains(&base.norm),
+        ExprKind::Element { base, .. } => maybe_strided(base, vars),
+        _ => false,
+    }
 }

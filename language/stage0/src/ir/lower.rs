@@ -72,6 +72,8 @@ struct Compiler<'p> {
     /// The spans of the indices of the instruction being compiled, for its
     /// bounds checks' proofs.
     index_spans: Vec<Span>,
+    /// The statements being lowered, innermost last (their marks).
+    stmt_stack: Vec<usize>,
 }
 
 /// Lower a checked program to Lane IR.
@@ -115,11 +117,18 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             init_entry: 0,
             init_end: 0,
             sites: Vec::new(),
+            path_spans: Vec::new(),
             record_types: Vec::new(),
             choices: Vec::new(),
             text_types: Vec::new(),
             stmts: Vec::new(),
             blocks: Vec::new(),
+            view_proofs: program
+                .ranges
+                .views
+                .iter()
+                .map(|v| ((v.span, v.bracket), (v.start.clone(), v.length.clone())))
+                .collect(),
             omitted: Vec::new(),
         },
         table: &program.typed,
@@ -138,6 +147,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         record_infos: record_infos.clone(),
         type_ids: HashMap::new(),
         index_spans: Vec::new(),
+        stmt_stack: Vec::new(),
     };
     c.type_id(&Type::Void);
     for item in &program.items {
@@ -149,6 +159,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         }
     }
     // Function table first, so calls can refer to functions defined later.
+    let strided = analysis::strided_params(program);
     for item in &program.items {
         if let Item::Function(f) = item {
             let index = c.ir.funcs.len() as u32;
@@ -168,6 +179,8 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
                 has_ensures: !f.ensures.is_empty(),
                 body: 0,
+                strided: strided.get(&f.name.norm).cloned().unwrap_or_default(),
+                ty: c.decl_type(&f.name),
             });
         }
     }
@@ -229,6 +242,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         }
     }
     c.fill_types();
+    c.ir.blocks.sort_unstable();
     (c.ir, c.cov)
 }
 
@@ -291,6 +305,22 @@ impl Compiler<'_> {
     fn sites(&mut self, at: u32, span: Span) {
         let op = &self.ir.code[at as usize];
         let index_spans = std::mem::take(&mut self.index_spans);
+        if let Op::CallBuiltin(Builtin::Process(k), _) = op {
+            // `argument(k)` names an argument: `k` is below the count.
+            if crate::process::NAMES[*k as usize] == "argument" {
+                let decision = match self.proofs.proof(span, Obligation::Argument) {
+                    Some(p) => Decision::Omitted(p.to_string()),
+                    None => Decision::Kept,
+                };
+                self.ir.sites.push(Site {
+                    at,
+                    kind: CheckKind::Index,
+                    code: "L1001",
+                    decision,
+                });
+            }
+            return;
+        }
         let Some(kind) = site_kind(op, &self.ir.paths) else {
             return;
         };
@@ -560,10 +590,10 @@ impl Compiler<'_> {
             name: name.clone(),
             ty: self.decl_type(name),
             dims: Vec::new(),
+            dim_spans: Vec::new(),
             no_value: false,
             konst: sym.and_then(|s| s.value),
             order: None,
-            read_only: sym.is_some_and(|s| matches!(s.kind, SymKind::Param | SymKind::Item)),
         }
     }
 
@@ -573,6 +603,7 @@ impl Compiler<'_> {
         let fold = |e: &Expr| crate::check::fold_constant(e, &value_of).and_then(|r| r.ok());
         SlotInfo {
             dims: d.dims.iter().map(fold).collect(),
+            dim_spans: d.dims.iter().map(|e| e.span).collect(),
             no_value: d.no_value,
             konst: match (&d.init, d.is_const) {
                 (Some(Init::Expr(e)), true) => fold(e),
@@ -619,7 +650,6 @@ impl Compiler<'_> {
             let info = SlotInfo {
                 dims,
                 order: p.order.clone(),
-                read_only: true,
                 ..self.slot_info(&p.name)
             };
             let slot = self.new_slot(info);
@@ -669,6 +699,17 @@ impl Compiler<'_> {
             format!("`{}` ended without `return`", f.name.text),
             false,
         );
+        // Every path through the body ends in `return` (the checker,
+        // L0504): the stop for "ended without `return`" can never run.
+        if crate::check::terminates(&f.body) {
+            let at = self.here();
+            self.omit(
+                at,
+                "L0504 end of function",
+                f.body.close,
+                "every path ends in `return` (checked, L0504): no stop after the body".into(),
+            );
+        }
         self.emit(Op::FallOff(id), f.body.close);
         self.ir.funcs[index].slots = self.next_local;
         self.ir.funcs[index].end = self.here();
@@ -702,7 +743,8 @@ impl Compiler<'_> {
         for s in &b.stmts {
             self.stmt(s);
         }
-        self.ir.blocks.push((start, self.here()));
+        let owner = self.stmt_stack.last().map_or(u32::MAX, |&k| k as u32);
+        self.ir.blocks.push((start, self.here(), owner));
     }
 
     /// A context's restart counter and its `restart` path: (where
@@ -917,14 +959,14 @@ impl Compiler<'_> {
     /// Compile the indices of a path expression (`a[i].b.c[j]`) from the
     /// root outward, recording its steps. Returns the variable it starts
     /// from, or `None` after pushing the computed value it starts from.
-    fn path_parts(&mut self, e: &Expr, steps: &mut Vec<PStep>) -> Option<Slot> {
+    fn path_parts(&mut self, e: &Expr, steps: &mut Vec<(PStep, Span)>) -> Option<Slot> {
         match &e.kind {
             ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(n)),
             ExprKind::Index { base, indices } => {
                 for i in indices {
                     self.expr(i);
                 }
-                steps.push(PStep::Index(indices.len()));
+                steps.push((PStep::Index(indices.len()), e.span));
                 Some(self.resolve(base))
             }
             ExprKind::Field { base, field } => {
@@ -934,7 +976,7 @@ impl Compiler<'_> {
                     Some(SymKind::Field { position }) => Some(*position),
                     _ => None,
                 };
-                steps.push(PStep::Field(field.norm.clone(), at));
+                steps.push((PStep::Field(field.norm.clone(), at), e.span));
                 root
             }
             ExprKind::Element { base, indices } => {
@@ -942,7 +984,7 @@ impl Compiler<'_> {
                 for i in indices {
                     self.expr(i);
                 }
-                steps.push(PStep::Index(indices.len()));
+                steps.push((PStep::Index(indices.len()), e.span));
                 root
             }
             _ => {
@@ -998,10 +1040,12 @@ impl Compiler<'_> {
             .expect("checked assignment target");
         let id = self.add_path(steps);
         let shape = self.view_brackets(target);
-        self.emit(Op::ViewStore(slot, id, shape), target.span);
+        self.emit_indexed(Op::ViewStore(slot, id, shape), base, target.span);
     }
 
-    fn add_path(&mut self, steps: Vec<PStep>) -> u32 {
+    fn add_path(&mut self, steps: Vec<(PStep, Span)>) -> u32 {
+        let (steps, spans) = steps.into_iter().unzip();
+        self.ir.path_spans.push(spans);
         self.ir.paths.push(steps);
         (self.ir.paths.len() - 1) as u32
     }
@@ -1069,7 +1113,9 @@ impl Compiler<'_> {
             StmtKind::Context { .. } | StmtKind::On { .. } => "start",
         };
         let mark = self.stmt_start(s.span, what);
+        self.stmt_stack.push(mark);
         self.stmt_kind(s);
+        self.stmt_stack.pop();
         self.stmt_end(mark);
     }
 
@@ -1442,7 +1488,7 @@ impl Compiler<'_> {
             self.emit(Op::CallBuiltin(b, args.len() as u8), span);
         } else {
             let f = self.ir.func_index[&callee.norm];
-            self.emit(Op::Call(f, argc as u8), span);
+            self.emit(Op::Call(f, argc as u8, receiver.is_some()), span);
         }
     }
 
@@ -1607,7 +1653,7 @@ impl Compiler<'_> {
                     Some(Op::ViewPathTop(id, _)) => Op::ViewPathTop(id, shape),
                     _ => Op::ViewTop(shape),
                 };
-                self.emit(op, e.span);
+                self.emit_indexed(op, base, e.span);
             }
             ExprKind::RecordLit { ty, fields, .. } => {
                 let decl = self.record_decls[&ty.norm].clone();

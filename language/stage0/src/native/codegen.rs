@@ -1,12 +1,20 @@
-//! Lane to x86-64: static types and template code generation.
+//! Lane to x86-64: template code generation from the Lane IR.
 //!
-//! The checked syntax tree is compiled in one pass. Each value's machine
-//! type is known at compile time (see `README.md` in this folder): every
-//! name is found by its symbol and every declaration's type is read from
-//! the type table (`typed.rs`), and the machine type is the static type's
-//! (`sc_of`). Every operation is emitted from one fixed template, with its
-//! run-time check, so the output can be read against the source line by
-//! line.
+//! The program is lowered once (`ir/lower.rs`) and its IR compiled in one
+//! pass: the same instructions the VM runs (`vm.rs`) and Taster measures.
+//! The IR is stack code; read as triples (`ir::Program::operands`), each
+//! statement's instruction is the root of a tree of the instructions that
+//! give its operands, and a template is chosen for a whole tree, so a
+//! value lives in rax, in a frame slot, or where it already is (a
+//! variable's storage). Every name is a slot, every jump goes to an
+//! instruction, and every decision the lowering made is read from the IR:
+//! each run-time check's (kept, or left out with the ranges' proof,
+//! R100), for-each copies, restart counters, the order of an `on`'s
+//! compares, which parameters take views with steps of their own. Each
+//! value's machine type is its static type's (`sc_of`, see `README.md` in
+//! this folder), with the slot's declared name for what its unit implies.
+//! Every operation is emitted from one fixed template, with its run-time
+//! check, so the output can be read against the source line by line.
 //!
 //! Semantics follow the Lane VM (`vm.rs`). Where the VM would stop with a
 //! type error (L1010, L1017) that is decided by types alone, nothing is
@@ -52,26 +60,31 @@ use crate::ast::*;
 use crate::builtins::Method;
 use crate::collections::SortKey;
 use crate::diag::{render_human, Diagnostic};
+use crate::ir::{self, Decision, Op, PStep, Program as Ir, Slot, SlotInfo};
 use crate::names::{self, CollKind};
-use crate::ranges::Obligation;
 use crate::semantics::Fault;
 use crate::span::Span;
-use crate::typed::{SymKind, SymbolId, Table};
+use crate::taster::CheckKind;
 use crate::types::{self, Operand, Type};
-use crate::value::mask;
+use crate::value::{mask, Value};
+
+mod places;
+mod stmts;
+
+use places::{LenBase, PathTy, Reached, Recv, ViewBase};
+use stmts::IInit;
+
+/// An instruction of the IR that gives a value: the root of the tree of
+/// the instructions that give its operands.
+type X = u32;
 
 use Reg::*;
 use Width::*;
-
-/// A view's proofs: of its start, and of its length (`None`: not proved).
-type ViewProof = (Option<String>, Option<String>);
 
 /// Room for Windows (kernel32 and below) on top of the computed stack.
 const OS_STACK_BYTES: u64 = 0x4_0000;
 /// Largest stack frame or array the back end accepts.
 const MAX_OBJECT: u64 = 0x6000_0000;
-/// The key of a name with no symbol (none in a checked program).
-const NO_SYMBOL: SymbolId = SymbolId::MAX;
 
 // ---------------------------------------------------------------------------
 // Static types
@@ -426,8 +439,6 @@ enum Var {
 struct VarInfo {
     var: Var,
     global: bool,
-    /// Parameters and for-each items: read-only, never assigned.
-    read_only: bool,
     /// For whole-number constants with a literal value (array sizes).
     konst: Option<i128>,
 }
@@ -501,7 +512,8 @@ enum Status {
 }
 
 struct FnEntry<'p> {
-    ast: &'p Function,
+    /// The function in the IR.
+    info: &'p ir::FuncInfo,
     label: Label,
     status: Status,
     params: Vec<Ty>,
@@ -514,14 +526,6 @@ struct FnEntry<'p> {
     /// its own (a block or a column, R84)? Such a parameter takes a step
     /// per dimension after its lengths (`views.rs`).
     strided: Vec<bool>,
-}
-
-struct Ctx {
-    name: String,
-    restart: Label,
-    end: Label,
-    /// `None` when nothing reads `.restarts()` (and it isn't a for-each).
-    counter: Option<Loc>,
 }
 
 /// A register move before calling a failure routine.
@@ -550,16 +554,25 @@ struct FnState<'p> {
     name: String,
     frame: u64,
     out_words: u32,
-    /// Each block's values, by symbol (`typed.rs`).
-    scopes: Vec<HashMap<SymbolId, VarInfo>>,
-    contexts: Vec<Ctx>,
+    /// The values of the function's local slots, once declared.
+    vars: HashMap<u32, VarInfo>,
+    /// The function's local slots.
+    locals: &'p [SlotInfo],
+    /// Its first instruction, and each instruction's operands from there.
+    start: u32,
+    args: Rc<Vec<Vec<u32>>>,
+    /// The label of each instruction a jump goes to, and how far labels
+    /// are bound.
+    labels: HashMap<u32, Label>,
+    targets: std::collections::BTreeSet<u32>,
+    bound: u32,
     stubs: Vec<Stub>,
     /// Compiling module-level declarations: they go to static memory.
     is_init: bool,
     result: Option<Ty>,
     result_name: Option<String>,
-    /// The result as `ensures` names it.
-    result_sym: Option<SymbolId>,
+    /// The local slot of the result as `ensures` names it.
+    result_local: Option<u32>,
     /// A record or nullable result, from the function's name.
     result_agg: Option<Sc>,
     result_slot: Option<Loc>,
@@ -567,7 +580,15 @@ struct FnState<'p> {
     /// nullable result.
     hidden: Option<Loc>,
     call_line: Option<Loc>,
-    ensures: &'p [Expr],
+    has_ensures: bool,
+    /// One past the last instruction being compiled.
+    end: u32,
+    /// The next omission (`ir::Program::omitted`) to record.
+    omit_next: usize,
+    /// The tag an arm's condition replaced, while it compiles.
+    arm_tag: Option<u32>,
+    /// The slot of the collection a for-each tests, for its item.
+    each_slot: Option<Loc>,
     callee_stack: u64,
 }
 
@@ -621,17 +642,16 @@ struct Cg<'p> {
     /// for error reports.
     files: Vec<(String, String)>,
     funcs: Vec<FnEntry<'p>>,
-    fn_index: HashMap<String, usize>,
-    /// Module-level values, by symbol.
-    globals: HashMap<SymbolId, VarInfo>,
-    /// Every name's symbol and every expression's type (`typed.rs`).
-    table: &'p Table,
+    /// Module-level values, by slot.
+    globals: HashMap<u32, VarInfo>,
+    /// The program, lowered: what is compiled.
+    ir: &'p Ir,
     f: FnState<'p>,
     records: HashMap<Vec<u8>, Symbol>,
     strings: HashMap<Vec<u8>, Symbol>,
     /// Records and nullable types, laid out when first used.
     aggs: Vec<AggInfo>,
-    record_decls: HashMap<String, &'p RecordDecl>,
+    record_decls: HashMap<String, &'p ir::RecordType>,
     record_types: HashMap<String, Sc>,
     nullable_types: HashMap<Sc, Sc>,
     /// Records being laid out (a record can't contain itself).
@@ -659,13 +679,9 @@ struct Cg<'p> {
     section: u32,
     /// Failure paths, by label: (label, code, position).
     stub_labels: Vec<(Label, &'static str, Span)>,
-    /// View brackets the ranges prove inside their dimensions (R100), by
-    /// the view's position and the bracket: why the start (or index) and
-    /// the length can't be outside.
-    view_proofs: HashMap<(u16, u32, u32, usize), ViewProof>,
-    /// The ranges' proofs that overflow, division, and bounds checks can
-    /// never fail (R86, R100), by position.
-    ranges: &'p crate::ranges::Report,
+    /// The sites of the instruction checks, as the IR decided them, by
+    /// instruction: where each starts in `ir.sites`.
+    sites: HashMap<u32, usize>,
 }
 
 /// A compiled program.
@@ -710,17 +726,10 @@ pub fn build_files_for(
     files: Vec<(String, String)>,
     target: Target,
 ) -> Result<Output, Diagnostic> {
-    // `--audit-checks` audits the engines; native code leaves out what the
-    // ranges proved, audited or not.
-    let stripped;
-    let program = if crate::ranges::audit() {
-        let mut p = program.clone();
-        crate::ranges::strip_audits(&mut p);
-        stripped = p;
-        &stripped
-    } else {
-        program
-    };
+    // The IR every engine shares; `--audit-checks` audits the VM, and
+    // native code leaves out what the ranges proved, audited or not.
+    let lowered = ir::lower(program);
+    let ir = &lowered;
     let mut a = Asm::new();
     let mut img = Image::new();
     let mut tracer = Tracer::new();
@@ -742,9 +751,8 @@ pub fn build_files_for(
         io,
         files,
         funcs: Vec::new(),
-        fn_index: HashMap::new(),
         globals: HashMap::new(),
-        table: &program.typed,
+        ir,
         f: FnState::default(),
         records: HashMap::new(),
         strings: HashMap::new(),
@@ -765,62 +773,42 @@ pub fn build_files_for(
         tracer,
         section: runtime,
         stub_labels: Vec::new(),
-        view_proofs: program
-            .ranges
-            .views
-            .iter()
-            .map(|v| {
-                (
-                    (v.span.file, v.span.line, v.span.col, v.bracket),
-                    (v.start.clone(), v.length.clone()),
-                )
-            })
-            .collect(),
-        ranges: &program.ranges,
+        sites: HashMap::new(),
     };
-    for item in &program.items {
-        match item {
-            Item::Record(r) => {
-                cg.record_decls.insert(r.name.norm.clone(), r);
-            }
-            Item::Choice(c) => {
-                let id = cg.choices.len() as u16;
-                cg.choice_ids.insert(c.name.norm.clone(), id);
-                for (k, m) in c.members.iter().enumerate() {
-                    cg.members.insert(m.norm.clone(), (id, k as u32));
-                }
-                cg.choices
-                    .push(c.members.iter().map(|m| m.text.clone()).collect());
-            }
-            Item::TextType(t) => {
-                if let ExprKind::Int(s) = &t.size.kind {
-                    cg.text_types
-                        .insert(t.name.norm.clone(), s.parse().unwrap_or(1));
-                }
-            }
-            _ => {}
-        }
+    for (k, s) in ir.sites.iter().enumerate() {
+        cg.sites.entry(s.at).or_insert(k);
     }
-    let strided = views::strided_params(program);
-    for item in &program.items {
-        if let Item::Function(f) = item {
-            let label = cg.a.new_label();
-            cg.fn_index.insert(f.name.norm.clone(), cg.funcs.len());
-            cg.funcs.push(FnEntry {
-                ast: f,
-                label,
-                status: Status::Pending,
-                params: Vec::new(),
-                result: None,
-                has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
-                stack: 0,
-                strided: strided.get(&f.name.norm).cloned().unwrap_or_default(),
-            });
+    for r in &ir.record_types {
+        cg.record_decls.insert(r.name.norm.clone(), r);
+    }
+    for (name, members) in &ir.choices {
+        let id = cg.choices.len() as u16;
+        cg.choice_ids.insert(name.norm.clone(), id);
+        for (k, m) in members.iter().enumerate() {
+            cg.members.insert(m.norm.clone(), (id, k as u32));
         }
+        cg.choices
+            .push(members.iter().map(|m| m.text.clone()).collect());
+    }
+    for (name, n) in &ir.text_types {
+        cg.text_types.insert(name.norm.clone(), *n);
+    }
+    for f in &ir.funcs {
+        let label = cg.a.new_label();
+        cg.funcs.push(FnEntry {
+            info: f,
+            label,
+            status: Status::Pending,
+            params: Vec::new(),
+            result: None,
+            has_contracts: f.has_contracts,
+            stack: 0,
+            strided: f.strided.clone(),
+        });
     }
     // Where a program may start, as every engine checks it (R37).
     let ef = crate::start::find(program, entry)?;
-    let Some(&entry_index) = cg.fn_index.get(&ef.name.norm) else {
+    let Some(&entry_index) = ir.func_index.get(&ef.name.norm) else {
         return Err(Diagnostic::error(
             "L0623",
             Span::default(),
@@ -834,8 +822,9 @@ pub fn build_files_for(
         Ok(()) => Ok(()),
         Err(CErr::Compile(d)) | Err(CErr::Trap(d)) => Err(d),
     };
+    let entry_index = entry_index as usize;
     let init = cg.a.new_label();
-    unwrap(cg.compile_init(program, init))?;
+    unwrap(cg.compile_init(init))?;
     let init_stack = cg.f.callee_stack;
     let entry_label = if cg.init_traps {
         // Initialization always stops with an error: the entry procedure
@@ -1008,23 +997,23 @@ impl<'p> Cg<'p> {
     /// Fields in declaration order, each at the next offset that is a
     /// multiple of its alignment; the size is rounded up to the largest
     /// alignment.
-    fn lay_out(&mut self, decl: &'p RecordDecl, at: Span) -> CR<Sc> {
+    fn lay_out(&mut self, decl: &'p ir::RecordType, at: Span) -> CR<Sc> {
         let mut fields = Vec::new();
         let (mut offset, mut align) = (0u64, 1u32);
-        for f in &decl.fields {
+        for (name, field_dims) in &decl.fields {
             let what = |msg: &str| {
                 unsupported(
                     at,
                     format!(
                         "field `{}` of record `{}`: {msg}",
-                        f.name.text, decl.name.text
+                        name.text, decl.name.text
                     ),
                 )
             };
             let mut text = None;
-            let elem = match self.implied(&f.name, at)? {
+            let elem = match self.implied(name, at)? {
                 Some(Implied::Sc(s)) => s,
-                Some(Implied::Text) if !f.dims.is_empty() => Sc::Char,
+                Some(Implied::Text) if !field_dims.is_empty() => Sc::Char,
                 Some(Implied::Text) => return Err(what("text needs a size")),
                 Some(Implied::Named(n)) => {
                     text = Some(n);
@@ -1035,12 +1024,10 @@ impl<'p> Cg<'p> {
             };
             let mut dims = Vec::new();
             let mut count = 1u64;
-            for d in &f.dims {
-                let n = match &d.kind {
-                    ExprKind::Int(s) => s.parse::<u64>().ok().filter(|&n| n > 0),
-                    _ => None,
-                }
-                .ok_or_else(|| what("array sizes must be positive numbers"))?;
+            for d in field_dims {
+                let n = d
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| what("array sizes must be positive numbers"))?;
                 count = count.saturating_mul(n);
                 dims.push(n);
             }
@@ -1055,7 +1042,7 @@ impl<'p> Cg<'p> {
                 return Err(what("the record is too large for the native back end"));
             }
             fields.push(FieldInfo {
-                norm: f.name.norm.clone(),
+                norm: name.norm.clone(),
                 elem,
                 dims,
                 offset: start as u32,
@@ -1149,20 +1136,17 @@ impl<'p> Cg<'p> {
         }))
     }
 
-    /// The element type a declared name has in the type table.
-    fn declared_elem(&mut self, name: &Name) -> CR<Option<Sc>> {
-        let Some(t) = self.table.sym(name).map(|s| s.ty.clone()) else {
-            return Ok(None);
-        };
-        match &t {
-            Type::Array(e, _) => self.sc_of(e, name.span),
-            t => self.sc_of(t, name.span),
+    /// The element type of a declared static type.
+    fn declared_elem(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
+        match t {
+            Type::Array(e, _) => self.sc_of(e, at),
+            t => self.sc_of(t, at),
         }
     }
 
     /// The type of a parameter, from its name. Names that say nothing are
     /// whole numbers.
-    fn param_ty(&mut self, p: &Param) -> CR<Ty> {
+    fn param_ty(&mut self, p: &SlotInfo) -> CR<Ty> {
         let elem = match self.implied(&p.name, p.name.span)? {
             Some(Implied::Coll(c)) => {
                 let c = self.with_order(c, &p.name, &p.order);
@@ -1195,11 +1179,11 @@ impl<'p> Cg<'p> {
     }
 
     /// The record or nullable type a function's name gives its result.
-    fn result_agg(&mut self, f: &Function) -> CR<Option<Sc>> {
+    fn result_agg(&mut self, f: &ir::FuncInfo) -> CR<Option<Sc>> {
         if f.result.is_none() {
             return Ok(None);
         }
-        self.obj_named(&f.name)
+        self.obj_named(&f.fname)
     }
 
     /// The record or nullable type a name gives its value, if any. (Other
@@ -1250,19 +1234,6 @@ impl<'p> Cg<'p> {
 
     fn untag(&mut self, old: u32) {
         self.a.set_tag(old);
-    }
-
-    /// Whether the ranges prove the check `what` at `span` never fails:
-    /// then it is left out (R100), and recorded as omitted.
-    fn proved(&mut self, what: Obligation, label: &'static str, span: Span) -> bool {
-        match self.ranges.proof(span, what) {
-            Some(reason) => {
-                let reason = reason.to_string();
-                self.omit(label, span, reason);
-                true
-            }
-            None => false,
-        }
     }
 
     /// Record a check left out because it can never fail (R100).
@@ -1466,1782 +1437,6 @@ impl<'p> Cg<'p> {
         }
     }
 
-    /// The value `n` names, by its symbol.
-    fn lookup(&self, n: &Name) -> Option<&VarInfo> {
-        let s = self.table.symbol_of(n)?;
-        for scope in self.f.scopes.iter().rev() {
-            if let Some(v) = scope.get(&s) {
-                return Some(v);
-            }
-        }
-        self.globals.get(&s)
-    }
-
-    /// The symbol `n` names (`NO_SYMBOL` if none).
-    fn sym(&self, n: &Name) -> SymbolId {
-        self.table.symbol_of(n).unwrap_or(NO_SYMBOL)
-    }
-
-    /// The choice member `n` names: its choice and position (R80).
-    fn member(&self, n: &Name) -> Option<(u16, u32)> {
-        let s = self.table.sym(n)?;
-        let SymKind::Member { position } = s.kind else {
-            return None;
-        };
-        let choice = &self.table.symbol(s.owner?).norm;
-        Some((*self.choice_ids.get(choice)?, position))
-    }
-
-    fn var(&self, n: &Name) -> CR<VarInfo> {
-        self.lookup(n).cloned().ok_or_else(|| {
-            unsupported(
-                n.span,
-                format!(
-                    "`{}` is not known here (the native back end needs module-level values \
-                     declared before the functions that run while they are initialized)",
-                    n.text
-                ),
-            )
-        })
-    }
-
-    fn declare(&mut self, name: &Name, info: VarInfo) {
-        let Some(s) = self.table.symbol_of(name) else {
-            return;
-        };
-        match self.f.scopes.last_mut() {
-            Some(scope) => {
-                scope.insert(s, info);
-            }
-            None => {
-                self.globals.insert(s, info);
-            }
-        }
-    }
-
-    // ----- functions -------------------------------------------------------
-
-    /// Compile function `idx` if it has not been compiled yet. In the middle
-    /// of other code (`nested`), the new function is jumped over.
-    fn ensure_fn(&mut self, idx: usize, nested: bool) -> CR<()> {
-        match self.funcs[idx].status {
-            Status::Done => Ok(()),
-            Status::Compiling => Err(unsupported(
-                self.funcs[idx].ast.name.span,
-                "recursion is not allowed",
-            )),
-            Status::Pending => {
-                let skip = self.a.new_label();
-                if nested {
-                    let old = self.tag_item(Ins::SkipNested);
-                    self.a.jmp(skip);
-                    self.untag(old);
-                }
-                let saved = std::mem::take(&mut self.f);
-                let (section, tag) = (self.section, self.a.tag());
-                let r = self.compile_fn(idx);
-                self.section = section;
-                self.untag(tag);
-                self.f = saved;
-                self.a.bind(skip);
-                r
-            }
-        }
-    }
-
-    fn prologue(&mut self) -> usize {
-        let old = self.tag_item(Ins::FrameEnter);
-        self.a.push(Rbp);
-        self.a.mov_rr(W64, Rbp, Rsp);
-        let patch = self.a.sub_rsp_imm32(0);
-        self.untag(old);
-        patch
-    }
-
-    fn epilogue(&mut self) {
-        let old = self.tag_item(Ins::FrameExit);
-        self.a.mov_rr(W64, Rsp, Rbp);
-        self.a.pop(Rbp);
-        self.a.ret();
-        self.untag(old);
-    }
-
-    /// Patch the frame size; returns the stack this function needs.
-    fn finish_frame(&mut self, patch: usize) -> u64 {
-        let out = (self.f.out_words as u64 * 8).max(32).div_ceil(16) * 16;
-        let total = self.f.frame.div_ceil(16) * 16 + out;
-        self.a.patch_u32(patch, total as u32);
-        16 + total + self.f.callee_stack.max(STACK_BYTES)
-    }
-
-    fn compile_fn(&mut self, idx: usize) -> CR<()> {
-        let f = self.funcs[idx].ast;
-        self.funcs[idx].status = Status::Compiling;
-        let mut params = Vec::new();
-        for p in &f.params {
-            params.push(self.param_ty(p)?);
-        }
-        self.funcs[idx].params = params.clone();
-        let result_agg = self.result_agg(f)?;
-        self.f = FnState {
-            name: f.name.text.clone(),
-            scopes: vec![HashMap::new()],
-            ensures: &f.ensures,
-            result_name: f.result.as_ref().map(|r| r.norm.clone()),
-            result_sym: f.result.as_ref().and_then(|r| self.table.symbol_of(r)),
-            result_agg,
-            ..FnState::default()
-        };
-        let (kind, file) = (
-            if f.is_procedure {
-                "procedure"
-            } else {
-                "function"
-            },
-            self.files
-                .get(f.name.span.file as usize)
-                .map_or("", |(p, _)| p.as_str()),
-        );
-        self.section = self.tracer.section(format!(
-            "{kind} {} ({file}:{})",
-            f.name.text, f.name.span.line
-        ));
-        self.tag(What::Source, f.name.span);
-        self.a.bind(self.funcs[idx].label);
-        self.a.name_label(self.funcs[idx].label, &f.name.text);
-        let patch = self.prologue();
-        let mut word = 0i32;
-        let strided = self.funcs[idx].strided.clone();
-        for (k, (p, ty)) in f.params.iter().zip(&params).enumerate() {
-            let at = |w: i32| Loc::Frame(16 + 8 * w);
-            let var = match ty {
-                Ty::S(s) if s.is_agg() => {
-                    // Passed by address; read-only.
-                    word += 1;
-                    Var::Obj(ObjRef {
-                        base: ABase::Via(at(word - 1)),
-                        sc: *s,
-                    })
-                }
-                Ty::S(s) => {
-                    word += 1;
-                    Var::Scalar(*s, at(word - 1))
-                }
-                Ty::C(c, _) => {
-                    // Passed by address; read-only.
-                    word += 1;
-                    Var::Coll(CollRef {
-                        base: ABase::Via(at(word - 1)),
-                        ty: *c,
-                        cap: None,
-                    })
-                }
-                Ty::A(e, dims) => {
-                    let base = ABase::Via(at(word));
-                    let dims = dims
-                        .iter()
-                        .enumerate()
-                        .map(|(k, d)| match d {
-                            // A named text type's characters (R95).
-                            Dim::Fixed(n) => DimV::K(*n),
-                            Dim::Dynamic => DimV::At(at(word + 1 + k as i32)),
-                        })
-                        .collect();
-                    word += 1 + params_dims(ty) as i32;
-                    // A parameter that may be passed a block or a column
-                    // takes the step of each dimension too (R84).
-                    let steps = if self.takes_steps(&strided, k, ty) {
-                        let s = (0..params_dims(ty))
-                            .map(|j| DimV::At(at(word + j as i32)))
-                            .collect();
-                        word += params_dims(ty) as i32;
-                        Some(s)
-                    } else {
-                        None
-                    };
-                    Var::Array(ArrRef {
-                        base,
-                        elem: *e,
-                        dims,
-                        steps,
-                    })
-                }
-            };
-            self.declare(
-                &p.name,
-                VarInfo {
-                    var,
-                    global: false,
-                    read_only: true,
-                    konst: None,
-                },
-            );
-        }
-        self.f.hidden = Some(Loc::Frame(16 + 8 * word));
-        if self.funcs[idx].has_contracts {
-            let slot = self.temp();
-            let old = self.tag_item(Ins::CallLineSave);
-            self.a.load(W64, Rax, Mem::Symbol(self.rt.call_line, 0));
-            self.a.store(W64, slot.mem(0), Rax);
-            self.untag(old);
-            self.f.call_line = Some(slot);
-        }
-        let mut ended = false;
-        for c in &f.requires {
-            let msg = format!("precondition of `{}` failed at the call", f.name.text);
-            let r = self.contract(c, "L1013", &msg);
-            if let Some(d) = trapped(r)? {
-                self.emit_trap(&d);
-                ended = true;
-                break;
-            }
-        }
-        if !ended {
-            self.block(&f.body)?;
-        }
-        // Every path through the body ends in `return` (the checker, L0504),
-        // so nothing is compiled after it: no stop for "ended without
-        // `return`" (R100).
-        if !crate::check::terminates(&f.body) {
-            return Err(unsupported(
-                f.body.close,
-                format!(
-                    "`{}` can reach its end without `return` (L0504)",
-                    f.name.text
-                ),
-            ));
-        }
-        self.omit(
-            "L0504 end of function",
-            f.body.close,
-            "every path ends in `return` (checked, L0504): no stop after the body".into(),
-        );
-        self.emit_stubs();
-        let stack = self.finish_frame(patch);
-        let e = &mut self.funcs[idx];
-        e.stack = stack;
-        e.result = self.f.result.clone();
-        e.status = Status::Done;
-        // No `return` compiled (each one is after a statement that always
-        // stops): a single value's type is in the type table.
-        if f.result.is_some() && self.funcs[idx].result.is_none() {
-            let t = self.table.sym(&f.name).map(|s| s.ty.clone());
-            if let Some(sc) = t.map_or(Ok(None), |t| self.sc_of(&t, f.name.span))? {
-                self.funcs[idx].result = Some(Ty::S(sc));
-            }
-        }
-        let e = &mut self.funcs[idx];
-        if f.result.is_some() && e.result.is_none() {
-            return Err(unsupported(
-                f.name.span,
-                format!(
-                    "can't tell what `{}` returns: none of its `return` statements compiles",
-                    f.name.text
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Module-level declarations, in order, as one routine.
-    fn compile_init(&mut self, program: &'p Program, label: Label) -> CR<()> {
-        self.f = FnState {
-            name: "initialization".into(),
-            is_init: true,
-            ..FnState::default()
-        };
-        self.section = self
-            .tracer
-            .section("initialization of module-level values".into());
-        self.tag(What::Source, Span::default());
-        self.a.bind(label);
-        self.a.name_label(label, "initialization");
-        let patch = self.prologue();
-        for item in &program.items {
-            if let Item::Decl(d) = item {
-                self.tag(What::Source, d.span);
-                if let Some(d) = trapped(self.decl(d))? {
-                    // Initialization always stops here: nothing after it
-                    // runs, the entry procedure included.
-                    self.emit_trap(&d);
-                    self.init_traps = true;
-                    break;
-                }
-            }
-        }
-        self.epilogue();
-        self.emit_stubs();
-        let stack = self.finish_frame(patch);
-        self.f.callee_stack = stack;
-        Ok(())
-    }
-
-    /// A `requires` or `ensures` condition: on false, stop with `code`
-    /// and "called from line N".
-    fn contract(&mut self, c: &'p Expr, code: &'static str, msg: &str) -> CR<()> {
-        let old = self.tag(What::Source, c.span);
-        self.cond(c, c.span)?;
-        let d = Diagnostic::error(code, c.span, msg)
-            .with_help(format!("called from line {}", ph('d', 0)));
-        let pre = match self.f.call_line {
-            Some(slot) => vec![Pre::Load(Rdx, slot)],
-            None => vec![],
-        };
-        let fail = self.rt.fail;
-        let stub = self.stub(&d, fail, pre);
-        self.a.test_rr(W32, Rax, Rax);
-        self.a.jcc(Cond::E, stub);
-        self.untag(old);
-        Ok(())
-    }
-
-    // ----- statements ------------------------------------------------------
-
-    fn block(&mut self, b: &'p Block) -> CR<()> {
-        self.f.scopes.push(HashMap::new());
-        let r = self.stmts(&b.stmts);
-        self.f.scopes.pop();
-        r
-    }
-
-    fn stmts(&mut self, list: &'p [Stmt]) -> CR<()> {
-        for s in list {
-            let r = self.stmt(s);
-            if let Some(d) = trapped(r)? {
-                // Everything after this statement is unreachable, and is
-                // not compiled.
-                self.emit_trap(&d);
-                return Ok(());
-            }
-        }
-        Ok(())
-    }
-
-    fn stmt(&mut self, s: &'p Stmt) -> CR<()> {
-        let old = self.tag(What::Source, s.span);
-        let r = self.stmt_kind(s);
-        self.untag(old);
-        r
-    }
-
-    fn stmt_kind(&mut self, s: &'p Stmt) -> CR<()> {
-        match &s.kind {
-            StmtKind::Decl(d) => self.decl(d),
-            StmtKind::Assign { target, value } => self.assign(target, value),
-            StmtKind::AssignList { target, init } => self.assign_list(target, init, s.span),
-            StmtKind::Call(e) => {
-                let ExprKind::Call { callee, args } = &e.kind else {
-                    return Err(unsupported(e.span, "expected a call"));
-                };
-                if io::is_statement(&callee.norm) {
-                    return self.io_statement(callee, args, e.span);
-                }
-                match self.fn_index.get(&callee.norm) {
-                    Some(_) => {
-                        self.user_call(e, None)?;
-                        Ok(())
-                    }
-                    None => Err(unsupported(
-                        e.span,
-                        format!("`{}` can't be used as a statement", callee.text),
-                    )),
-                }
-            }
-            StmtKind::Return { value, cond: None } => self.ret(value.as_ref(), s.span),
-            StmtKind::Return {
-                value,
-                cond: Some(c),
-            } => {
-                // `return ... if cond;` returns only when the condition holds.
-                let skip = self.a.new_label();
-                self.cond(c, s.span)?;
-                self.a.test_rr(W32, Rax, Rax);
-                self.a.jcc(Cond::E, skip);
-                self.ret(value.as_ref(), s.span)?;
-                self.a.bind(skip);
-                Ok(())
-            }
-            StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
-                let is_leave = matches!(s.kind, StmtKind::Leave { .. });
-                let ctx = self
-                    .f
-                    .contexts
-                    .iter()
-                    .rev()
-                    .find(|c| c.name == target.norm)
-                    .ok_or_else(|| unsupported(target.span, "not an enclosing context"))?;
-                let label = if is_leave { ctx.end } else { ctx.restart };
-                match cond {
-                    Some(c) => {
-                        self.cond(c, s.span)?;
-                        self.a.test_rr(W32, Rax, Rax);
-                        self.a.jcc(Cond::Ne, label);
-                    }
-                    None => self.a.jmp(label),
-                }
-                Ok(())
-            }
-            StmtKind::Context {
-                name,
-                each,
-                arms,
-                default,
-                ..
-            } => self.context(name, each.as_ref(), arms, default.as_ref()),
-            StmtKind::On {
-                name,
-                value,
-                branches,
-                ..
-            } => self.on(name, value, branches),
-            StmtKind::Discard(e) => {
-                match self.shape(e)? {
-                    Shape::Array => {
-                        self.arr(e)?;
-                    }
-                    Shape::Obj(_) => {
-                        self.obj(e)?;
-                    }
-                    Shape::Coll(_) => {
-                        self.coll(e)?;
-                    }
-                    Shape::Scalar => {
-                        self.expr(e)?;
-                    }
-                    Shape::Null => {}
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// `start context_x on value { ... } end context_x` (R81): a context
-    /// whose branches are chosen by a choice member's position, or by
-    /// whether a nullable value is present. `restart` evaluates it again.
-    fn on(&mut self, name: &Name, value: &'p Expr, branches: &'p [OnBranch]) -> CR<()> {
-        let used = branches
-            .iter()
-            .any(|b| stmts_use_restarts(&b.body.stmts, &name.norm));
-        let (restart, end) = (self.a.new_label(), self.a.new_label());
-        let counter = self.counter(name, used, restart);
-        self.f.contexts.push(Ctx {
-            name: name.norm.clone(),
-            restart,
-            end,
-            counter,
-        });
-        let r = self.on_body(value, branches, end);
-        self.a.bind(end);
-        self.f.contexts.pop();
-        r
-    }
-
-    fn on_body(&mut self, value: &'p Expr, branches: &'p [OnBranch], end: Label) -> CR<()> {
-        let not = || unsupported(value.span, "`on` needs a choice or a nullable value");
-        // How many cases there are: a choice's members, or null and present.
-        let cases = match self.shape(value)? {
-            Shape::Obj(sc) => {
-                // The presence byte: 0 for null.
-                let b = self.nullable_base(sc).ok_or_else(not)?;
-                let o = self.obj(value)?;
-                self.addr_of(Rax, o.base);
-                self.a.load_u8(Rax, Mem::Base(Rax, b.size() as i32));
-                2
-            }
-            Shape::Scalar => {
-                let v = self.expr(value)?;
-                let Sc::Choice(id) = v.sc else {
-                    return Err(not());
-                };
-                self.choices[id as usize].len()
-            }
-            _ => return Err(not()),
-        };
-        // Every case has exactly one branch (the checker, L0811); a choice
-        // always holds one of its members (records are zeroed, and nothing
-        // computes a choice). So the last branch is taken without a test,
-        // and nothing follows the branches: no stop for "no branch
-        // matches" (R100).
-        let mut covered = vec![false; cases];
-        for b in branches {
-            for label in &b.labels {
-                let k = match label {
-                    OnLabel::Member(m) => {
-                        self.members
-                            .get(&m.norm)
-                            .ok_or_else(|| unsupported(m.span, "not a choice member"))?
-                            .1 as usize
-                    }
-                    OnLabel::Null(_) => 0,
-                    OnLabel::NotNull(_) => 1,
-                };
-                if let Some(c) = covered.get_mut(k) {
-                    *c = true;
-                }
-            }
-        }
-        if covered.iter().any(|c| !c) || branches.is_empty() {
-            return Err(unsupported(
-                value.span,
-                "an `on` must have a branch for every case (L0811)",
-            ));
-        }
-        let t = self.temp();
-        self.a.store(W64, t.mem(0), Rax);
-        let last = branches.len() - 1;
-        for (n, b) in branches.iter().enumerate() {
-            let next = self.a.new_label();
-            if n < last {
-                let body = self.a.new_label();
-                for label in &b.labels {
-                    self.a.load(W64, Rax, t.mem(0));
-                    match label {
-                        OnLabel::Member(m) => {
-                            let k = self.members[&m.norm].1;
-                            self.a.cmp_ri(W64, Rax, k as i32);
-                            self.a.jcc(Cond::E, body);
-                        }
-                        OnLabel::Null(_) => {
-                            self.a.test_rr(W32, Rax, Rax);
-                            self.a.jcc(Cond::E, body);
-                        }
-                        OnLabel::NotNull(_) => {
-                            self.a.test_rr(W32, Rax, Rax);
-                            self.a.jcc(Cond::Ne, body);
-                        }
-                    }
-                }
-                self.a.jmp(next);
-                self.a.bind(body);
-            }
-            self.block(&b.body)?;
-            if n < last {
-                self.jump_after(&b.body, end);
-            }
-            self.a.bind(next);
-        }
-        self.omit(
-            "L1005 `on`",
-            value.span,
-            format!(
-                "every case has a branch (L0811): the last branch is taken without a \
-                 compare, and there is no stop after the branches ({} compare(s) left out)",
-                branches[last].labels.len()
-            ),
-        );
-        Ok(())
-    }
-
-    /// The jump to `end` after a branch's body, unless the body never
-    /// reaches its end (it ends in `return`, `leave`, `restart`, or a
-    /// context that always does, L0504's rule): then the jump could never
-    /// run (R100).
-    fn jump_after(&mut self, body: &Block, end: Label) {
-        if !crate::check::terminates(body) {
-            self.a.jmp(end);
-        }
-    }
-
-    /// The restart counter of a context and its `restart` path. A for-each
-    /// walks its items by it, and a context that reads `.restarts()`
-    /// counts with it; any other context has none (R100, D7 (b)):
-    /// `restart` just checks the arms again. Binds `restart`.
-    fn counter(&mut self, name: &Name, used: bool, restart: Label) -> Option<Loc> {
-        if !used {
-            self.a.bind(restart);
-            self.omit(
-                "restart counter",
-                name.span,
-                format!("`{}.restarts()` is never read", name.text),
-            );
-            return None;
-        }
-        let counter = self.temp();
-        let old = self.tag_item(Ins::ContextCounter);
-        let top = self.a.new_label();
-        self.a.store_imm(W64, counter.mem(0), 0);
-        self.a.jmp(top);
-        self.a.bind(restart);
-        self.a.load(W64, Rax, counter.mem(0));
-        self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.store(W64, counter.mem(0), Rax);
-        self.a.bind(top);
-        self.untag(old);
-        Some(counter)
-    }
-
-    fn context(
-        &mut self,
-        name: &Name,
-        each: Option<&'p ForEach>,
-        arms: &'p [Branch],
-        default: Option<&'p Block>,
-    ) -> CR<()> {
-        // Layout (as in the VM):
-        //     counter := 0; [array]; jump top
-        //   restart: counter := counter + 1
-        //   top: arms (or: if counter < length, item := array[counter]) ...
-        //   end:
-        let array = match (each, default) {
-            (Some(fe), Some(body)) => Some(self.foreach_items(&fe.array, body)?),
-            _ => None,
-        };
-        let used = each.is_some()
-            || arms.iter().any(|a| {
-                expr_uses_restarts(&a.cond, &name.norm)
-                    || stmts_use_restarts(&a.body.stmts, &name.norm)
-            })
-            || default.is_some_and(|d| stmts_use_restarts(&d.stmts, &name.norm));
-        let (restart, end) = (self.a.new_label(), self.a.new_label());
-        let counter = self.counter(name, used, restart);
-        self.f.contexts.push(Ctx {
-            name: name.norm.clone(),
-            restart,
-            end,
-            counter,
-        });
-        let r = self.context_body(counter, each, array, arms, default, end);
-        self.a.bind(end);
-        self.f.contexts.pop();
-        r
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn context_body(
-        &mut self,
-        counter: Option<Loc>,
-        each: Option<&'p ForEach>,
-        array: Option<Each>,
-        arms: &'p [Branch],
-        default: Option<&'p Block>,
-        end: Label,
-    ) -> CR<()> {
-        let walk = || unsupported(Span::default(), "a for-each without its position");
-        if let (Some(fe), Some(Each::Coll(c)), Some(body)) = (each, &array, default) {
-            let counter = counter.ok_or_else(walk)?;
-            return self.foreach_coll(counter, fe, *c, body, end);
-        }
-        if let (Some(fe), Some(Each::Arr(arr)), Some(body)) = (each, array, default) {
-            let counter = counter.ok_or_else(walk)?;
-            // R76: stop when the items run out; otherwise bind the item.
-            self.a.load(W64, Rcx, counter.mem(0));
-            self.dim(Rdx, arr.dims[0]);
-            self.a.cmp_rr(W64, Rcx, Rdx);
-            self.a.jcc(Cond::Ge, end);
-            let rest = arr.dims[1..].to_vec();
-            self.step(R10, &arr, 0);
-            self.a.imul_rr(W64, Rcx, R10);
-            self.addr_of(Rax, arr.base);
-            self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
-            let slot = self.temp();
-            let var = if rest.is_empty() && arr.elem.is_agg() {
-                self.a.store(W64, slot.mem(0), Rax);
-                Var::Obj(ObjRef {
-                    base: ABase::Via(slot),
-                    sc: arr.elem,
-                })
-            } else if rest.is_empty() {
-                self.load_elem(Rax, arr.elem, Mem::Base(Rax, 0));
-                self.a.store(W64, slot.mem(0), Rax);
-                Var::Scalar(arr.elem, slot)
-            } else {
-                self.a.store(W64, slot.mem(0), Rax);
-                Var::Array(arr.rows(1, ABase::Via(slot)))
-            };
-            let mut scope = HashMap::new();
-            scope.insert(
-                self.sym(&fe.item),
-                VarInfo {
-                    var,
-                    global: false,
-                    read_only: true,
-                    konst: None,
-                },
-            );
-            self.f.scopes.push(scope);
-            let r = self.block(body);
-            self.f.scopes.pop();
-            r?;
-            // Falling off the body leaves the for-each: `end` is next.
-            return Ok(());
-        }
-        for arm in arms {
-            let old = self.tag(What::Source, arm.cond.span);
-            let r = self.cond(&arm.cond, arm.cond.span);
-            if let Some(d) = trapped(r)? {
-                // This arm's condition always stops the program, so later
-                // arms are never reached.
-                self.emit_trap(&d);
-                self.untag(old);
-                return Ok(());
-            }
-            let next = self.a.new_label();
-            self.a.test_rr(W32, Rax, Rax);
-            self.a.jcc(Cond::E, next);
-            self.untag(old);
-            self.block(&arm.body)?;
-            // After the last arm with no `else`, `end` is the next label.
-            if default.is_some() || !std::ptr::eq(arm, arms.last().expect("an arm")) {
-                self.jump_after(&arm.body, end);
-            }
-            self.a.bind(next);
-        }
-        if let Some(d) = default {
-            self.block(d)?;
-        }
-        Ok(())
-    }
-
-    /// The array or collection a for-each walks. The VM walks a copy of
-    /// its items; a copy is made only when the body could change the
-    /// original.
-    fn foreach_items(&mut self, e: &'p Expr, body: &'p Block) -> CR<Each> {
-        if let Shape::Coll(_) = self.shape(e)? {
-            return Ok(Each::Coll(self.foreach_coll_items(e, body)?));
-        }
-        if !self.is_array(e)? {
-            let v = self.expr(e)?;
-            return Err(trap(
-                "L1010",
-                e.span,
-                format!(
-                    "`for ... in` needs an array or a collection, found a {}",
-                    v.sc.kind()
-                ),
-            ));
-        }
-        let r = self.arr(e)?;
-        let Some(base) = root(e) else {
-            return Ok(Each::Arr(r));
-        };
-        let info = self.var(base)?;
-        let changes = !info.read_only
-            && (assigns(&body.stmts, &base.norm)
-                || (info.global && calls_procedure(&body.stmts, &self.fn_index, &self.funcs)));
-        if !changes {
-            return Ok(Each::Arr(r));
-        }
-        let Some(dims) = r.fixed_dims() else {
-            if matches!(e.kind, ExprKind::View { .. }) {
-                return Err(unsupported(
-                    e.span,
-                    "a for-each over a view of an array that its body changes is not \
-                     supported natively yet",
-                ));
-            }
-            return Ok(Each::Arr(r));
-        };
-        let copy = self.temp_array(r.elem, &dims, e.span)?;
-        let old = self.tag_item(Ins::Snapshot);
-        self.copy_array(&r, &copy, e.span, StoreMode::Declare)?;
-        self.untag(old);
-        Ok(Each::Arr(copy))
-    }
-
-    fn ret(&mut self, v: Option<&'p Expr>, span: Span) -> CR<()> {
-        let Some(e) = v else {
-            self.ensures(None)?;
-            self.epilogue();
-            return Ok(());
-        };
-        if self.f.result_name.is_none() {
-            return Err(unsupported(
-                span,
-                "a procedure returns with a bare `return;`",
-            ));
-        }
-        if let Shape::Coll(_) = self.shape(e)? {
-            return self.ret_coll(e, span);
-        }
-        // An array result (a nullable named text known present counts,
-        // unless the result is nullable too).
-        let array_result = match self.shape(e)? {
-            Shape::Array => true,
-            Shape::Obj(s) => self.text_len(s).is_some() && self.f.result_agg.is_none(),
-            _ => false,
-        };
-        if array_result {
-            let hidden = self
-                .f
-                .hidden
-                .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-            if !self.f.ensures.is_empty() {
-                return Err(unsupported(
-                    span,
-                    "`ensures` on a function with an array result is not supported natively yet",
-                ));
-            }
-            let src_ty = self.array_ty(e)?;
-            let Ty::A(elem, dims) = &src_ty else {
-                unreachable!()
-            };
-            let fixed: Option<Vec<u64>> = dims
-                .iter()
-                .map(|d| match d {
-                    Dim::Fixed(n) => Some(*n),
-                    Dim::Dynamic => None,
-                })
-                .collect();
-            let Some(fixed) = fixed else {
-                return Err(unsupported(
-                    e.span,
-                    "an array result needs a size known when compiling (return a local array)",
-                ));
-            };
-            self.set_result(src_ty.clone(), span)?;
-            let dest = ArrRef {
-                base: ABase::Via(hidden),
-                elem: *elem,
-                dims: fixed.iter().map(|&d| DimV::K(d)).collect(),
-                steps: None,
-            };
-            if let ExprKind::Call { callee, .. } = &e.kind {
-                if self.fn_index.contains_key(&callee.norm) {
-                    // The callee writes straight into our own result.
-                    self.user_call(e, Some(dest.base))?;
-                    self.epilogue();
-                    return Ok(());
-                }
-            }
-            let src = self.arr(e)?;
-            self.copy_array(&src, &dest, span, StoreMode::Declare)?;
-            self.epilogue();
-            return Ok(());
-        }
-        let want = match (self.f.result_agg, self.shape(e)?) {
-            (Some(w), _) => Some(w),
-            // The name says nothing: a record is returned as one; a
-            // nullable value is known present here, so its value is.
-            (None, Shape::Obj(s)) => match self.nullable_base(s) {
-                Some(b) if !b.is_agg() => None,
-                Some(b) => Some(b),
-                None => Some(s),
-            },
-            (None, Shape::Null) => {
-                return Err(unsupported(
-                    e.span,
-                    "only a function whose name is nullable can return `null`",
-                ))
-            }
-            _ => None,
-        };
-        if let Some(want) = want {
-            // A record or nullable result goes to the caller's result slot.
-            let hidden = self
-                .f
-                .hidden
-                .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-            if !self.f.ensures.is_empty() {
-                return Err(unsupported(
-                    span,
-                    "`ensures` on a function with a record or nullable result is not supported \
-                     natively yet",
-                ));
-            }
-            self.set_result(Ty::S(want), span)?;
-            self.store_value(ABase::Via(hidden), want, e, true, span)?;
-            self.epilogue();
-            return Ok(());
-        }
-        let v = self.expr(e)?;
-        self.set_result(Ty::S(v.sc), span)?;
-        self.ensures(Some(v.sc))?;
-        self.epilogue();
-        Ok(())
-    }
-
-    fn set_result(&mut self, ty: Ty, span: Span) -> CR<()> {
-        match &self.f.result {
-            None => {
-                self.f.result = Some(ty);
-                Ok(())
-            }
-            Some(t) if *t == ty => Ok(()),
-            Some(t) => Err(unsupported(
-                span,
-                format!(
-                    "`{}` returns a {} here but a {} elsewhere",
-                    self.f.name,
-                    ty.describe(),
-                    t.describe()
-                ),
-            )),
-        }
-    }
-
-    /// Postconditions, checked before returning. The result (if any) is in rax.
-    fn ensures(&mut self, result: Option<Sc>) -> CR<()> {
-        if self.f.ensures.is_empty() {
-            return Ok(());
-        }
-        let mut scope = HashMap::new();
-        let slot = match result {
-            Some(sc) => {
-                let slot = match self.f.result_slot {
-                    Some(s) => s,
-                    None => {
-                        let s = self.temp();
-                        self.f.result_slot = Some(s);
-                        s
-                    }
-                };
-                self.a.store(W64, slot.mem(0), Rax);
-                if let Some(name) = self.f.result_sym {
-                    scope.insert(
-                        name,
-                        VarInfo {
-                            var: Var::Scalar(sc, slot),
-                            global: false,
-                            read_only: true,
-                            konst: None,
-                        },
-                    );
-                }
-                Some(slot)
-            }
-            None => None,
-        };
-        self.f.scopes.push(scope);
-        let msg = format!("postcondition of `{}` failed", self.f.name);
-        let mut r = Ok(());
-        let ensures = self.f.ensures;
-        for c in ensures {
-            r = self.contract(c, "L1014", &msg);
-            if r.is_err() {
-                break;
-            }
-        }
-        self.f.scopes.pop();
-        r?;
-        if let Some(slot) = slot {
-            self.a.load(W64, Rax, slot.mem(0));
-        }
-        Ok(())
-    }
-
-    // ----- declarations and assignment --------------------------------------
-
-    /// The value of constant arithmetic, folded as the checker folds it.
-    fn fold(&self, e: &Expr) -> Option<i128> {
-        let value_of = |n: &Name| self.lookup(n).and_then(|v| v.konst);
-        crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
-    }
-
-    fn const_dim(&self, e: &Expr) -> CR<u64> {
-        let v = self.fold(e);
-        match v {
-            Some(v) if v > 0 && (v as u64) <= MAX_OBJECT => Ok(v as u64),
-            _ => Err(unsupported(
-                e.span,
-                "array size must be a positive constant",
-            )),
-        }
-    }
-
-    /// The element type a declaration's name asks for, checked against the
-    /// type its value has. Bit patterns take the declared width (VM: sized).
-    fn decl_elem(&mut self, d: &Decl, value: Sc) -> CR<Sc> {
-        let want = match self.implied(&d.name, d.name.span)? {
-            Some(Implied::Sc(s)) => s,
-            Some(Implied::Text) | Some(Implied::Named(_)) => Sc::Char,
-            Some(Implied::Coll(_)) => {
-                return Err(unsupported(d.name.span, "a collection is not an array"))
-            }
-            None => return Ok(value),
-        };
-        if let (Sc::Bits(_), Sc::Bits(_)) = (want, value) {
-            return Ok(want);
-        }
-        if want != value {
-            return Err(unsupported(
-                d.name.span,
-                format!(
-                    "`{}` holds a {} by its name, but starts as a {}",
-                    d.name.text,
-                    want.describe(),
-                    value.describe()
-                ),
-            ));
-        }
-        Ok(want)
-    }
-
-    /// A variable declared with no value (R112): its storage, which
-    /// nothing writes here, since the checker proved it is assigned before
-    /// it is read (R100: no store of a value nobody reads). `false` for a
-    /// collection or a named text, which start as their lowered value says.
-    fn decl_no_value(&mut self, d: &'p Decl) -> CR<bool> {
-        let elem = match self.implied(&d.name, d.name.span)? {
-            Some(Implied::Coll(_)) | Some(Implied::Named(_)) => return Ok(false),
-            Some(Implied::Sc(s)) => s,
-            Some(Implied::Text) => Sc::Char,
-            None => Sc::Int,
-        };
-        let var = if d.dims.is_empty() {
-            if elem.is_agg() {
-                let loc = self.alloc(elem.size() as u64, 8, d.span)?;
-                Var::Obj(ObjRef {
-                    base: ABase::At(loc),
-                    sc: elem,
-                })
-            } else {
-                Var::Scalar(elem, self.alloc(8, 8, d.span)?)
-            }
-        } else {
-            let mut dims = Vec::new();
-            for dim in &d.dims {
-                dims.push(self.const_dim(dim)?);
-            }
-            Var::Array(self.alloc_array(elem, &dims, d.span)?)
-        };
-        let global = self.f.is_init;
-        self.declare(
-            &d.name,
-            VarInfo {
-                var,
-                global,
-                read_only: false,
-                konst: None,
-            },
-        );
-        Ok(true)
-    }
-
-    fn decl(&mut self, d: &'p Decl) -> CR<()> {
-        if d.no_value && self.decl_no_value(d)? {
-            return Ok(());
-        }
-        let konst = match (&d.init, d.is_const) {
-            (Some(Init::Expr(e)), true) => self.fold(e),
-            _ => None,
-        };
-        let global = self.f.is_init;
-        match self.implied(&d.name, d.name.span)? {
-            Some(Implied::Coll(ct)) => {
-                let ct = self.with_order(ct, &d.name, &d.order);
-                return self.decl_coll(d, ct);
-            }
-
-            Some(Implied::Named(n)) => return self.decl_named_text(d, n),
-            _ => {}
-        }
-        if d.dims.is_empty() {
-            let Init::Expr(e) = d.value() else {
-                return Err(unsupported(
-                    d.span,
-                    "only arrays take `{ ... }` initializers",
-                ));
-            };
-            let shape = self.shape(e)?;
-            let obj_ty = match (self.obj_named(&d.name)?, shape) {
-                (Some(s), _) => Some(s),
-                (None, Shape::Obj(s)) if matches!(self.implied(&d.name, d.name.span), Ok(None)) => {
-                    Some(s)
-                }
-                _ => None,
-            };
-            if let Some(sc) = obj_ty {
-                // A record or nullable value: built in its own storage.
-                let loc = self.alloc(sc.size() as u64, 8, d.span)?;
-                self.store_value(ABase::At(loc), sc, e, true, d.span)?;
-                self.declare(
-                    &d.name,
-                    VarInfo {
-                        var: Var::Obj(ObjRef {
-                            base: ABase::At(loc),
-                            sc,
-                        }),
-                        global,
-                        read_only: false,
-                        konst: None,
-                    },
-                );
-                return Ok(());
-            }
-            match shape {
-                Shape::Array => {
-                    return Err(unsupported(
-                        e.span,
-                        "a single value can't start as an array",
-                    ))
-                }
-                Shape::Obj(_) | Shape::Null | Shape::Coll(_) => {
-                    return Err(unsupported(
-                        e.span,
-                        format!("`{}` can't hold this value", d.name.text),
-                    ))
-                }
-                Shape::Scalar => {}
-            }
-            let v = self.expr(e)?;
-            let sc = self.decl_scalar(d, v)?;
-            let loc = self.alloc(8, 8, d.span)?;
-            self.a.store(W64, loc.mem(0), Rax);
-            self.declare(
-                &d.name,
-                VarInfo {
-                    var: Var::Scalar(sc, loc),
-                    global,
-                    read_only: false,
-                    konst,
-                },
-            );
-            return Ok(());
-        }
-        let mut dims = Vec::new();
-        for dim in &d.dims {
-            dims.push(self.const_dim(dim)?);
-        }
-        let r = match d.value() {
-            Init::Fill { value, .. } => {
-                let shape = self.shape(value)?;
-                let obj_ty = match (self.obj_named(&d.name)?, shape) {
-                    (Some(s), _) => Some(s),
-                    (None, Shape::Obj(s))
-                        if matches!(self.implied(&d.name, d.name.span), Ok(None)) =>
-                    {
-                        Some(s)
-                    }
-                    _ => None,
-                };
-                if let Some(elem) = obj_ty {
-                    let r = self.alloc_array(elem, &dims, d.span)?;
-                    self.fill_agg(&r, value, d.span)?;
-                    self.declare(
-                        &d.name,
-                        VarInfo {
-                            var: Var::Array(r),
-                            global,
-                            read_only: false,
-                            konst: None,
-                        },
-                    );
-                    return Ok(());
-                }
-                if shape != Shape::Scalar {
-                    return Err(unsupported(value.span, "fill values are single values"));
-                }
-                let v = self.expr(value)?;
-                let sc = self.decl_scalar(d, v)?;
-                let r = self.alloc_array(sc, &dims, d.span)?;
-                let count: u64 = dims.iter().product();
-                self.addr_of(Rdi, r.base);
-                self.imm(Rcx, count as i64);
-                self.a.rep_stos(sc.size());
-                r
-            }
-            Init::List { .. } => {
-                let elem = match self.implied(&d.name, d.name.span)? {
-                    Some(Implied::Sc(s)) => s,
-                    Some(Implied::Text) | Some(Implied::Named(_)) => Sc::Char,
-                    Some(Implied::Coll(_)) => {
-                        return Err(unsupported(d.name.span, "a collection is not an array"))
-                    }
-                    // A name without a unit: its type is its value's.
-                    None => self.declared_elem(&d.name)?.unwrap_or(Sc::Int),
-                };
-                let r = self.alloc_array(elem, &dims, d.span)?;
-                let mut index = 0u64;
-                self.init_list(
-                    (&d.name, d.span),
-                    d.value(),
-                    &dims,
-                    elem,
-                    r.base,
-                    &mut index,
-                )?;
-                r
-            }
-            Init::Expr(e) => self.decl_array_expr(d, e, &dims)?,
-        };
-        self.declare(
-            &d.name,
-            VarInfo {
-                var: Var::Array(r),
-                global,
-                read_only: false,
-                konst: None,
-            },
-        );
-        Ok(())
-    }
-
-    /// Check a declared scalar (or fill value) in rax against its name,
-    /// sizing bit-pattern literals as the VM does.
-    fn decl_scalar(&mut self, d: &Decl, v: Val) -> CR<Sc> {
-        if let Some(Implied::Sc(Sc::Bits(w))) = self.implied(&d.name, d.name.span)? {
-            types::size_bits(v.sc.operand(v.lit), w).map_err(|f| type_error(f.at(d.span)))?;
-            self.fit_check(v, w, d.span);
-            return Ok(Sc::Bits(w));
-        }
-        self.decl_elem(d, v.sc)
-    }
-
-    /// A bit-pattern literal of unknown value (in rax) stored as `width`
-    /// bits must fit (VM: `size_bits`).
-    fn fit_check(&mut self, v: Val, width: u8, span: Span) {
-        if v.sc != Sc::Bits(0) || v.lit.is_some() || width == 64 {
-            return;
-        }
-        let msg = format!("0x{} does not fit in {width} bits", ph('x', 0));
-        let stub = self.fail_stub("L1017", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
-        self.imm(Rcx, mask(width) as i64);
-        self.a.cmp_rr(W64, Rax, Rcx);
-        self.a.jcc(Cond::A, stub);
-    }
-
-    /// `{ item, item, }` (nested for more dimensions) into the array at
-    /// `base`. `(name, span)` are the array's (or the record field's) name
-    /// and declaration.
-    fn init_list(
-        &mut self,
-        (name, span): (&Name, Span),
-        init: &'p Init,
-        dims: &[u64],
-        elem: Sc,
-        base: ABase,
-        index: &mut u64,
-    ) -> CR<()> {
-        match init {
-            Init::List { items, open, .. } => {
-                if dims.is_empty() || items.len() as u64 != dims[0] {
-                    return Err(unsupported(
-                        *open,
-                        "the initializer does not match the array's size",
-                    ));
-                }
-                for item in items {
-                    self.init_list((name, span), item, &dims[1..], elem, base, index)?;
-                }
-                Ok(())
-            }
-            Init::Expr(e) if dims.is_empty() && elem.is_agg() => {
-                let offset = (*index * elem.size() as u64) as u32;
-                let at = self.offset_base(base, offset);
-                self.store_value(at, elem, e, true, span)?;
-                *index += 1;
-                Ok(())
-            }
-            Init::Expr(e) if dims.is_empty() => {
-                if self.shape(e)? != Shape::Scalar {
-                    return Err(unsupported(e.span, "array items are single values"));
-                }
-                let v = self.expr(e)?;
-                let sc = match elem {
-                    // A name without a unit takes the width of its first item.
-                    Sc::Bits(w) if w != 0 => {
-                        types::size_bits(v.sc.operand(v.lit), w)
-                            .map_err(|f| type_error(f.at(e.span)))?;
-                        self.fit_check(v, w, span);
-                        elem
-                    }
-                    _ => v.sc,
-                };
-                if sc != elem {
-                    return Err(unsupported(
-                        e.span,
-                        format!(
-                            "every item of `{}` must be a {}, not a {}",
-                            name.text,
-                            elem.describe(),
-                            sc.describe()
-                        ),
-                    ));
-                }
-                let offset = (*index * elem.size() as u64) as i32;
-                match base {
-                    ABase::At(loc) => self.store_elem(elem, loc.mem(offset), Rax),
-                    ABase::Via(slot) => {
-                        self.a.load(W64, Rcx, slot.mem(0));
-                        self.store_elem(elem, Mem::Base(Rcx, offset), Rax);
-                    }
-                }
-                *index += 1;
-                Ok(())
-            }
-            Init::Expr(e) if dims.len() == 1 && !elem.is_agg() => {
-                // A whole row, fitted as the VM fits it: a text literal is
-                // padded with spaces (longer stops with L0620); any other
-                // array must have the row's length (L1011).
-                let offset = (*index * elem.size() as u64) as u32;
-                let row = ArrRef {
-                    base: self.offset_base(base, offset),
-                    elem,
-                    dims: vec![DimV::K(dims[0])],
-                    steps: None,
-                };
-                match &e.kind {
-                    ExprKind::Str(s) if elem == Sc::Char => {
-                        if s.len() as u64 > dims[0] {
-                            return Err(trap("L0620", e.span, "text is longer than the array"));
-                        }
-                        let src = self.string(s.as_bytes());
-                        self.addr_of(Rdi, row.base);
-                        self.a.lea(Rsi, Mem::Symbol(src, 0));
-                        self.imm(Rcx, s.len() as i64);
-                        self.a.rep_movsb();
-                        self.imm(Rcx, (dims[0] - s.len() as u64) as i64);
-                        self.a.mov_ri(W32, Rax, b' ' as i32);
-                        self.a.rep_stos(1);
-                    }
-                    _ if self.is_array(e)? => {
-                        let src = self.arr(e)?;
-                        self.copy_array(&src, &row, e.span, StoreMode::Declare)?;
-                    }
-                    _ => {
-                        return Err(unsupported(
-                            e.span,
-                            "the initializer does not match the array's shape",
-                        ))
-                    }
-                }
-                *index += dims[0];
-                Ok(())
-            }
-            other => Err(unsupported(
-                other.span(),
-                "the initializer does not match the array's shape",
-            )),
-        }
-    }
-
-    fn decl_array_expr(&mut self, d: &'p Decl, e: &'p Expr, dims: &[u64]) -> CR<ArrRef> {
-        // A text literal pads the declared size (R21).
-        if let ExprKind::Str(s) = &e.kind {
-            if dims.len() != 1 {
-                return Err(unsupported(
-                    e.span,
-                    "text initializes a one-dimensional array",
-                ));
-            }
-            self.decl_elem(d, Sc::Char)?;
-            if s.len() as u64 > dims[0] {
-                return Err(trap("L0620", d.span, "text is longer than the array"));
-            }
-            let r = self.alloc_array(Sc::Char, dims, d.span)?;
-            let src = self.string(s.as_bytes());
-            self.addr_of(Rdi, r.base);
-            self.a.lea(Rsi, Mem::Symbol(src, 0));
-            self.imm(Rcx, s.len() as i64);
-            self.a.rep_movsb();
-            self.imm(Rcx, (dims[0] - s.len() as u64) as i64);
-            self.a.mov_ri(W32, Rax, b' ' as i32);
-            self.a.rep_stos(1);
-            return Ok(r);
-        }
-        if let ExprKind::Call { callee, args } = &e.kind {
-            if callee.norm == "read_file" {
-                self.decl_elem(d, Sc::Char)?;
-                let r = self.alloc_array(Sc::Char, dims, d.span)?;
-                // Declared text is padded (R21, R97).
-                let mode = if dims.len() == 1 && names::is_text_unit(&d.name.norm) {
-                    StoreMode::DeclareText
-                } else {
-                    StoreMode::Declare
-                };
-                self.read_file_into(&r, &args[0], e.span, d.span, mode)?;
-                return Ok(r);
-            }
-        }
-        // A view of text pads the declared size too (R84), and so does any
-        // text declared as text (R21, R97).
-        let pads = matches!(e.kind, ExprKind::View { .. }) || names::is_text_unit(&d.name.norm);
-        if dims.len() == 1 && pads && self.is_array(e)? {
-            if let Ty::A(Sc::Char, sd) = self.array_ty(e)? {
-                if sd.len() == 1 {
-                    self.decl_elem(d, Sc::Char)?;
-                    let r = self.alloc_array(Sc::Char, dims, d.span)?;
-                    let src = self.arr(e)?;
-                    self.copy_array(&src, &r, d.span, StoreMode::DeclareText)?;
-                    return Ok(r);
-                }
-            }
-        }
-        if !self.is_array(e)? {
-            return Err(unsupported(e.span, "an array needs an array value"));
-        }
-        let Ty::A(elem, src_dims) = self.array_ty(e)? else {
-            unreachable!()
-        };
-        let elem = self.decl_elem(d, elem)?;
-        if src_dims.len() != dims.len() {
-            return Err(unsupported(
-                e.span,
-                format!(
-                    "`{}` has {} dimension(s) but its value has {}",
-                    d.name.text,
-                    dims.len(),
-                    src_dims.len()
-                ),
-            ));
-        }
-        // The VM checks the first dimension; the others come from the value.
-        let mut shape = vec![dims[0]];
-        for (k, sd) in src_dims.iter().enumerate().skip(1) {
-            shape.push(match sd {
-                Dim::Fixed(n) => *n,
-                Dim::Dynamic => dims[k],
-            });
-        }
-        let r = self.alloc_array(elem, &shape, d.span)?;
-        if let ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } = &e.kind
-        {
-            if self.fn_index.contains_key(&callee.norm)
-                && src_dims
-                    .iter()
-                    .zip(&shape)
-                    .all(|(s, &n)| *s == Dim::Fixed(n))
-            {
-                // Exactly the right shape: the result goes straight in.
-                self.user_call(e, Some(r.base))?;
-                return Ok(r);
-            }
-        }
-        let src = self.arr(e)?;
-        self.copy_array(&src, &r, d.span, StoreMode::Declare)?;
-        Ok(r)
-    }
-
-    fn assign(&mut self, target: &'p Expr, value: &'p Expr) -> CR<()> {
-        match &target.kind {
-            ExprKind::Name(n) => {
-                let info = self.var(n)?;
-                match info.var {
-                    Var::Scalar(sc, loc) => {
-                        if self.is_array(value)? {
-                            self.arr(value)?;
-                            return Err(trap(
-                                "L1010",
-                                target.span,
-                                format!("cannot store a array where a {} is held", sc.kind()),
-                            ));
-                        }
-                        let v = self.expr(value)?;
-                        self.store_check(sc, v, target.span)?;
-                        self.a.store(W64, loc.mem(0), Rax);
-                        Ok(())
-                    }
-                    Var::Array(r) => self.assign_array(&r, n, info.global, value, target.span),
-                    // The value is built apart first: it may read the old one.
-                    Var::Obj(o) => self.store_value(o.base, o.sc, value, false, target.span),
-                    Var::Coll(c) => self.assign_coll(&c, n, value, target.span),
-                }
-            }
-            ExprKind::Index { base, indices } => {
-                let info = self.var(base)?;
-                if let Var::Coll(c) = info.var {
-                    // `m[key] := value;` (R92).
-                    return self.map_store(&c, &indices[0], value, target.span);
-                }
-                let Var::Array(r) = info.var else {
-                    return Err(trap(
-                        "L1010",
-                        target.span,
-                        "indexing something that is not an array",
-                    ));
-                };
-                if indices.len() > r.dims.len() {
-                    return Err(unsupported(target.span, "too many indices"));
-                }
-                if indices.len() < r.dims.len() {
-                    // A row (a named text in an array of them): indices,
-                    // the value, then the bounds check, as in the VM.
-                    let idx = self.indices(indices)?;
-                    let src = self.text_source(value)?;
-                    self.index_addr(&r, &idx, target.span);
-                    let at = self.rax_base();
-                    let row = r.rows(indices.len(), at);
-                    return self.store_source(src, &row, target.span);
-                }
-                let idx = self.indices(indices)?;
-                if r.elem.is_agg() {
-                    // Indices, then the value (built apart), then the bounds
-                    // check, as in the VM.
-                    let t = self.temp_obj(r.elem, target.span)?;
-                    self.store_value(ABase::At(t), r.elem, value, true, target.span)?;
-                    self.index_addr(&r, &idx, target.span);
-                    let at = self.rax_base();
-                    self.copy_bytes(ABase::At(t), at, r.elem.size() as u64);
-                    return Ok(());
-                }
-                let value_slot = self.temp();
-                let v = if self.is_array(value)? {
-                    self.arr(value)?;
-                    None
-                } else {
-                    let v = self.expr(value)?;
-                    self.a.store(W64, value_slot.mem(0), Rax);
-                    Some(v)
-                };
-                self.index_addr(&r, &idx, target.span);
-                let Some(v) = v else {
-                    return Err(trap(
-                        "L1010",
-                        target.span,
-                        format!("cannot store a array where a {} is held", r.elem.kind()),
-                    ));
-                };
-                let addr = self.temp();
-                self.a.store(W64, addr.mem(0), Rax);
-                self.a.load(W64, Rax, value_slot.mem(0));
-                self.store_check(r.elem, v, target.span)?;
-                self.a.load(W64, Rcx, addr.mem(0));
-                self.store_elem(r.elem, Mem::Base(Rcx, 0), Rax);
-                Ok(())
-            }
-            ExprKind::Field { .. } | ExprKind::Element { .. } => self.assign_path(target, value),
-            ExprKind::View { .. } => self.assign_view(target, value),
-            _ => Err(unsupported(
-                target.span,
-                "only a variable, an array element, or a field can be assigned",
-            )),
-        }
-    }
-
-    /// `grid := { all 0 };` or `row := { a, b, };` (R113): into the
-    /// place's own storage, as a declaration fills its own. The place
-    /// first (a row's bounds check), then the value, as in the VM. A list
-    /// is built apart (its items may read the place), then copied in.
-    fn assign_list(&mut self, target: &'p Expr, init: &'p Init, span: Span) -> CR<()> {
-        if let ExprKind::Name(n) = &target.kind {
-            if let Var::Coll(c) = self.var(n)?.var {
-                // `q := {};` (R121; the checker allows only `{}`).
-                return self.empty_coll(&c, span);
-            }
-        }
-        let Some(name) = root(target) else {
-            return Err(unsupported(target.span, "an array is needed here"));
-        };
-        let dst = self.list_place(target)?;
-        let dims = dst.fixed_dims();
-        if dims.is_none() && !matches!(init, Init::Fill { .. }) {
-            return Err(unsupported(
-                target.span,
-                "an array of known sizes is needed here",
-            ));
-        }
-        let dims = dims.unwrap_or_default();
-        match init {
-            Init::Fill { value, .. } if dst.steps.is_some() || dst.fixed_dims().is_none() => {
-                // A block or a column (R84): each element in place.
-                let v = self.temp();
-                if dst.elem.is_agg() {
-                    let t = self.temp_obj(dst.elem, span)?;
-                    if self.shape(value)? == Shape::Null {
-                        if self.nullable_base(dst.elem).is_none() {
-                            return Err(unsupported(
-                                value.span,
-                                "`null` goes only into nullable values",
-                            ));
-                        }
-                        self.zero(ABase::At(t), dst.elem.size() as u64);
-                    } else {
-                        self.store_value(ABase::At(t), dst.elem, value, true, span)?;
-                    }
-                    self.a.lea(Rax, t.mem(0));
-                } else {
-                    if self.shape(value)? != Shape::Scalar {
-                        return Err(unsupported(value.span, "fill values are single values"));
-                    }
-                    let val = self.expr(value)?;
-                    self.store_check(dst.elem, val, span)?;
-                }
-                self.a.store(W64, v.mem(0), Rax);
-                self.fill_strided(&dst, v)
-            }
-            Init::Fill { value, .. } => {
-                if dst.elem.is_agg() {
-                    return self.fill_agg(&dst, value, span);
-                }
-                if self.shape(value)? != Shape::Scalar {
-                    return Err(unsupported(value.span, "fill values are single values"));
-                }
-                let v = self.expr(value)?;
-                self.store_check(dst.elem, v, span)?;
-                let count: u64 = dims.iter().product();
-                self.addr_of(Rdi, dst.base);
-                self.imm(Rcx, count as i64);
-                self.a.rep_stos(dst.elem.size());
-                Ok(())
-            }
-            _ => {
-                let tmp = self.alloc_array(dst.elem, &dims, span)?;
-                let mut index = 0u64;
-                self.init_list((name, span), init, &dims, dst.elem, tmp.base, &mut index)?;
-                if dst.steps.is_some() {
-                    return self.copy_strided(&tmp, &dst, false);
-                }
-                let bytes = dims.iter().product::<u64>() * dst.elem.size() as u64;
-                self.copy_bytes(tmp.base, dst.base, bytes);
-                Ok(())
-            }
-        }
-    }
-
-    /// The array an R113 assignment fills: a variable, a row of one (its
-    /// bounds checked), or an array field.
-    fn list_place(&mut self, target: &'p Expr) -> CR<ArrRef> {
-        let not_array = || unsupported(target.span, "an array is needed here");
-        match &target.kind {
-            ExprKind::Name(n) => match self.var(n)?.var {
-                Var::Array(r) => Ok(r),
-                _ => Err(not_array()),
-            },
-            ExprKind::Index { base, indices } => {
-                let Var::Array(r) = self.var(base)?.var else {
-                    return Err(not_array());
-                };
-                if indices.len() >= r.dims.len() {
-                    return Err(not_array());
-                }
-                let idx = self.indices(indices)?;
-                self.index_addr(&r, &idx, target.span);
-                let at = self.rax_base();
-                Ok(r.rows(indices.len(), at))
-            }
-            ExprKind::Field { .. } | ExprKind::Element { .. } => match self.place(target)? {
-                Place::Arr(a) => Ok(a),
-                Place::Elem(..) => Err(not_array()),
-            },
-            // A view of a variable's array (R84), checked when it is made.
-            ExprKind::View { .. } => self.arr(target),
-            _ => Err(not_array()),
-        }
-    }
-
-    /// `record.field := value;` or `record.array[i] := value;`: the value
-    /// first, then the path to the place, then the store (as in the VM).
-    fn assign_path(&mut self, target: &'p Expr, value: &'p Expr) -> CR<()> {
-        let span = target.span;
-        match self.shape(target)? {
-            Shape::Scalar => {
-                if self.shape(value)? != Shape::Scalar {
-                    return Err(unsupported(value.span, "a single value is needed here"));
-                }
-                let v = self.expr(value)?;
-                let vt = self.temp();
-                self.a.store(W64, vt.mem(0), Rax);
-                let Place::Elem(at, elem) = self.place(target)? else {
-                    return Err(unsupported(span, "a single value is needed here"));
-                };
-                self.addr_of(Rax, at);
-                let addr = self.temp();
-                self.a.store(W64, addr.mem(0), Rax);
-                self.a.load(W64, Rax, vt.mem(0));
-                self.store_check(elem, v, span)?;
-                self.a.load(W64, Rcx, addr.mem(0));
-                self.store_elem(elem, Mem::Base(Rcx, 0), Rax);
-                Ok(())
-            }
-            Shape::Obj(sc) => {
-                let t = self.temp_obj(sc, span)?;
-                self.store_value(ABase::At(t), sc, value, true, span)?;
-                let Place::Elem(at, _) = self.place(target)? else {
-                    return Err(unsupported(span, "a record is needed here"));
-                };
-                self.copy_bytes(ABase::At(t), at, sc.size() as u64);
-                Ok(())
-            }
-            Shape::Array => {
-                let src = self.text_source(value)?;
-                let Place::Arr(dst) = self.place(target)? else {
-                    return Err(unsupported(span, "an array is needed here"));
-                };
-                self.store_source(src, &dst, span)
-            }
-            Shape::Null | Shape::Coll(_) => Err(unsupported(span, "this can't be assigned to")),
-        }
-    }
-
-    /// Where a field, or an element of an array field, is.
-    fn place(&mut self, target: &'p Expr) -> CR<Place> {
-        match &target.kind {
-            ExprKind::Field { base, field } => {
-                let (f, at) = self.field_place(base, field)?;
-                Ok(if f.dims.is_empty() {
-                    Place::Elem(at, f.elem)
-                } else {
-                    Place::Arr(ArrRef {
-                        base: at,
-                        elem: f.elem,
-                        dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
-                        steps: None,
-                    })
-                })
-            }
-            ExprKind::Element { base, indices } => {
-                let r = self.arr(base)?;
-                if indices.len() > r.dims.len() {
-                    return Err(unsupported(target.span, "too many indices"));
-                }
-                let idx = self.indices(indices)?;
-                self.index_addr(&r, &idx, target.span);
-                let at = self.rax_base();
-                Ok(if indices.len() == r.dims.len() {
-                    Place::Elem(at, r.elem)
-                } else {
-                    Place::Arr(r.rows(indices.len(), at))
-                })
-            }
-            _ => Err(unsupported(target.span, "not a field")),
-        }
-    }
-
-    /// The VM's assignment rules for a scalar (`store_into`), with the
-    /// value in rax.
-    fn store_check(&mut self, target: Sc, v: Val, span: Span) -> CR<()> {
-        types::store(target.operand(None), v.sc.operand(v.lit))
-            .map_err(|f| type_error(f.at(span)))?;
-        if let Sc::Bits(w) = target {
-            if w == 0 && v.sc == Sc::Bits(0) && v.lit.is_none() {
-                // Only 0 fits in a width-0 pattern (VM: `size_bits`).
-                let msg = format!("0x{} does not fit in 0 bits", ph('x', 0));
-                let stub = self.fail_stub("L1017", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
-                self.a.test_rr(W64, Rax, Rax);
-                self.a.jcc(Cond::Ne, stub);
-            } else {
-                self.fit_check(v, w, span);
-            }
-        }
-        Ok(())
-    }
-
-    fn assign_array(
-        &mut self,
-        dst: &ArrRef,
-        name: &Name,
-        global: bool,
-        value: &'p Expr,
-        span: Span,
-    ) -> CR<()> {
-        if let ExprKind::Call { callee, args } = &value.kind {
-            if callee.norm == "read_file" {
-                return self.read_file_into(dst, &args[0], value.span, span, StoreMode::Assign);
-            }
-            if let Some(&idx) = self.fn_index.get(&callee.norm) {
-                self.ensure_fn(idx, true)?;
-                if let Some(Ty::A(elem, dims)) = self.funcs[idx].result.clone() {
-                    let same = elem == dst.elem
-                        && dims.len() == dst.dims.len()
-                        && dims.iter().zip(&dst.dims).all(|(a, b)| match (a, b) {
-                            (Dim::Fixed(x), DimV::K(y)) => x == y,
-                            _ => false,
-                        });
-                    let aliased = global || args.iter().any(|a| mentions(a, &name.norm));
-                    if same && !aliased {
-                        self.user_call(value, Some(dst.base))?;
-                        return Ok(());
-                    }
-                }
-            }
-        }
-        if !self.is_array(value)? && self.shape(value)? != Shape::Scalar {
-            return Err(unsupported(value.span, "an array is needed here"));
-        }
-        let src = self.text_source(value)?;
-        self.store_source(src, dst, span)
-    }
-
     /// Copy a whole array with the VM's checks: lengths must match, except
     /// that shorter text is padded with spaces when assigned (R21).
     fn copy_array(&mut self, src: &ArrRef, dst: &ArrRef, span: Span, mode: StoreMode) -> CR<()> {
@@ -3332,7 +1527,7 @@ impl<'p> Cg<'p> {
     fn read_file_into(
         &mut self,
         dst: &ArrRef,
-        path: &'p Expr,
+        path: X,
         call: Span,
         span: Span,
         mode: StoreMode,
@@ -3423,7 +1618,7 @@ impl<'p> Cg<'p> {
 
     /// A path argument as (slot holding its address, slot holding its
     /// length), as the VM displays it: text without trailing spaces.
-    fn text_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
+    fn text_arg(&mut self, e: X) -> CR<(Loc, Loc)> {
         self.text_arg_with(e, true)
     }
 
@@ -3431,34 +1626,14 @@ impl<'p> Cg<'p> {
     /// (`trim`), or whole, for a routine that reads only as far as it
     /// needs (`find`, `starts_with`, `parse_integer`), so a view to the
     /// end of a long text costs no more than a short one.
-    pub(super) fn text_arg_with(&mut self, e: &'p Expr, trim: bool) -> CR<(Loc, Loc)> {
+    pub(super) fn text_arg_with(&mut self, e: X, trim: bool) -> CR<(Loc, Loc)> {
         let (p, n) = (self.temp(), self.temp());
-        if self.is_array(e)? {
-            let r = self.arr(e)?;
-            if r.elem != Sc::Char || r.dims.len() != 1 {
-                return Err(unsupported(e.span, "text is needed here"));
-            }
-            self.needs_rows(&r, e.span, "a text helper")?;
-            self.addr_of(Rcx, r.base);
-            self.a.store(W64, p.mem(0), Rcx);
-            self.dim(Rdx, r.dims[0]);
-            if trim {
-                self.a.call(self.rt.text_size);
-            } else {
-                self.a.mov_rr(W64, Rax, Rdx);
-            }
-            self.a.store(W64, n.mem(0), Rax);
+        let text = if self.is_array(e)? {
+            Ok(self.arr(e)?)
         } else {
-            let v = self.expr(e)?;
-            if v.sc != Sc::Char {
-                return Err(unsupported(e.span, "text is needed here"));
-            }
-            let byte = self.temp();
-            self.a.store(W64, byte.mem(0), Rax);
-            self.a.lea(Rax, byte.mem(0));
-            self.a.store(W64, p.mem(0), Rax);
-            self.a.store_imm(W64, n.mem(0), 1);
-        }
+            Err(self.expr(e)?)
+        };
+        self.text_into(text, p, n, self.sp(e), trim)?;
         Ok((p, n))
     }
 
@@ -3466,13 +1641,17 @@ impl<'p> Cg<'p> {
 
     /// Evaluate indices into slots (all of them first, as the VM does),
     /// with what is known about each when compiling.
-    fn indices(&mut self, indices: &'p [Expr]) -> CR<Vec<Ix>> {
+    fn indices(&mut self, indices: &[X]) -> CR<Vec<Ix>> {
         let mut out = Vec::new();
-        for i in indices {
+        for &i in indices {
             let position = self.const_position(i)?;
             if self.is_array(i)? {
                 self.arr(i)?;
-                return Err(trap("L1010", i.span, "expected a number, found a array"));
+                return Err(trap(
+                    "L1010",
+                    self.sp(i),
+                    "expected a number, found a array",
+                ));
             }
             let v = self.expr(i)?;
             // A choice member indexes an array declared with its choice by
@@ -3480,7 +1659,7 @@ impl<'p> Cg<'p> {
             if !matches!(v.sc, Sc::Int | Sc::Choice(_)) {
                 return Err(trap(
                     "L1010",
-                    i.span,
+                    self.sp(i),
                     format!("expected a number, found a {}", v.sc.kind()),
                 ));
             }
@@ -3493,7 +1672,7 @@ impl<'p> Cg<'p> {
             out.push(Ix {
                 loc: t,
                 known,
-                span: i.span,
+                span: self.sp(i),
             });
         }
         Ok(out)
@@ -3503,8 +1682,9 @@ impl<'p> Cg<'p> {
     /// compiling, and why: a choice's member is always below its member
     /// count (R102), and a constant position (`first`, `last`, `last - 1`
     /// of a declared array) is checked here. Then its run-time check could
-    /// never fail, and is left out (R100).
-    fn index_proof(&self, ix: &Ix, dim: DimV) -> Option<String> {
+    /// never fail, and is left out (R100). Otherwise `ranges`, the IR's
+    /// decision from the index's interval (`lane ranges`).
+    fn index_proof(&self, ix: &Ix, dim: DimV, ranges: Option<String>) -> Option<String> {
         let known = match (ix.known, dim) {
             (Known::Choice(id), DimV::K(n)) => {
                 let members = self.choices[id as usize].len() as u64;
@@ -3520,22 +1700,31 @@ impl<'p> Cg<'p> {
             }),
             _ => None,
         };
-        // Otherwise the index's interval against the dimension's sizes
-        // (`lane ranges`).
-        known.or_else(|| {
-            self.ranges
-                .proof(ix.span, Obligation::Index)
-                .map(|p| p.to_string())
-        })
+        known.or(ranges)
     }
 
     /// rax = address of `r[idx...]`, checking each index (L1001) that
-    /// isn't proved inside its dimension.
-    fn index_addr(&mut self, r: &ArrRef, idx: &[Ix], span: Span) {
+    /// isn't proved inside its dimension. `x` is the instruction that
+    /// indexes: its position, and the IR's decision for each index.
+    fn index_addr(&mut self, r: &ArrRef, idx: &[Ix], x: X) {
+        self.index_addr_from(r, idx, x, 0, self.sp(x));
+    }
+
+    /// `index_addr`, for the indices of `x` from its `first` on (a path's
+    /// later step), reported at `span` (that step's).
+    pub(super) fn index_addr_from(
+        &mut self,
+        r: &ArrRef,
+        idx: &[Ix],
+        x: X,
+        first: usize,
+        span: Span,
+    ) {
+        let mut decided = self.index_proofs(x).into_iter().skip(first);
         let proofs: Vec<Option<String>> = idx
             .iter()
             .enumerate()
-            .map(|(k, ix)| self.index_proof(ix, r.dims[k]))
+            .map(|(k, ix)| self.index_proof(ix, r.dims[k], decided.next().flatten()))
             .collect();
         let stub = if proofs.iter().any(|p| p.is_none()) {
             let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
@@ -3594,34 +1783,43 @@ impl<'p> Cg<'p> {
 
     /// The value of a position known when compiling: `first`, `last` of an
     /// array whose length is known, constants, and `+`/`-` of them.
-    fn const_position(&mut self, e: &Expr) -> CR<Option<i128>> {
-        Ok(match &e.kind {
-            ExprKind::First => Some(0),
-            ExprKind::Last { length } => self.static_length(length)?.map(|n| n as i128 - 1),
-            ExprKind::Binary {
-                op: op @ (BinOp::Add | BinOp::Sub),
-                lhs,
-                rhs,
-            } => match (self.const_position(lhs)?, self.const_position(rhs)?) {
-                (Some(l), Some(r)) if *op == BinOp::Add => Some(l + r),
-                (Some(l), Some(r)) => Some(l - r),
-                _ => None,
-            },
-            ExprKind::Int(_)
-            | ExprKind::Name(_)
-            | ExprKind::Unary { .. }
-            | ExprKind::Binary { .. } => self.fold(e),
+    fn const_position(&mut self, e: X) -> CR<Option<i128>> {
+        Ok(match self.op(e) {
+            Op::First => Some(0),
+            Op::Last => self.static_length(self.arg(e, 0))?.map(|n| n as i128 - 1),
+            Op::Binary(op @ (BinOp::Add | BinOp::Sub)) => {
+                let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
+                match (self.const_position(lhs)?, self.const_position(rhs)?) {
+                    (Some(l), Some(r)) if *op == BinOp::Add => Some(l + r),
+                    (Some(l), Some(r)) => Some(l - r),
+                    _ => None,
+                }
+            }
+            Op::Const(_) | Op::Load(_) | Op::Negate | Op::Binary(_) => self.fold(e),
             _ => None,
         })
     }
 
-    /// The length `length` (a `.length` expression) has when it is known
+    /// The length `length` (a `.length` instruction) has when it is known
     /// when compiling: a declared array's, or a function result's (whose
     /// size is always fixed). `last` of a call's result is then a
     /// constant, and the call is made once (R100).
-    fn static_length(&mut self, length: &Expr) -> CR<Option<u64>> {
-        let ExprKind::Length { base, used: false } = &length.kind else {
-            return Ok(None);
+    fn static_length(&mut self, length: X) -> CR<Option<u64>> {
+        let base = match *self.op(length) {
+            Op::LengthTop(false) => self.arg(length, 0),
+            Op::LengthOf(slot, n, false) => {
+                return Ok(match self.var_of(slot).map(|v| v.var.clone()) {
+                    Some(Var::Array(r)) => match r.ty() {
+                        Ty::A(_, dims) => match dims.get(n as usize) {
+                            Some(Dim::Fixed(k)) if (n as usize) < dims.len() => Some(*k),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            }
+            _ => return Ok(None),
         };
         if !self.is_array(base)? {
             return Ok(None);
@@ -3637,7 +1835,7 @@ impl<'p> Cg<'p> {
 
     /// Is this expression an array value? A nullable named text is one
     /// where it is used as a value (it is known present there, R82).
-    fn is_array(&mut self, e: &Expr) -> CR<bool> {
+    pub(super) fn is_array(&mut self, e: X) -> CR<bool> {
         Ok(match self.shape(e)? {
             Shape::Array => true,
             Shape::Obj(s) => self.text_len(s).is_some(),
@@ -3647,7 +1845,7 @@ impl<'p> Cg<'p> {
 
     /// What an expression is (a single value, an array, a record or
     /// nullable value in memory, or `null`), without evaluating it.
-    fn shape(&mut self, e: &Expr) -> CR<Shape> {
+    pub(super) fn shape(&mut self, e: X) -> CR<Shape> {
         let of = |sc: Sc| {
             if sc.is_agg() {
                 Shape::Obj(sc)
@@ -3655,181 +1853,161 @@ impl<'p> Cg<'p> {
                 Shape::Scalar
             }
         };
-        Ok(match &e.kind {
-            ExprKind::Name(n) => {
-                if self.member(n).is_some() {
-                    return Ok(Shape::Scalar);
-                }
-                match self.lookup(n).map(|v| &v.var) {
-                    Some(Var::Array(_)) => Shape::Array,
-                    Some(Var::Obj(o)) => Shape::Obj(o.sc),
-                    Some(Var::Coll(c)) => Shape::Coll(c.ty),
-                    _ => Shape::Scalar,
-                }
-            }
-            ExprKind::Index { base, .. } if self.is_coll_name(base) => {
+        Ok(match *self.op(e) {
+            Op::Load(slot) => match self.var_of(slot).map(|v| &v.var) {
+                Some(Var::Array(_)) => Shape::Array,
+                Some(Var::Obj(o)) => Shape::Obj(o.sc),
+                Some(Var::Coll(c)) => Shape::Coll(c.ty),
+                _ => Shape::Scalar,
+            },
+            Op::MapLoad(slot) => {
                 // `m[key]`: the value, or null (R92).
-                let c = self.coll_ty_of(base).expect("a collection");
+                let c = match self.var_of(slot).map(|v| &v.var) {
+                    Some(Var::Coll(c)) => c.ty,
+                    _ => return Ok(Shape::Scalar),
+                };
                 Shape::Obj(self.nullable(c.value))
             }
-            ExprKind::MethodCall {
-                receiver, method, ..
-            } if self.lang_method_name(method).is_some() => {
-                let m = self.lang_method_name(method).expect("a method");
-                self.lang_shape(m, receiver)?
+            Op::MethodAt(..) | Op::MethodTop(..) => {
+                let (recv, m, _) = self.method_parts(e);
+                self.lang_shape(m, recv)?
             }
-            ExprKind::View { .. } => Shape::Array,
-            ExprKind::Index { base, indices } => match self.lookup(base).map(|v| &v.var) {
-                Some(Var::Array(r)) if indices.len() < r.dims.len() => Shape::Array,
+            Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
+                Shape::Array
+            }
+            Op::LoadIndex(slot, n) => match self.var_of(slot).map(|v| &v.var) {
+                Some(Var::Array(r)) if (n as usize) < r.dims.len() => Shape::Array,
                 Some(Var::Array(r)) => of(r.elem),
                 _ => Shape::Scalar,
             },
-            ExprKind::Str(s) => {
-                if s.len() != 1 {
-                    Shape::Array
-                } else {
-                    Shape::Scalar
+            Op::Const(k) => match &self.ir.consts[k as usize] {
+                Value::Array(_) => Shape::Array,
+                Value::Null => Shape::Null,
+                _ => Shape::Scalar,
+            },
+            Op::Holes(_) => Shape::Array,
+            Op::CallBuiltin(b, _) => {
+                let name = ir::builtin_name(b);
+                match name.as_str() {
+                    "read_file" | "argument" => Shape::Array,
+                    n => match crate::builtins::typed_result(n) {
+                        Some(ty) => Shape::Obj(self.io_type(ty, self.sp(e))?),
+                        None => Shape::Scalar,
+                    },
                 }
             }
-            ExprKind::Holes { .. } => Shape::Array,
-            ExprKind::Call { callee, .. }
-                if matches!(callee.norm.as_str(), "read_file" | "argument") =>
-            {
-                Shape::Array
-            }
-            ExprKind::Call { callee, .. }
-                if crate::builtins::typed_result(&callee.norm).is_some() =>
-            {
-                let ty = crate::builtins::typed_result(&callee.norm).unwrap_or_default();
-                Shape::Obj(self.io_type(ty, e.span)?)
-            }
-            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
-                match self.fn_index.get(&callee.norm) {
-                    Some(&idx) => {
-                        self.ensure_fn(idx, true)?;
-                        match self.funcs[idx].result {
-                            Some(Ty::A(..)) => Shape::Array,
-                            Some(Ty::S(s)) => of(s),
-                            Some(Ty::C(c, _)) => Shape::Coll(c),
-                            None => Shape::Scalar,
-                        }
-                    }
+            Op::Call(f, ..) => {
+                let idx = f as usize;
+                self.ensure_fn(idx, true)?;
+                match self.funcs[idx].result {
+                    Some(Ty::A(..)) => Shape::Array,
+                    Some(Ty::S(s)) => of(s),
+                    Some(Ty::C(c, _)) => Shape::Coll(c),
                     None => Shape::Scalar,
                 }
             }
-            ExprKind::Field { base, field } => match self.field_of(base, field)? {
-                Some(f) if !f.dims.is_empty() => Shape::Array,
-                Some(f) => of(f.elem),
-                None => Shape::Scalar,
+            Op::LoadPath(..) | Op::PathTop(_) => match self.path_ty(e)? {
+                PathTy::Arr(..) => Shape::Array,
+                PathTy::One(sc) => of(sc),
+                PathTy::None => Shape::Scalar,
             },
-            ExprKind::Element { base, indices } => match self.array_ty(base) {
-                Ok(Ty::A(_, dims)) if indices.len() < dims.len() => Shape::Array,
-                Ok(Ty::A(elem, _)) => of(elem),
-                _ => Shape::Scalar,
-            },
-            ExprKind::RecordLit { ty, .. } => match self.record_type(&ty.norm, ty.span)? {
-                Some(sc) => Shape::Obj(sc),
-                None => Shape::Scalar,
-            },
-            ExprKind::Null => Shape::Null,
-            ExprKind::RangeCheck { value, .. } => self.shape(value)?,
+            Op::MakeRecord(r, _) => {
+                let norm = self.ir.records[r as usize].name.to_ascii_lowercase();
+                match self.record_type(&norm, self.sp(e))? {
+                    Some(sc) => Shape::Obj(sc),
+                    None => Shape::Scalar,
+                }
+            }
+            Op::RangeCheck(_) => self.shape(self.arg(e, 0))?,
             _ => Shape::Scalar,
         })
     }
 
-    /// The field `field` of the record `base` is, without evaluating it.
-    fn field_of(&mut self, base: &Expr, field: &Name) -> CR<Option<FieldInfo>> {
-        let Shape::Obj(s) = self.shape(base)? else {
-            return Ok(None);
-        };
-        let Some(rec) = self.record_part(s) else {
-            return Ok(None);
-        };
-        Ok(self.fields(rec).into_iter().find(|f| f.norm == field.norm))
-    }
-
     /// The static type of an array expression, without evaluating it.
-    fn array_ty(&mut self, e: &Expr) -> CR<Ty> {
+    pub(super) fn array_ty(&mut self, e: X) -> CR<Ty> {
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
                 return Ok(Ty::A(Sc::Char, vec![Dim::Fixed(n as u64)]));
             }
         }
-        match &e.kind {
-            ExprKind::View {
-                base,
-                start,
-                length,
-                rest,
-            } => match self.array_ty(base)? {
-                Ty::A(elem, dims) if dims.len() > rest.len() => {
-                    // A range keeps its dimension (its length, when known
-                    // when compiling); an index drops it (R84).
-                    let mut out = vec![self.view_length_ty(start, length.as_deref(), dims[0])?];
-                    for (k, part) in rest.iter().enumerate() {
-                        if let Some(l) = &part.length {
-                            out.push(self.view_length_ty(&part.start, l.as_ref(), dims[k + 1])?);
+        let span = self.sp(e);
+        let not = || unsupported(span, "not an array");
+        match *self.op(e) {
+            Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
+                let (base, brackets) = self.view_parts(e)?;
+                let base = match base {
+                    ViewBase::Slot(slot) => match self.var(slot)?.var {
+                        Var::Array(r) => r.ty(),
+                        _ => return Err(unsupported(self.sp(e), "not an array")),
+                    },
+                    ViewBase::Val(b) => self.array_ty(b)?,
+                    ViewBase::Path => match self.path_ty(e)? {
+                        PathTy::Arr(elem, dims) => Ty::A(elem, dims),
+                        _ => return Err(unsupported(self.sp(e), "a view needs an array")),
+                    },
+                };
+                match base {
+                    Ty::A(elem, dims) if dims.len() >= brackets.len() => {
+                        // A range keeps its dimension (its length, when known
+                        // when compiling); an index drops it (R84).
+                        let mut out = Vec::new();
+                        for (k, (start, length)) in brackets.iter().enumerate() {
+                            if let Some(l) = length {
+                                out.push(self.view_length_ty(*start, *l, dims[k])?);
+                            }
                         }
+                        out.extend_from_slice(&dims[brackets.len()..]);
+                        Ok(Ty::A(elem, out))
                     }
-                    out.extend_from_slice(&dims[1 + rest.len()..]);
-                    Ok(Ty::A(elem, out))
+                    _ => Err(unsupported(self.sp(e), "a view needs an array")),
                 }
-                _ => Err(unsupported(e.span, "a view needs an array")),
-            },
-            ExprKind::Name(n) => match self.var(n)?.var {
+            }
+            Op::Load(slot) => match self.var(slot)?.var {
                 Var::Array(r) => Ok(r.ty()),
-                _ => Err(unsupported(e.span, "not an array")),
+                _ => Err(not()),
             },
-            ExprKind::Index { base, indices } => match self.var(base)?.var {
+            Op::LoadIndex(slot, n) => match self.var(slot)?.var {
                 Var::Array(r) => {
                     let Ty::A(elem, dims) = r.ty() else {
                         unreachable!()
                     };
-                    Ok(Ty::A(elem, dims[indices.len().min(dims.len())..].to_vec()))
+                    Ok(Ty::A(elem, dims[(n as usize).min(dims.len())..].to_vec()))
                 }
-                _ => Err(unsupported(e.span, "not an array")),
+                _ => Err(not()),
             },
-            ExprKind::Str(s) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(s.len() as u64)])),
-            ExprKind::Holes { cap: Some(n), .. } => {
-                Ok(Ty::A(Sc::Char, vec![Dim::Fixed((*n).max(1) as u64)]))
-            }
-            ExprKind::Call { callee, .. } if callee.norm == "argument" => {
+            Op::Const(k) => match &self.ir.consts[k as usize] {
+                Value::Array(items) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(items.len() as u64)])),
+                _ => Err(not()),
+            },
+            Op::Holes(id) => match self.ir.holes[id as usize].1 {
+                Some(n) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(n.max(1) as u64)])),
+                None => Err(not()),
+            },
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
                 Ok(Ty::A(Sc::Bits(8), vec![Dim::Dynamic]))
             }
-            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
-                match self.fn_index.get(&callee.norm) {
-                    Some(&idx) => {
-                        self.ensure_fn(idx, true)?;
-                        self.funcs[idx]
-                            .result
-                            .clone()
-                            .ok_or_else(|| unsupported(e.span, "a procedure has no value"))
-                    }
-                    None => Err(unsupported(
-                        e.span,
-                        "`read_file` can only be assigned to a character array natively",
-                    )),
-                }
+            Op::CallBuiltin(..) => Err(unsupported(
+                self.sp(e),
+                "`read_file` can only be assigned to a character array natively",
+            )),
+            Op::Call(f, ..) => {
+                let idx = f as usize;
+                self.ensure_fn(idx, true)?;
+                self.funcs[idx]
+                    .result
+                    .clone()
+                    .ok_or_else(|| unsupported(self.sp(e), "a procedure has no value"))
             }
-            ExprKind::Field { base, field } => match self.field_of(base, field)? {
-                Some(f) if !f.dims.is_empty() => Ok(Ty::A(
-                    f.elem,
-                    f.dims.iter().map(|&d| Dim::Fixed(d)).collect(),
-                )),
-                _ => Err(unsupported(e.span, "not an array")),
+            Op::LoadPath(..) | Op::PathTop(_) => match self.path_ty(e)? {
+                PathTy::Arr(elem, dims) => Ok(Ty::A(elem, dims)),
+                _ => Err(not()),
             },
-            ExprKind::Element { base, indices } => match self.array_ty(base)? {
-                Ty::A(elem, dims) if indices.len() < dims.len() => {
-                    Ok(Ty::A(elem, dims[indices.len()..].to_vec()))
-                }
-                _ => Err(unsupported(e.span, "not an array")),
-            },
-            _ => Err(unsupported(e.span, "not an array")),
+            _ => Err(not()),
         }
     }
 
     /// Evaluate an array expression to a reference.
-    fn arr(&mut self, e: &'p Expr) -> CR<ArrRef> {
+    pub(super) fn arr(&mut self, e: X) -> CR<ArrRef> {
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
                 // A named text kept as one value: its characters.
@@ -3842,61 +2020,61 @@ impl<'p> Cg<'p> {
                 });
             }
         }
-        match &e.kind {
-            ExprKind::View {
-                base,
-                start,
-                length,
-                rest,
-            } => self.view(base, start, length.as_deref(), rest, e.span),
-            ExprKind::Name(n) => match self.var(n)?.var {
+        let span = self.sp(e);
+        match *self.op(e) {
+            Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
+                self.view_place(e)
+            }
+            Op::Load(slot) => match self.var(slot)?.var {
                 Var::Array(r) => Ok(r),
-                _ => Err(unsupported(e.span, "not an array")),
+                _ => Err(unsupported(span, "not an array")),
             },
-            ExprKind::Index { base, indices } => {
-                let Var::Array(r) = self.var(base)?.var else {
+            Op::LoadIndex(slot, _) => {
+                let Var::Array(r) = self.var(slot)?.var else {
                     return Err(trap(
                         "L1010",
-                        e.span,
+                        span,
                         "indexing something that is not an array",
                     ));
                 };
-                let idx = self.indices(indices)?;
-                self.index_addr(&r, &idx, e.span);
+                let args = self.argv(e);
+                let idx = self.indices(&args)?;
+                self.index_addr(&r, &idx, e);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
-                Ok(r.rows(indices.len(), ABase::Via(slot)))
+                Ok(r.rows(args.len(), ABase::Via(slot)))
             }
-            ExprKind::Str(s) => {
-                let sym = self.string(s.as_bytes());
-                Ok(ArrRef {
-                    base: ABase::At(Loc::Sym(sym, 0)),
-                    elem: Sc::Char,
-                    dims: vec![DimV::K(s.len() as u64)],
-                    steps: None,
-                })
-            }
-            ExprKind::Holes { parts, cap } => Ok(self.holes_value(parts, *cap, e.span)?.0),
-            ExprKind::Call { callee, args } if callee.norm == "argument" => {
-                self.io_argument(args, e.span)
-            }
-            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
-                if !self.fn_index.contains_key(&callee.norm) {
-                    return Err(unsupported(
-                        e.span,
-                        "`read_file` can only be assigned to a character array natively",
-                    ));
+            Op::Const(k) => match &self.ir.consts[k as usize] {
+                Value::Array(_) => {
+                    let s = self.text_const(e).expect("text");
+                    let sym = self.string(&s);
+                    Ok(ArrRef {
+                        base: ABase::At(Loc::Sym(sym, 0)),
+                        elem: Sc::Char,
+                        dims: vec![DimV::K(s.len() as u64)],
+                        steps: None,
+                    })
                 }
-                match self.user_call(e, None)? {
-                    Some(Called::Array(r)) => Ok(r),
-                    _ => Err(unsupported(e.span, "not an array")),
-                }
-            }
-            ExprKind::Field { .. } | ExprKind::Element { .. } => match self.place(e)? {
-                Place::Arr(r) => Ok(r),
-                Place::Elem(..) => Err(unsupported(e.span, "not an array")),
+                _ => Err(unsupported(span, "not an array")),
             },
-            _ => Err(unsupported(e.span, "not an array")),
+            Op::Holes(id) => Ok(self.holes_value(e, id)?.0),
+            Op::CallBuiltin(b, _) if ir::builtin_name(b) == "argument" => {
+                let args = self.argv(e);
+                self.io_argument(&args, e)
+            }
+            Op::CallBuiltin(..) => Err(unsupported(
+                span,
+                "`read_file` can only be assigned to a character array natively",
+            )),
+            Op::Call(..) => match self.user_call(e, None)? {
+                Some(Called::Array(r)) => Ok(r),
+                _ => Err(unsupported(span, "not an array")),
+            },
+            Op::LoadPath(..) | Op::PathTop(_) => match self.place(e)? {
+                Place::Arr(r) => Ok(r),
+                Place::Elem(..) => Err(unsupported(span, "not an array")),
+            },
+            _ => Err(unsupported(span, "not an array")),
         }
     }
 
@@ -4022,71 +2200,63 @@ impl<'p> Cg<'p> {
     }
 
     /// Evaluate a record or nullable expression to where its value is.
-    fn obj(&mut self, e: &'p Expr) -> CR<ObjRef> {
-        let not = || unsupported(e.span, "a record or nullable value is needed here");
-        match &e.kind {
-            ExprKind::Name(n) if !self.member(n).is_some() => match self.var(n)?.var {
+    pub(super) fn obj(&mut self, e: X) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let not = || unsupported(span, "a record or nullable value is needed here");
+        match *self.op(e) {
+            Op::Load(slot) => match self.var(slot)?.var {
                 Var::Obj(o) => Ok(o),
                 _ => Err(not()),
             },
-            ExprKind::Index { base, indices } => match self.var(base)?.var {
-                Var::Array(r) => self.element_obj(&r, indices, e.span),
+            Op::LoadIndex(slot, _) => match self.var(slot)?.var {
+                Var::Array(r) => {
+                    let args = self.argv(e);
+                    self.element_obj(&r, &args, e)
+                }
+                _ => Err(not()),
+            },
+            Op::MapLoad(slot) => match self.var(slot)?.var {
                 Var::Coll(c) => {
                     let want = self.nullable(c.ty.value);
-                    let at = ABase::At(self.temp_obj(want, e.span)?);
-                    self.map_load(&c, &indices[0], at, e.span)?;
+                    let at = ABase::At(self.temp_obj(want, span)?);
+                    let key = self.arg(e, 0);
+                    self.map_load(&c, key, at, span)?;
                     Ok(ObjRef { base: at, sc: want })
                 }
                 _ => Err(not()),
             },
-            ExprKind::MethodCall { method, .. } if self.lang_method_name(method).is_some() => {
-                self.lang_obj(e, None)
-            }
-            ExprKind::Element { base, indices } => {
-                let r = self.arr(base)?;
-                self.element_obj(&r, indices, e.span)
-            }
-            ExprKind::Field { base, field } => {
-                let (f, at) = self.field_place(base, field)?;
-                if !f.dims.is_empty() || !f.elem.is_agg() {
-                    return Err(not());
-                }
-                Ok(ObjRef {
-                    base: at,
-                    sc: f.elem,
-                })
-            }
-            ExprKind::Call { .. } | ExprKind::MethodCall { .. } => {
-                match self.user_call(e, None)? {
-                    Some(Called::Obj(o)) => Ok(o),
-                    _ => Err(not()),
-                }
-            }
-            ExprKind::RecordLit { ty, fields, .. } => {
-                let sc = self.record_type(&ty.norm, ty.span)?.ok_or_else(not)?;
-                let at = ABase::At(self.temp_obj(sc, e.span)?);
-                self.construct(at, sc, fields)?;
+            Op::MethodAt(..) | Op::MethodTop(..) => self.lang_obj(e, None),
+            Op::LoadPath(..) | Op::PathTop(_) => match self.walk(e)? {
+                Reached::Obj(o) => Ok(o),
+                _ => Err(not()),
+            },
+            Op::Call(..) | Op::CallBuiltin(..) => match self.user_call(e, None)? {
+                Some(Called::Obj(o)) => Ok(o),
+                _ => Err(not()),
+            },
+            Op::MakeRecord(r, _) => {
+                let norm = self.ir.records[r as usize].name.to_ascii_lowercase();
+                let sc = self.record_type(&norm, span)?.ok_or_else(not)?;
+                let at = ABase::At(self.temp_obj(sc, span)?);
+                self.construct(at, sc, e)?;
                 Ok(ObjRef { base: at, sc })
             }
-            ExprKind::RangeCheck {
-                value,
-                audit: Some(_),
-                ..
-            } => self.obj(value),
-            ExprKind::RangeCheck {
-                value,
-                low,
-                high,
-                dest,
-                audit: None,
-            } => {
+            Op::RangeCheck(id) => {
+                let value = self.arg(e, 0);
+                let (low, high, dest, audit) = &self.ir.ranges[id as usize];
+                if audit.is_some() {
+                    // `--audit-checks`: a check proved to never fail stays
+                    // out of native code.
+                    return self.obj(value);
+                }
                 // A nullable whole number: checked when present, as the VM
                 // does (`null` passes).
+                let (low, high) = (*low, *high);
                 let o = self.obj(value)?;
                 if self.nullable_base(o.sc) != Some(Sc::Int) {
                     return Err(trap(
                         "L1010",
-                        e.span,
+                        span,
                         "only whole numbers have a range, found a record",
                     ));
                 }
@@ -4096,7 +2266,7 @@ impl<'p> Cg<'p> {
                 self.a.test_rr(W32, Rcx, Rcx);
                 self.a.jcc(Cond::E, skip);
                 self.a.load(W64, Rax, Mem::Base(Rax, 0));
-                self.range_check(*low, *high, dest, e.span);
+                self.range_check(low, high, dest, span);
                 self.a.bind(skip);
                 Ok(o)
             }
@@ -4105,32 +2275,17 @@ impl<'p> Cg<'p> {
     }
 
     /// An element of an array of records or nullable values.
-    fn element_obj(&mut self, r: &ArrRef, indices: &'p [Expr], span: Span) -> CR<ObjRef> {
+    fn element_obj(&mut self, r: &ArrRef, indices: &[X], x: X) -> CR<ObjRef> {
         if indices.len() != r.dims.len() || !r.elem.is_agg() {
             return Err(unsupported(
-                span,
+                self.sp(x),
                 "a record or nullable value is needed here",
             ));
         }
         let idx = self.indices(indices)?;
-        self.index_addr(r, &idx, span);
+        self.index_addr(r, &idx, x);
         let base = self.rax_base();
         Ok(ObjRef { base, sc: r.elem })
-    }
-
-    /// Where field `field` of the record `base` is.
-    fn field_place(&mut self, base: &'p Expr, field: &Name) -> CR<(FieldInfo, ABase)> {
-        let o = self.obj(base)?;
-        let rec = self
-            .record_part(o.sc)
-            .ok_or_else(|| unsupported(field.span, "a field of something that is not a record"))?;
-        let f = self
-            .fields(rec)
-            .into_iter()
-            .find(|f| f.norm == field.norm)
-            .ok_or_else(|| unsupported(field.span, format!("no field `{}`", field.text)))?;
-        let at = self.offset_base(o.base, f.offset);
-        Ok((f, at))
     }
 
     /// A single value (in rax) stored where a `want` is declared or
@@ -4159,14 +2314,7 @@ impl<'p> Cg<'p> {
     /// nullable as present; `null` clears it to zero bytes. `fresh`: `dst`
     /// is new storage that `e` can't see, so literals and calls build their
     /// value in place; otherwise the value is built apart and copied.
-    fn store_value(
-        &mut self,
-        dst: ABase,
-        want: Sc,
-        e: &'p Expr,
-        fresh: bool,
-        span: Span,
-    ) -> CR<()> {
+    fn store_value(&mut self, dst: ABase, want: Sc, e: X, fresh: bool, span: Span) -> CR<()> {
         if let Some(AggKind::Text(n)) = self.agg_kind(want).cloned() {
             // A named text kept as one value (R95).
             return self.fit_text(dst, n, e, span);
@@ -4179,7 +2327,7 @@ impl<'p> Cg<'p> {
                 _ => false,
             };
             if !present {
-                return Err(unsupported(e.span, "a single value is needed here"));
+                return Err(unsupported(self.sp(e), "a single value is needed here"));
             }
             let v = self.expr(e)?;
             if fresh {
@@ -4199,7 +2347,7 @@ impl<'p> Cg<'p> {
                     self.store_same(dst, want, e, fresh)
                 }
                 _ => Err(unsupported(
-                    e.span,
+                    self.sp(e),
                     "a record is stored only where the same record is held",
                 )),
             };
@@ -4223,7 +2371,7 @@ impl<'p> Cg<'p> {
             };
             if !same {
                 return Err(unsupported(
-                    e.span,
+                    self.sp(e),
                     "a record is stored only where the same record is held",
                 ));
             }
@@ -4232,7 +2380,7 @@ impl<'p> Cg<'p> {
             self.copy_bytes(o.base, dst, base.size() as u64);
         } else {
             if shape != Shape::Scalar {
-                return Err(unsupported(e.span, "a single value is needed here"));
+                return Err(unsupported(self.sp(e), "a single value is needed here"));
             }
             let v = self.expr(e)?;
             // The VM stores into a null value without checking its type.
@@ -4252,25 +2400,24 @@ impl<'p> Cg<'p> {
 
     /// Store a record or nullable `e` of type `want` (or a nullable record
     /// known present, for a record `want`).
-    fn store_same(&mut self, dst: ABase, want: Sc, e: &'p Expr, fresh: bool) -> CR<()> {
+    fn store_same(&mut self, dst: ABase, want: Sc, e: X, fresh: bool) -> CR<()> {
         if fresh {
             let exact = self.shape(e)? == Shape::Obj(want);
-            match &e.kind {
-                ExprKind::RecordLit { fields, .. } => return self.construct(dst, want, fields),
-                ExprKind::MethodCall { method, .. }
-                    if exact && self.lang_method_name(method).is_some() =>
-                {
+            match *self.op(e) {
+                Op::MakeRecord(..) => return self.construct(dst, want, e),
+                Op::MethodAt(..) | Op::MethodTop(..) if exact => {
                     // Written straight into `dst`.
                     self.lang_obj(e, Some(dst))?;
                     return Ok(());
                 }
-                ExprKind::Index { base, indices } if exact && self.is_coll_name(base) => {
-                    let Var::Coll(c) = self.var(base)?.var else {
+                Op::MapLoad(slot) if exact => {
+                    let Var::Coll(c) = self.var(slot)?.var else {
                         unreachable!("a collection")
                     };
-                    return self.map_load(&c, &indices[0], dst, e.span);
+                    let key = self.arg(e, 0);
+                    return self.map_load(&c, key, dst, self.sp(e));
                 }
-                ExprKind::Call { .. } | ExprKind::MethodCall { .. } if exact => {
+                Op::Call(..) | Op::CallBuiltin(..) if exact => {
                     // The callee writes straight into `dst`.
                     self.user_call(e, Some(dst))?;
                     return Ok(());
@@ -4283,30 +2430,40 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// A record literal (R87), built in `dst`: zero bytes, then each field
-    /// in the order written, as the VM evaluates them.
-    fn construct(&mut self, dst: ABase, sc: Sc, inits: &'p [FieldInit]) -> CR<()> {
+    /// A record literal (R87, an IR `MakeRecord`), built in `dst`: zero
+    /// bytes, then each field in the order written, as the VM evaluates
+    /// them.
+    fn construct(&mut self, dst: ABase, sc: Sc, lit: X) -> CR<()> {
         self.zero(dst, sc.size() as u64);
         let fields = self.fields(sc);
-        for fi in inits {
+        let Op::MakeRecord(r, layout) = *self.op(lit) else {
+            unreachable!("a record literal")
+        };
+        let info = self.ir.records[r as usize].clone();
+        let layout = &self.ir.layouts[layout as usize];
+        for (k, fit) in layout.iter().zip(self.argv(lit)) {
+            let norm = &info.fields[*k];
+            let fspan = self.sp(fit);
             let f = fields
                 .iter()
-                .find(|f| f.norm == fi.name.norm)
+                .find(|f| f.norm == *norm)
                 .cloned()
-                .ok_or_else(|| unsupported(fi.name.span, format!("no field `{}`", fi.name.text)))?;
+                .ok_or_else(|| unsupported(fspan, format!("no field `{}`", info.texts[*k])))?;
+            let init = self.init_of(self.arg(fit, self.argv(fit).len() - 1));
+            let name = self.field_name(r, *k);
             let at = self.offset_base(dst, f.offset);
             if let Some(n) = f.named {
                 // Fitted to the named text type (R95).
                 let declared = f.dims[..f.dims.len() - 1].to_vec();
-                self.init_named_text(at, &declared, n, &fi.init, fi.span)?;
+                self.init_named_text(at, &declared, n, &init, fspan)?;
             } else if f.dims.is_empty() {
-                let Init::Expr(e) = &fi.init else {
+                let IInit::Expr(e) = init else {
                     return Err(unsupported(
-                        fi.span,
+                        fspan,
                         "only arrays take `{ ... }` initializers",
                     ));
                 };
-                self.store_value(at, f.elem, e, true, fi.span)?;
+                self.store_value(at, f.elem, e, true, fspan)?;
             } else {
                 let r = ArrRef {
                     base: at,
@@ -4314,22 +2471,23 @@ impl<'p> Cg<'p> {
                     dims: f.dims.iter().map(|&d| DimV::K(d)).collect(),
                     steps: None,
                 };
-                self.init_array(&fi.name, &fi.init, &r, fi.span)?;
+                self.init_array(&name, &init, &r, fspan)?;
             }
         }
         Ok(())
     }
 
     /// Initialize an array field, as a declaration would (VM: `Fit`).
-    fn init_array(&mut self, name: &Name, init: &'p Init, r: &ArrRef, span: Span) -> CR<()> {
+    fn init_array(&mut self, name: &Name, init: &IInit, r: &ArrRef, span: Span) -> CR<()> {
         let dims = r.fixed_dims().expect("fields have fixed sizes");
         match init {
-            Init::Fill { value, .. } => {
+            IInit::Fill { value, .. } => {
+                let value = *value;
                 if r.elem.is_agg() {
                     return self.fill_agg(r, value, span);
                 }
                 if self.shape(value)? != Shape::Scalar {
-                    return Err(unsupported(value.span, "fill values are single values"));
+                    return Err(unsupported(self.sp(value), "fill values are single values"));
                 }
                 let v = self.expr(value)?;
                 self.init_check(r.elem, v, span)?;
@@ -4339,28 +2497,28 @@ impl<'p> Cg<'p> {
                 self.a.rep_stos(r.elem.size());
                 Ok(())
             }
-            Init::List { .. } => {
+            IInit::List { .. } => {
                 let mut index = 0u64;
                 self.init_list((name, span), init, &dims, r.elem, r.base, &mut index)
             }
-            Init::Expr(e) => self.array_expr_into(name, span, e, r),
+            IInit::Expr(e) => self.array_expr_into(name, span, *e, r),
         }
     }
 
     /// An array field initialized from text, `read_file`, or an array.
-    fn array_expr_into(&mut self, name: &Name, span: Span, e: &'p Expr, r: &ArrRef) -> CR<()> {
-        if let ExprKind::Str(s) = &e.kind {
+    fn array_expr_into(&mut self, name: &Name, span: Span, e: X, r: &ArrRef) -> CR<()> {
+        if let Some(s) = self.text_const(e) {
             // Text pads the field (R21).
             let (DimV::K(n), 1, Sc::Char) = (r.dims[0], r.dims.len(), r.elem) else {
                 return Err(unsupported(
-                    e.span,
+                    self.sp(e),
                     "text initializes a one-dimensional character array",
                 ));
             };
             if s.len() as u64 > n {
                 return Err(trap("L0620", span, "text is longer than the array"));
             }
-            let src = self.string(s.as_bytes());
+            let src = self.string(&s);
             self.addr_of(Rdi, r.base);
             self.a.lea(Rsi, Mem::Symbol(src, 0));
             self.imm(Rcx, s.len() as i64);
@@ -4370,20 +2528,19 @@ impl<'p> Cg<'p> {
             self.a.rep_stos(1);
             return Ok(());
         }
-        if let ExprKind::Call { callee, args } = &e.kind {
-            if callee.norm == "read_file" {
-                return self.read_file_into(r, &args[0], e.span, span, StoreMode::Declare);
-            }
+        if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(e) {
+            let path = self.arg(e, 0);
+            return self.read_file_into(r, path, self.sp(e), span, StoreMode::Declare);
         }
         if self.shape(e)? != Shape::Array {
-            return Err(unsupported(e.span, "an array needs an array value"));
+            return Err(unsupported(self.sp(e), "an array needs an array value"));
         }
         let Ty::A(elem, src_dims) = self.array_ty(e)? else {
             unreachable!()
         };
         if elem != r.elem || src_dims.len() != r.dims.len() {
             return Err(unsupported(
-                e.span,
+                self.sp(e),
                 format!(
                     "`{}` holds a {}, not a {}",
                     name.text,
@@ -4396,7 +2553,7 @@ impl<'p> Cg<'p> {
             .iter()
             .zip(&r.dims)
             .all(|(s, d)| matches!((s, d), (Dim::Fixed(a), DimV::K(b)) if a == b));
-        if exact && matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. }) {
+        if exact && matches!(self.op(e), Op::Call(..)) {
             self.user_call(e, Some(r.base))?;
             return Ok(());
         }
@@ -4406,13 +2563,13 @@ impl<'p> Cg<'p> {
 
     /// `{ all value }` for an array of records or nullable values: `null`
     /// is zero bytes; anything else is built once and copied to each item.
-    fn fill_agg(&mut self, r: &ArrRef, value: &'p Expr, span: Span) -> CR<()> {
+    pub(super) fn fill_agg(&mut self, r: &ArrRef, value: X, span: Span) -> CR<()> {
         let count: u64 = r.fixed_dims().expect("fixed sizes").iter().product();
         let size = r.elem.size() as u64;
         if self.shape(value)? == Shape::Null {
             if self.nullable_base(r.elem).is_none() {
                 return Err(unsupported(
-                    value.span,
+                    self.sp(value),
                     "`null` goes only into nullable values",
                 ));
             }
@@ -4443,15 +2600,15 @@ impl<'p> Cg<'p> {
     fn call_user(
         &mut self,
         idx: usize,
-        args: &[&'p Expr],
+        args: &[X],
         span: Span,
         dest: Option<ABase>,
     ) -> CR<Option<Called>> {
         self.ensure_fn(idx, true)?;
         let params = self.funcs[idx].params.clone();
         let result = self.funcs[idx].result.clone();
-        let is_procedure = self.funcs[idx].ast.is_procedure;
-        let fname = self.funcs[idx].ast.name.text.clone();
+        let is_procedure = self.funcs[idx].info.is_procedure;
+        let fname = self.funcs[idx].info.name.clone();
         if params.len() != args.len() {
             return Err(unsupported(
                 span,
@@ -4479,7 +2636,7 @@ impl<'p> Cg<'p> {
                         let o = self.obj(arg)?;
                         if is_procedure && self.arg_is_global(arg) {
                             // As for arrays: the procedure may change it.
-                            let t = ABase::At(self.temp_obj(ps, arg.span)?);
+                            let t = ABase::At(self.temp_obj(ps, self.sp(arg))?);
                             let old = self.tag_item(Ins::Snapshot);
                             self.copy_bytes(o.base, t, ps.size() as u64);
                             self.untag(old);
@@ -4488,8 +2645,8 @@ impl<'p> Cg<'p> {
                             o.base
                         }
                     } else {
-                        let t = ABase::At(self.temp_obj(ps, arg.span)?);
-                        self.store_value(t, ps, arg, true, arg.span)?;
+                        let t = ABase::At(self.temp_obj(ps, self.sp(arg))?);
+                        self.store_value(t, ps, arg, true, self.sp(arg))?;
                         t
                     };
                     let t = self.temp();
@@ -4500,19 +2657,19 @@ impl<'p> Cg<'p> {
                 Ty::S(ps) => {
                     if self.is_array(arg)? {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!("argument {} of `{fname}` is an array, but the parameter is a single value", k + 1),
                         ));
                     }
                     let v = self.expr(arg)?;
                     if v.sc != *ps {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!(
                                 "argument {} of `{fname}` is a {}, but its parameter `{}` holds a {}",
                                 k + 1,
                                 v.sc.describe(),
-                                self.funcs[idx].ast.params[k].name.text,
+                                self.funcs[idx].info.locals[k].name.text,
                                 ps.describe()
                             ),
                         ));
@@ -4525,7 +2682,7 @@ impl<'p> Cg<'p> {
                     // Passed by address, read-only (R92).
                     if self.shape(arg)? != Shape::Coll(*pc) {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!(
                                 "argument {} of `{fname}` must be a {} of the same items",
                                 k + 1,
@@ -4536,7 +2693,7 @@ impl<'p> Cg<'p> {
                     let mut c = self.coll(arg)?;
                     if is_procedure && self.arg_is_global(arg) {
                         // As for arrays: the procedure may change it.
-                        c = self.coll_snapshot(&c, arg.span)?;
+                        c = self.coll_snapshot(&c, self.sp(arg))?;
                     }
                     let t = self.temp();
                     self.addr_of(Rax, c.base);
@@ -4569,13 +2726,13 @@ impl<'p> Cg<'p> {
                     let v = self.expr(arg)?;
                     if v.sc != Sc::Char {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!("argument {} of `{fname}` must be text", k + 1),
                         ));
                     }
                     let c = self.temp();
                     self.a.store(W64, c.mem(0), Rax);
-                    let buf = self.temp_array(Sc::Char, &[1], arg.span)?;
+                    let buf = self.temp_array(Sc::Char, &[1], self.sp(arg))?;
                     self.addr_of(Rdi, buf.base);
                     self.a.load(W64, Rax, c.mem(0));
                     self.a.store8(Mem::Base(Rdi, 0), Rax);
@@ -4587,7 +2744,7 @@ impl<'p> Cg<'p> {
                 Ty::A(pe, pdims) => {
                     if !self.is_array(arg)? {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!("argument {} of `{fname}` must be an array", k + 1),
                         ));
                     }
@@ -4598,12 +2755,12 @@ impl<'p> Cg<'p> {
                     });
                     if r.elem != *pe || r.dims.len() != pdims.len() || !sizes_fit {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!(
                                 "argument {} of `{fname}` is a {}, but its parameter `{}` holds a {}",
                                 k + 1,
                                 r.ty().describe(),
-                                self.funcs[idx].ast.params[k].name.text,
+                                self.funcs[idx].info.locals[k].name.text,
                                 pty.describe()
                             ),
                         ));
@@ -4612,9 +2769,9 @@ impl<'p> Cg<'p> {
                     // reads its (by-value) argument: pass a copy.
                     if is_procedure && self.arg_is_global(arg) {
                         if let Some(dims) = r.fixed_dims() {
-                            let copy = self.temp_array(r.elem, &dims, arg.span)?;
+                            let copy = self.temp_array(r.elem, &dims, self.sp(arg))?;
                             let old = self.tag_item(Ins::Snapshot);
-                            self.copy_array(&r, &copy, arg.span, StoreMode::Declare)?;
+                            self.copy_array(&r, &copy, self.sp(arg), StoreMode::Declare)?;
                             self.untag(old);
                             r = copy;
                         }
@@ -4639,7 +2796,7 @@ impl<'p> Cg<'p> {
                         }
                     } else if r.steps.is_some() {
                         return Err(unsupported(
-                            arg.span,
+                            self.sp(arg),
                             format!(
                                 "argument {} of `{fname}` is a view with steps of its own, which this parameter wasn't compiled to take",
                                 k + 1
@@ -4745,57 +2902,51 @@ impl<'p> Cg<'p> {
     }
 
     /// A call `f(args)`, or a method call `x.f(args)` meaning `f(x, args)`
-    /// (R85), of a user function or procedure.
-    fn user_call(&mut self, e: &'p Expr, dest: Option<ABase>) -> CR<Option<Called>> {
-        let (callee, args): (&Name, Vec<&'p Expr>) = match &e.kind {
-            ExprKind::Call { callee, args } => (callee, args.iter().collect()),
-            ExprKind::MethodCall {
-                receiver,
-                method,
-                args,
-            } => (
-                method,
-                std::iter::once(&**receiver).chain(args.iter()).collect(),
-            ),
-            _ => return Err(unsupported(e.span, "expected a call")),
-        };
-        if let ExprKind::Call { args, .. } = &e.kind {
-            if crate::builtins::typed_result(&callee.norm).is_some() {
-                return self.io_obj_call(callee, args, e.span, dest).map(Some);
+    /// (R85), of a user function or procedure; or a process built-in that
+    /// gives a record (`open_file`, ...).
+    pub(super) fn user_call(&mut self, e: X, dest: Option<ABase>) -> CR<Option<Called>> {
+        let span = self.sp(e);
+        let args = self.argv(e);
+        match *self.op(e) {
+            Op::Call(f, ..) => self.call_user(f as usize, &args, span, dest),
+            Op::CallBuiltin(b, _) => {
+                let name = ir::builtin_name(b);
+                if crate::builtins::typed_result(&name).is_some() {
+                    return self.io_obj_call(&name, &args, span, dest).map(Some);
+                }
+                Err(unsupported(
+                    span,
+                    format!("`{name}` is not a function of this program"),
+                ))
             }
+            _ => Err(unsupported(span, "expected a call")),
         }
-        let idx = *self.fn_index.get(&callee.norm).ok_or_else(|| {
-            unsupported(
-                e.span,
-                format!("`{}` is not a function of this program", callee.text),
-            )
-        })?;
-        self.call_user(idx, &args, e.span, dest)
     }
 
     /// The single value a call returns, in rax (a nullable one must be
     /// known present).
-    fn call_value(&mut self, e: &'p Expr) -> CR<Val> {
+    fn call_value(&mut self, e: X) -> CR<Val> {
+        let span = self.sp(e);
         match self.user_call(e, None)? {
             Some(Called::Scalar(s)) => Ok(Val::of(s)),
             Some(Called::Obj(o)) => {
                 self.addr_of(Rax, o.base);
-                self.load_value(o.sc, e.span)
+                self.load_value(o.sc, span)
             }
-            Some(Called::Array(_)) => Err(unsupported(e.span, "an array can't be used here")),
-            Some(Called::Coll(_)) => Err(unsupported(e.span, "a collection can't be used here")),
-            None => Err(unsupported(e.span, "a procedure has no value")),
+            Some(Called::Array(_)) => Err(unsupported(span, "an array can't be used here")),
+            Some(Called::Coll(_)) => Err(unsupported(span, "a collection can't be used here")),
+            None => Err(unsupported(span, "a procedure has no value")),
         }
     }
 
-    fn arg_is_global(&self, arg: &Expr) -> bool {
-        root(arg).is_some_and(|base| self.lookup(base).is_some_and(|v| v.global))
+    fn arg_is_global(&self, arg: X) -> bool {
+        matches!(self.root_slot(arg), Some(Slot::Global(_)))
     }
 
     // ----- expressions -------------------------------------------------------
 
     /// A condition: rax = 0 or 1. Anything else stops as in the VM.
-    fn cond(&mut self, e: &'p Expr, span: Span) -> CR<()> {
+    pub(super) fn cond(&mut self, e: X, span: Span) -> CR<()> {
         if self.is_array(e)? {
             self.arr(e)?;
             return Err(trap("L1010", span, "expected a condition, found a array"));
@@ -4812,145 +2963,136 @@ impl<'p> Cg<'p> {
     }
 
     /// Evaluate a scalar expression into rax.
-    fn expr(&mut self, e: &'p Expr) -> CR<Val> {
-        match &e.kind {
-            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
-            ExprKind::Convert {
-                value,
-                num,
-                add,
-                den,
-                rounding,
-                from,
-                to,
-            } => {
-                let v = self.expr(value)?;
+    pub(super) fn expr(&mut self, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        match *self.op(e) {
+            Op::Convert(id) => {
+                let v = self.expr(self.arg(e, 0))?;
                 if v.sc != Sc::Int {
                     return Err(trap(
                         "L1010",
-                        e.span,
+                        span,
                         format!("only numbers convert, found a {}", v.sc.kind()),
                     ));
                 }
-                self.convert((*num, *add, *den, *rounding), from, to, e.span);
+                let (num, add, den, rounding, from, to) = &self.ir.conversions[id as usize];
+                self.convert((*num, *add, *den, *rounding), from, to, e);
                 Ok(Val::of(Sc::Int))
             }
-            // `--audit-checks`: a check proved to never fail stays out of
-            // native code.
-            ExprKind::RangeCheck {
-                value,
-                audit: Some(_),
-                ..
-            } => self.expr(value),
-            ExprKind::RangeCheck {
-                value,
-                low,
-                high,
-                dest,
-                audit: None,
-            } => {
+            Op::RangeCheck(id) => {
+                let value = self.arg(e, 0);
+                let (low, high, dest, audit) = &self.ir.ranges[id as usize];
+                // `--audit-checks`: a check proved to never fail stays out of
+                // native code.
+                if audit.is_some() {
+                    return self.expr(value);
+                }
+                let (low, high) = (*low, *high);
                 let v = self.expr(value)?;
                 if v.sc != Sc::Int {
                     return Err(trap(
                         "L1010",
-                        e.span,
+                        span,
                         format!("only whole numbers have a range, found a {}", v.sc.kind()),
                     ));
                 }
-                self.range_check(*low, *high, dest, e.span);
+                self.range_check(low, high, dest, span);
                 Ok(Val::of(Sc::Int))
             }
-            ExprKind::Int(s) => match s.parse::<i64>() {
-                Ok(v) => {
-                    self.imm(Rax, v);
+            Op::Const(k) => match &self.ir.consts[k as usize] {
+                Value::Int(v) => {
+                    self.imm(Rax, *v);
                     Ok(Val::of(Sc::Int))
                 }
-                Err(_) => Err(trap(
-                    "L1009",
-                    e.span,
-                    "number too large for 64-bit native code",
-                )),
-            },
-            ExprKind::Bits(v) => {
-                self.imm(Rax, *v as i64);
-                Ok(Val {
-                    sc: Sc::Bits(0),
-                    lit: Some(*v),
-                })
-            }
-            ExprKind::Bool(b) => {
-                self.a.mov_ri(W32, Rax, *b as i32);
-                Ok(Val::of(Sc::Bool))
-            }
-            ExprKind::Decimal(_) => Err(trap(
-                "L1012",
-                e.span,
-                "decimal numbers are not supported by the stage 0 interpreter yet",
-            )),
-            ExprKind::Str(s) if s.len() == 1 => {
-                self.a.mov_ri(W32, Rax, s.as_bytes()[0] as i32);
-                Ok(Val::of(Sc::Char))
-            }
-            ExprKind::Name(n) => {
-                if let Some((id, k)) = self.member(n) {
+                Value::Bits { value, .. } => {
+                    self.imm(Rax, *value as i64);
+                    Ok(Val {
+                        sc: Sc::Bits(0),
+                        lit: Some(*value),
+                    })
+                }
+                Value::Bool(b) => {
+                    self.a.mov_ri(W32, Rax, *b as i32);
+                    Ok(Val::of(Sc::Bool))
+                }
+                Value::Char(c) => {
+                    self.a.mov_ri(W32, Rax, *c as i32);
+                    Ok(Val::of(Sc::Char))
+                }
+                Value::Choice { index, .. } => {
                     // A choice member: its position (R80).
-                    self.imm(Rax, k as i64);
-                    return Ok(Val::of(Sc::Choice(id)));
+                    let sc = self.sc_of(self.ty_of(e), span)?.unwrap_or(Sc::Int);
+                    self.imm(Rax, *index as i64);
+                    Ok(Val::of(sc))
                 }
-                match self.var(n)?.var {
-                    Var::Scalar(sc, loc) => {
-                        self.a.load(W64, Rax, loc.mem(0));
-                        Ok(Val::of(sc))
-                    }
-                    Var::Array(_) => Err(unsupported(e.span, "an array can't be used here")),
-                    Var::Obj(o) => {
-                        self.addr_of(Rax, o.base);
-                        self.load_value(o.sc, e.span)
-                    }
-                    Var::Coll(_) => Err(unsupported(e.span, "a collection can't be used here")),
+                Value::Null => Err(unsupported(span, "`null` can't be used here")),
+                Value::Array(_) => Err(unsupported(span, "text can't be used here")),
+                _ => Err(unsupported(span, "this value can't be used here")),
+            },
+            Op::Fail(id) => {
+                let f = &self.ir.failures[id as usize];
+                if f.code == "L1009" {
+                    return Err(trap(
+                        "L1009",
+                        span,
+                        "number too large for 64-bit native code",
+                    ));
                 }
+                Err(trap(f.code, span, f.message.clone()))
             }
-            ExprKind::Index { base, .. } if self.is_coll_name(base) => {
+            Op::Load(slot) => match self.var(slot)?.var {
+                Var::Scalar(sc, loc) => {
+                    self.a.load(W64, Rax, loc.mem(0));
+                    Ok(Val::of(sc))
+                }
+                Var::Array(_) => Err(unsupported(span, "an array can't be used here")),
+                Var::Obj(o) => {
+                    self.addr_of(Rax, o.base);
+                    self.load_value(o.sc, span)
+                }
+                Var::Coll(_) => Err(unsupported(span, "a collection can't be used here")),
+            },
+            Op::MapLoad(_) => {
                 // A map's value, known present here.
                 let o = self.obj(e)?;
                 self.addr_of(Rax, o.base);
-                self.load_value(o.sc, e.span)
+                self.load_value(o.sc, span)
             }
-            ExprKind::Index { base, indices } => {
-                let Var::Array(r) = self.var(base)?.var else {
-                    self.indices(indices)?;
+            Op::LoadIndex(slot, n) => {
+                let Var::Array(r) = self.var(slot)?.var else {
+                    let args = self.argv(e);
+                    self.indices(&args)?;
                     return Err(trap(
                         "L1010",
-                        e.span,
+                        span,
                         "indexing something that is not an array",
                     ));
                 };
-                if indices.len() != r.dims.len() {
-                    return Err(unsupported(e.span, "an array can't be used here"));
+                if n as usize != r.dims.len() {
+                    return Err(unsupported(span, "an array can't be used here"));
                 }
-                let idx = self.indices(indices)?;
-                self.index_addr(&r, &idx, e.span);
-                self.load_value(r.elem, e.span)
+                let args = self.argv(e);
+                let idx = self.indices(&args)?;
+                self.index_addr(&r, &idx, e);
+                self.load_value(r.elem, span)
             }
-            ExprKind::Element { .. } | ExprKind::Field { .. } => match self.place(e)? {
+            Op::LoadPath(..) | Op::PathTop(_) => match self.place(e)? {
                 Place::Elem(at, elem) => {
                     self.addr_of(Rax, at);
-                    self.load_value(elem, e.span)
+                    self.load_value(elem, span)
                 }
-                Place::Arr(_) => Err(unsupported(e.span, "an array can't be used here")),
+                Place::Arr(_) => Err(unsupported(span, "an array can't be used here")),
             },
-            ExprKind::Call { callee, args } => {
-                if self.fn_index.contains_key(&callee.norm) {
-                    return self.call_value(e);
-                }
-                self.call_expr(callee, args, e.span)
+            Op::Call(..) => self.call_value(e),
+            Op::CallBuiltin(b, _) => {
+                let name = ir::builtin_name(b);
+                let args = self.argv(e);
+                self.call_expr(&name, &args, e)
             }
-            ExprKind::MethodCall { method, .. } if self.lang_method_name(method).is_some() => {
-                self.lang_value(e)
-            }
-            ExprKind::MethodCall { .. } => self.call_value(e),
-            ExprKind::IsNull { value, negated } => {
+            Op::MethodAt(..) | Op::MethodTop(..) => self.lang_value(e),
+            Op::IsNull(negated) => {
                 // VM: whether the value is `null`.
+                let value = self.arg(e, 0);
                 let mut known = None;
                 match self.shape(value)? {
                     Shape::Null => known = Some(true),
@@ -4972,7 +3114,7 @@ impl<'p> Cg<'p> {
                             Some(b) => {
                                 self.addr_of(Rax, o.base);
                                 self.a.load_u8(Rax, Mem::Base(Rax, b.size() as i32));
-                                if !*negated {
+                                if !negated {
                                     self.a.alu_ri(Alu::Xor, W32, Rax, 1);
                                 }
                             }
@@ -4981,33 +3123,21 @@ impl<'p> Cg<'p> {
                     }
                 }
                 if let Some(is_null) = known {
-                    self.a.mov_ri(W32, Rax, (is_null != *negated) as i32);
+                    self.a.mov_ri(W32, Rax, (is_null != negated) as i32);
                 }
                 Ok(Val::of(Sc::Bool))
             }
-            ExprKind::Null => Err(unsupported(e.span, "`null` can't be used here")),
-            ExprKind::RecordLit { .. } => Err(unsupported(e.span, "a record can't be used here")),
-            ExprKind::Restarts(ctx) => {
-                let counter = self
-                    .f
-                    .contexts
-                    .iter()
-                    .rev()
-                    .find(|c| c.name == ctx.norm)
-                    .and_then(|c| c.counter)
-                    .ok_or_else(|| unsupported(ctx.span, "not an enclosing context"))?;
-                self.a.load(W64, Rax, counter.mem(0));
-                Ok(Val::of(Sc::Int))
-            }
-            ExprKind::Length { base, used } => self.length(base, *used, e.span),
+            Op::MakeRecord(..) => Err(unsupported(span, "a record can't be used here")),
+            Op::LengthOf(..) | Op::LengthTop(_) => self.length(e),
             // R99: the first position.
-            ExprKind::First => {
+            Op::First => {
                 self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
                 Ok(Val::of(Sc::Int))
             }
             // R99: the last position, the length of what is indexed less
             // one (a length is never negative, so this can't overflow).
-            ExprKind::Last { length } => {
+            Op::Last => {
+                let length = self.arg(e, 0);
                 if let Some(n) = self.static_length(length)? {
                     // Known when compiling: what is indexed isn't
                     // evaluated again for its length (a call's result
@@ -5019,31 +3149,100 @@ impl<'p> Cg<'p> {
                 self.a.alu_ri(Alu::Sub, W64, Rax, 1);
                 Ok(Val::of(Sc::Int))
             }
-            ExprKind::Unary { op, operand } => self.unary(*op, operand, e.span),
-            ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
-            ExprKind::Str(_) | ExprKind::Holes { .. } => {
-                Err(unsupported(e.span, "text can't be used here"))
+            Op::Negate => self.unary(UnOp::Neg, e),
+            Op::Not => self.unary(UnOp::Not, e),
+            Op::Binary(op) => self.binary(op, e),
+            Op::LogicEnd(op) => self.binary(op, e),
+            Op::Holes(_) => Err(unsupported(span, "text can't be used here")),
+            Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
+                Err(unsupported(span, "a view can't be used here"))
             }
-            ExprKind::View { .. } => Err(unsupported(e.span, "a view can't be used here")),
+            ref other => Err(unsupported(
+                span,
+                format!("`{}` can't be compiled natively here", ir::opcode(other)),
+            )),
         }
     }
 
-    fn length(&mut self, base: &'p Expr, used: bool, span: Span) -> CR<Val> {
-        if let Shape::Coll(_) = self.shape(base)? {
+    /// `.length` or `.size()` (an IR `LengthOf` or `LengthTop`).
+    fn length(&mut self, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        let (base, used) = match *self.op(e) {
+            Op::LengthTop(used) => (LenBase::Val(self.arg(e, 0)), used),
+            Op::LengthOf(slot, 0, used) => (LenBase::Slot(slot), used),
+            Op::LengthOf(_, _, used) => (LenBase::Rows(e), used),
+            _ => unreachable!("a length"),
+        };
+        let shape = match base {
+            LenBase::Val(b) => self.shape(b)?,
+            LenBase::Slot(slot) => match self.var_of(slot).map(|v| &v.var) {
+                Some(Var::Array(_)) => Shape::Array,
+                Some(Var::Obj(o)) => Shape::Obj(o.sc),
+                Some(Var::Coll(c)) => Shape::Coll(c.ty),
+                _ => Shape::Scalar,
+            },
+            LenBase::Rows(_) => Shape::Array,
+        };
+        if let Shape::Coll(_) = shape {
             // R58: how many items it holds now, or its capacity.
-            let c = self.coll(base)?;
+            let c = match base {
+                LenBase::Val(b) => self.coll(b)?,
+                LenBase::Slot(slot) => match self.var(slot)?.var {
+                    Var::Coll(c) => c,
+                    _ => unreachable!("a collection"),
+                },
+                LenBase::Rows(_) => unreachable!("rows of an array"),
+            };
             self.addr_of(Rax, c.base);
             let field = if used { COUNT } else { CAPACITY };
             self.a.load(W64, Rax, Mem::Base(Rax, field));
             return Ok(Val::of(Sc::Int));
         }
-        if !self.is_array(base)? {
-            if !matches!(base.kind, ExprKind::Name(_)) {
-                self.expr(base)?;
+        let is_array = match shape {
+            Shape::Array => true,
+            Shape::Obj(s) => self.text_len(s).is_some(),
+            _ => false,
+        };
+        if !is_array {
+            if let LenBase::Val(b) = base {
+                self.expr(b)?;
             }
             return Err(trap("L1010", span, "`.length` needs an array"));
         }
-        let r = self.arr(base)?;
+        let r = match base {
+            LenBase::Val(b) => self.arr(b)?,
+            LenBase::Slot(slot) => match self.var(slot)?.var {
+                Var::Array(r) => r,
+                Var::Obj(o) => {
+                    let n = self.text_len(o.sc).expect("a named text");
+                    ArrRef {
+                        base: o.base,
+                        elem: Sc::Char,
+                        dims: vec![DimV::K(n as u64)],
+                        steps: None,
+                    }
+                }
+                _ => unreachable!("an array"),
+            },
+            LenBase::Rows(x) => {
+                let Op::LengthOf(slot, _, _) = *self.op(x) else {
+                    unreachable!()
+                };
+                let Var::Array(r) = self.var(slot)?.var else {
+                    return Err(trap(
+                        "L1010",
+                        span,
+                        "indexing something that is not an array",
+                    ));
+                };
+                let args = self.argv(x);
+                let idx = self.indices(&args)?;
+                self.index_addr(&r, &idx, x);
+                let slot = self.temp();
+                self.a.store(W64, slot.mem(0), Rax);
+                r.rows(args.len(), ABase::Via(slot))
+            }
+        };
         if !used {
             self.dim(Rax, r.dims[0]);
             return Ok(Val::of(Sc::Int));
@@ -5058,13 +3257,9 @@ impl<'p> Cg<'p> {
         Ok(Val::of(Sc::Int))
     }
 
-    fn unary(&mut self, op: UnOp, operand: &'p Expr, span: Span) -> CR<Val> {
-        if let (UnOp::Neg, ExprKind::Int(s)) = (op, &operand.kind) {
-            if let Ok(v) = format!("-{s}").parse::<i64>() {
-                self.imm(Rax, v);
-                return Ok(Val::of(Sc::Int));
-            }
-        }
+    fn unary(&mut self, op: UnOp, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        let operand = self.arg(e, 0);
         if self.is_array(operand)? {
             self.arr(operand)?;
             return Err(trap("L1010", span, "invalid operand: a array"));
@@ -5072,7 +3267,7 @@ impl<'p> Cg<'p> {
         let v = self.expr(operand)?;
         match (op, v.sc) {
             (UnOp::Neg, Sc::Int) => {
-                if self.proved(Obligation::Fits, "L1009 overflow", span) {
+                if self.proved_at(e, CheckKind::Overflow, "L1009 overflow") {
                     self.a.neg(W64, Rax);
                 } else {
                     let stub = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
@@ -5098,7 +3293,10 @@ impl<'p> Cg<'p> {
         }
     }
 
-    fn binary(&mut self, op: BinOp, lhs: &'p Expr, rhs: &'p Expr, span: Span) -> CR<Val> {
+    /// A binary operator (an IR `Binary`, or `LogicEnd` for `and`/`or`).
+    fn binary(&mut self, op: BinOp, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
         let ls = self.shape(lhs)?;
         let record = match ls {
             Shape::Obj(s) => self.record_part(s),
@@ -5125,7 +3323,7 @@ impl<'p> Cg<'p> {
             }
             let t = self.temp();
             self.a.store(W64, t.mem(0), Rax);
-            return self.binary_rest(op, Some((l, t)), rhs, span);
+            return self.binary_rest(op, Some((l, t)), rhs, e);
         }
         if l_arr {
             let la = self.arr(lhs)?;
@@ -5146,20 +3344,13 @@ impl<'p> Cg<'p> {
         let l = self.expr(lhs)?;
         let t = self.temp();
         self.a.store(W64, t.mem(0), Rax);
-        self.binary_rest(op, Some((l, t)), rhs, span)
+        self.binary_rest(op, Some((l, t)), rhs, e)
     }
 
     /// `==` and `!=` on records: field by field (R79). Equal values have the
     /// same bytes (padding and null values are always zero), so the bytes
     /// are compared.
-    fn record_equal(
-        &mut self,
-        op: BinOp,
-        lhs: &'p Expr,
-        rhs: &'p Expr,
-        rec: Sc,
-        span: Span,
-    ) -> CR<Val> {
+    fn record_equal(&mut self, op: BinOp, lhs: X, rhs: X, rec: Sc, span: Span) -> CR<Val> {
         if !matches!(op, BinOp::Eq | BinOp::Ne) {
             return Err(unsupported(span, format!("`{}` on records", op.symbol())));
         }
@@ -5196,13 +3387,8 @@ impl<'p> Cg<'p> {
         }
     }
 
-    fn binary_rest(
-        &mut self,
-        op: BinOp,
-        left: Option<(Val, Loc)>,
-        rhs: &'p Expr,
-        span: Span,
-    ) -> CR<Val> {
+    fn binary_rest(&mut self, op: BinOp, left: Option<(Val, Loc)>, rhs: X, e: X) -> CR<Val> {
+        let span = self.sp(e);
         let (l, t) = left.expect("left operand");
         if self.is_array(rhs)? {
             self.arr(rhs)?;
@@ -5215,7 +3401,7 @@ impl<'p> Cg<'p> {
         self.a.mov_rr(W64, Rcx, Rax);
         self.a.load(W64, Rax, t.mem(0));
         match (l.sc, r.sc) {
-            (Sc::Int, Sc::Int) => self.int_op(op, span),
+            (Sc::Int, Sc::Int) => self.int_op(op, e),
             (Sc::Char, Sc::Char) | (Sc::Bool, Sc::Bool) => self.compare(op, false),
             // Members of the same choice: by position.
             (Sc::Choice(a), Sc::Choice(b)) if a == b => self.compare(op, false),
@@ -5287,9 +3473,10 @@ impl<'p> Cg<'p> {
         (num, add, den, rounding): (i64, i64, i64, Rounding),
         from: &str,
         to: &str,
-        span: Span,
+        x: X,
     ) {
-        let overflow = (!self.proved(Obligation::Fits, "L1009 overflow", span)).then(|| {
+        let span = self.sp(x);
+        let overflow = (!self.proved_at(x, CheckKind::Overflow, "L1009 overflow")).then(|| {
             self.fail_stub(
                 "L1009",
                 span,
@@ -5446,10 +3633,11 @@ impl<'p> Cg<'p> {
 
     /// rax = rax `op` rcx on whole numbers, stopping on overflow (L1009) and
     /// division by zero (L1002).
-    fn int_op(&mut self, op: BinOp, span: Span) {
+    fn int_op(&mut self, op: BinOp, x: X) {
+        let span = self.sp(x);
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
+                let stub = (!self.proved_at(x, CheckKind::Overflow, "L1009 overflow"))
                     .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
                 match op {
                     BinOp::Add => self.a.alu_rr(Alu::Add, W64, Rax, Rcx),
@@ -5461,12 +3649,12 @@ impl<'p> Cg<'p> {
                 }
             }
             BinOp::Div(rounding) => {
-                if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
+                if !self.proved_at(x, CheckKind::Division, "L1002 divisor") {
                     let zero = self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]);
                     self.a.test_rr(W64, Rcx, Rcx);
                     self.a.jcc(Cond::E, zero);
                 }
-                if !self.proved(Obligation::Fits, "L1009 overflow", span) {
+                if !self.proved_at(x, CheckKind::Overflow, "L1009 overflow") {
                     let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
                     let ok = self.a.new_label();
                     self.a.cmp_ri(W64, Rcx, -1);
@@ -5481,7 +3669,7 @@ impl<'p> Cg<'p> {
                 self.round_quotient(rounding);
             }
             BinOp::Rem | BinOp::Mod => {
-                if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
+                if !self.proved_at(x, CheckKind::Division, "L1002 divisor") {
                     let zero = self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]);
                     self.a.test_rr(W64, Rcx, Rcx);
                     self.a.jcc(Cond::E, zero);
@@ -5600,9 +3788,9 @@ impl<'p> Cg<'p> {
     }
 
     /// Evaluate a built-in's arguments, all of them first (as the VM does).
-    fn builtin_args(&mut self, args: &'p [Expr]) -> CR<Vec<Arg>> {
+    fn builtin_args(&mut self, args: &[X]) -> CR<Vec<Arg>> {
         let mut out = Vec::new();
-        for a in args {
+        for &a in args {
             if self.is_array(a)? {
                 self.arr(a)?;
                 out.push(Arg::A);
@@ -5617,10 +3805,10 @@ impl<'p> Cg<'p> {
     }
 
     /// A built-in's value.
-    fn call_expr(&mut self, callee: &Name, args: &'p [Expr], span: Span) -> CR<Val> {
-        let name = callee.norm.as_str();
+    fn call_expr(&mut self, name: &str, args: &[X], x: X) -> CR<Val> {
+        let span = self.sp(x);
         if name == "file_length" {
-            let (p, n) = self.text_arg(&args[0])?;
+            let (p, n) = self.text_arg(args[0])?;
             self.a.load(W64, Rcx, p.mem(0));
             self.a.load(W64, Rdx, n.mem(0));
             self.a.alu_rr(Alu::Xor, W32, R8, R8);
@@ -5754,7 +3942,7 @@ impl<'p> Cg<'p> {
             "absolute_value" => match &vals[0] {
                 Arg::S(v, t) if v.sc == Sc::Int => {
                     let t = *t;
-                    let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
+                    let stub = (!self.proved_at(x, CheckKind::Overflow, "L1009 overflow"))
                         .then(|| self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]));
                     let done = self.a.new_label();
                     let old = self.tag_item(Ins::MinMax);
@@ -5771,10 +3959,7 @@ impl<'p> Cg<'p> {
                 }
                 a => Err(expected("a number", a)),
             },
-            _ => Err(unsupported(
-                span,
-                format!("unknown built-in `{}`", callee.text),
-            )),
+            _ => Err(unsupported(span, format!("unknown built-in `{name}`"))),
         }
     }
 }
@@ -5801,12 +3986,6 @@ enum Called {
     Scalar(Sc),
     Array(ArrRef),
     Obj(ObjRef),
-    Coll(CollRef),
-}
-
-/// What a for-each walks.
-enum Each {
-    Arr(ArrRef),
     Coll(CollRef),
 }
 
@@ -5840,207 +4019,4 @@ fn negate(c: Cond) -> Cond {
         Cond::B => Cond::Ae,
         other => other,
     }
-}
-
-/// The element type of a `{ ... }` list whose name says nothing: that of
-/// its first item.
-/// The variable a place starts from: `x`, `x[i]`, `x.f[i].g`.
-fn root(e: &Expr) -> Option<&Name> {
-    match &e.kind {
-        ExprKind::Name(n) => Some(n),
-        ExprKind::Index { base, .. } => Some(base),
-        ExprKind::Field { base, .. }
-        | ExprKind::Element { base, .. }
-        | ExprKind::View { base, .. } => root(base),
-        _ => None,
-    }
-}
-
-/// Does `e` mention the name `norm` anywhere?
-fn mentions(e: &Expr, norm: &str) -> bool {
-    let init = |i: &Init| match i {
-        Init::Expr(e) | Init::Fill { value: e, .. } => mentions(e, norm),
-        Init::List { .. } => true,
-    };
-    match &e.kind {
-        ExprKind::Name(n) => n.norm == norm,
-        ExprKind::Holes { parts, .. } => HolePart::values(parts).any(|h| mentions(h, norm)),
-        ExprKind::Index { base, indices } => {
-            base.norm == norm || indices.iter().any(|i| mentions(i, norm))
-        }
-        ExprKind::Call { args, .. } => args.iter().any(|a| mentions(a, norm)),
-        ExprKind::MethodCall { receiver, args, .. } => {
-            mentions(receiver, norm) || args.iter().any(|a| mentions(a, norm))
-        }
-        ExprKind::Element { base, indices } => {
-            mentions(base, norm) || indices.iter().any(|i| mentions(i, norm))
-        }
-        ExprKind::Field { base, .. }
-        | ExprKind::Length { base, .. }
-        | ExprKind::Last { length: base } => mentions(base, norm),
-        ExprKind::Unary { operand, .. } => mentions(operand, norm),
-        ExprKind::IsNull { value, .. }
-        | ExprKind::Convert { value, .. }
-        | ExprKind::RangeCheck { value, .. } => mentions(value, norm),
-        ExprKind::Binary { lhs, rhs, .. } => mentions(lhs, norm) || mentions(rhs, norm),
-        ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
-        ExprKind::View {
-            base,
-            start,
-            length,
-            rest,
-        } => {
-            mentions(base, norm)
-                || mentions(start, norm)
-                || length.as_ref().is_some_and(|l| mentions(l, norm))
-                || rest.iter().any(|p| {
-                    mentions(&p.start, norm) || p.count().is_some_and(|l| mentions(l, norm))
-                })
-        }
-        _ => false,
-    }
-}
-
-/// Does `e` read `ctx.restarts()` (`ctx` lowercased)?
-fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
-    let any = |es: &[Expr]| es.iter().any(|e| expr_uses_restarts(e, ctx));
-    let init = |i: &Init| init_uses_restarts(i, ctx);
-    match &e.kind {
-        ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
-        ExprKind::Restarts(n) => n.norm == ctx,
-        ExprKind::Int(_)
-        | ExprKind::Bits(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Decimal(_)
-        | ExprKind::Str(_)
-        | ExprKind::Name(_)
-        | ExprKind::Null
-        | ExprKind::First => false,
-        ExprKind::Holes { parts, .. } => {
-            HolePart::values(parts).any(|h| expr_uses_restarts(h, ctx))
-        }
-        ExprKind::Index { indices, .. } => any(indices),
-        ExprKind::Call { args, .. } => any(args),
-        ExprKind::Length { base, .. }
-        | ExprKind::Field { base, .. }
-        | ExprKind::Last { length: base } => expr_uses_restarts(base, ctx),
-        ExprKind::Unary { operand, .. } => expr_uses_restarts(operand, ctx),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            expr_uses_restarts(lhs, ctx) || expr_uses_restarts(rhs, ctx)
-        }
-        ExprKind::Element { base, indices } => expr_uses_restarts(base, ctx) || any(indices),
-        ExprKind::MethodCall { receiver, args, .. } => {
-            expr_uses_restarts(receiver, ctx) || any(args)
-        }
-        ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
-        ExprKind::IsNull { value, .. }
-        | ExprKind::Convert { value, .. }
-        | ExprKind::RangeCheck { value, .. } => expr_uses_restarts(value, ctx),
-        ExprKind::View {
-            base,
-            start,
-            length,
-            rest,
-        } => {
-            expr_uses_restarts(base, ctx)
-                || expr_uses_restarts(start, ctx)
-                || length.as_ref().is_some_and(|l| expr_uses_restarts(l, ctx))
-                || rest.iter().any(|p| {
-                    expr_uses_restarts(&p.start, ctx)
-                        || p.count().is_some_and(|l| expr_uses_restarts(l, ctx))
-                })
-        }
-    }
-}
-
-fn init_uses_restarts(i: &Init, ctx: &str) -> bool {
-    match i {
-        Init::Expr(e) | Init::Fill { value: e, .. } => expr_uses_restarts(e, ctx),
-        Init::List { items, .. } => items.iter().any(|i| init_uses_restarts(i, ctx)),
-    }
-}
-
-/// Does any statement (at any depth) read `ctx.restarts()`?
-fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
-    let e = |e: &Expr| expr_uses_restarts(e, ctx);
-    let opt = |c: &Option<Expr>| c.as_ref().is_some_and(|c| expr_uses_restarts(c, ctx));
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Decl(d) => {
-            d.dims.iter().any(e) || d.init.as_ref().is_some_and(|i| init_uses_restarts(i, ctx))
-        }
-        StmtKind::Assign { target, value } => e(target) || e(value),
-        StmtKind::AssignList { target, init } => e(target) || init_uses_restarts(init, ctx),
-        StmtKind::Call(x) | StmtKind::Discard(x) => e(x),
-        StmtKind::Return { value, cond } => opt(value) || opt(cond),
-        StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
-        StmtKind::Context {
-            each,
-            arms,
-            default,
-            ..
-        } => {
-            each.as_ref().is_some_and(|fe| e(&fe.array))
-                || arms
-                    .iter()
-                    .any(|a| e(&a.cond) || stmts_use_restarts(&a.body.stmts, ctx))
-                || default
-                    .as_ref()
-                    .is_some_and(|d| stmts_use_restarts(&d.stmts, ctx))
-        }
-        StmtKind::On {
-            value, branches, ..
-        } => {
-            e(value)
-                || branches
-                    .iter()
-                    .any(|b| stmts_use_restarts(&b.body.stmts, ctx))
-        }
-    })
-}
-
-/// Does any statement assign to `norm` (or an element or field of it)?
-fn assigns(stmts: &[Stmt], norm: &str) -> bool {
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
-            root(target).is_some_and(|n| n.norm == norm)
-        }
-        StmtKind::Context { arms, default, .. } => {
-            arms.iter().any(|a| assigns(&a.body.stmts, norm))
-                || default.as_ref().is_some_and(|d| assigns(&d.stmts, norm))
-        }
-        StmtKind::On { branches, .. } => branches.iter().any(|b| assigns(&b.body.stmts, norm)),
-        _ => false,
-    })
-}
-
-/// Does any statement call a user procedure (which may change module-level
-/// values)? A procedure that gives a result is the whole value of a
-/// declaration, an assignment, a `return`, or `null :=` (R37).
-fn calls_procedure(stmts: &[Stmt], index: &HashMap<String, usize>, funcs: &[FnEntry]) -> bool {
-    let procedure = |e: &Expr| match &e.kind {
-        ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => index
-            .get(&callee.norm)
-            .is_some_and(|&i| funcs[i].ast.is_procedure),
-        _ => false,
-    };
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Call(e) | StmtKind::Discard(e) => procedure(e),
-        StmtKind::Assign { value: e, .. }
-        | StmtKind::Return { value: Some(e), .. }
-        | StmtKind::Decl(Decl {
-            init: Some(Init::Expr(e)),
-            ..
-        }) => procedure(e),
-        StmtKind::Context { arms, default, .. } => {
-            arms.iter()
-                .any(|a| calls_procedure(&a.body.stmts, index, funcs))
-                || default
-                    .as_ref()
-                    .is_some_and(|d| calls_procedure(&d.stmts, index, funcs))
-        }
-        StmtKind::On { branches, .. } => branches
-            .iter()
-            .any(|b| calls_procedure(&b.body.stmts, index, funcs)),
-        _ => false,
-    })
 }

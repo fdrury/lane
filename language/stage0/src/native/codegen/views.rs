@@ -9,109 +9,14 @@
 //! Any other view has steps of its own, and so has a parameter that may be
 //! passed one: such a parameter takes a step per dimension after its
 //! lengths. Which parameters may be is found before any function is
-//! compiled (`strided_params`), since each function is compiled once for
+//! compiled (the lowering decides it, `ir::FuncInfo::strided`), since each function is compiled once for
 //! all its callers (R75); every other parameter keeps the natural layout
 //! and its calls pass no steps.
 //!
 //! The bounds of every bracket are checked when the view is made (L1001),
 //! except where a constant or the ranges prove them (R100, `lane ranges`).
 
-use std::collections::{HashMap, HashSet};
-
 use super::*;
-use crate::walk::{self, VisitMut};
-
-/// For each function, which parameters may be passed a view with steps of
-/// its own: a view with a bracket after its first range, or a parameter,
-/// for-each item, or row of one that may be such a view. Calls are
-/// followed until nothing changes.
-pub(super) fn strided_params(program: &Program) -> HashMap<String, Vec<bool>> {
-    let funcs: Vec<&Function> = program
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            Item::Function(f) => Some(f),
-            _ => None,
-        })
-        .collect();
-    let mut flags: HashMap<String, Vec<bool>> = funcs
-        .iter()
-        .map(|f| (f.name.norm.clone(), vec![false; f.params.len()]))
-        .collect();
-    loop {
-        let mut changed = false;
-        for f in &funcs {
-            let mut vars: HashSet<String> = f
-                .params
-                .iter()
-                .zip(&flags[&f.name.norm])
-                .filter(|(_, s)| **s)
-                .map(|(p, _)| p.name.norm.clone())
-                .collect();
-            let mut calls = Vec::new();
-            let mut copy = (*f).clone();
-            let mut c = Collect {
-                vars: &mut vars,
-                calls: &mut calls,
-            };
-            walk::walk_function(&mut c, &mut copy);
-            for (callee, k) in calls {
-                if let Some(v) = flags.get_mut(&callee) {
-                    if k < v.len() && !v[k] {
-                        v[k] = true;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            return flags;
-        }
-    }
-}
-
-/// The calls of one function that pass what may be a view with steps.
-struct Collect<'a> {
-    vars: &'a mut HashSet<String>,
-    calls: &'a mut Vec<(String, usize)>,
-}
-
-impl VisitMut for Collect<'_> {
-    fn stmt(&mut self, s: &mut Stmt) {
-        if let StmtKind::Context { each: Some(fe), .. } = &s.kind {
-            if maybe_strided(&fe.array, self.vars) {
-                self.vars.insert(fe.item.norm.clone());
-            }
-        }
-        walk::walk_stmt(self, s);
-    }
-
-    fn expr(&mut self, e: &mut Expr) {
-        match &e.kind {
-            ExprKind::Call { callee, args } => {
-                for (k, a) in args.iter().enumerate() {
-                    if maybe_strided(a, self.vars) {
-                        self.calls.push((callee.norm.clone(), k));
-                    }
-                }
-            }
-            ExprKind::MethodCall {
-                receiver,
-                method,
-                args,
-            } => {
-                // `x.f(args)` is `f(x, args)` (R85).
-                for (k, a) in std::iter::once(&**receiver).chain(args).enumerate() {
-                    if maybe_strided(a, self.vars) {
-                        self.calls.push((method.norm.clone(), k));
-                    }
-                }
-            }
-            _ => {}
-        }
-        walk::walk_expr(self, e);
-    }
-}
 
 /// A view range's length when it is known when compiling: a constant
 /// length, or for `for all` (`counted` false), a constant start in a
@@ -128,17 +33,6 @@ fn known_length(
     match (first, size) {
         (Some(s), Some(n)) if (0..=n).contains(&s) => u64::try_from(n - s).ok(),
         _ => None,
-    }
-}
-
-/// May `e` be an array with steps of its own?
-fn maybe_strided(e: &Expr, vars: &HashSet<String>) -> bool {
-    match &e.kind {
-        ExprKind::View { base, rest, .. } => !rest.is_empty() || maybe_strided(base, vars),
-        ExprKind::Name(n) => vars.contains(&n.norm),
-        ExprKind::Index { base, .. } => vars.contains(&base.norm),
-        ExprKind::Element { base, .. } => maybe_strided(base, vars),
-        _ => false,
     }
 }
 
@@ -214,32 +108,23 @@ impl<'p> Cg<'p> {
     }
 
     /// Why the ranges prove bracket `k` of the view at `span` inside its
-    /// dimension, if they do (R100): (its start or index, its length).
+    /// dimension, if they do (R100): (its start or index, its length), as
+    /// the IR records it.
     fn range_proofs(&self, span: Span, k: usize) -> (Option<String>, Option<String>) {
-        self.view_proofs
-            .get(&(span.file, span.line, span.col, k))
+        self.ir
+            .view_proofs
+            .get(&(span, k))
             .cloned()
             .unwrap_or((None, None))
     }
 
-    /// `base[start for length]...`: a pointer into the array, and a length
-    /// and a step for each dimension the view keeps, each bracket checked
-    /// when the view is made (L1001). The brackets are evaluated first, in
-    /// order, then checked in order, as in the VM.
-    pub(super) fn view(
-        &mut self,
-        base: &'p Expr,
-        start: &'p Expr,
-        length: Option<&'p Expr>,
-        rest: &'p [ViewPart],
-        span: Span,
-    ) -> CR<ArrRef> {
-        let b = self.arr(base)?;
-        // (start, `None` for an index, `Some(None)` for `for all`).
-        let mut brackets: Vec<(&'p Expr, Option<Option<&'p Expr>>)> = vec![(start, Some(length))];
-        for p in rest {
-            brackets.push((&p.start, p.length.as_ref().map(|l| l.as_ref())));
-        }
+    /// A view of the array `b` (`x`, its view instruction): a pointer into
+    /// the array, and a length and a step for each dimension the view
+    /// keeps, each bracket checked when the view is made (L1001). The base
+    /// was evaluated first; the brackets are evaluated next, in order, then
+    /// checked in order, as in the VM.
+    pub(super) fn view(&mut self, b: ArrRef, brackets: &[places::Bracket], x: X) -> CR<ArrRef> {
+        let span = self.sp(x);
         if brackets.len() > b.dims.len() {
             return Err(unsupported(
                 span,
@@ -248,19 +133,19 @@ impl<'p> Cg<'p> {
         }
         // Known when compiling: the starts and lengths, and the array's.
         let mut known = Vec::new();
-        for (s, l) in &brackets {
-            let first = self.const_position(s)?;
+        for (s, l) in brackets {
+            let first = self.const_position(*s)?;
             let count = match l {
-                Some(Some(l)) => self.const_position(l)?,
+                Some(Some(l)) => self.const_position(*l)?,
                 _ => None,
             };
             known.push((first, count));
         }
         let mut slots = Vec::new();
-        for (s, l) in &brackets {
-            let st = self.int_operand(s)?;
+        for (s, l) in brackets {
+            let st = self.int_operand(*s)?;
             let ln = match l {
-                Some(Some(l)) => Some(self.int_operand(l)?),
+                Some(Some(l)) => Some(self.int_operand(*l)?),
                 _ => None,
             };
             slots.push((st, ln));
@@ -273,6 +158,7 @@ impl<'p> Cg<'p> {
         let mut dims = Vec::new();
         let mut kept = Vec::new();
         for (k, (&(s_expr, l), &(st, ln))) in brackets.iter().zip(&slots).enumerate() {
+            let s_span = self.sp(s_expr);
             let (first, count) = known[k];
             let size = match b.dims[k] {
                 DimV::K(n) => Some(n as i128),
@@ -292,7 +178,7 @@ impl<'p> Cg<'p> {
                         _ => start_proof,
                     };
                     match proof {
-                        Some(reason) => self.omit("L1001 view index", s_expr.span, reason),
+                        Some(reason) => self.omit("L1001 view index", s_span, reason),
                         None => {
                             let msg = format!("index {} is outside 0..{}", ph('d', 0), ph('d', 1));
                             let d = Diagnostic::error("L1001", span, msg);
@@ -315,7 +201,7 @@ impl<'p> Cg<'p> {
                         _ => start_proof,
                     };
                     match proof {
-                        Some(reason) => self.omit("L1001 view start", s_expr.span, reason),
+                        Some(reason) => self.omit("L1001 view start", s_span, reason),
                         None => {
                             let outside = format!(
                                 "a view starts at {}, outside 0..{}",
@@ -393,7 +279,7 @@ impl<'p> Cg<'p> {
             dims.push(b.dims[k]);
             kept.push(steps[k]);
         }
-        let natural = rest.is_empty() && b.steps.is_none();
+        let natural = brackets.len() == 1 && b.steps.is_none();
         Ok(ArrRef {
             base: ABase::Via(ptr),
             elem: b.elem,
@@ -404,12 +290,7 @@ impl<'p> Cg<'p> {
 
     /// The type of a view's range length: known when it is a constant, or
     /// for `for all`, when the start and the dimension are.
-    pub(super) fn view_length_ty(
-        &mut self,
-        start: &Expr,
-        length: Option<&Expr>,
-        dim: Dim,
-    ) -> CR<Dim> {
+    pub(super) fn view_length_ty(&mut self, start: X, length: Option<X>, dim: Dim) -> CR<Dim> {
         let first = self.const_position(start)?;
         let count = match length {
             Some(l) => self.const_position(l)?,
@@ -601,34 +482,40 @@ impl<'p> Cg<'p> {
         })
     }
 
-    /// `view := value;` (R84, R113): the value first, then the view (its
-    /// brackets checked), then the store into the view's array, in place.
-    /// A value read from the same variable may overlap the view, so it is
-    /// copied apart first, into room as large as the whole variable.
-    pub(super) fn assign_view(&mut self, target: &'p Expr, value: &'p Expr) -> CR<()> {
-        let span = target.span;
-        if let ExprKind::Call { callee, .. } = &value.kind {
-            if callee.norm == "read_file" {
-                return Err(unsupported(
-                    value.span,
-                    "`read_file` into a view is not supported natively yet",
-                ));
-            }
+    /// `view := value;` (R84, R113, an IR `ViewStore`): the value first,
+    /// then the view (its brackets checked), then the store into the
+    /// view's array, in place. A value read from the same variable may
+    /// overlap the view, so it is copied apart first, into room as large
+    /// as the whole variable.
+    pub(super) fn assign_view(&mut self, at: X) -> CR<()> {
+        let span = self.sp(at);
+        let value = self.arg(at, 0);
+        if let Op::FillLike | Op::FitLike = self.op(value) {
+            return self.assign_list(at, value);
+        }
+        if let Op::CallBuiltin(ir::Builtin::ReadFile, _) = self.op(value) {
+            return Err(unsupported(
+                self.sp(value),
+                "`read_file` into a view is not supported natively yet",
+            ));
         }
         if !self.is_array(value)? && self.shape(value)? != Shape::Scalar {
-            return Err(unsupported(value.span, "an array is needed here"));
+            return Err(unsupported(self.sp(value), "an array is needed here"));
         }
         let mut src = self.text_source(value)?;
-        let same = matches!((root(value), root(target)), (Some(a), Some(b)) if a.norm == b.norm);
+        let Op::ViewStore(target, ..) = *self.op(at) else {
+            unreachable!("a view store")
+        };
+        let same = self.root_slot(value) == Some(target);
         if let (true, Source::Arr(r)) = (same, &src) {
             let r = r.clone();
-            let room = match self.var(root(target).expect("a variable"))?.var {
+            let room = match self.var(target)?.var {
                 Var::Array(whole) => whole.fixed_dims().map(|d| d.iter().product::<u64>()),
                 _ => r.fixed_dims().map(|d| d.iter().product::<u64>()),
             };
             let Some(room) = room else {
                 return Err(unsupported(
-                    value.span,
+                    self.sp(value),
                     "assigning a view part of the same array is not supported natively here yet",
                 ));
             };
@@ -644,7 +531,7 @@ impl<'p> Cg<'p> {
             self.untag(old);
             src = Source::Arr(apart);
         }
-        let dst = self.arr(target)?;
+        let dst = self.view_place(at)?;
         self.store_source(src, &dst, span)
     }
 

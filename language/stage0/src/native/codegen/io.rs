@@ -55,14 +55,14 @@ impl<'p> Cg<'p> {
     }
 
     /// A process built-in as a statement.
-    pub(super) fn io_statement(&mut self, callee: &Name, args: &'p [Expr], span: Span) -> CR<()> {
-        let arg = &args[0];
-        match callee.norm.as_str() {
-            "write_output" | "write_error" => self.io_write(callee.norm == "write_error", arg),
+    pub(super) fn io_statement(&mut self, name: &str, args: &[X], span: Span) -> CR<()> {
+        let arg = args[0];
+        match name {
+            "write_output" | "write_error" => self.io_write(name == "write_error", arg),
             "close_file" => {
                 let v = self.expr(arg)?;
                 if v.sc != Sc::Int {
-                    return Err(unsupported(arg.span, "a file is a whole number"));
+                    return Err(unsupported(self.sp(arg), "a file is a whole number"));
                 }
                 self.a.mov_rr(W64, Rcx, Rax);
                 let close = self.io_routine(|io| io.close);
@@ -75,9 +75,9 @@ impl<'p> Cg<'p> {
 
     /// `write_output(value)` or `write_error(value)`: bytes or text (every
     /// item, as it is), a character or a byte, or a number in decimal.
-    fn io_write(&mut self, error: bool, arg: &'p Expr) -> CR<()> {
-        if let ExprKind::Holes { parts, .. } = &arg.kind {
-            return self.holes_write(error, parts);
+    fn io_write(&mut self, error: bool, arg: X) -> CR<()> {
+        if let Op::Holes(_) = self.op(arg) {
+            return self.holes_write(error, arg);
         }
         if self.shape(arg)? == Shape::Array {
             let (p, n) = self.bytes_arg(arg)?;
@@ -117,7 +117,7 @@ impl<'p> Cg<'p> {
             }
             other => {
                 return Err(unsupported(
-                    arg.span,
+                    self.sp(arg),
                     format!(
                         "`write_output` takes bytes, text, a character, or a number, not {}",
                         other.describe()
@@ -131,10 +131,10 @@ impl<'p> Cg<'p> {
     /// Bytes or text as (slot holding its address, slot holding its
     /// length): every item of a one-dimensional `bits8` or character array
     /// or view (padding too), or a single character or byte.
-    pub(super) fn bytes_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
-        if let ExprKind::Holes { parts, cap } = &e.kind {
+    pub(super) fn bytes_arg(&mut self, e: X) -> CR<(Loc, Loc)> {
+        if let Op::Holes(id) = *self.op(e) {
             // Taken exactly, as the parts filled it (LN-253).
-            let (r, used) = self.holes_value(parts, *cap, e.span)?;
+            let (r, used) = self.holes_value(e, id)?;
             let p = self.temp();
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
@@ -145,11 +145,11 @@ impl<'p> Cg<'p> {
             let r = self.arr(e)?;
             if !matches!(r.elem, Sc::Char | Sc::Bits(8)) || r.dims.len() != 1 {
                 return Err(unsupported(
-                    e.span,
+                    self.sp(e),
                     "bytes (`bits8`) or text are needed here",
                 ));
             }
-            self.needs_rows(&r, e.span, "writing")?;
+            self.needs_rows(&r, self.sp(e), "writing")?;
             self.addr_of(Rcx, r.base);
             self.a.store(W64, p.mem(0), Rcx);
             self.dim(Rdx, r.dims[0]);
@@ -158,7 +158,7 @@ impl<'p> Cg<'p> {
             let v = self.expr(e)?;
             if !matches!(v.sc, Sc::Char | Sc::Bits(0) | Sc::Bits(8)) {
                 return Err(unsupported(
-                    e.span,
+                    self.sp(e),
                     "bytes (`bits8`) or text are needed here",
                 ));
             }
@@ -176,30 +176,32 @@ impl<'p> Cg<'p> {
     /// built in `dest` (or a temporary).
     pub(super) fn io_obj_call(
         &mut self,
-        callee: &Name,
-        args: &'p [Expr],
+        norm: &str,
+        args: &[X],
         span: Span,
         dest: Option<ABase>,
     ) -> CR<Called> {
-        let norm = callee.norm.as_str();
         let ty = crate::builtins::typed_result(norm).expect("a typed built-in");
         let sc = self.io_type(ty, span)?;
         // The arguments first, in order, as the VM evaluates them.
         let t = self.temp();
         let path = if matches!(norm, "open_file" | "create_file" | "append_file") {
-            Some(self.bytes_arg(&args[0])?)
+            Some(self.bytes_arg(args[0])?)
         } else if norm == "current_folder" {
             None
         } else {
-            let v = self.expr(&args[0])?;
+            let v = self.expr(args[0])?;
             if v.sc != Sc::Int {
-                return Err(unsupported(args[0].span, "a whole number is needed here"));
+                return Err(unsupported(
+                    self.sp(args[0]),
+                    "a whole number is needed here",
+                ));
             }
             self.a.store(W64, t.mem(0), Rax);
             None
         };
         let bytes = if norm == "write_file" {
-            Some(self.bytes_arg(&args[1])?)
+            Some(self.bytes_arg(args[1])?)
         } else {
             None
         };
@@ -323,10 +325,14 @@ impl<'p> Cg<'p> {
     /// of this call site's own (static memory: no recursion, R5, and a view
     /// is read where it is written, so the buffer's last view is no longer
     /// read when the call site runs again).
-    pub(super) fn io_argument(&mut self, args: &'p [Expr], span: Span) -> CR<ArrRef> {
-        let v = self.expr(&args[0])?;
+    pub(super) fn io_argument(&mut self, args: &[X], x: X) -> CR<ArrRef> {
+        let span = self.sp(x);
+        let v = self.expr(args[0])?;
         if v.sc != Sc::Int {
-            return Err(unsupported(args[0].span, "a whole number is needed here"));
+            return Err(unsupported(
+                self.sp(args[0]),
+                "a whole number is needed here",
+            ));
         }
         let t = self.temp();
         self.a.store(W64, t.mem(0), Rax);
@@ -341,7 +347,7 @@ impl<'p> Cg<'p> {
         let d = Diagnostic::error("L1001", span, msg)
             .with_help("argument positions count from 0; check `argument_count()` first");
         let fail = self.rt.fail;
-        if !self.proved(Obligation::Argument, "L1001 argument", span) {
+        if !self.proved_at(x, CheckKind::Index, "L1001 argument") {
             // r8 holds the count when the stub is reached.
             let missing = self.stub(&d, fail, vec![Pre::Load(Rdx, t)]);
             let count = self.io_routine(|io| io.arg_count);

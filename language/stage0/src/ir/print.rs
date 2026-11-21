@@ -201,7 +201,7 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
         Op::LogicStart(_, t) | Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) => {
             with(format!("-> {t}"))
         }
-        Op::Call(f, _) => with(ir.funcs[*f as usize].name.clone()),
+        Op::Call(f, _, _) => with(ir.funcs[*f as usize].name.clone()),
         Op::CallBuiltin(b, _) => with(builtin_name(*b)),
         Op::Check(id) | Op::Fail(id) | Op::FallOff(id) => {
             let f = &ir.failures[*id as usize];
@@ -270,7 +270,8 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
     }
 }
 
-fn builtin_name(b: super::Builtin) -> String {
+/// A built-in's name, as written.
+pub fn builtin_name(b: super::Builtin) -> String {
     use super::Builtin as B;
     match b {
         B::ReadFile => "read_file".into(),

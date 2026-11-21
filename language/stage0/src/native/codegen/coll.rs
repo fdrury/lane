@@ -46,40 +46,6 @@ fn coll_bytes(ct: &CollTy, cap: u64) -> u64 {
     ITEMS as u64 + items + values
 }
 
-/// Does any statement in `stmts` mention `norm`?
-fn stmts_mention(stmts: &[Stmt], norm: &str) -> bool {
-    let init = |i: &Init| match i {
-        Init::Expr(e) | Init::Fill { value: e, .. } => mentions(e, norm),
-        Init::List { .. } => true,
-    };
-    let opt = |e: &Option<Expr>| e.as_ref().is_some_and(|e| mentions(e, norm));
-    stmts.iter().any(|s| match &s.kind {
-        StmtKind::Decl(d) => init(d.value()) || d.dims.iter().any(|e| mentions(e, norm)),
-        StmtKind::Assign { target, value } => mentions(target, norm) || mentions(value, norm),
-        StmtKind::AssignList { target, init: i } => mentions(target, norm) || init(i),
-        StmtKind::Call(e) | StmtKind::Discard(e) => mentions(e, norm),
-        StmtKind::Return { value, cond } => opt(value) || opt(cond),
-        StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => opt(cond),
-        StmtKind::Context {
-            each,
-            arms,
-            default,
-            ..
-        } => {
-            each.as_ref().is_some_and(|fe| mentions(&fe.array, norm))
-                || arms
-                    .iter()
-                    .any(|a| mentions(&a.cond, norm) || stmts_mention(&a.body.stmts, norm))
-                || default
-                    .as_ref()
-                    .is_some_and(|d| stmts_mention(&d.stmts, norm))
-        }
-        StmtKind::On {
-            value, branches, ..
-        } => mentions(value, norm) || branches.iter().any(|b| stmts_mention(&b.body.stmts, norm)),
-    })
-}
-
 impl<'p> Cg<'p> {
     // ----- named text types (R95) -------------------------------------------
 
@@ -109,12 +75,12 @@ impl<'p> Cg<'p> {
     }
 
     /// Evaluate text (or another single value) for storing.
-    pub(super) fn text_source(&mut self, e: &'p Expr) -> CR<Source> {
+    pub(super) fn text_source(&mut self, e: X) -> CR<Source> {
         if self.is_array(e)? {
             return Ok(Source::Arr(self.arr(e)?));
         }
         if self.shape(e)? != Shape::Scalar {
-            return Err(unsupported(e.span, "text is needed here"));
+            return Err(unsupported(self.sp(e), "text is needed here"));
         }
         let v = self.expr(e)?;
         let t = self.temp();
@@ -157,7 +123,7 @@ impl<'p> Cg<'p> {
     /// Fit the value of `e` into `n` characters at `dst` (VM: `fit_text`):
     /// shorter text is padded with spaces, a single character is a text of
     /// one, and longer text stops (L1011), never truncated.
-    pub(super) fn fit_text(&mut self, dst: ABase, n: u32, e: &'p Expr, span: Span) -> CR<()> {
+    pub(super) fn fit_text(&mut self, dst: ABase, n: u32, e: X, span: Span) -> CR<()> {
         let src = self.text_source(e)?;
         self.fit_source(dst, n, src, span)
     }
@@ -214,26 +180,22 @@ impl<'p> Cg<'p> {
 
     /// `variable name__wire_name := ...;` (or an array of them): an array
     /// of characters whose last size is the type's.
-    pub(super) fn decl_named_text(&mut self, d: &'p Decl, n: u32) -> CR<()> {
-        let mut dims = Vec::new();
-        for dim in &d.dims {
-            dims.push(self.const_dim(dim)?);
-        }
+    pub(super) fn decl_named_text(&mut self, d: &stmts::DeclView<'p>, n: u32) -> CR<()> {
+        let dims = self.const_dims(d.info)?;
         let mut full = dims.clone();
         full.push(n as u64);
         let r = self.alloc_array(Sc::Char, &full, d.span)?;
         // Declared with no value (R112): assigned before it is read, so
         // its storage is not written here.
-        if !d.no_value {
-            self.init_named_text(r.base, &dims, n, d.value(), d.span)?;
+        if !d.info.no_value {
+            self.init_named_text(r.base, &dims, n, &d.init, d.span)?;
         }
         let global = self.f.is_init;
         self.declare(
-            &d.name,
+            d.slot,
             VarInfo {
                 var: Var::Array(r),
                 global,
-                read_only: false,
                 konst: None,
             },
         );
@@ -248,20 +210,21 @@ impl<'p> Cg<'p> {
         base: ABase,
         dims: &[u64],
         n: u32,
-        init: &'p Init,
+        init: &IInit,
         span: Span,
     ) -> CR<()> {
         match init {
-            Init::Expr(e) if dims.is_empty() => self.fit_text(base, n, e, span),
-            Init::Expr(e) => {
+            IInit::Expr(e) if dims.is_empty() => self.fit_text(base, n, *e, span),
+            IInit::Expr(e) => {
+                let e = *e;
                 // An array of texts of the same sizes.
                 if !self.is_array(e)? {
-                    return Err(unsupported(e.span, "an array is needed here"));
+                    return Err(unsupported(self.sp(e), "an array is needed here"));
                 }
                 let src = self.arr(e)?;
                 if !matches!(src.dims.last(), Some(DimV::K(m)) if *m == n as u64) {
                     return Err(unsupported(
-                        e.span,
+                        self.sp(e),
                         "an array of named text starts from texts of the same type",
                     ));
                 }
@@ -275,11 +238,11 @@ impl<'p> Cg<'p> {
                 };
                 self.copy_array(&src, &dst, span, StoreMode::Declare)
             }
-            Init::Fill { value, .. } => {
+            IInit::Fill { value, .. } => {
                 // Every element is the value, fitted (VM: `MakeFill`).
                 let count: u64 = dims.iter().product();
                 let one = self.temp_array(Sc::Char, &[n as u64], span)?;
-                self.fit_text(one.base, n, value, span)?;
+                self.fit_text(one.base, n, *value, span)?;
                 let top = self.a.new_label();
                 self.addr_of(Rdi, base);
                 self.imm(R8, count as i64);
@@ -291,7 +254,7 @@ impl<'p> Cg<'p> {
                 self.a.jcc(Cond::Ne, top);
                 Ok(())
             }
-            Init::List { .. } => {
+            IInit::List { .. } => {
                 let mut index = 0u64;
                 self.text_list(base, dims, n, init, span, &mut index)
             }
@@ -303,12 +266,12 @@ impl<'p> Cg<'p> {
         base: ABase,
         dims: &[u64],
         n: u32,
-        init: &'p Init,
+        init: &IInit,
         span: Span,
         index: &mut u64,
     ) -> CR<()> {
         match init {
-            Init::List { items, open, .. } => {
+            IInit::List { items, open } => {
                 if dims.is_empty() || items.len() as u64 != dims[0] {
                     return Err(unsupported(
                         *open,
@@ -320,14 +283,14 @@ impl<'p> Cg<'p> {
                 }
                 Ok(())
             }
-            Init::Expr(e) if dims.is_empty() => {
+            IInit::Expr(e) if dims.is_empty() => {
                 let at = self.offset_base(base, (*index * n as u64) as u32);
-                self.fit_text(at, n, e, span)?;
+                self.fit_text(at, n, *e, span)?;
                 *index += 1;
                 Ok(())
             }
             other => Err(unsupported(
-                other.span(),
+                self.init_span(other),
                 "the initializer does not match the array's shape",
             )),
         }
@@ -336,16 +299,20 @@ impl<'p> Cg<'p> {
     // ----- views (R84) --------------------------------------------------------
 
     /// A whole number operand (a view's start or length) into a slot.
-    pub(super) fn int_operand(&mut self, e: &'p Expr) -> CR<Loc> {
+    pub(super) fn int_operand(&mut self, e: X) -> CR<Loc> {
         if self.is_array(e)? {
             self.arr(e)?;
-            return Err(trap("L1010", e.span, "expected a number, found a array"));
+            return Err(trap(
+                "L1010",
+                self.sp(e),
+                "expected a number, found a array",
+            ));
         }
         let v = self.expr(e)?;
         if v.sc != Sc::Int {
             return Err(trap(
                 "L1010",
-                e.span,
+                self.sp(e),
                 format!("expected a number, found a {}", v.sc.kind()),
             ));
         }
@@ -356,35 +323,20 @@ impl<'p> Cg<'p> {
 
     // ----- language methods (R85, R92, 10.6) -------------------------------------
 
-    /// The language-provided method a method call names, if any.
-    pub(super) fn lang_method(&self, e: &Expr) -> Option<Method> {
-        match &e.kind {
-            ExprKind::MethodCall { method, .. } => self.lang_method_name(method),
-            _ => None,
-        }
-    }
-
-    pub(super) fn lang_method_name(&self, method: &Name) -> Option<Method> {
-        if self.fn_index.contains_key(&method.norm) {
-            return None;
-        }
-        Method::find(&method.norm)
-    }
-
     /// What a language method gives: a flag, or a nullable value.
-    pub(super) fn lang_shape(&mut self, m: Method, receiver: &Expr) -> CR<Shape> {
+    pub(super) fn lang_shape(&mut self, m: Method, receiver: Recv) -> CR<Shape> {
         Ok(match m {
             Method::StartsWith | Method::Contains => Shape::Scalar,
             Method::Find | Method::FindLast | Method::ParseInteger | Method::IndexOf => {
                 Shape::Obj(self.nullable(Sc::Int))
             }
             Method::Add | Method::WithoutFirst | Method::WithoutLast => {
-                match self.shape(receiver)? {
+                match self.recv_shape(receiver)? {
                     Shape::Coll(c) => Shape::Coll(c),
                     _ => Shape::Scalar,
                 }
             }
-            Method::First | Method::Last => match self.shape(receiver)? {
+            Method::First | Method::Last => match self.recv_shape(receiver)? {
                 Shape::Coll(c) => Shape::Obj(self.nullable(match c.kind {
                     CollKind::Map => c.value,
                     _ => c.item,
@@ -394,42 +346,31 @@ impl<'p> Cg<'p> {
         })
     }
 
-    fn method_parts(e: &'p Expr) -> (&'p Expr, &'p Name, &'p [Expr]) {
-        match &e.kind {
-            ExprKind::MethodCall {
-                receiver,
-                method,
-                args,
-            } => (receiver, method, args),
-            _ => unreachable!("a method call"),
-        }
-    }
-
     /// A language method's nullable result, written to `dest` (or to a new
     /// temporary).
-    pub(super) fn lang_obj(&mut self, e: &'p Expr, dest: Option<ABase>) -> CR<ObjRef> {
-        let (receiver, method, args) = Self::method_parts(e);
-        let m = self.lang_method_name(method).expect("a language method");
+    pub(super) fn lang_obj(&mut self, e: X, dest: Option<ABase>) -> CR<ObjRef> {
+        let span = self.sp(e);
+        let (receiver, m, args) = self.method_parts(e);
         let Shape::Obj(want) = self.lang_shape(m, receiver)? else {
             return Err(unsupported(
-                e.span,
-                format!("`{}` gives no nullable value here", method.text),
+                span,
+                format!("`{}` gives no nullable value here", m.name()),
             ));
         };
         let dest = match dest {
             Some(d) => d,
-            None => ABase::At(self.temp_obj(want, e.span)?),
+            None => ABase::At(self.temp_obj(want, span)?),
         };
         match m {
             Method::Find | Method::FindLast | Method::ParseInteger => {
-                self.text_method(m, receiver, args, dest)?
+                self.text_method(m, receiver, &args, dest, span)?
             }
             Method::IndexOf => {
-                let c = self.coll(receiver)?;
-                self.index_of(&c, &args[0], dest, e.span)?;
+                let c = self.recv_coll(receiver, span)?;
+                self.index_of(&c, args[0], dest, span)?;
             }
             Method::First | Method::Last => {
-                let c = self.coll(receiver)?;
+                let c = self.recv_coll(receiver, span)?;
                 self.coll_end(&c, m == Method::Last, dest);
             }
             Method::StartsWith
@@ -448,12 +389,13 @@ impl<'p> Cg<'p> {
 
     /// A language method's value in rax: `starts_with`, or a nullable
     /// result known to be present (R82).
-    pub(super) fn lang_value(&mut self, e: &'p Expr) -> CR<Val> {
-        let (receiver, method, args) = Self::method_parts(e);
-        match self.lang_method_name(method).expect("a language method") {
+    pub(super) fn lang_value(&mut self, e: X) -> CR<Val> {
+        let span = self.sp(e);
+        let (receiver, m, args) = self.method_parts(e);
+        match m {
             Method::StartsWith => {
-                let (tp, tn) = self.text_arg_with(receiver, false)?;
-                let (pp, pn) = self.text_arg(&args[0])?;
+                let (tp, tn) = self.recv_text(receiver, false, span)?;
+                let (pp, pn) = self.text_arg(args[0])?;
                 self.a.load(W64, Rcx, tp.mem(0));
                 self.a.load(W64, Rdx, tn.mem(0));
                 self.a.load(W64, R8, pp.mem(0));
@@ -462,18 +404,18 @@ impl<'p> Cg<'p> {
                 Ok(Val::of(Sc::Bool))
             }
             Method::Contains => {
-                let c = self.coll(receiver)?;
-                self.contains(&c, &args[0], e.span)?;
+                let c = self.recv_coll(receiver, span)?;
+                self.contains(&c, args[0], span)?;
                 Ok(Val::of(Sc::Bool))
             }
             Method::Add | Method::WithoutFirst | Method::WithoutLast => Err(unsupported(
-                e.span,
-                format!("`{}` gives a collection", method.text),
+                span,
+                format!("`{}` gives a collection", m.name()),
             )),
             _ => {
                 let o = self.lang_obj(e, None)?;
                 self.addr_of(Rax, o.base);
-                self.load_value(o.sc, e.span)
+                self.load_value(o.sc, span)
             }
         }
     }
@@ -484,17 +426,18 @@ impl<'p> Cg<'p> {
     fn text_method(
         &mut self,
         m: Method,
-        receiver: &'p Expr,
-        args: &'p [Expr],
+        receiver: Recv,
+        args: &[X],
         dest: ABase,
+        span: Span,
     ) -> CR<()> {
         // `find_last` searches back from the last character that is data;
         // the others read the text from its start only as far as they need.
-        let (tp, tn) = self.text_arg_with(receiver, m == Method::FindLast)?;
+        let (tp, tn) = self.recv_text(receiver, m == Method::FindLast, span)?;
         let (value, status) = (self.temp(), self.temp());
 
         if m != Method::ParseInteger {
-            let (pp, pn) = self.text_arg(&args[0])?;
+            let (pp, pn) = self.text_arg(args[0])?;
             self.a.load(W64, Rcx, tp.mem(0));
             self.a.load(W64, Rdx, tn.mem(0));
             self.a.load(W64, R8, pp.mem(0));
@@ -568,7 +511,7 @@ impl<'p> Cg<'p> {
         let fields: Option<Vec<String>> = names::unit(&name.norm)
             .and_then(names::collection)
             .and_then(|(_, inner)| self.record_decls.get(inner))
-            .map(|r| r.fields.iter().map(|f| f.name.norm.clone()).collect());
+            .map(|r| r.fields.iter().map(|(f, _)| f.norm.clone()).collect());
         let Some(keys) = crate::collections::sort_keys(order, fields.as_deref()) else {
             return ct;
         };
@@ -604,41 +547,33 @@ impl<'p> Cg<'p> {
         }
     }
 
-    pub(super) fn is_coll_name(&self, n: &Name) -> bool {
-        self.coll_ty_of(n).is_some()
-    }
-
-    pub(super) fn coll_ty_of(&self, n: &Name) -> Option<CollTy> {
-        match self.lookup(n).map(|v| &v.var) {
-            Some(Var::Coll(c)) => Some(c.ty),
-            _ => None,
-        }
-    }
-
     /// A collection: a variable, or a call's result (in a temporary).
-    pub(super) fn coll(&mut self, e: &'p Expr) -> CR<CollRef> {
-        let not = || unsupported(e.span, "a collection is needed here");
-        if let Some(m) = self.lang_method(e).filter(|m| m.gives_collection()) {
-            // `q.add(x)` elsewhere than `q := q.add(x);`: a changed copy.
-            let (receiver, _, args) = Self::method_parts(e);
-            let src = self.coll(receiver)?;
-            if src.cap.is_none() {
-                return Err(unsupported(
-                    e.span,
-                    "natively, a collection parameter is changed through a copy: \
-                     `variable c[8] := q;`, then `c := c.add(item);`",
-                ));
+    pub(super) fn coll(&mut self, e: X) -> CR<CollRef> {
+        let span = self.sp(e);
+        let not = || unsupported(span, "a collection is needed here");
+        if let Op::MethodAt(..) | Op::MethodTop(..) = self.op(e) {
+            let (receiver, m, args) = self.method_parts(e);
+            if m.gives_collection() {
+                // `q.add(x)` elsewhere than `q := q.add(x);`: a changed copy.
+                let src = self.recv_coll(receiver, span)?;
+                if src.cap.is_none() {
+                    return Err(unsupported(
+                        span,
+                        "natively, a collection parameter is changed through a copy: \
+                         `variable c[8] := q;`, then `c := c.add(item);`",
+                    ));
+                }
+                let copy = self.coll_snapshot(&src, span)?;
+                self.coll_change(&copy, m, &args, span)?;
+                return Ok(copy);
             }
-            let copy = self.coll_snapshot(&src, e.span)?;
-            self.coll_change(&copy, m, args, e.span)?;
-            return Ok(copy);
         }
-        match &e.kind {
-            ExprKind::Name(n) => match self.var(n)?.var {
+        match *self.op(e) {
+            Op::Load(slot) => match self.var(slot)?.var {
                 Var::Coll(c) => Ok(c),
                 _ => Err(not()),
             },
-            ExprKind::Call { .. } | ExprKind::MethodCall { .. } => {
+            Op::Call(..) | Op::MethodAt(..) | Op::MethodTop(..) => {
                 match self.user_call(e, None)? {
                     Some(Called::Coll(c)) => Ok(c),
                     _ => Err(not()),
@@ -705,37 +640,35 @@ impl<'p> Cg<'p> {
 
     /// `variable q__point_queue[256] := {};`, with listed items, or from
     /// another collection.
-    pub(super) fn decl_coll(&mut self, d: &'p Decl, ct: CollTy) -> CR<()> {
-        if d.dims.len() != 1 {
+    pub(super) fn decl_coll(&mut self, d: &stmts::DeclView<'p>, ct: CollTy) -> CR<()> {
+        if d.info.dims.len() != 1 {
             return Err(unsupported(d.span, "a collection takes one capacity"));
         }
-        let cap = self.const_dim(&d.dims[0])?;
+        let cap = self.const_dims(d.info)?[0];
         let loc = self.alloc(coll_bytes(&ct, cap), 8, d.span)?;
         let c = CollRef {
             base: ABase::At(loc),
             ty: ct,
             cap: Some(cap),
         };
-        match d.value() {
-            Init::List { items, .. } => {
+        let IInit::Expr(value) = d.init else {
+            unreachable!("a collection's starting value")
+        };
+        match *self.op(value) {
+            Op::MakeCollection(..) => {
                 self.coll_clear(&c, cap);
-                for item in items {
-                    let Init::Expr(e) = item else {
-                        return Err(unsupported(item.span(), "items are single values"));
-                    };
-                    self.coll_add(&c, e, d.span)?;
+                // Its capacity, then its items.
+                for item in self.argv(value).into_iter().skip(1) {
+                    self.coll_add(&c, item, d.span)?;
                 }
             }
-            Init::Expr(e) => {
-                let direct = match &e.kind {
-                    ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
-                        match self.fn_index.get(&callee.norm) {
-                            Some(&idx) => {
-                                self.ensure_fn(idx, true)?;
-                                self.funcs[idx].result == Some(Ty::C(ct, Some(cap)))
-                            }
-                            None => false,
-                        }
+            Op::CopyCollection(_) => {
+                let e = self.arg(value, 1);
+                let direct = match *self.op(e) {
+                    Op::Call(f, ..) => {
+                        let idx = f as usize;
+                        self.ensure_fn(idx, true)?;
+                        self.funcs[idx].result == Some(Ty::C(ct, Some(cap)))
                     }
                     _ => false,
                 };
@@ -745,7 +678,7 @@ impl<'p> Cg<'p> {
                 } else {
                     if self.shape(e)? != Shape::Coll(ct) {
                         return Err(unsupported(
-                            e.span,
+                            self.sp(e),
                             "a collection starts from a collection of the same items",
                         ));
                     }
@@ -753,20 +686,19 @@ impl<'p> Cg<'p> {
                     self.coll_assign(&src, &c, d.span)?;
                 }
             }
-            Init::Fill { span, .. } => {
+            _ => {
                 return Err(unsupported(
-                    *span,
+                    self.sp(value),
                     "a collection starts empty (`{}`) or with a list of items",
                 ))
             }
         }
         let global = self.f.is_init;
         self.declare(
-            &d.name,
+            d.slot,
             VarInfo {
                 var: Var::Coll(c),
                 global,
-                read_only: false,
                 konst: None,
             },
         );
@@ -783,26 +715,20 @@ impl<'p> Cg<'p> {
 
     /// `a := b;` between collections: the items are copied; `a` keeps its
     /// capacity (L1018 if they don't fit).
-    pub(super) fn assign_coll(
-        &mut self,
-        c: &CollRef,
-        name: &Name,
-        value: &'p Expr,
-        span: Span,
-    ) -> CR<()> {
-        if matches!(&value.kind, ExprKind::Name(n) if n.norm == name.norm) {
+    pub(super) fn assign_coll(&mut self, c: &CollRef, slot: Slot, value: X, span: Span) -> CR<()> {
+        if matches!(self.op(value), Op::Load(s) if *s == slot) {
             return Ok(());
         }
-        if let Some(m) = self.lang_method(value).filter(|m| m.gives_collection()) {
-            let (receiver, _, args) = Self::method_parts(value);
-            if matches!(&receiver.kind, ExprKind::Name(r) if r.norm == name.norm) {
+        if let Op::MethodAt(receiver, m, _) = *self.op(value) {
+            if m.gives_collection() && receiver == slot {
                 // `q := q.add(x);`: changed in place, without a copy (R92).
-                return self.coll_change(c, m, args, value.span);
+                let args = self.argv(value);
+                return self.coll_change(c, m, &args, self.sp(value));
             }
         }
         if self.shape(value)? != Shape::Coll(c.ty) {
             return Err(unsupported(
-                value.span,
+                self.sp(value),
                 "a collection is assigned a collection of the same items",
             ));
         }
@@ -812,12 +738,12 @@ impl<'p> Cg<'p> {
 
     /// `return c;`: the items go to the caller's result slot, a collection
     /// with `c`'s capacity.
-    pub(super) fn ret_coll(&mut self, e: &'p Expr, span: Span) -> CR<()> {
+    pub(super) fn ret_coll(&mut self, e: X, span: Span) -> CR<()> {
         let hidden = self
             .f
             .hidden
             .ok_or_else(|| unsupported(span, "a procedure returns with a bare `return;`"))?;
-        if !self.f.ensures.is_empty() {
+        if self.f.has_ensures {
             return Err(unsupported(
                 span,
                 "`ensures` on a function with a collection result is not supported natively yet",
@@ -826,23 +752,21 @@ impl<'p> Cg<'p> {
         let Shape::Coll(ct) = self.shape(e)? else {
             unreachable!("a collection")
         };
-        if let ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } = &e.kind
-        {
-            if let Some(&idx) = self.fn_index.get(&callee.norm) {
-                self.ensure_fn(idx, true)?;
-                if let Some(Ty::C(_, Some(cap))) = self.funcs[idx].result {
-                    // The callee writes straight into our own result.
-                    self.set_result(Ty::C(ct, Some(cap)), span)?;
-                    self.user_call(e, Some(ABase::Via(hidden)))?;
-                    self.epilogue();
-                    return Ok(());
-                }
+        if let Op::Call(f, ..) = *self.op(e) {
+            let idx = f as usize;
+            self.ensure_fn(idx, true)?;
+            if let Some(Ty::C(_, Some(cap))) = self.funcs[idx].result {
+                // The callee writes straight into our own result.
+                self.set_result(Ty::C(ct, Some(cap)), span)?;
+                self.user_call(e, Some(ABase::Via(hidden)))?;
+                self.epilogue();
+                return Ok(());
             }
         }
         let src = self.coll(e)?;
         let cap = src.cap.ok_or_else(|| {
             unsupported(
-                e.span,
+                self.sp(e),
                 "a collection result needs a capacity known when compiling (return a local \
                  collection)",
             )
@@ -954,7 +878,7 @@ impl<'p> Cg<'p> {
     }
 
     /// The address of a collection's address slot `p`, in a new slot.
-    fn coll_slot(&mut self, c: &CollRef) -> Loc {
+    pub(super) fn coll_slot(&mut self, c: &CollRef) -> Loc {
         let p = self.temp();
         self.addr_of(Rax, c.base);
         self.a.store(W64, p.mem(0), Rax);
@@ -964,7 +888,7 @@ impl<'p> Cg<'p> {
     /// rax = the address of the item at position `at` (a slot), counted in
     /// the collection's own order (a queue's from its head), or of a map's
     /// value there. Uses rcx, rdx, r8.
-    fn slot_addr(&mut self, c: &CollRef, p: Loc, at: Loc, value: bool) {
+    pub(super) fn slot_addr(&mut self, c: &CollRef, p: Loc, at: Loc, value: bool) {
         self.a.load(W64, Rcx, p.mem(0));
         self.a.load(W64, Rax, at.mem(0));
         // A set's or map's sorted items start at `head` and never wrap.
@@ -1109,7 +1033,7 @@ impl<'p> Cg<'p> {
 
     /// `c.add(item)` (VM: `Collection::add`): fit the item; a queue puts
     /// it at the end, a set in its place (once). L1018 when full.
-    pub(super) fn coll_add(&mut self, c: &CollRef, e: &'p Expr, span: Span) -> CR<()> {
+    pub(super) fn coll_add(&mut self, c: &CollRef, e: X, span: Span) -> CR<()> {
         let cap = Self::fixed_cap(c, span)?;
         let item = c.ty.item;
         let t = ABase::At(self.temp_obj(item, span)?);
@@ -1158,9 +1082,9 @@ impl<'p> Cg<'p> {
 
     /// `add(item)`, `without_first()`, or `without_last()` applied to the
     /// collection `c` in place.
-    fn coll_change(&mut self, c: &CollRef, m: Method, args: &'p [Expr], span: Span) -> CR<()> {
+    pub(super) fn coll_change(&mut self, c: &CollRef, m: Method, args: &[X], span: Span) -> CR<()> {
         match m {
-            Method::Add => self.coll_add(c, &args[0], span),
+            Method::Add => self.coll_add(c, args[0], span),
             _ => {
                 self.coll_drop(c, m == Method::WithoutLast);
                 Ok(())
@@ -1244,7 +1168,7 @@ impl<'p> Cg<'p> {
     }
 
     /// `s.index_of(item)`: the item's position in sorted order, or null.
-    fn index_of(&mut self, c: &CollRef, e: &'p Expr, dest: ABase, span: Span) -> CR<()> {
+    fn index_of(&mut self, c: &CollRef, e: X, dest: ABase, span: Span) -> CR<()> {
         let t = ABase::At(self.temp_obj(c.ty.item, span)?);
         self.store_value(t, c.ty.item, e, true, span)?;
         let p = self.coll_slot(c);
@@ -1257,7 +1181,7 @@ impl<'p> Cg<'p> {
     }
 
     /// `s.contains(item)` or `m.contains(key)`: rax = 1 if it is there.
-    fn contains(&mut self, c: &CollRef, e: &'p Expr, span: Span) -> CR<()> {
+    fn contains(&mut self, c: &CollRef, e: X, span: Span) -> CR<()> {
         let t = ABase::At(self.temp_obj(c.ty.item, span)?);
         self.store_value(t, c.ty.item, e, true, span)?;
         let p = self.coll_slot(c);
@@ -1268,13 +1192,7 @@ impl<'p> Cg<'p> {
 
     /// `m[key]` into the nullable value at `dest`: the value, or null if
     /// the key is missing.
-    pub(super) fn map_load(
-        &mut self,
-        c: &CollRef,
-        key: &'p Expr,
-        dest: ABase,
-        span: Span,
-    ) -> CR<()> {
+    pub(super) fn map_load(&mut self, c: &CollRef, key: X, dest: ABase, span: Span) -> CR<()> {
         if c.ty.kind != CollKind::Map {
             return Err(unsupported(span, "only a map is indexed with a key"));
         }
@@ -1307,13 +1225,7 @@ impl<'p> Cg<'p> {
     /// `m[key] := value;` (VM: `Collection::set`): the value, then the
     /// key, each fitted; a key already there gets the new value, a new key
     /// is inserted in order (L1018 when full).
-    pub(super) fn map_store(
-        &mut self,
-        c: &CollRef,
-        key: &'p Expr,
-        value: &'p Expr,
-        span: Span,
-    ) -> CR<()> {
+    pub(super) fn map_store(&mut self, c: &CollRef, key: X, value: X, span: Span) -> CR<()> {
         if c.ty.kind != CollKind::Map {
             return Err(unsupported(span, "only a map is indexed with a key"));
         }
@@ -1347,79 +1259,6 @@ impl<'p> Cg<'p> {
         self.copy_to_rax(vt, c.ty.value.size());
         self.count_up(p);
         self.a.bind(done);
-        Ok(())
-    }
-
-    /// The collection a for-each walks: the VM walks a copy of its items,
-    /// so a copy is made when the body could change it.
-    pub(super) fn foreach_coll_items(&mut self, e: &'p Expr, body: &'p Block) -> CR<CollRef> {
-        let c = self.coll(e)?;
-        let Some(base) = root(e) else {
-            // A call's result is a copy already.
-            return Ok(c);
-        };
-        let info = self.var(base)?;
-        let changes = !info.read_only
-            && (stmts_mention(&body.stmts, &base.norm)
-                || (info.global && calls_procedure(&body.stmts, &self.fn_index, &self.funcs)));
-        if !changes {
-            return Ok(c);
-        }
-        self.coll_snapshot(&c, e.span)
-    }
-
-    /// A for-each over a collection (R92): a queue's items oldest first, a
-    /// set's in order, a map's keys in order.
-    pub(super) fn foreach_coll(
-        &mut self,
-        counter: Loc,
-        fe: &'p ForEach,
-        c: CollRef,
-        body: &'p Block,
-        end: Label,
-    ) -> CR<()> {
-        let p = self.coll_slot(&c);
-        self.a.load(W64, Rcx, p.mem(0));
-        self.a.load(W64, Rax, counter.mem(0));
-        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, COUNT));
-        self.a.jcc(Cond::Ge, end);
-        self.slot_addr(&c, p, counter, false);
-        let slot = self.temp();
-        let item = c.ty.item;
-        let var = if let Some(n) = self.text_len(item) {
-            self.a.store(W64, slot.mem(0), Rax);
-            Var::Array(ArrRef {
-                base: ABase::Via(slot),
-                elem: Sc::Char,
-                dims: vec![DimV::K(n as u64)],
-                steps: None,
-            })
-        } else if item.is_agg() {
-            self.a.store(W64, slot.mem(0), Rax);
-            Var::Obj(ObjRef {
-                base: ABase::Via(slot),
-                sc: item,
-            })
-        } else {
-            self.load_elem(Rax, item, Mem::Base(Rax, 0));
-            self.a.store(W64, slot.mem(0), Rax);
-            Var::Scalar(item, slot)
-        };
-        let mut scope = HashMap::new();
-        scope.insert(
-            self.sym(&fe.item),
-            VarInfo {
-                var,
-                global: false,
-                read_only: true,
-                konst: None,
-            },
-        );
-        self.f.scopes.push(scope);
-        let r = self.block(body);
-        self.f.scopes.pop();
-        r?;
-        // Falling off the body leaves the for-each: `end` is next.
         Ok(())
     }
 

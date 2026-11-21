@@ -405,7 +405,7 @@ impl<'a> Vm<'a> {
                     let place = self.pop();
                     self.stack.push(value::fitted_like(&place, list, span)?);
                 }
-                Op::Call(f, argc) => {
+                Op::Call(f, argc, _) => {
                     let f = *f;
                     let entry = self.ir.funcs[f as usize].entry;
                     self.push_frame(f, pc as u32, *argc as usize, span);

@@ -45,7 +45,7 @@ mod lower;
 mod print;
 
 pub use lower::{lower, lower_covered};
-pub use print::print;
+pub use print::{builtin_name, print};
 
 pub use crate::builtins::Id as Builtin;
 
@@ -150,8 +150,9 @@ pub enum Op {
     /// Pop a list's value, then a place's value; push the list fitted to
     /// the place's sizes (R113).
     FitLike,
-    /// Pop the arguments; call the numbered function.
-    Call(u32, u8),
+    /// Pop the arguments; call the numbered function (`true`: written as
+    /// a method of its first argument, R85).
+    Call(u32, u8, bool),
     CallBuiltin(Builtin, u8),
     Return,
     ReturnValue,
@@ -313,6 +314,13 @@ pub struct FuncInfo {
     pub has_ensures: bool,
     /// Where its body starts, after the entry checks and preconditions.
     pub body: u32,
+    /// For each parameter: may it be passed a view with steps of its own
+    /// (a block or a column, R84)? Then it takes a step per dimension
+    /// (`native/codegen/views.rs`). Found for all calls before any
+    /// function is compiled, since each is compiled once (R75).
+    pub strided: Vec<bool>,
+    /// Its static type: what it returns (`Void` for nothing).
+    pub ty: Type,
 }
 
 /// A named value's slot: its name (whose unit gives its type, R1), its
@@ -324,14 +332,14 @@ pub struct SlotInfo {
     /// Each array size: its value, when it is a constant (a parameter's
     /// `[]` has none).
     pub dims: Vec<Option<i128>>,
+    /// Where each size is written.
+    pub dim_spans: Vec<Span>,
     /// Declared with no value (R112): never read before it is assigned.
     pub no_value: bool,
     /// A whole-number constant's value.
     pub konst: Option<i128>,
     /// A set's own order (R103).
     pub order: Option<OrderSpec>,
-    /// A parameter or a for-each item: never assigned.
-    pub read_only: bool,
 }
 
 impl SlotInfo {
@@ -346,10 +354,10 @@ impl SlotInfo {
             },
             ty,
             dims: Vec::new(),
+            dim_spans: Vec::new(),
             no_value: false,
             konst: None,
             order: None,
-            read_only: false,
         }
     }
 }
@@ -417,6 +425,8 @@ pub struct Program {
     /// For each record literal: the field index of each listed field.
     pub layouts: Vec<Vec<usize>>,
     pub paths: Vec<Vec<PStep>>,
+    /// For each path, the span of the expression each step ends.
+    pub path_spans: Vec<Vec<Span>>,
     /// For each view read in place through a path: the path, and the span
     /// of the array expression (for errors while following the path).
     pub views: Vec<(u32, Span)>,
@@ -445,8 +455,14 @@ pub struct Program {
     pub sites: Vec<Site>,
     /// Every statement, in instruction order of its start.
     pub stmts: Vec<StmtMark>,
-    /// Every block of statements: the instructions `start..end`.
-    pub blocks: Vec<(u32, u32)>,
+    /// Every block of statements: the instructions `start..end`, and the
+    /// statement it is part of (its mark; `u32::MAX` for a function's
+    /// body), in order of their start.
+    pub blocks: Vec<(u32, u32, u32)>,
+    /// The brackets of views the ranges prove inside their dimensions
+    /// (R100), by the view's position and the bracket: why its start (or
+    /// index) and its length can't be outside.
+    pub view_proofs: HashMap<(Span, usize), (Option<String>, Option<String>)>,
     /// What the lowering left out because it can never run (R100), in
     /// instruction order: recorded before instruction `at`.
     pub omitted: Vec<Omission>,
@@ -511,13 +527,15 @@ impl Program {
             Op::MakeList(n) => (*n as usize, true),
             Op::MakeFill(n) => (*n as usize + 1, true),
             Op::FillLike | Op::FitLike => (2, true),
-            Op::Call(f, argc) => (*argc as usize, self.funcs[*f as usize].gives),
+            Op::Call(f, argc, _) => (*argc as usize, self.funcs[*f as usize].gives),
             Op::CallBuiltin(b, argc) => (*argc as usize, builtin_gives(*b)),
             Op::Return => (0, false),
             Op::ReturnValue => (1, false),
             Op::Check(_) => (1, false),
             Op::CheckParamLen(..) => (1, false),
-            Op::Fail(_) | Op::FallOff(_) => (0, false),
+            // A failure stands for the value it never gives.
+            Op::Fail(_) => (0, true),
+            Op::FallOff(_) => (0, false),
             Op::FitText(..) | Op::CharAsText(_) => (0, false),
             Op::MakeCollection(_, n) => (*n as usize + 1, true),
             Op::CopyCollection(_) => (2, true),
