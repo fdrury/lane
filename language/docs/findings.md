@@ -79,49 +79,47 @@ and naming.
 12. LN-026: frozen widths and atomic access for shared and persisted data.
 13. LN-072: the concurrency and timing architecture (tasks, channels, protected objects).
 14. LN-170: UTF-8 and multibyte text.
-15. LN-165: raw bytes as a 64 KiB `Byte_Chunk` (provisional).
-16. LN-167: reading files and standard input, and file numbers (provisional).
-17. LN-168: writing, creating and appending to files (provisional).
-18. LN-163: program arguments as built-ins (provisional).
-19. LN-164: the exit status (provisional).
-20. LN-166: writing to standard output and standard error (provisional).
-21. LN-169: reading the current folder (provisional).
-22. LN-144: `xor`, `==` and `!=` on flags (D2).
-23. LN-150: contracts in certified builds: proof only, or also checked (D8).
-24. LN-151: the qualified tools as a separate executable (D9).
-25. LN-147: Level A coverage of shared `on` branches, `compare` and choice tables (D5).
-26. LN-146: the source for traceability once modules are merged (D4).
-27. LN-148: how a flag computed with operators is counted (D6).
-28. LN-149: restart counters only where `.restarts()` is read (D7).
-29. LN-024: a `calibration` storage class.
-30. LN-016: frame contracts (`global`, `depends`).
-31. LN-070: domain types, quantity kinds and declared operations in recipes.
-32. LN-058: locals shaped like an argument, and the size of an array result.
-33. LN-004: case-insensitive clashes: may a parameter shadow a module constant?
-34. LN-005: one placement for the nullable marker, and one meaning for `null`.
-35. LN-014: definite assignment instead of placeholder values.
-36. LN-033: sorted collections: exact keys only, a heap, stated timing.
-37. LN-034: a required maximum for array parameters of any length.
-38. LN-008: `compare`'s syntax, and whether it folds into `on`.
-39. LN-028: wrapping arithmetic for angles and timers.
-40. LN-071: hardware addresses without pointers (DMA).
-41. LN-184: larger or growable buffers under static memory.
-42. LN-181: sorting input larger than static memory.
-43. LN-003: one case rule.
-44. LN-006: `.` with fewer roles; `.length` and `.size()` with names.
-45. LN-007: keywords with more than one meaning.
-46. LN-010: views: `for all`, aliasing, timing, strides.
-47. LN-011: an `index` unit, and no `-1` sentinels.
-48. LN-066: bounded fractions (`_r`).
-49. LN-065: the syntax for bounded recursion.
-50. LN-069: the units of intermediate results.
-51. LN-073: conflicts between libraries' recipes.
-52. LN-068: syntax for array operations, variants and test doubles.
-53. LN-074: named dimensions (R56).
-54. LN-009: the dispatch-header form, or retire it.
-55. LN-039: no parentheses around comparisons inside `and` and `or`.
-56. LN-067: renderings for units with SI prefixes.
-57. LN-075: complexity limits (R41).
+15. LN-167: reading files and standard input, and file numbers (provisional).
+16. LN-168: writing, creating and appending to files (provisional).
+17. LN-163: program arguments as built-ins (provisional).
+18. LN-166: writing to standard output and standard error (provisional).
+19. LN-169: reading the current folder (provisional).
+20. LN-144: `xor`, `==` and `!=` on flags (D2).
+21. LN-150: contracts in certified builds: proof only, or also checked (D8).
+22. LN-151: the qualified tools as a separate executable (D9).
+23. LN-147: Level A coverage of shared `on` branches, `compare` and choice tables (D5).
+24. LN-146: the source for traceability once modules are merged (D4).
+25. LN-148: how a flag computed with operators is counted (D6).
+26. LN-149: restart counters only where `.restarts()` is read (D7).
+27. LN-024: a `calibration` storage class.
+28. LN-016: frame contracts (`global`, `depends`).
+29. LN-070: domain types, quantity kinds and declared operations in recipes.
+30. LN-058: locals shaped like an argument, and the size of an array result.
+31. LN-004: case-insensitive clashes: may a parameter shadow a module constant?
+32. LN-005: one placement for the nullable marker, and one meaning for `null`.
+33. LN-014: definite assignment instead of placeholder values.
+34. LN-033: sorted collections: exact keys only, a heap, stated timing.
+35. LN-034: a required maximum for array parameters of any length.
+36. LN-008: `compare`'s syntax, and whether it folds into `on`.
+37. LN-028: wrapping arithmetic for angles and timers.
+38. LN-071: hardware addresses without pointers (DMA).
+39. LN-184: larger or growable buffers under static memory.
+40. LN-181: sorting input larger than static memory.
+41. LN-003: one case rule.
+42. LN-006: `.` with fewer roles; `.length` and `.size()` with names.
+43. LN-007: keywords with more than one meaning.
+44. LN-010: views: `for all`, aliasing, timing, strides.
+45. LN-011: an `index` unit, and no `-1` sentinels.
+46. LN-066: bounded fractions (`_r`).
+47. LN-065: the syntax for bounded recursion.
+48. LN-069: the units of intermediate results.
+49. LN-073: conflicts between libraries' recipes.
+50. LN-068: syntax for array operations, variants and test doubles.
+51. LN-074: named dimensions (R56).
+52. LN-009: the dispatch-header form, or retire it.
+53. LN-039: no parentheses around comparisons inside `and` and `or`.
+54. LN-067: renderings for units with SI prefixes.
+55. LN-075: complexity limits (R41).
 
 ### Not in the register
 
@@ -918,7 +916,7 @@ shown or not, and what happens when the result doesn't fit the target's
 capacity (an outcome, or a compile error when it can be known).
 
 #### LN-197: The start procedure returns the exit status
-- Status: decided (owner, 2026-11-20): procedures may return values; a program always starts with a procedure, whose result is the exit status; being built
+- Status: fixed (R37, 8bcd43a): the start procedure's result is the exit status, a whole number in the unit `exit_status` with a declared range inside 0 to 255 (`procedure main__exit_status_i(void) range 0 to 1`); a start that gives nothing exits 0; a function can't be the start (L0623); `set_exit_status` is removed (L0632)
 - Source: owner, 2026-11-20; replaces provisional `set_exit_status` (LN-163-170)
 - Rules: R37
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 3; decisions LN-238 and LN-239
@@ -1135,7 +1133,7 @@ Recommended: (c): the line shows which format applies, and recipe
 scoping still sets it once.
 
 #### LN-238: The start and its exit status
-- Status: decided via LN-197
+- Status: fixed (R37, 8bcd43a): option (B), with the start always a procedure (L0623, L0631)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.2, 3.3; related LN-197, LN-164, LN-201
 - Rules: R37, R45, R53
 
@@ -1148,7 +1146,7 @@ work this way, and helpers can give back failures instead of setting a
 program-wide status.
 
 #### LN-239: Exit status values
-- Status: decision needed
+- Status: decision needed (the range inside 0 to 255, checked when compiling, and 0 for a start that gives nothing are built, 8bcd43a; a run-time stop still exits with 1)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 3.3, 3.6
 - Rules: R22, R103, R115
 
@@ -1223,7 +1221,7 @@ one path base, the current folder, for `read_file` too; (b) keep plain
 file numbers. Recommended: (a).
 
 #### LN-246: Bytes
-- Status: decided (owner, 2026-11-20): the type is called `byte`; raw data is an array of bytes, replacing `Byte_Chunk`
+- Status: fixed (8bcd43a): a built-in element type `byte` (0 to 255, compared only with bytes, L0835; `to_byte`, `to_count`); raw data is `data__byte[65_536]`; a read's `DATA` gives the bytes and their count, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`; `argument(k)` is a view of the argument's bytes; `Byte_Chunk` is gone
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.3; related LN-165, LN-170
 - Rules: R21, R25, R63
 
@@ -1287,7 +1285,7 @@ need their operands proven finite, by a guard such as `x is finite`, the
 same way nullable values are proven present.
 
 #### LN-252: Functions are pure, procedures have effects; both may return
-- Status: decided (owner, 2026-11-20); being built with LN-197
+- Status: fixed (R37, 8bcd43a): a procedure whose name carries a unit gives a result, read only as the whole value of a declaration, an assignment, or a `return` (L0630), never dropped silently (L0612); on every engine and natively
 - Source: owner, 2026-11-20
 - Rules: R37
 
@@ -2088,7 +2086,7 @@ a view of the argument's bytes (`byte`, LN-246); one longer than 65_536
 bytes stops with L1011.
 
 #### LN-164: The exit status (provisional)
-- Status: decision needed
+- Status: fixed via LN-197 (8bcd43a)
 - Source: notes 13.10
 - Rules: R7, R37
 
@@ -2096,7 +2094,7 @@ bytes stops with L1011.
 path still ends in `return`. A run-time error always exits with 1.
 
 #### LN-165: Raw bytes as a `Byte_Chunk` (provisional)
-- Status: decision needed
+- Status: fixed via LN-246 (8bcd43a)
 - Source: notes 13.10; coreutils finding 3, blockers note
 - Rules: R21, R84
 
