@@ -15,7 +15,7 @@
 
 use super::listing::Trace;
 use crate::diag::Diagnostic;
-use crate::ranges::{CheckEntry, Iv, Report};
+use crate::ranges::{CheckEntry, Iv, Obligation, Report};
 use crate::span::Span;
 
 /// One check a certified build can't accept.
@@ -89,15 +89,50 @@ pub fn why(u: &Unproven, ranges: &Report) -> String {
             u.code
         );
     }
+    let what = match u.code {
+        "L1009" => Some(Obligation::Fits),
+        "L1002" => Some(Obligation::Divisor),
+        "L1001" => Some(Obligation::Index),
+        _ => None,
+    };
+    if let Some(p) = what.and_then(|w| ranges.proof_entry(u.span, w)) {
+        if p.proof.is_none() && !p.why.is_empty() {
+            return p.why.clone();
+        }
+    }
+    // A bounds check is at the whole indexing expression: the first index
+    // of it not proved.
+    if u.code == "L1001" {
+        if let Some(p) = ranges
+            .proofs
+            .iter()
+            .find(|p| p.outer == Some(u.span) && p.proof.is_none() && !p.why.is_empty())
+        {
+            return p.why.clone();
+        }
+        if let Some(p) = ranges.proof_entry(u.span, Obligation::Argument) {
+            if p.proof.is_none() {
+                return p.why.clone();
+            }
+        }
+        if let Some(w) = ranges.view_whys.get(&u.span) {
+            return w.clone();
+        }
+    }
     match u.code {
-        "L1020" => match ranges.checks.iter().find(|c| c.kept && c.span == u.span) {
+        "L1020" => match ranges
+            .checks
+            .iter()
+            .chain(&ranges.module_checks)
+            .find(|c| c.kept && c.span == u.span)
+        {
             Some(c) => range_why(c),
             None => "the stored value's range isn't known to lie inside the declared range".into(),
         },
-        "L1001" => "the index is computed when the program runs; stage 0 proves only a constant position in a declared array (`x[first]`, `x[last - 1]`) and an index by a choice".into(),
-        "L1002" => "the divisor may be zero: stage 0 doesn't yet prove a divisor nonzero from its range".into(),
+        "L1001" => "the index or the view's bounds aren't proved inside the array: the ranges (`lane ranges`) don't bound them by its size".into(),
+        "L1002" => "the divisor's range (`lane ranges`) may include zero".into(),
         "L1008" => "`read_file` stops the program when the file can't be read; that failure comes from outside the program, so only a file read that gives an outcome (`open_file`) can be handled".into(),
-        "L1009" => "64-bit arithmetic is checked for overflow; stage 0 doesn't yet use the operands' ranges to prove the result fits (widths from ranges, R86)".into(),
+        "L1009" => "the operands' ranges (`lane ranges`) don't prove the result fits 64 bits".into(),
         "L1011" => "two lengths are compared when the program runs (an array stored or passed whole, or a view's length)".into(),
         "L1013" | "L1014" => "contracts are checked when the program runs; stage 0 has no prover for them (LN-150)".into(),
         "L1015" => "the shift amount may be negative".into(),
@@ -135,9 +170,9 @@ fn fix(u: &Unproven) -> &'static str {
     }
     match u.code {
         "L1020" => "declare ranges that prove the value fits (on the values it is computed from), or check it where it enters the program (R100)",
-        "L1001" => "index from an anchor the compiler can prove inside the array (a for-each, `x[first]`, an index by a choice)",
-        "L1009" => "stage 0 keeps every overflow check until it proves results fit from the operands' ranges (R86, LN-221)",
-        "L1002" => "divide by a constant, or by a value whose range excludes zero",
+        "L1001" => "bound the index by the array's size: a declared range, a condition or guard before it (`if i < SIZE`, `leave ... if i >= SIZE`), or a for-each over the array",
+        "L1009" => "declare ranges on the values it is computed from, narrow them with a condition or guard, or bound the loop that changes them (R86)",
+        "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
         "L1008" => "read the file with `open_file` and handle its outcome (LN-223)",
         _ => "make the check provable, or build without `--certified` while developing",
     }

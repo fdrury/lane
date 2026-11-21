@@ -3,7 +3,7 @@
 /// 0 is the program's own file, and each module's body and `.liner` get
 /// their own number when the program is loaded (`project.rs`), so every
 /// diagnostic, at compile time or at run time, names the right file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Span {
     pub line: u32,
     pub col: u32,

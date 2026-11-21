@@ -53,6 +53,7 @@ use crate::collections::SortKey;
 use crate::diag::{render_human, Diagnostic};
 use crate::interp::{mask, Interp, Value};
 use crate::names::{self, CollKind};
+use crate::ranges::Obligation;
 use crate::span::Span;
 
 use Reg::*;
@@ -653,6 +654,9 @@ struct Cg<'p> {
     /// the view's position and the bracket: why the start (or index) and
     /// the length can't be outside.
     view_proofs: HashMap<(u16, u32, u32, usize), (Option<String>, Option<String>)>,
+    /// The ranges' proofs that overflow, division, and bounds checks can
+    /// never fail (R86, R100), by position.
+    ranges: &'p crate::ranges::Report,
 }
 
 /// A compiled program.
@@ -697,6 +701,17 @@ pub fn build_files_for(
     files: Vec<(String, String)>,
     target: Target,
 ) -> Result<Output, Diagnostic> {
+    // `--audit-checks` audits the engines; native code leaves out what the
+    // ranges proved, audited or not.
+    let stripped;
+    let program = if crate::ranges::audit() {
+        let mut p = program.clone();
+        crate::ranges::strip_audits(&mut p);
+        stripped = p;
+        &stripped
+    } else {
+        program
+    };
     let mut a = Asm::new();
     let mut img = Image::new();
     let mut tracer = Tracer::new();
@@ -751,6 +766,7 @@ pub fn build_files_for(
                 )
             })
             .collect(),
+        ranges: &program.ranges,
     };
     for item in &program.items {
         match item {
@@ -1191,6 +1207,19 @@ impl<'p> Cg<'p> {
 
     fn untag(&mut self, old: u32) {
         self.a.set_tag(old);
+    }
+
+    /// Whether the ranges prove the check `what` at `span` never fails:
+    /// then it is left out (R100), and recorded as omitted.
+    fn proved(&mut self, what: Obligation, label: &'static str, span: Span) -> bool {
+        match self.ranges.proof(span, what) {
+            Some(reason) => {
+                let reason = reason.to_string();
+                self.omit(label, span, reason);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Record a check left out because it can never fail (R100).
@@ -3623,24 +3652,28 @@ impl<'p> Cg<'p> {
     /// of a declared array) is checked here. Then its run-time check could
     /// never fail, and is left out (R100).
     fn index_proof(&self, ix: &Ix, dim: DimV) -> Option<String> {
-        let DimV::K(n) = dim else {
-            return None;
-        };
-        match ix.known {
-            Known::Choice(id) => {
+        let known = match (ix.known, dim) {
+            (Known::Choice(id), DimV::K(n)) => {
                 let members = self.choices[id as usize].len() as u64;
                 (members <= n).then(|| {
                     format!("a choice index: always one of its {members} members, below {n} (R102)")
                 })
             }
-            Known::Position(k) => (0..n as i128).contains(&k).then(|| {
+            (Known::Position(k), DimV::K(n)) => (0..n as i128).contains(&k).then(|| {
                 format!(
                     "a constant position {k}, inside 0..{} of a declared array",
                     n - 1
                 )
             }),
-            Known::Nothing => None,
-        }
+            _ => None,
+        };
+        // Otherwise the index's interval against the dimension's sizes
+        // (`lane ranges`).
+        known.or_else(|| {
+            self.ranges
+                .proof(ix.span, Obligation::Index)
+                .map(|p| p.to_string())
+        })
     }
 
     /// rax = address of `r[idx...]`, checking each index (L1001) that
@@ -4179,9 +4212,15 @@ impl<'p> Cg<'p> {
             }
             ExprKind::RangeCheck {
                 value,
+                audit: Some(_),
+                ..
+            } => self.obj(value),
+            ExprKind::RangeCheck {
+                value,
                 low,
                 high,
                 dest,
+                audit: None,
             } => {
                 // A nullable whole number: checked when present, as the VM
                 // does (`null` passes).
@@ -4937,11 +4976,19 @@ impl<'p> Cg<'p> {
                 self.convert((*num, *add, *den, *rounding), from, to, e.span);
                 Ok(Val::of(Sc::Int))
             }
+            // `--audit-checks`: a check proved to never fail stays out of
+            // native code.
+            ExprKind::RangeCheck {
+                value,
+                audit: Some(_),
+                ..
+            } => self.expr(value),
             ExprKind::RangeCheck {
                 value,
                 low,
                 high,
                 dest,
+                audit: None,
             } => {
                 let v = self.expr(value)?;
                 if v.sc != Sc::Int {
@@ -5164,9 +5211,13 @@ impl<'p> Cg<'p> {
         let v = self.expr(operand)?;
         match (op, v.sc) {
             (UnOp::Neg, Sc::Int) => {
-                let stub = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
-                self.a.neg(W64, Rax);
-                self.a.jcc(Cond::O, stub);
+                if self.proved(Obligation::Fits, "L1009 overflow", span) {
+                    self.a.neg(W64, Rax);
+                } else {
+                    let stub = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
+                    self.a.neg(W64, Rax);
+                    self.a.jcc(Cond::O, stub);
+                }
                 Ok(Val::of(Sc::Int))
             }
             (UnOp::Not, Sc::Bool) => {
@@ -5392,12 +5443,14 @@ impl<'p> Cg<'p> {
         to: &str,
         span: Span,
     ) {
-        let overflow = self.fail_stub(
-            "L1009",
-            span,
-            &format!("arithmetic overflow converting {from} to {to}"),
-            vec![],
-        );
+        let overflow = (!self.proved(Obligation::Fits, "L1009 overflow", span)).then(|| {
+            self.fail_stub(
+                "L1009",
+                span,
+                &format!("arithmetic overflow converting {from} to {to}"),
+                vec![],
+            )
+        });
         let (magnitude, keep, up, negative, done) = (
             self.a.new_label(),
             self.a.new_label(),
@@ -5428,7 +5481,9 @@ impl<'p> Cg<'p> {
         // A quotient of 2^64 or more doesn't fit (and would fault `div`).
         self.imm(Rcx, den);
         self.a.cmp_rr(W64, Rdx, Rcx);
-        self.a.jcc(Cond::Ae, overflow);
+        if let Some(o) = overflow {
+            self.a.jcc(Cond::Ae, o);
+        }
         self.a.div(W64, Rcx);
         match rounding {
             Rounding::Exact | Rounding::NearestEven => {
@@ -5465,19 +5520,25 @@ impl<'p> Cg<'p> {
         }
         self.a.bind(up);
         self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.jcc(Cond::B, overflow);
+        if let Some(o) = overflow {
+            self.a.jcc(Cond::B, o);
+        }
         self.a.bind(keep);
         // Put the sign back: 0..=2^63-1 when positive, down to -2^63 when
         // negative.
         self.a.test_rr(W64, R8, R8);
         self.a.jcc(Cond::S, negative);
         self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::S, overflow);
+        if let Some(o) = overflow {
+            self.a.jcc(Cond::S, o);
+        }
         self.a.jmp(done);
         self.a.bind(negative);
         self.a.neg(W64, Rax);
         self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::G, overflow);
+        if let Some(o) = overflow {
+            self.a.jcc(Cond::G, o);
+        }
         self.a.bind(done);
         self.untag(old);
     }
@@ -5542,36 +5603,45 @@ impl<'p> Cg<'p> {
     fn int_op(&mut self, op: BinOp, span: Span) {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                let stub = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
+                let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
+                    .then(|| self.fail_stub("L1009", span, "arithmetic overflow", vec![]));
                 match op {
                     BinOp::Add => self.a.alu_rr(Alu::Add, W64, Rax, Rcx),
                     BinOp::Sub => self.a.alu_rr(Alu::Sub, W64, Rax, Rcx),
                     _ => self.a.imul_rr(W64, Rax, Rcx),
                 }
-                self.a.jcc(Cond::O, stub);
+                if let Some(stub) = stub {
+                    self.a.jcc(Cond::O, stub);
+                }
             }
             BinOp::Div(rounding) => {
-                let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
-                let overflow = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
-                let ok = self.a.new_label();
-                self.a.test_rr(W64, Rcx, Rcx);
-                self.a.jcc(Cond::E, zero);
-                self.a.cmp_ri(W64, Rcx, -1);
-                self.a.jcc(Cond::Ne, ok);
-                self.imm(Rdx, i64::MIN);
-                self.a.cmp_rr(W64, Rax, Rdx);
-                self.a.jcc(Cond::E, overflow);
-                self.a.bind(ok);
+                if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
+                    let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
+                    self.a.test_rr(W64, Rcx, Rcx);
+                    self.a.jcc(Cond::E, zero);
+                }
+                if !self.proved(Obligation::Fits, "L1009 overflow", span) {
+                    let overflow = self.fail_stub("L1009", span, "arithmetic overflow", vec![]);
+                    let ok = self.a.new_label();
+                    self.a.cmp_ri(W64, Rcx, -1);
+                    self.a.jcc(Cond::Ne, ok);
+                    self.imm(Rdx, i64::MIN);
+                    self.a.cmp_rr(W64, Rax, Rdx);
+                    self.a.jcc(Cond::E, overflow);
+                    self.a.bind(ok);
+                }
                 self.a.cqo();
                 self.a.idiv(W64, Rcx);
                 self.round_quotient(rounding);
             }
             BinOp::Rem | BinOp::Mod => {
-                let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
+                if !self.proved(Obligation::Divisor, "L1002 divisor", span) {
+                    let zero = self.fail_stub("L1002", span, "division by zero", vec![]);
+                    self.a.test_rr(W64, Rcx, Rcx);
+                    self.a.jcc(Cond::E, zero);
+                }
                 let (ok, done, same_sign) =
                     (self.a.new_label(), self.a.new_label(), self.a.new_label());
-                self.a.test_rr(W64, Rcx, Rcx);
-                self.a.jcc(Cond::E, zero);
                 let old = self.tag_item(Ins::RemMod);
                 // x rem -1 is 0 (and idiv would fault on i64::MIN).
                 self.a.cmp_ri(W64, Rcx, -1);
@@ -5841,14 +5911,17 @@ impl<'p> Cg<'p> {
             "absolute_value" => match &vals[0] {
                 Arg::S(v, t) if v.sc == Sc::Int => {
                     let t = *t;
-                    let stub = self.fail_stub("L1009", span, "overflow", vec![]);
+                    let stub = (!self.proved(Obligation::Fits, "L1009 overflow", span))
+                        .then(|| self.fail_stub("L1009", span, "overflow", vec![]));
                     let done = self.a.new_label();
                     let old = self.tag_item(Ins::MinMax);
                     self.a.load(W64, Rax, t.mem(0));
                     self.a.test_rr(W64, Rax, Rax);
                     self.a.jcc(Cond::Ns, done);
                     self.a.neg(W64, Rax);
-                    self.a.jcc(Cond::O, stub);
+                    if let Some(stub) = stub {
+                        self.a.jcc(Cond::O, stub);
+                    }
                     self.a.bind(done);
                     self.untag(old);
                     Ok(Val::of(Sc::Int))

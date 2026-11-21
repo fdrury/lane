@@ -207,11 +207,17 @@ pub enum ExprKind {
     /// unchanged; one outside the range stops the program (L1020). `null`
     /// passes. `dest` describes where it is stored, for the message
     /// (`` `floor__count_i` ``, `the result of `f__count_i``).
+    ///
+    /// With `audit` (`lane run --audit-checks`), the check is one the
+    /// ranges proved never fails and left out; the engines evaluate it
+    /// anyway, and one that fails is a soundness failure (L1090). `audit`
+    /// is the proof. Native code leaves an audited check out.
     RangeCheck {
         value: Box<Expr>,
         low: i64,
         high: i64,
         dest: String,
+        audit: Option<String>,
     },
 }
 
@@ -843,6 +849,10 @@ pub struct Program {
     /// The ranges of this program's whole numbers and its run-time range
     /// checks, for `lane ranges` (R22, R98).
     pub ranges: crate::ranges::Report,
+    /// For a module's body: its public functions and procedures, which
+    /// callers outside it may call (R43). `None` for a program, whose every
+    /// call is its own.
+    pub public: Option<std::collections::HashSet<String>>,
 }
 
 /// An item imported from a module, with the module's path for messages.

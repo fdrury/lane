@@ -262,6 +262,12 @@ register:
   constants) inside a declared array, and a choice index (R102), have
   no bounds check: it could never fail (R100). Nor does a view whose
   start and length are constant and inside.
+- **Checks the ranges prove** (design notes 5.2a): an overflow check
+  (`jo`) where the operands' intervals prove the result fits 64 bits, a
+  zero-divisor check where the divisor's interval excludes 0, and a
+  bounds check on an index, a view, or `argument(k)` the intervals (or
+  the relational bound against a length) prove inside are left out; the
+  ranges give each proof by position (`Report::proofs`).
 - **Text helpers:** `starts_with`, `find`, `find_last`, and
   `parse_integer` are runtime routines on a pointer and a length;
   trailing spaces are padding (a single character is itself). A
@@ -428,7 +434,8 @@ code), a conversion, `rem`/`mod`, a shift amount, a copy the source
 doesn't write, a generated routine, a runtime routine, the entry point.
 Then the catalogue entries used, with what each does, and a summary:
 instructions and bytes per class and entry, every check kept (each
-failure path and its jumps), and every check left out with the reason.
+failure path and its jumps, and why it couldn't be proven), and every
+check left out with the reason.
 `--listing-format json` writes the same as JSON.
 
 The code generator tags each instruction while emitting it (`Asm::

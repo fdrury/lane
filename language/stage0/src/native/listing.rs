@@ -586,6 +586,17 @@ impl Ctx<'_> {
     }
 
     /// Kept checks: each failure path and the jumps to it.
+    /// Why a kept check couldn't be proven, in plain words (as
+    /// `--certified` says it).
+    fn kept_why(&self, code: &'static str, span: Span) -> String {
+        let u = super::certify::Unproven {
+            code,
+            span,
+            stop: false,
+        };
+        super::certify::why(&u, self.ranges)
+    }
+
     fn kept(&self, entries: &[Entry]) -> Vec<(&'static str, Span, usize)> {
         let mut kept = Vec::new();
         for &(off, code, span) in &self.input.trace.stubs {
@@ -707,11 +718,12 @@ impl Ctx<'_> {
         ));
         for (code, span, jumps) in &kept {
             out.push_str(&format!(
-                ";   kept     {code} {:<15} {}:{}:{}  {jumps} jump(s)\n",
+                ";   kept     {code} {:<15} {}:{}:{}  {jumps} jump(s); why: {}\n",
                 Item::Check(code).id(),
                 self.file(*span),
                 span.line,
-                span.col
+                span.col,
+                self.kept_why(code, *span)
             ));
         }
         let omitted = &self.input.trace.omitted;
@@ -838,12 +850,13 @@ impl Ctx<'_> {
             .iter()
             .map(|(code, span, jumps)| {
                 format!(
-                    "{{\"code\": {}, \"id\": {}, \"file\": {}, \"line\": {}, \"column\": {}, \"jumps\": {jumps}}}",
+                    "{{\"code\": {}, \"id\": {}, \"file\": {}, \"line\": {}, \"column\": {}, \"jumps\": {jumps}, \"why\": {}}}",
                     q(code),
                     q(&Item::Check(code).id()),
                     q(self.file(*span)),
                     span.line,
-                    span.col
+                    span.col,
+                    q(&self.kept_why(code, *span))
                 )
             })
             .collect();

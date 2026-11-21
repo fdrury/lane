@@ -386,7 +386,7 @@ pub fn run_process(
         machine.process = process;
         return match machine.run_entry(entry) {
             Ok(()) => Ok((diags, machine.process.exit_status)),
-            Err(e) => Err(vec![e]),
+            Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e)]),
         };
     }
     let mut it = match interp::Interp::new(&program, base_dir, out) {
@@ -396,7 +396,7 @@ pub fn run_process(
     it.process = process;
     match it.run_entry(entry) {
         Ok(()) => Ok((diags, it.process.exit_status)),
-        Err(e) => Err(vec![e]),
+        Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e)]),
     }
 }
 
@@ -407,7 +407,7 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--certified --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--certified]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--certified --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--certified]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(2)
 }
@@ -455,6 +455,13 @@ fn main() -> ExitCode {
                     ("--start", Some(e)) => entry = Some(e.to_string()),
                     ("--engine", Some("vm")) => engine = Engine::Vm,
                     ("--engine", Some("tree")) => engine = Engine::Tree,
+                    ("--audit-checks", _) => {
+                        // Every check the ranges left out is evaluated
+                        // anyway; one that fails is a soundness failure.
+                        ranges::set_audit(true);
+                        k += 1;
+                        continue;
+                    }
                     _ => return usage(),
                 }
                 k += 2;

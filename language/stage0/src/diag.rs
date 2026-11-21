@@ -1016,6 +1016,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       exits with status 1 if that signal is ignored.",
     ),
     (
+        "L1090",
+        "Soundness failure: a check proved never to fail fails (audit)",
+        "`lane run --audit-checks` (or the environment variable `LANE_AUDIT_CHECKS`) evaluates       every run-time check the range analysis left out because it proved the check can never       fail: range checks, the overflow, division, and bounds checks native code leaves out       (R100). One that fails here is a bug in the compiler's analysis, not in the program:       the message names the check, what failed, and the proof the analysis gave. Please       report it; until it is fixed, build without the omission by running on the VM.",
+    ),
+    (
         "L1012",
         "Decimal numbers not supported yet",
         "The stage 0 interpreter handles whole numbers only. Fixed-point support comes with \

@@ -1813,9 +1813,16 @@ impl<'a> Interp<'a> {
                 low,
                 high,
                 dest,
+                audit,
             } => {
                 let v = self.eval(value)?;
-                Self::range_check(v, *low, *high, dest, e.span)
+                let checked = Self::range_check(v, *low, *high, dest, e.span);
+                match audit {
+                    Some(proof) => {
+                        checked.map_err(|d| crate::ranges::audit_error("range", proof, &d))
+                    }
+                    None => checked,
+                }
             }
             ExprKind::Int(s) => s
                 .parse::<i128>()

@@ -330,16 +330,18 @@ impl<'p> Cg<'p> {
         let d = Diagnostic::error("L1001", span, msg)
             .with_help("argument positions count from 0; check `argument_count()` first");
         let fail = self.rt.fail;
-        // r8 holds the count when the stub is reached.
-        let missing = self.stub(&d, fail, vec![Pre::Load(Rdx, t)]);
-        let count = self.io_routine(|io| io.arg_count);
-        self.a.call(count);
-        self.a.mov_rr(W64, R8, Rax);
-        self.a.load(W64, Rax, t.mem(0));
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::S, missing);
-        self.a.cmp_rr(W64, Rax, R8);
-        self.a.jcc(Cond::Ge, missing);
+        if !self.proved(Obligation::Argument, "L1001 argument", span) {
+            // r8 holds the count when the stub is reached.
+            let missing = self.stub(&d, fail, vec![Pre::Load(Rdx, t)]);
+            let count = self.io_routine(|io| io.arg_count);
+            self.a.call(count);
+            self.a.mov_rr(W64, R8, Rax);
+            self.a.load(W64, Rax, t.mem(0));
+            self.a.test_rr(W64, Rax, Rax);
+            self.a.jcc(Cond::S, missing);
+            self.a.cmp_rr(W64, Rax, R8);
+            self.a.jcc(Cond::Ge, missing);
+        }
         self.a.load(W64, Rcx, t.mem(0));
         self.a.lea(Rdx, Mem::Symbol(buffer, 0));
         let copy = self.io_routine(|io| io.arg_copy);

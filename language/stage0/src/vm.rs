@@ -220,6 +220,9 @@ enum Op {
     /// Pop a value; push it back after checking it against the range
     /// `ranges[id]` (R22, L1020).
     RangeCheck(u32),
+    /// `--audit-checks`: the value on top fits 64 bits, as the ranges
+    /// proved (`Ir::audits`).
+    Audit(u32),
     // Coverage probes (`probes.rs`, `lane taste`): each counts, or reads
     // the flag on top of the stack, and changes nothing else.
     /// Statement `n` runs.
@@ -282,8 +285,11 @@ pub struct Ir {
     /// units, for messages (`ExprKind::Convert`).
     conversions: Vec<(i64, i64, i64, Rounding, String, String)>,
     /// Each range check: low, high, and the destination, for messages
-    /// (`ExprKind::RangeCheck`).
-    ranges: Vec<(i64, i64, String)>,
+    /// (`ExprKind::RangeCheck`), and for an audited one its proof.
+    ranges: Vec<(i64, i64, String, Option<String>)>,
+    /// `--audit-checks`: the proof of each overflow check the ranges left
+    /// out natively (`Op::Audit`).
+    audits: Vec<String>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -310,6 +316,9 @@ struct ContextLabel {
 }
 
 struct Compiler {
+    /// `--audit-checks`: the ranges' proofs, to audit each overflow check
+    /// left out natively.
+    audit: Option<crate::ranges::Report>,
     ir: Ir,
     global_slots: HashMap<String, u32>,
     scopes: Vec<HashMap<String, u32>>,
@@ -361,6 +370,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             specs: Vec::new(),
             conversions: Vec::new(),
             ranges: Vec::new(),
+            audits: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -376,6 +386,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
         texts: types.texts,
         cov,
         record_infos: record_infos.clone(),
+        audit: crate::ranges::audit().then(|| program.ranges.clone()),
     };
     for item in &program.items {
         if let Item::Record(r) = item {
@@ -423,6 +434,17 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
 }
 
 impl Compiler {
+    /// `--audit-checks`: after an arithmetic whose overflow check the
+    /// ranges left out natively, check that its value fits 64 bits.
+    fn audit_fits(&mut self, span: Span) {
+        let Some(proofs) = &self.audit else { return };
+        if let Some(proof) = proofs.proof(span, crate::ranges::Obligation::Fits) {
+            self.ir.audits.push(proof.to_string());
+            let id = (self.ir.audits.len() - 1) as u32;
+            self.emit_plain(Op::Audit(id), span);
+        }
+    }
+
     fn emit(&mut self, op: Op, span: Span) -> usize {
         if self.cov.is_some() {
             self.cov_site(&op, span);
@@ -1164,6 +1186,9 @@ impl Compiler {
         let argc = args.len() + usize::from(receiver.is_some());
         if let (Some(b), None) = (Builtin::from_name(&callee.norm), receiver) {
             self.emit(Op::CallBuiltin(b, args.len() as u8), span);
+            if b == Builtin::AbsoluteValue {
+                self.audit_fits(span);
+            }
         } else {
             let f = self.ir.func_index[&callee.norm];
             self.emit(Op::Call(f, argc as u8), span);
@@ -1190,15 +1215,19 @@ impl Compiler {
                     .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
                 let id = (self.ir.conversions.len() - 1) as u32;
                 self.emit(Op::Convert(id), e.span);
+                self.audit_fits(e.span);
             }
             ExprKind::RangeCheck {
                 value,
                 low,
                 high,
                 dest,
+                audit,
             } => {
                 self.expr(value);
-                self.ir.ranges.push((*low, *high, dest.clone()));
+                self.ir
+                    .ranges
+                    .push((*low, *high, dest.clone(), audit.clone()));
                 let id = (self.ir.ranges.len() - 1) as u32;
                 self.emit(Op::RangeCheck(id), e.span);
             }
@@ -1376,6 +1405,7 @@ impl Compiler {
                     UnOp::Not => Op::Not,
                 };
                 self.emit(op, e.span);
+                self.audit_fits(e.span);
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if matches!(op, BinOp::And | BinOp::Or) {
@@ -1389,6 +1419,7 @@ impl Compiler {
                     self.expr(lhs);
                     self.expr(rhs);
                     self.emit(Op::Binary(*op), e.span);
+                    self.audit_fits(e.span);
                 }
             }
         }
@@ -1960,10 +1991,33 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::RangeCheck(id) => {
-                    let (low, high, dest) = &self.ir.ranges[*id as usize];
+                    let (low, high, dest, audit) = &self.ir.ranges[*id as usize];
                     let v = self.pop();
-                    let v = Interp::range_check(v, *low, *high, dest, span)?;
+                    let v = match (Interp::range_check(v, *low, *high, dest, span), audit) {
+                        (Err(d), Some(proof)) => {
+                            return Err(crate::ranges::audit_error("range", proof, &d))
+                        }
+                        (r, _) => r?,
+                    };
                     self.stack.push(v);
+                }
+                Op::Audit(id) => {
+                    // `--audit-checks`: an overflow check left out natively
+                    // (R100) must hold here too: the value fits 64 bits.
+                    if let Some(Value::Int(n)) = self.stack.last() {
+                        if i64::try_from(*n).is_err() {
+                            let d = crate::interp::rt(
+                                "L1009",
+                                span,
+                                format!("{n} doesn't fit 64 bits"),
+                            );
+                            return Err(crate::ranges::audit_error(
+                                "overflow",
+                                &self.ir.audits[*id as usize],
+                                &d,
+                            ));
+                        }
+                    }
                 }
                 Op::CovStmt(_)
                 | Op::CovEntry(_)

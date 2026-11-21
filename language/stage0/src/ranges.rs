@@ -51,6 +51,19 @@
 //! collection stored whole must have its range inside the destination's
 //! (L0725). `lane ranges` lists every range and every check, kept or
 //! omitted.
+//!
+//! **Checks on arithmetic and indices (design notes 5.2a).** The same
+//! intervals prove, for native code, that a result fits 64 bits (L1009),
+//! a divisor isn't zero (L1002), and an index, a view, or an argument
+//! position is inside its array (L1001); each proof is in
+//! `Report::proofs`, by position, and the back end leaves out the check
+//! (R100). Two additions help the intervals: the sizes an array
+//! parameter can have, from every call of its function (not for a
+//! module's public ones), and a relational bound, `e <= length(a) + c`,
+//! from facts such as `i < xs.length` and `x + 4 <= xs.length`. A check
+//! the ranges can't prove keeps a reason in plain words, which
+//! `--certified` and the native listing show. `lane run --audit-checks`
+//! evaluates every left-out check on the VM (L1090).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -60,6 +73,9 @@ use crate::diag::{Diagnostic, Severity};
 use crate::names::{self, CollKind};
 use crate::span::Span;
 use crate::units::show;
+
+/// The "array" `argument_count()` is the length of, in relational bounds.
+const ARGUMENTS: usize = usize::MAX;
 
 /// Beyond any 64-bit value: an interval bound this large is unbounded.
 pub const INF: i128 = 1 << 100;
@@ -374,6 +390,8 @@ struct PSig {
     text: String,
     whole: bool,
     aggregate: bool,
+    /// How many sizes an array parameter has (`x[][]`: 2).
+    rank: usize,
     /// `None` if a whole parameter's range is missing or bad (reported).
     iv: Option<Iv>,
 }
@@ -411,6 +429,14 @@ struct Globals {
     records: HashMap<String, HashMap<String, FieldSig>>,
     vars: HashMap<String, GVar>,
     consts: HashMap<String, i128>,
+    /// The sizes each array parameter can have, from every call of its
+    /// function (by function, then parameter, then dimension). A function
+    /// called from outside the program (a module's public one) or never
+    /// called has none.
+    param_lens: HashMap<String, Vec<Vec<Iv>>>,
+    /// The functions callers outside the program can call (a module's
+    /// public ones): their array parameters may have any size.
+    public: Option<HashSet<String>>,
 }
 
 impl Globals {
@@ -510,6 +536,75 @@ pub struct Report {
     /// The brackets of views (R84) whose bounds the ranges prove, so their
     /// checks are left out natively (R100).
     pub views: Vec<ViewProof>,
+    /// Every overflow, division, and bounds check, proved or kept.
+    pub proofs: Vec<ProofEntry>,
+    /// Where each `(span, obligation)` is in `proofs`.
+    pub proof_at: HashMap<(Span, Obligation), usize>,
+    /// Why a view's bounds aren't proved, by the view's position.
+    pub view_whys: HashMap<Span, String>,
+    /// The range checks kept in the modules' code (each module is
+    /// analysed on its own), for saying why each is kept.
+    pub module_checks: Vec<CheckEntry>,
+}
+
+impl Report {
+    /// Why the check `what` at `span` can never fail, if the ranges prove
+    /// it on every path that reaches it.
+    pub fn proof(&self, span: Span, what: Obligation) -> Option<&str> {
+        let at = *self.proof_at.get(&(span, what))?;
+        self.proofs[at].proof.as_deref()
+    }
+
+    /// The entry for the check `what` at `span`.
+    pub fn proof_entry(&self, span: Span, what: Obligation) -> Option<&ProofEntry> {
+        self.proof_at.get(&(span, what)).map(|&k| &self.proofs[k])
+    }
+
+    /// Add a proof, or merge it with one at the same place: proved only
+    /// if both are.
+    fn add_proof(&mut self, entry: ProofEntry) {
+        let k = (entry.span, entry.what);
+        match self.proof_at.get(&k) {
+            Some(&at) => {
+                let old = &mut self.proofs[at];
+                if old.proof.is_some() && entry.proof.is_none() {
+                    old.proof = None;
+                    old.why = entry.why;
+                }
+            }
+            None => {
+                self.proof_at.insert(k, self.proofs.len());
+                self.proofs.push(entry);
+            }
+        }
+    }
+
+    /// Add a module's proofs (each module is analysed on its own, R43).
+    pub fn absorb(&mut self, other: &Report) {
+        for p in &other.proofs {
+            self.add_proof(p.clone());
+        }
+        self.module_checks.extend(
+            other
+                .checks
+                .iter()
+                .chain(&other.module_checks)
+                .filter(|c| c.kept)
+                .cloned(),
+        );
+        for (k, w) in &other.view_whys {
+            self.view_whys.entry(*k).or_insert_with(|| w.clone());
+        }
+        for v in &other.views {
+            if !self
+                .views
+                .iter()
+                .any(|w| w.span == v.span && w.bracket == v.bracket)
+            {
+                self.views.push(v.clone());
+            }
+        }
+    }
 }
 
 /// A bracket of a view proved inside its dimension by the ranges: why its
@@ -525,10 +620,174 @@ pub struct ViewProof {
     pub length: Option<String>,
 }
 
+/// What a check made on an arithmetic, a divisor, or an index guards
+/// against (R86, R100). The native code makes each check unless the
+/// ranges prove it can never fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Obligation {
+    /// The result of `+ - * /`, unary minus, `absolute_value`, or a unit
+    /// conversion fits 64 bits (L1009).
+    Fits,
+    /// A divisor of `/ rem mod` isn't zero (L1002).
+    Divisor,
+    /// An index is inside its dimension (L1001); the span is the index's.
+    Index,
+    /// `argument(k)` names an argument (L1001): `k` is below
+    /// `argument_count()`.
+    Argument,
+}
+
+impl Obligation {
+    /// The diagnostic code of the check.
+    pub fn code(self) -> &'static str {
+        match self {
+            Obligation::Fits => "L1009",
+            Obligation::Divisor => "L1002",
+            Obligation::Index | Obligation::Argument => "L1001",
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Obligation::Fits => "overflow",
+            Obligation::Divisor => "division",
+            Obligation::Index | Obligation::Argument => "bounds",
+        }
+    }
+}
+
+/// One check on an arithmetic, a divisor, or an index, and whether the
+/// ranges prove it never fails. An expression analysed on several paths
+/// (or copied by a desugaring) is proved only if it is proved on every one.
+#[derive(Debug, Clone)]
+pub struct ProofEntry {
+    pub span: Span,
+    pub what: Obligation,
+    /// The expression checked, as written.
+    pub text: String,
+    /// Why it can never fail (the check is left out); `None`: kept.
+    pub proof: Option<String>,
+    /// Why it couldn't be proven, in plain words (for a kept check).
+    pub why: String,
+    /// For an index: the span of the whole indexing expression, where the
+    /// VM reports a bounds failure, and whether every index of it is
+    /// proved (for `--audit-checks`).
+    pub outer: Option<Span>,
+}
+
 /// Where `apply` puts run-time checks: by the address of the stored value.
+/// For `--audit-checks`, the stores proved in range too, with the proof.
 #[derive(Debug, Default)]
 pub struct Plan {
     at: HashMap<usize, (i64, i64, String)>,
+    proved: HashMap<usize, (i64, i64, String, String)>,
+}
+
+static AUDIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn on `--audit-checks`: the engines evaluate every check the ranges
+/// left out, and report one that fails as a soundness failure (L1090).
+pub fn set_audit(on: bool) {
+    AUDIT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is `--audit-checks` on (by `set_audit`, or by the environment variable
+/// `LANE_AUDIT_CHECKS`, which audits a whole test run)?
+pub fn audit() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    AUDIT.load(std::sync::atomic::Ordering::Relaxed)
+        || *ENV.get_or_init(|| std::env::var_os("LANE_AUDIT_CHECKS").is_some())
+        || AUDIT_HERE.with(|a| a.get())
+}
+
+thread_local! {
+    /// `--audit-checks` for this thread alone (a test's).
+    static AUDIT_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Audit the checks the ranges left out on this thread only (tests).
+#[cfg(test)]
+pub fn set_audit_here(on: bool) {
+    AUDIT_HERE.with(|a| a.set(on));
+}
+
+/// A check the ranges proved never fails, failing when audited (L1090):
+/// a bug in the analysis.
+pub fn audit_error(kind: &str, proof: &str, failed: &Diagnostic) -> Diagnostic {
+    Diagnostic::error(
+        "L1090",
+        failed.span,
+        format!(
+            "soundness failure: the {kind} check here was left out as proved, but it fails ({}: {}); the proof was: {proof}",
+            failed.code, failed.message
+        ),
+    )
+    .with_help("this is a bug in the compiler's range analysis, not in the program: please report it")
+}
+
+/// `--audit-checks`: a bounds or division failure the VM reports where the
+/// ranges proved that check never fails becomes a soundness failure.
+pub fn audit_remap(report: &Report, d: Diagnostic) -> Diagnostic {
+    if !audit() {
+        return d;
+    }
+    let proof: Option<(&str, String)> = match d.code {
+        "L1002" => report
+            .proof(d.span, Obligation::Divisor)
+            .map(|p| ("division", p.to_string())),
+        "L1001" => {
+            // The VM reports a failure inside an expression (a row index
+            // inside a view) at the whole expression, so every bounds check
+            // inside it must be proved for the failure to be one of them.
+            let d0 = d.span;
+            let inside = |s: Span| {
+                s.file == d0.file
+                    && (s.line, s.col) >= (d0.line, d0.col)
+                    && (s.end_line, s.end_col) <= (d0.end_line, d0.end_col)
+            };
+            let view_start = d.message.contains("a view starts at");
+            let view_end = d.message.contains("past the end");
+            let mut proofs: Vec<String> = Vec::new();
+            let mut all = true;
+            if !view_start && !view_end {
+                for p in &report.proofs {
+                    let at = match p.what {
+                        Obligation::Index => p.outer,
+                        Obligation::Argument => Some(p.span),
+                        _ => None,
+                    };
+                    if at.is_some_and(inside) {
+                        match &p.proof {
+                            Some(x) => proofs.push(x.clone()),
+                            None => all = false,
+                        }
+                    }
+                }
+            }
+            for v in report.views.iter().filter(|v| inside(v.span)) {
+                // A bracket with no length to check has none proved either.
+                let need_length = !view_start;
+                match (&v.start, &v.length) {
+                    (Some(_), _) if view_end => {}
+                    (Some(s), _) if view_start => proofs.push(s.clone()),
+                    (Some(s), Some(_)) if need_length => proofs.push(s.clone()),
+                    _ => all = false,
+                }
+                if view_end {
+                    match &v.length {
+                        Some(l) => proofs.push(l.clone()),
+                        None => all = false,
+                    }
+                }
+            }
+            (all && !proofs.is_empty()).then(|| ("bounds", proofs.join("; ")))
+        }
+        _ => None,
+    };
+    match proof {
+        Some((kind, p)) => audit_error(kind, &p, &d),
+        None => d,
+    }
 }
 
 // ----- analysis of one function -------------------------------------------------
@@ -600,6 +859,8 @@ impl Subject {
 #[derive(Debug, Clone)]
 enum Bound<'p> {
     Expr(&'p Expr),
+    /// The expression plus a constant: from `x + 4 <= n`, `x <= n - 4`.
+    Shifted(&'p Expr, i128),
     /// A counter (see the module comment): context `ctx`'s pass number is
     /// bounded because `var` moves by at least 1 each pass and is `rel`
     /// `bound` here.
@@ -631,6 +892,17 @@ enum VarKind<'p> {
     Plain,
 }
 
+/// What a size of an array is, evaluated when needed (after `range ?`
+/// is solved).
+#[derive(Debug, Clone)]
+enum Len<'p> {
+    Iv(Iv),
+    /// A size written as an expression (`x[n]`), evaluated where declared.
+    Of(&'p Expr, Vec<Fact<'p>>),
+    /// Size `k` of an array expression (a for-each item's).
+    DimOf(&'p Expr, usize, Vec<Fact<'p>>),
+}
+
 #[derive(Debug, Clone)]
 struct Var<'p> {
     name: Name,
@@ -640,6 +912,9 @@ struct Var<'p> {
     rank: usize,
     coll: bool,
     dims: Vec<Option<i128>>,
+    /// Each size's possible values, where `dims` doesn't know it (an array
+    /// parameter's, from its callers).
+    lens: Vec<Len<'p>>,
     /// The contexts around the declaration.
     outer: Vec<usize>,
     sites: Vec<usize>,
@@ -710,6 +985,14 @@ struct Fa<'p, 'g> {
     failures: Vec<(usize, Why)>,
     /// Each view read (R84), with what is known where it is read.
     views: Vec<(&'p Expr, Vec<Fact<'p>>)>,
+    /// Each arithmetic and index the native code checks (overflow,
+    /// division, bounds), with what is known where it is evaluated.
+    obligations: Vec<(&'p Expr, Vec<Fact<'p>>)>,
+    /// Each call passing an array to a function of the program: the
+    /// callee, the arguments, and what is known there.
+    calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>)>,
+    /// Proving checks rather than calculating ranges (`unknown_len`).
+    proving: std::cell::Cell<bool>,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -737,6 +1020,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             notes: HashMap::new(),
             failures: Vec::new(),
             views: Vec::new(),
+            obligations: Vec::new(),
+            calls: Vec::new(),
+            proving: std::cell::Cell::new(false),
         }
     }
 
@@ -847,6 +1133,22 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// Bind the names in `e` and note the stores inside it: arguments of
     /// calls and fields of record literals.
     fn scan(&mut self, e: &'p Expr, facts: &[Fact<'p>]) {
+        let checked = match &e.kind {
+            ExprKind::Binary { op, .. } => matches!(
+                op,
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod
+            ),
+            ExprKind::Unary { op, .. } => *op == UnOp::Neg,
+            ExprKind::Call { callee, .. } => {
+                callee.norm == "absolute_value" || callee.norm == "argument"
+            }
+            ExprKind::Convert { .. } | ExprKind::Element { .. } => true,
+            ExprKind::Index { base, .. } => !is_coll(&base.norm),
+            _ => false,
+        };
+        if checked {
+            self.obligations.push((e, facts.to_vec()));
+        }
         match &e.kind {
             ExprKind::Name(n) => {
                 if let Some(v) = self.lookup(&n.norm) {
@@ -962,6 +1264,10 @@ impl<'p, 'g> Fa<'p, 'g> {
         let Some(sig) = self.g.fns.get(&callee.norm).cloned() else {
             return;
         };
+        if sig.params.iter().any(|p| p.rank > 0) {
+            self.calls
+                .push((callee.norm.clone(), args.to_vec(), facts.to_vec()));
+        }
         for (p, a) in sig.params.iter().zip(args) {
             if p.whole {
                 let what = format!("the parameter `{}` of `{}`", p.text, sig.text);
@@ -1017,8 +1323,35 @@ impl<'p, 'g> Fa<'p, 'g> {
                         bound: Bound::Expr(lhs),
                     });
                 }
+                // `x + k rel b` (or `x - k`, `k + x`) with `k` constant:
+                // `x rel b - k`.
+                for (side, other, rel) in [(lhs, rhs, rel), (rhs, lhs, rel.flip())] {
+                    if let Some((s, k)) = self.shifted_subject(side) {
+                        out.push(Fact {
+                            subject: s,
+                            rel,
+                            bound: Bound::Shifted(other, -k),
+                        });
+                    }
+                }
             }
             _ => {}
+        }
+    }
+
+    /// `x + k`, `k + x`, or `x - k`, with `x` a subject and `k` constant:
+    /// `(x, k)` (`-k` for `-`).
+    fn shifted_subject(&self, e: &Expr) -> Option<(Subject, i128)> {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return None;
+        };
+        match op {
+            BinOp::Add => match (self.subject(lhs), self.fold(rhs)) {
+                (Some(s), Some(k)) => Some((s, k)),
+                _ => Some((self.subject(rhs)?, self.fold(lhs)?)),
+            },
+            BinOp::Sub => Some((self.subject(lhs)?, -self.fold(rhs)?)),
+            _ => None,
         }
     }
 
@@ -1093,7 +1426,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     fn function(&mut self, f: &'p Function) {
-        for p in &f.params {
+        for (k, p) in f.params.iter().enumerate() {
             let whole = holds_whole(&p.name.norm);
             let iv = self.g.fns.get(&f.name.norm).and_then(|s| {
                 s.params
@@ -1113,6 +1446,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                 rank: p.dims.len(),
                 coll: is_coll(&p.name.norm),
                 dims: vec![None; p.dims.len()],
+                lens: self
+                    .g
+                    .param_lens
+                    .get(&f.name.norm)
+                    .and_then(|ps| ps.get(k))
+                    .filter(|l| l.len() == p.dims.len())
+                    .map(|l| l.iter().map(|iv| Len::Iv(*iv)).collect())
+                    .unwrap_or_else(|| vec![Len::Iv(Iv::new(0, INF)); p.dims.len()]),
                 outer: Vec::new(),
                 sites: Vec::new(),
             };
@@ -1177,6 +1518,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 None => VarKind::Declared(None),
             }
         };
+        // A size known only when the program runs is fixed when the
+        // array is made.
+        let lens = d
+            .dims
+            .iter()
+            .zip(&dims)
+            .map(|(x, n)| match n {
+                Some(n) => Len::Iv(Iv::point(*n)),
+                None => Len::Of(x, facts.clone()),
+            })
+            .collect();
         let var = Var {
             name: d.name.clone(),
             kind,
@@ -1185,6 +1537,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             rank: d.dims.len(),
             coll,
             dims,
+            lens,
             outer: self.stack.clone(),
             sites: Vec::new(),
         };
@@ -1395,9 +1748,15 @@ impl<'p, 'g> Fa<'p, 'g> {
         facts: &mut Vec<Fact<'p>>,
     ) {
         let mut stored = HashSet::new();
+        // Stored on a path that reaches the end of the context: not in a
+        // block that always leaves it for an outer context (or returns).
+        let mut stored_after = HashSet::new();
         let mut restarting = false;
         for b in &blocks {
             self.stored_in(&b.stmts, &mut stored);
+            if !Self::escapes(&b.stmts, &name.norm) {
+                self.stored_in(&b.stmts, &mut stored_after);
+            }
             restarting |= Self::restarts_in(&b.stmts, &name.norm);
         }
         let mut entry = facts.clone();
@@ -1420,6 +1779,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.scopes.push(HashMap::new());
             let whole = holds_whole(&fe.item.norm);
             let dims = self.item_dims(&fe.array);
+            let lens = (1..=dims.len())
+                .map(|k| Len::DimOf(&fe.array, k, entry.clone()))
+                .collect();
             let var = Var {
                 name: fe.item.clone(),
                 kind: if whole {
@@ -1432,6 +1794,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 rank: dims.len(),
                 coll: false,
                 dims,
+                lens,
                 outer: self.stack.clone(),
                 sites: Vec::new(),
             };
@@ -1470,7 +1833,38 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
         }
         self.stack.pop();
-        facts.retain(|f| !stored.iter().any(|&v| f.subject.stored_by(v)));
+        facts.retain(|f| !stored_after.iter().any(|&v| f.subject.stored_by(v)));
+    }
+
+    /// Does every path through `stmts` leave context `ctx` for an outer
+    /// one, or return: its last statement is an unconditional `restart` or
+    /// `leave` of another context, or `return`, and nothing in it restarts
+    /// or leaves `ctx`?
+    fn escapes(stmts: &[Stmt], ctx: &str) -> bool {
+        let ends = match stmts.last().map(|s| &s.kind) {
+            Some(StmtKind::Restart { target, cond: None })
+            | Some(StmtKind::Leave { target, cond: None }) => target.norm != ctx,
+            Some(StmtKind::Return { cond: None, .. }) => true,
+            _ => false,
+        };
+        ends && !Self::names_ctx(stmts, ctx)
+    }
+
+    /// Does anything in `stmts` restart or leave context `ctx`?
+    fn names_ctx(stmts: &[Stmt], ctx: &str) -> bool {
+        stmts.iter().any(|s| match &s.kind {
+            StmtKind::Restart { target, .. } | StmtKind::Leave { target, .. } => target.norm == ctx,
+            StmtKind::Context { arms, default, .. } => {
+                arms.iter().any(|a| Self::names_ctx(&a.body.stmts, ctx))
+                    || default
+                        .as_ref()
+                        .is_some_and(|d| Self::names_ctx(&d.stmts, ctx))
+            }
+            StmtKind::On { branches, .. } => {
+                branches.iter().any(|b| Self::names_ctx(&b.body.stmts, ctx))
+            }
+            _ => false,
+        })
     }
 
     /// The sizes of a for-each item: its array's after the first.
@@ -1835,6 +2229,19 @@ impl<'p, 'g> Fa<'p, 'g> {
                     Rel::Eq => b,
                 }
             }
+            Bound::Shifted(e, k) => {
+                let Some(b) = self.eval(e, &[]) else {
+                    return Iv::full();
+                };
+                let b = b.add(Iv::point(*k));
+                match f.rel {
+                    Rel::Lt => Iv::new(-INF, add_b(b.hi, -1)),
+                    Rel::Le => Iv::new(-INF, b.hi),
+                    Rel::Gt => Iv::new(add_b(b.lo, 1), INF),
+                    Rel::Ge => Iv::new(b.lo, INF),
+                    Rel::Eq => b,
+                }
+            }
             Bound::Induction {
                 ctx,
                 var,
@@ -2089,7 +2496,7 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// The capacity of an array, text, or collection expression.
     fn length(&self, e: &Expr, facts: &[Fact]) -> Iv {
-        let unknown = Iv::new(0, INF);
+        let unknown = self.unknown_len();
         match &e.kind {
             ExprKind::View { base, length, .. } => {
                 let whole = self.length(base, facts);
@@ -2102,13 +2509,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
             }
             ExprKind::Str(s) => Iv::point(s.len() as i128),
+            // An argument longer than this stops the program where it is
+            // read, on every engine (L1011).
+            ExprKind::Call { callee, .. } if callee.norm == "argument" => {
+                Iv::new(0, crate::process::CHUNK as i128)
+            }
             ExprKind::Name(_)
             | ExprKind::Index { .. }
             | ExprKind::Field { .. }
-            | ExprKind::Element { .. } => match self.dims_of(e).first() {
-                Some(Some(n)) => Iv::point(*n),
-                _ => unknown,
-            },
+            | ExprKind::Element { .. } => {
+                self.dim_ivs(e, facts).first().copied().unwrap_or(unknown)
+            }
             ExprKind::MethodCall {
                 receiver, method, ..
             } if crate::builtins::Method::find(&method.norm)
@@ -2117,6 +2528,260 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.length(receiver, facts)
             }
             _ => unknown,
+        }
+    }
+
+    // ----- relational bounds: a value against an array's length ------------
+
+    /// `e` is at most the length of local array `a` plus `c`: `(a, c)`.
+    /// From `a.length`, `a.size()` (at most its length), a constant added
+    /// or taken away, and a local constant holding one of them. An array's
+    /// length never changes, so the bound holds wherever `a` is known.
+    fn sym(&self, e: &Expr, depth: u32) -> Option<(usize, i128)> {
+        if depth > 4 {
+            return None;
+        }
+        match &e.kind {
+            ExprKind::Length { base, .. } => {
+                let ExprKind::Name(n) = &base.kind else {
+                    return None;
+                };
+                let a = self.var_of(n)?;
+                (!self.vars[a].coll).then_some((a, 0))
+            }
+            // The arguments never change while the program runs.
+            ExprKind::Call { callee, args }
+                if callee.norm == "argument_count" && args.is_empty() =>
+            {
+                Some((ARGUMENTS, 0))
+            }
+            ExprKind::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub),
+                lhs,
+                rhs,
+            } => {
+                let (a, c) = self.sym(lhs, depth + 1)?;
+                let k = self.eval(rhs, &[])?;
+                if !k.bounded() {
+                    return None;
+                }
+                Some((
+                    a,
+                    if *op == BinOp::Add {
+                        c + k.hi
+                    } else {
+                        c - k.lo
+                    },
+                ))
+            }
+            ExprKind::Name(n) => {
+                let v = self.var_of(n)?;
+                let var = &self.vars[v];
+                if !var.is_const || var.rank != 0 || var.sites.len() != 1 {
+                    return None;
+                }
+                let site = &self.sites[var.sites[0]];
+                if site.aggregate {
+                    return None;
+                }
+                self.sym(site.value, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    /// Every bound of `t` against an array's length known here: `t` is at
+    /// most the length of `a` plus `c`.
+    fn sym_bounds(&self, t: &Expr, facts: &[Fact]) -> Vec<(usize, i128)> {
+        let mut out: Vec<(usize, i128)> = self.sym(t, 0).into_iter().collect();
+        if let Some(subject) = self.subject(t) {
+            for f in facts.iter().filter(|f| f.subject == subject) {
+                let (b, shift) = match &f.bound {
+                    Bound::Expr(b) => (*b, 0),
+                    Bound::Shifted(b, k) => (*b, *k),
+                    Bound::Induction { .. } => continue,
+                };
+                let less = match f.rel {
+                    Rel::Lt => 1,
+                    Rel::Le | Rel::Eq => 0,
+                    _ => continue,
+                };
+                if let Some((a, c)) = self.sym(b, 0) {
+                    out.push((a, c + shift - less));
+                }
+            }
+        }
+        // A for-each's pass number is below its array's length.
+        if let ExprKind::Restarts(n) = &t.kind {
+            if let Some(c) = self.ctx_of(n) {
+                if let Some((array, _)) = &self.ctxs[c].each {
+                    if let ExprKind::Name(an) = &array.kind {
+                        if let Some(a) = self.var_of(an) {
+                            out.push((a, -1));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Is the sum of `parts` at most the length of local array `a` plus
+    /// `limit`? One term must be bounded by `a`'s length (above); the
+    /// others are added by their intervals. Returns how.
+    fn sum_within(&self, parts: &[&Expr], a: usize, limit: i128, facts: &[Fact]) -> Option<String> {
+        let mut terms: Vec<(&Expr, bool)> = Vec::new();
+        fn flatten<'e>(e: &'e Expr, plus: bool, out: &mut Vec<(&'e Expr, bool)>) {
+            match &e.kind {
+                ExprKind::Binary {
+                    op: BinOp::Add,
+                    lhs,
+                    rhs,
+                } => {
+                    flatten(lhs, plus, out);
+                    flatten(rhs, plus, out);
+                }
+                ExprKind::Binary {
+                    op: BinOp::Sub,
+                    lhs,
+                    rhs,
+                } => {
+                    flatten(lhs, plus, out);
+                    flatten(rhs, !plus, out);
+                }
+                ExprKind::First => {}
+                _ => out.push((e, plus)),
+            }
+        }
+        for p in parts {
+            flatten(p, true, &mut terms);
+        }
+        for (k, (t, plus)) in terms.iter().enumerate() {
+            if !plus {
+                continue;
+            }
+            for (b, c) in self.sym_bounds(t, facts) {
+                if b != a {
+                    continue;
+                }
+                let mut rest = Iv::point(0);
+                let mut ok = true;
+                for (j, (u, up)) in terms.iter().enumerate() {
+                    if j == k {
+                        continue;
+                    }
+                    match self.eval(u, facts) {
+                        Some(iv) if iv.bounded() => {
+                            rest = if *up { rest.add(iv) } else { rest.sub(iv) };
+                        }
+                        _ => ok = false,
+                    }
+                }
+                if ok && c + rest.hi <= limit {
+                    let name = match a {
+                        ARGUMENTS => "the arguments",
+                        _ => &self.vars[a].name.text,
+                    };
+                    let off = |x: i128| match x {
+                        0 => String::new(),
+                        x if x > 0 => format!(" + {x}"),
+                        x => format!(" - {}", -x),
+                    };
+                    return Some(format!(
+                        "`{}` is at most the length of `{name}`{} here, and the rest adds at most {}",
+                        show(t),
+                        off(c),
+                        rest.hi
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// The sizes an array of unknown size can have. While proving checks
+    /// (`decide_proofs`), any array's length fits 64 bits, as it does on
+    /// every engine; `range ?` is calculated without that, so a range
+    /// built from an unknown length stays unbounded (L0723).
+    fn unknown_len(&self) -> Iv {
+        if self.proving.get() {
+            Iv::new(0, i64::MAX as i128)
+        } else {
+            Iv::new(0, INF)
+        }
+    }
+
+    /// The local array a name or an array expression is, if it is one.
+    fn array_var(&self, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            ExprKind::Name(n) => {
+                let a = self.var_of(n).or_else(|| self.lookup(&n.norm))?;
+                (!self.vars[a].coll).then_some(a)
+            }
+            _ => None,
+        }
+    }
+
+    /// The sizes each dimension of an array expression can have: a
+    /// declared size, an array parameter's sizes from its callers, a size
+    /// written as an expression, or a view's length.
+    fn dim_ivs(&self, e: &Expr, facts: &[Fact]) -> Vec<Iv> {
+        let unknown = self.unknown_len();
+        let declared = self.dims_of(e);
+        let from_var = |n: &Name, skip: usize| -> Vec<Iv> {
+            let v = self.var_of(n).or_else(|| self.lookup(&n.norm));
+            declared
+                .iter()
+                .enumerate()
+                .map(|(k, d)| match (d, v) {
+                    (Some(n), _) => Iv::point(*n),
+                    (None, Some(v)) => self.len_iv(v, k + skip),
+                    (None, None) => unknown,
+                })
+                .collect()
+        };
+        match &e.kind {
+            ExprKind::Name(n) => from_var(n, 0),
+            ExprKind::Index { base, indices } => from_var(base, indices.len()),
+            ExprKind::Element { base, indices } => {
+                let inner = self.dim_ivs(base, facts);
+                let mut out: Vec<Iv> = inner.into_iter().skip(indices.len()).collect();
+                for (k, d) in declared.iter().enumerate() {
+                    match (d, out.get_mut(k)) {
+                        (Some(n), Some(o)) => *o = Iv::point(*n),
+                        (Some(n), None) => out.push(Iv::point(*n)),
+                        _ => {}
+                    }
+                }
+                out
+            }
+            ExprKind::View { rest, .. } => {
+                let ranges = rest.iter().filter(|p| p.is_range()).count();
+                let mut out = vec![self.length(e, facts)];
+                out.extend(std::iter::repeat_n(unknown, ranges));
+                out
+            }
+            _ => declared
+                .iter()
+                .map(|d| d.map_or(unknown, Iv::point))
+                .collect(),
+        }
+    }
+
+    /// The sizes dimension `k` of local array `v` can have.
+    fn len_iv(&self, v: usize, k: usize) -> Iv {
+        let unknown = self.unknown_len();
+        match self.vars[v].lens.get(k) {
+            Some(Len::Iv(iv)) if iv.hi >= INF => unknown,
+            Some(Len::Iv(iv)) => *iv,
+            Some(Len::Of(e, facts)) => self
+                .eval(e, facts)
+                .and_then(|iv| iv.meet(unknown))
+                .unwrap_or(unknown),
+            Some(Len::DimOf(e, j, facts)) => {
+                self.dim_ivs(e, facts).get(*j).copied().unwrap_or(unknown)
+            }
+            None => unknown,
         }
     }
 
@@ -2198,7 +2863,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                     rounding.divide(p, *den as i128)
                 };
-                Some(Iv::new(conv(v.lo), conv(v.hi)))
+                let (a, b) = (conv(v.lo), conv(v.hi));
+                Some(Iv::new(a.min(b), a.max(b)))
             }
             ExprKind::RangeCheck {
                 value, low, high, ..
@@ -2715,53 +3381,85 @@ impl<'p, 'g> Fa<'p, 'g> {
             for p in rest {
                 brackets.push((&p.start, p.length.as_ref().map(|l| l.as_ref())));
             }
-            let dims = self.dims_of(base);
-            let show = |iv: Iv| match iv.lo == iv.hi {
-                true => iv.lo.to_string(),
-                false => iv.show(),
-            };
+            let dims = self.dim_ivs(base, facts);
+            let a = self.array_var(base);
+            let name = show(base);
+            let mut whys: Vec<String> = Vec::new();
             for (k, (s, l)) in brackets.into_iter().enumerate() {
-                let size = if k == 0 {
-                    let whole = self.length(base, facts);
-                    (whole.lo == whole.hi && whole.hi < INF).then_some(whole.lo)
-                } else {
-                    dims.get(k).copied().flatten()
+                // The fewest elements the dimension can have.
+                let n = dims.get(k).map_or(0, |d| d.lo.min(INF - 1));
+                let related = |parts: &[&Expr], limit: i128| {
+                    a.filter(|_| k == 0)
+                        .and_then(|a| self.sum_within(parts, a, limit, facts))
                 };
-                let (Some(n), Some(si)) = (size, self.eval(s, facts)) else {
-                    continue;
-                };
-                let (start_ok, length_ok) = match l {
-                    None => {
-                        let ok = si.lo >= 0 && si.hi < n;
-                        let why = format!(
-                            "the index is {}, inside 0 to {} (`lane ranges`)",
-                            show(si),
-                            n - 1
-                        );
-                        (ok.then_some(why), None)
+                let si = self.eval(s, facts);
+                let (start_ok, length_ok) = match (si, l) {
+                    (None, _) => {
+                        whys.push(self.unknown_why(s, facts));
+                        (None, None)
                     }
-                    Some(l) => {
-                        let ok = si.lo >= 0 && si.hi <= n;
-                        let why =
-                            format!("the start is {}, inside 0 to {n} (`lane ranges`)", show(si));
-                        let length = l.and_then(|l| {
+                    (Some(si), None) => {
+                        let ok = if si.lo >= 0 && si.hi < n {
+                            Some(format!(
+                                "the index is {}, inside 0 to {} (`lane ranges`)",
+                                show_iv(si),
+                                n - 1
+                            ))
+                        } else if si.lo >= 0 {
+                            related(&[s], -1)
+                        } else {
+                            None
+                        };
+                        if ok.is_none() {
+                            whys.push(self.view_why("index", s, si, n, &name));
+                        }
+                        (ok, None)
+                    }
+                    (Some(si), Some(l)) => {
+                        let start_ok = if si.lo >= 0 && si.hi <= n {
+                            Some(format!(
+                                "the start is {}, inside 0 to {n} (`lane ranges`)",
+                                show_iv(si)
+                            ))
+                        } else if si.lo >= 0 {
+                            related(&[s], 0)
+                        } else {
+                            None
+                        };
+                        if start_ok.is_none() {
+                            whys.push(self.view_why("start", s, si, n, &name));
+                        }
+                        let length_ok = l.and_then(|l| {
                             let li = self.eval(l, facts)?;
-                            (ok && li.lo >= 0 && si.hi + li.hi <= n).then(|| {
-                                format!(
+                            if start_ok.is_none() || li.lo < 0 {
+                                return None;
+                            }
+                            if si.hi + li.hi <= n {
+                                return Some(format!(
                                     "the start is {} and the length {}, which end inside an array of {n} (`lane ranges`)",
-                                    show(si),
-                                    show(li)
-                                )
-                            })
+                                    show_iv(si),
+                                    show_iv(li)
+                                ));
+                            }
+                            related(&[s, l], 0)
                         });
-                        (ok.then_some(why), length)
+                        if let (Some(l), None) = (l, &length_ok) {
+                            whys.push(match self.eval(l, facts) {
+                                Some(li) => format!(
+                                    "the view `{}` may end past `{name}`: its start may be {} and its length `{}` {}, but `{name}` may have only {n} element(s), and no condition relates them to its length",
+                                    show(e),
+                                    si.show(),
+                                    show(l),
+                                    li.show()
+                                ),
+                                None => self.unknown_why(l, facts),
+                            });
+                        }
+                        (start_ok, length_ok)
                     }
                 };
-                if start_ok.is_none() && length_ok.is_none() {
-                    continue;
-                }
-                // A view read on several paths is proved only if it is on
-                // every one.
+                // A view read on several paths (or copied by a desugaring)
+                // is proved only if it is on every one.
                 let span = e.span;
                 match report
                     .views
@@ -2784,11 +3482,338 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }),
                 }
             }
+            if let Some(why) = whys.into_iter().next() {
+                report.view_whys.entry(e.span).or_insert(why);
+            }
+        }
+    }
+
+    /// Why a view's start or index isn't proved inside its dimension.
+    fn view_why(&self, part: &str, s: &Expr, si: Iv, n: i128, name: &str) -> String {
+        if si.hi < 0 || si.lo < 0 {
+            return format!(
+                "the view's {part} `{}` may be {}, below 0",
+                show(s),
+                si.show()
+            );
+        }
+        if n == 0 {
+            return format!(
+                "the size of `{name}` isn't known when compiling (an array parameter some call doesn't size, a view, or an argument), so the view's {part} `{}` ({}) can't be proved inside it",
+                show(s),
+                si.show()
+            );
+        }
+        format!(
+            "the view's {part} `{}` may be {}, but `{name}` may have only {n} element(s), and no condition relates it to its length",
+            show(s),
+            si.show()
+        )
+    }
+
+    /// Prove each overflow, division, and bounds check from the operands'
+    /// intervals (R86, R100), or say why it can't be.
+    fn decide_proofs(&self, report: &mut Report) {
+        let i64_min = i64::MIN as i128;
+        for (e, facts) in &self.obligations {
+            let entry =
+                |what: Obligation, span: Span, text: String, verdict: Result<String, String>| {
+                    let (proof, why) = match verdict {
+                        Ok(p) => (Some(p), String::new()),
+                        Err(w) => (None, w),
+                    };
+                    ProofEntry {
+                        span,
+                        what,
+                        text,
+                        proof,
+                        why,
+                        outer: None,
+                    }
+                };
+            let text = show(e);
+            match &e.kind {
+                ExprKind::Binary { op, lhs, rhs } => {
+                    let (a, b) = (self.eval(lhs, facts), self.eval(rhs, facts));
+                    let fits = match (op, a, b) {
+                        (_, None, _) => Err(self.unknown_why(lhs, facts)),
+                        (_, _, None) => Err(self.unknown_why(rhs, facts)),
+                        (BinOp::Div(_), Some(a), Some(b)) => {
+                            // Only `MIN / -1` overflows a 64-bit quotient.
+                            if a.lo > i64_min || b.lo > -1 || b.hi < -1 {
+                                Ok(format!(
+                                    "the dividend is {} and the divisor {}: the quotient fits 64 bits",
+                                    show_iv(a),
+                                    show_iv(b)
+                                ))
+                            } else {
+                                Err(format!(
+                                    "the quotient may not fit 64 bits: the dividend `{}` may be {} and the divisor `{}` may be -1",
+                                    show(lhs),
+                                    a.show(),
+                                    show(rhs)
+                                ))
+                            }
+                        }
+                        (_, Some(a), Some(b)) => {
+                            let r = match op {
+                                BinOp::Add => a.add(b),
+                                BinOp::Sub => a.sub(b),
+                                _ => a.mul(b),
+                            };
+                            self.fits_verdict(r, &[(lhs, a), (rhs, b)], facts)
+                        }
+                    };
+                    if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_)) {
+                        report.add_proof(entry(Obligation::Fits, e.span, text.clone(), fits));
+                    }
+                    if matches!(op, BinOp::Div(_) | BinOp::Rem | BinOp::Mod) {
+                        let verdict = match b {
+                            Some(b) if b.lo > 0 || b.hi < 0 => Ok(format!(
+                                "the divisor `{}` is {}, never 0",
+                                show(rhs),
+                                show_iv(b)
+                            )),
+                            Some(b) => Err(format!(
+                                "the divisor `{}` may be {}, which includes 0",
+                                show(rhs),
+                                b.show()
+                            )),
+                            None => Err(self.unknown_why(rhs, facts)),
+                        };
+                        report.add_proof(entry(Obligation::Divisor, e.span, text, verdict));
+                    }
+                }
+                ExprKind::Unary { operand, .. } => {
+                    let verdict = self.negate_verdict(operand, facts);
+                    report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
+                }
+                ExprKind::Call { callee, args } if callee.norm == "argument" => {
+                    let Some(k) = args.first() else { continue };
+                    let verdict = match self.eval(k, facts) {
+                        Some(i) if i.lo >= 0 => match self.sum_within(&[k], ARGUMENTS, -1, facts) {
+                            Some(how) => Ok(format!(
+                                "the position is at least {} and below `argument_count()`: {how}",
+                                i.lo
+                            )),
+                            None => Err(format!(
+                                "the position `{}` ({}) isn't known to be below `argument_count()`: no condition such as `if k < argument_count()` holds here",
+                                show(k),
+                                i.show()
+                            )),
+                        },
+                        Some(i) => Err(format!(
+                            "the position `{}` may be {}, below 0",
+                            show(k),
+                            i.show()
+                        )),
+                        None => Err(self.unknown_why(k, facts)),
+                    };
+                    report.add_proof(entry(Obligation::Argument, e.span, text, verdict));
+                }
+                ExprKind::Call { args, .. } => {
+                    let Some(arg) = args.first() else { continue };
+                    let verdict = self.negate_verdict(arg, facts);
+                    report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
+                }
+                ExprKind::Convert { value, .. } => {
+                    let verdict = match (self.eval(value, facts), self.eval(e, facts)) {
+                        (Some(v), Some(r)) => self.fits_verdict(r, &[(value, v)], facts),
+                        _ => Err(self.unknown_why(value, facts)),
+                    };
+                    report.add_proof(entry(Obligation::Fits, e.span, text, verdict));
+                }
+                ExprKind::Index { base, indices } => {
+                    let array = Expr {
+                        kind: ExprKind::Name(base.clone()),
+                        span: base.span,
+                    };
+                    self.index_proofs(e, &array, indices, facts, report);
+                }
+                ExprKind::Element { base, indices } => {
+                    self.index_proofs(e, base, indices, facts, report);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The bounds checks of `array[indices...]`, one for each index.
+    fn index_proofs(
+        &self,
+        whole: &Expr,
+        array: &Expr,
+        indices: &[Expr],
+        facts: &[Fact],
+        report: &mut Report,
+    ) {
+        let dims = self.dim_ivs(array, facts);
+        let name = show(array);
+        let a = self.array_var(array);
+        for (k, ix) in indices.iter().enumerate() {
+            let size = dims.get(k).copied().unwrap_or(self.unknown_len());
+            // The index against the array's length, known here (k = 0).
+            let related = |i: Iv| {
+                let a = a.filter(|_| k == 0 && i.lo >= 0)?;
+                self.sum_within(&[ix], a, -1, facts)
+            };
+            let verdict = match self.eval(ix, facts) {
+                None => Err(self.unknown_why(ix, facts)),
+                Some(i) if i.lo >= 0 && i.hi < size.lo => Ok(format!(
+                    "the index is {}, inside 0 to {} of `{name}` (`lane ranges`)",
+                    show_iv(i),
+                    size.lo - 1
+                )),
+                Some(i) if related(i).is_some() => Ok(format!(
+                    "the index is at least {} and below the length of `{name}`: {}",
+                    i.lo,
+                    related(i).unwrap_or_default()
+                )),
+                Some(i) if i.hi < 0 => Err(format!(
+                    "the index `{}` is {}, always below 0",
+                    show(ix),
+                    i.show()
+                )),
+                Some(i) if size.lo == 0 && size.hi >= i64::MAX as i128 => Err(format!(
+                    "the size of `{name}` isn't known when compiling (an array parameter some call doesn't size, or a view), so the index `{}` ({}) can't be proved inside it",
+                    show(ix),
+                    i.show()
+                )),
+                Some(i) if !i.bounded() || !i.fits64() => Err(format!(
+                    "the index `{}` may be {}: {}",
+                    show(ix),
+                    i.show(),
+                    self.unknown_why(ix, facts)
+                )),
+                Some(i) => Err(format!(
+                    "the index `{}` may be {}, but `{name}` may have only {} element(s) in that dimension",
+                    show(ix),
+                    i.show(),
+                    size.lo
+                )),
+            };
+            let (proof, why) = match verdict {
+                Ok(p) => (Some(p), String::new()),
+                Err(w) => (None, w),
+            };
+            report.add_proof(ProofEntry {
+                span: ix.span,
+                what: Obligation::Index,
+                text: show(ix),
+                proof,
+                why,
+                outer: Some(whole.span),
+            });
+        }
+    }
+
+    /// Whether a result of interval `r` fits 64 bits, computed from these
+    /// operands.
+    fn fits_verdict(
+        &self,
+        r: Iv,
+        operands: &[(&Expr, Iv)],
+        facts: &[Fact],
+    ) -> Result<String, String> {
+        if r.fits64() {
+            return Ok(format!(
+                "the result is {}, inside 64 bits (`lane ranges`)",
+                show_iv(r)
+            ));
+        }
+        for (x, iv) in operands {
+            if !iv.fits64() {
+                return Err(format!(
+                    "`{}` may be {}: {}",
+                    show(x),
+                    iv.show(),
+                    self.unknown_why(x, facts)
+                ));
+            }
+        }
+        Err(format!(
+            "the result may be {}, beyond 64 bits: the operands' ranges are too wide ({})",
+            r.show(),
+            operands
+                .iter()
+                .map(|(x, iv)| format!("`{}` is {}", show(x), iv.show()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+
+    /// Unary minus or `absolute_value` of `x`: only the most negative
+    /// 64-bit number has no 64-bit negation.
+    fn negate_verdict(&self, x: &Expr, facts: &[Fact]) -> Result<String, String> {
+        match self.eval(x, facts) {
+            Some(v) if v.lo > i64::MIN as i128 => Ok(format!(
+                "`{}` is {}: its negation fits 64 bits",
+                show(x),
+                show_iv(v)
+            )),
+            Some(v) => Err(format!(
+                "`{}` may be {}, including the most negative 64-bit number, which has no 64-bit negation",
+                show(x),
+                v.show()
+            )),
+            None => Err(self.unknown_why(x, facts)),
+        }
+    }
+
+    /// Why a value has no useful bound: the first part of it whose range
+    /// isn't known or is unbounded, in plain words.
+    fn unknown_why(&self, e: &Expr, facts: &[Fact]) -> String {
+        let bad = |x: &Expr| self.eval(x, facts).is_none_or(|iv| !iv.fits64());
+        match &e.kind {
+            ExprKind::Binary { lhs, rhs, .. } => {
+                if bad(lhs) {
+                    return self.unknown_why(lhs, facts);
+                }
+                if bad(rhs) {
+                    return self.unknown_why(rhs, facts);
+                }
+                format!("`{}` has no range stage 0 can calculate", show(e))
+            }
+            ExprKind::Unary { operand, .. } => self.unknown_why(operand, facts),
+            ExprKind::Name(n) => match self.var_of(n).map(|v| &self.vars[v].kind) {
+                Some(VarKind::Calc) => format!(
+                    "`{}` has no calculated range (`lane ranges` says why)",
+                    n.text
+                ),
+                Some(VarKind::Declared(None)) => {
+                    format!("`{}` has no declared range", n.text)
+                }
+                Some(VarKind::Plain) | None => match self.eval(e, facts) {
+                    None => format!("`{}` isn't a whole number with a range", n.text),
+                    Some(_) => format!("`{}` has no range that fits 64 bits", n.text),
+                },
+                _ => format!("`{}` has no range that fits 64 bits", n.text),
+            },
+            ExprKind::Length { base, .. } => format!(
+                "the length of `{}` isn't known when compiling (an array parameter some call doesn't size, or a view)",
+                show(base)
+            ),
+            ExprKind::Restarts(n) => format!(
+                "`{}.restarts()` has no pass bound (no `restarts() < N`, for-each, or counter bounds it)",
+                n.text
+            ),
+            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
+                format!("the result of `{}` has no range that fits 64 bits", callee.text)
+            }
+            _ => match self.eval(e, facts) {
+                None => format!("the range of `{}` isn't known", show(e)),
+                Some(iv) => format!("`{}` may be {}", show(e), iv.show()),
+            },
         }
     }
 
     fn decide(&mut self, plan: &mut Plan, report: &mut Report) {
+        self.proving.set(true);
+        self.ub_cache.borrow_mut().clear();
         self.decide_views(report);
+        self.decide_proofs(report);
+        self.proving.set(false);
+        self.ub_cache.borrow_mut().clear();
         for s in 0..self.sites.len() {
             let site = self.sites[s].clone();
             let range = match site.dest {
@@ -2848,6 +3873,20 @@ impl<'p, 'g> Fa<'p, 'g> {
                 plan.at.insert(
                     site.value as *const Expr as usize,
                     (range.lo as i64, range.hi as i64, site.what.clone()),
+                );
+            } else {
+                let proof = match j {
+                    Some(j) => format!(
+                        "`{text}` is {}, inside {} of {}",
+                        show_iv(j),
+                        range.show(),
+                        site.what
+                    ),
+                    None => format!("`{text}` is only `null`"),
+                };
+                plan.proved.insert(
+                    site.value as *const Expr as usize,
+                    (range.lo as i64, range.hi as i64, site.what.clone(), proof),
                 );
             }
             report.checks.push(CheckEntry {
@@ -2922,6 +3961,15 @@ impl<'p, 'g> Fa<'p, 'g> {
             span: self.span,
             vars,
         }
+    }
+}
+
+/// An interval, or its one value.
+fn show_iv(iv: Iv) -> String {
+    if iv.lo == iv.hi {
+        iv.lo.to_string()
+    } else {
+        iv.show()
     }
 }
 
@@ -3385,6 +4433,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                         text: p.name.text.clone(),
                         whole: holds_whole(&p.name.norm),
                         aggregate: !p.dims.is_empty() || is_coll(&p.name.norm),
+                        rank: p.dims.len(),
                         iv,
                     });
                 }
@@ -3527,6 +4576,8 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
             }
         }
     }
+    g.public = program.public.clone();
+    infer_param_lens(program, &mut g);
     for item in &program.items {
         let Item::Function(f) = item else { continue };
         let kind = if f.result.is_some() {
@@ -3550,6 +4601,90 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     (diags, report, plan)
 }
 
+/// The sizes each array parameter can have, from every call of its
+/// function: the hull of the sizes its arguments can have (R100). A
+/// function a caller outside the program can call (a module's public
+/// one) gets none, nor one with a call the analysis didn't see. Each round
+/// uses the last round's sizes, starting from none, so every round's are
+/// sound; three rounds pass sizes down three calls.
+fn infer_param_lens(program: &Program, g: &mut Globals) {
+    struct Count(HashMap<String, usize>);
+    impl crate::walk::VisitMut for Count {
+        fn expr(&mut self, e: &mut Expr) {
+            crate::walk::walk_expr(self, e);
+            let callee = match &e.kind {
+                ExprKind::Call { callee, .. } => callee,
+                ExprKind::MethodCall { method, .. }
+                    if crate::builtins::Method::find(&method.norm).is_none() =>
+                {
+                    method
+                }
+                _ => return,
+            };
+            *self.0.entry(callee.norm.clone()).or_default() += 1;
+        }
+    }
+    let mut items = program.items.clone();
+    let mut count = Count(HashMap::new());
+    crate::walk::walk_items(&mut count, &mut items);
+    let unknown = Iv::new(0, INF);
+    for _ in 0..3 {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut lens: HashMap<String, Vec<Vec<Option<Iv>>>> = HashMap::new();
+        let mut collect = |fa: &Fa| {
+            for (callee, args, facts) in &fa.calls {
+                *seen.entry(callee.clone()).or_default() += 1;
+                let Some(sig) = fa.g.fns.get(callee) else {
+                    continue;
+                };
+                let entry = lens
+                    .entry(callee.clone())
+                    .or_insert_with(|| sig.params.iter().map(|p| vec![None; p.rank]).collect());
+                for (k, (p, a)) in sig.params.iter().zip(args).enumerate() {
+                    if p.rank == 0 {
+                        continue;
+                    }
+                    let dims = fa.dim_ivs(a, facts);
+                    for (j, slot) in entry[k].iter_mut().enumerate() {
+                        let iv = dims.get(j).copied().unwrap_or(unknown);
+                        *slot = Some(slot.map_or(iv, |o| o.hull(iv)));
+                    }
+                }
+            }
+        };
+        {
+            let mut fa = Fa::new(g, String::new(), Span::default(), true);
+            let mut facts = Vec::new();
+            for item in &program.items {
+                if let Item::Decl(d) = item {
+                    fa.decl(d, &mut facts, true);
+                }
+            }
+            collect(&fa);
+        }
+        for item in &program.items {
+            let Item::Function(f) = item else { continue };
+            let mut fa = Fa::new(g, String::new(), f.span, true);
+            fa.function(f);
+            fa.solve();
+            collect(&fa);
+        }
+        let mut out = HashMap::new();
+        for (callee, per) in lens {
+            let public = g.public.as_ref().is_some_and(|p| p.contains(&callee));
+            if public || seen.get(&callee) != count.0.get(&callee) {
+                continue;
+            }
+            let per: Vec<Vec<Iv>> = per
+                .into_iter()
+                .map(|p| p.into_iter().map(|d| d.unwrap_or(unknown)).collect())
+                .collect();
+            out.insert(callee, per);
+        }
+        g.param_lens = out;
+    }
+}
+
 /// The interval of an initializer (the hull of a list's items).
 fn init_iv(fa: &Fa, init: &Init) -> Option<Iv> {
     match init {
@@ -3564,17 +4699,26 @@ fn init_iv(fa: &Fa, init: &Init) -> Option<Iv> {
 /// Wrap every stored value that `plan` checks in `ExprKind::RangeCheck`.
 /// Run on the program `check` saw, before anything else changes it.
 pub fn apply(program: &mut Program, plan: &Plan) {
-    if plan.at.is_empty() {
+    let audit = audit();
+    if plan.at.is_empty() && !(audit && !plan.proved.is_empty()) {
         return;
     }
     struct Wrap<'a> {
         at: &'a HashMap<usize, (i64, i64, String)>,
+        proved: Option<&'a HashMap<usize, (i64, i64, String, String)>>,
     }
     impl crate::walk::VisitMut for Wrap<'_> {
         fn expr(&mut self, e: &mut Expr) {
             let addr = e as *const Expr as usize;
             crate::walk::walk_expr(self, e);
-            if let Some((low, high, dest)) = self.at.get(&addr) {
+            let check = match (self.at.get(&addr), self.proved.and_then(|p| p.get(&addr))) {
+                (Some((low, high, dest)), _) => Some((*low, *high, dest.clone(), None)),
+                (None, Some((low, high, dest, proof))) => {
+                    Some((*low, *high, dest.clone(), Some(proof.clone())))
+                }
+                _ => None,
+            };
+            if let Some((low, high, dest, audit)) = check {
                 let span = e.span;
                 let value = std::mem::replace(
                     e,
@@ -3586,17 +4730,48 @@ pub fn apply(program: &mut Program, plan: &Plan) {
                 *e = Expr {
                     kind: ExprKind::RangeCheck {
                         value: Box::new(value),
-                        low: *low,
-                        high: *high,
-                        dest: dest.clone(),
+                        low,
+                        high,
+                        dest,
+                        audit,
                     },
                     span,
                 };
             }
         }
     }
-    let mut w = Wrap { at: &plan.at };
+    let mut w = Wrap {
+        at: &plan.at,
+        proved: audit.then_some(&plan.proved),
+    };
     crate::walk::walk_items(&mut w, &mut program.items);
+}
+
+/// Take out every audited range check (`--audit-checks`): native code is
+/// the same with or without the audit.
+pub fn strip_audits(program: &mut Program) {
+    struct Strip;
+    impl crate::walk::VisitMut for Strip {
+        fn expr(&mut self, e: &mut Expr) {
+            crate::walk::walk_expr(self, e);
+            if let ExprKind::RangeCheck {
+                value,
+                audit: Some(_),
+                ..
+            } = &mut e.kind
+            {
+                let inner = std::mem::replace(
+                    value.as_mut(),
+                    Expr {
+                        kind: ExprKind::Null,
+                        span: e.span,
+                    },
+                );
+                *e = inner;
+            }
+        }
+    }
+    crate::walk::walk_items(&mut Strip, &mut program.items);
 }
 
 /// `lane ranges`: every whole number's range, declared or calculated (and
@@ -3680,6 +4855,52 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
             c.dest,
             c.range.show(),
             interval
+        ));
+    }
+    // The checks native code makes on arithmetic, divisors, indices, and
+    // views (R86, R100): each one left out with its proof, or kept with
+    // why it couldn't be proved.
+    let mut rows: Vec<(Span, bool, &str, String, &str)> = Vec::new();
+    for p in report.proofs.iter().filter(|p| p.span.file == 0) {
+        let (proved, why) = match &p.proof {
+            Some(proof) => (true, proof.as_str()),
+            None => (false, p.why.as_str()),
+        };
+        rows.push((p.span, proved, p.what.word(), format!("`{}`", p.text), why));
+    }
+    let mut seen = HashSet::new();
+    for v in report.views.iter().filter(|v| v.span.file == 0) {
+        if !seen.insert(v.span) {
+            continue;
+        }
+        match report.view_whys.get(&v.span) {
+            Some(why) => rows.push((v.span, false, "view", String::new(), why)),
+            None => {
+                let proof = v.start.as_deref().unwrap_or("");
+                rows.push((v.span, true, "view", String::new(), proof));
+            }
+        }
+    }
+    rows.sort_by_key(|r| (r.0.line, r.0.col, r.2));
+    let kept = rows.iter().filter(|r| !r.1).count();
+    out.push_str(&format!(
+        "Overflow, division, and bounds checks (native code): {kept} kept, {} omitted (proved, R100).
+",
+        rows.len() - kept
+    ));
+    for (span, proved, kind, text, why) in rows {
+        let text = if text.is_empty() {
+            String::new()
+        } else {
+            format!("{text}: ")
+        };
+        out.push_str(&format!(
+            "  {}  {}:{}:{}  {kind}  {text}{why}
+",
+            if proved { "omitted" } else { "kept   " },
+            file_of(span),
+            span.line,
+            span.col,
         ));
     }
     out

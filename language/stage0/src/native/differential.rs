@@ -2984,10 +2984,11 @@ function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 
 procedure main(void) {
     constant XS__COUNT_I[SIZE__COUNT_I] := { all 1 };
     variable total__count_i range 0 to 5;
-    total__count_i := at__count_i(XS__COUNT_I, SIZE__COUNT_I) * SIZE__COUNT_I;
+    total__count_i := at__count_i(XS__COUNT_I, SIZE__COUNT_I) * BIG__COUNT_I;
     print(total__count_i);
     return;
 }
+constant BIG__COUNT_I := 4_611_686_018_427_387_904;
 ";
     let (program, diags) = crate::front_end(src);
     assert!(diags
@@ -2998,8 +2999,10 @@ procedure main(void) {
         super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
     let list = certify::unproven(&built.listing.trace);
     let kinds: Vec<(&str, u32)> = list.iter().map(|u| (u.kind(), u.span.line)).collect();
+    // `k` may be 9, past the 4 elements every call passes.
     assert!(kinds.contains(&("bounds", 3)), "{kinds:?}");
-    assert!(kinds.contains(&("overflow", 3)), "{kinds:?}");
+    // `first + k` is 0 to 9: proved (R86); `9 * 2^62` doesn't fit.
+    assert!(!kinds.contains(&("overflow", 3)), "{kinds:?}");
     assert!(kinds.contains(&("overflow", 8)), "{kinds:?}");
     assert!(kinds.contains(&("range", 8)), "{kinds:?}");
     let ds = certify::diagnostics(&list, &program.ranges);
@@ -3022,4 +3025,312 @@ procedure main(void) {
         super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
     assert!(certify::unproven(&built.listing.trace).is_empty());
     assert_eq!(built.exe, build(clean, "main").unwrap());
+}
+
+// ----- range proofs: soundness (R86, R100) -----------------------------------
+
+/// The tree-walker's outcome, for comparing a failure with the VM's.
+fn on_tree(src: &str, dir: &Path) -> Outcome {
+    let mut out = Vec::new();
+    let result = crate::run_program(
+        crate::Engine::Tree,
+        src,
+        &[],
+        "main",
+        dir.to_path_buf(),
+        &mut out,
+    );
+    let (stderr, exit) = match result {
+        Ok(_) => (String::new(), 0),
+        Err(diags) => (
+            diags.iter().map(|d| render_human(d, FILE, src)).collect(),
+            1,
+        ),
+    };
+    Outcome {
+        stdout: String::from_utf8(out).unwrap(),
+        stderr,
+        exit,
+    }
+}
+
+/// The kinds and lines of the checks a certified build of `src` keeps.
+fn kept_checks(src: &str) -> Vec<(&'static str, u32)> {
+    let (program, diags) = crate::front_end(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.severity != crate::diag::Severity::Error),
+        "{diags:?}"
+    );
+    let files = vec![(FILE.to_string(), src.to_string())];
+    let built =
+        super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
+    super::certify::unproven(&built.listing.trace)
+        .iter()
+        .map(|u| (u.kind(), u.span.line))
+        .collect()
+}
+
+/// Checks the ranges come close to proving but can't: each must stay in
+/// the code, and fire when the program runs, with the same error and
+/// output on the VM, the tree-walker, and natively (Windows and, with WSL,
+/// Linux). A proof that left one out would be unsound.
+#[test]
+fn checks_the_ranges_cant_prove_stay_and_fire() {
+    let cases: &[(&str, &str, &str, u32)] = &[
+        // An array parameter sized from its callers: 3 or 10 elements, so
+        // an index of 5 isn't proved, and fails for the 3.
+        (
+            "callers_sizes",
+            "constant SMALL__COUNT_I := 3;
+constant LARGE__COUNT_I := 10;
+constant POSITION__COUNT_I := 5;
+function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 0 to 9 {
+    return xs__count_i[first + k__count_i];
+}
+procedure main(void) {
+    constant LARGE_ONES__COUNT_I[LARGE__COUNT_I] := { all 1 };
+    constant SMALL_TWOS__COUNT_I[SMALL__COUNT_I] := { all 2 };
+    print(at__count_i(LARGE_ONES__COUNT_I, POSITION__COUNT_I));
+    print(at__count_i(SMALL_TWOS__COUNT_I, POSITION__COUNT_I));
+    return;
+}
+",
+            "bounds",
+            5,
+        ),
+        // `i <= xs.length` is one too many: the index reaches the length.
+        (
+            "off_by_one",
+            "constant SIZE__COUNT_I := 3;
+procedure walk(xs__count_i[] range 0 to 9) {
+    variable i__count_i range 0 to 100 := 0;
+    start context_walk if i__count_i <= xs__count_i.length {
+        print(xs__count_i[first + i__count_i]);
+        i__count_i++;
+        restart context_walk;
+    } end context_walk
+    return;
+}
+procedure main(void) {
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all 7 };
+    walk(XS__COUNT_I);
+    return;
+}
+",
+            "bounds",
+            5,
+        ),
+        // A divisor whose range includes zero.
+        (
+            "divisor_zero",
+            "constant TEN__COUNT_I := 10;
+procedure main(void) {
+    variable d__count_i range -1 to 1 := 1;
+    start context_down if d__count_i >= 0 {
+        print(TEN__COUNT_I rem d__count_i);
+        d__count_i--;
+        restart context_down;
+    } end context_down
+    return;
+}
+",
+            "division",
+            5,
+        ),
+        // A store in an inner arm that doesn't leave the outer context
+        // ends what its condition said (`i < SIZE`).
+        (
+            "fact_killed",
+            "constant SIZE__COUNT_I := 4;
+constant FAR__COUNT_I := 10;
+procedure main(void) {
+    variable xs__count_i[SIZE__COUNT_I] range 0 to 9 := { all 1 };
+    variable i__count_i range 0 to 20 := 0;
+    start context_a if i__count_i < SIZE__COUNT_I {
+        start context_b if i__count_i == 0 {
+            i__count_i := FAR__COUNT_I;
+            leave context_b;
+        } end context_b
+        print(xs__count_i[first + i__count_i]);
+        leave context_a;
+    } end context_a
+    return;
+}
+",
+            "bounds",
+            11,
+        ),
+        // `x + 4 <= xs.length` proves `xs[first + x + 3]`, not `+ 4`.
+        (
+            "shifted_bound",
+            "constant SIZE__COUNT_I := 6;
+constant SPAN__COUNT_I := 4;
+constant START__COUNT_I := 2;
+function peek__count_i(xs__count_i[] range 0 to 9, x__count_i range 0 to 100) range 0 to 9 {
+    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.length {
+        return xs__count_i[first + x__count_i + SPAN__COUNT_I];
+    } end context_fits
+    return 0;
+}
+procedure main(void) {
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all 3 };
+    print(peek__count_i(XS__COUNT_I, START__COUNT_I));
+    return;
+}
+",
+            "bounds",
+            6,
+        ),
+    ];
+    for &(name, src, kind, line) in cases {
+        let kept = kept_checks(src);
+        assert!(kept.contains(&(kind, line)), "{name}: {kept:?}");
+        let code = match kind {
+            "bounds" => "L1001",
+            _ => "L1002",
+        };
+        let o = fails(name, src, &[], code, line);
+        let dir = Dir::new(name, &[]);
+        let tree = on_tree(src, &dir.0);
+        assert_eq!(
+            (tree.stdout.as_str(), tree.exit, error_at(&tree)),
+            (o.stdout.as_str(), o.exit, error_at(&o)),
+            "{name}: the tree-walker disagrees"
+        );
+    }
+}
+
+/// The proofs the same programs do get: `x + 4 <= xs.length` proves the
+/// index `x + 3`, and the overflow of `x + 3` and `first + i` are proved
+/// from the ranges; `lane ranges` lists each with why.
+#[test]
+fn proved_checks_are_left_out_and_listed() {
+    let src = "constant SIZE__COUNT_I := 6;
+constant SPAN__COUNT_I := 4;
+constant START__COUNT_I := 2;
+function peek__count_i(xs__count_i[] range 0 to 9, x__count_i range 0 to 100) range 0 to 9 {
+    start context_fits if (x__count_i + SPAN__COUNT_I) <= xs__count_i.length {
+        return xs__count_i[first + x__count_i + (SPAN__COUNT_I - 1)];
+    } end context_fits
+    return 0;
+}
+procedure main(void) {
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all 3 };
+    constant FOUR__COUNT_I[FEW__COUNT_I] := { all 5 };
+    start context_each if context_each.restarts() < XS__COUNT_I.length {
+        print(XS__COUNT_I[first + context_each.restarts()]);
+        restart context_each;
+    } end context_each
+    print(peek__count_i(XS__COUNT_I, START__COUNT_I));
+    print(peek__count_i(FOUR__COUNT_I, START__COUNT_I));
+    return;
+}
+constant FEW__COUNT_I := 4;
+";
+    let kept = kept_checks(src);
+    assert!(
+        !kept.iter().any(|(k, _)| *k == "bounds" || *k == "overflow"),
+        "{kept:?}"
+    );
+    let (program, _) = crate::front_end(src);
+    let listing = crate::ranges::listing(&program.ranges, &|_| FILE.to_string());
+    assert!(
+        listing.contains("below the length of `xs__count_i`"),
+        "{listing}"
+    );
+    assert!(listing.contains("inside 64 bits"), "{listing}");
+    ok(
+        "proved_checks",
+        src,
+        "main",
+        &[],
+        "3\n3\n3\n3\n3\n3\n3\n0\n",
+    );
+}
+
+/// `argument(k)` with `k <= argument_count()` may name a missing
+/// argument: the check stays and fires alike on every engine; with `<` it
+/// is proved.
+#[test]
+fn argument_positions_need_a_bound() {
+    let loose = "procedure main(void) {
+    variable k__count_i range 0 to 10 := 0;
+    start context_args if k__count_i <= argument_count() {
+        print(argument(k__count_i).length);
+        k__count_i++;
+        restart context_args;
+    } end context_args
+    return;
+}
+";
+    assert!(kept_checks(loose).contains(&("bounds", 4)));
+    let dir = Dir::new("argument_loose", &[]);
+    let o = process_same("argument_loose", loose, &["ab"], b"", &dir.0);
+    assert_eq!(o.error_at(), ("L1001".to_string(), 4), "{}", o.shown());
+    let tight = loose.replace("<= argument_count()", "< argument_count()");
+    assert!(!kept_checks(&tight).contains(&("bounds", 4)));
+}
+
+/// `--audit-checks`: a check the ranges left out is evaluated anyway on
+/// the VM, and one that would fail is a soundness failure (L1090). A
+/// wrong proof is planted here to show it is caught; on real programs
+/// there is none (the whole suite runs clean with `LANE_AUDIT_CHECKS`).
+#[test]
+fn the_audit_catches_a_wrong_proof() {
+    let src = "constant SIZE__COUNT_I := 3;
+constant LARGEST__COUNT_I := 9_223_372_036_854_775_807;
+procedure main(void) {
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all 1 };
+    variable k__count_i range 0 to 5 := SIZE__COUNT_I;
+    variable big__count_i range ? := LARGEST__COUNT_I;
+    print(big__count_i + 1);
+    print(XS__COUNT_I[first + k__count_i]);
+    return;
+}
+";
+    let run = |plant: &dyn Fn(&mut crate::ranges::Report)| {
+        crate::ranges::set_audit_here(true);
+        let (mut program, diags) = crate::front_end(src);
+        plant(&mut program.ranges);
+        let mut out = Vec::new();
+        let r = crate::run_checked(
+            crate::Engine::Vm,
+            program,
+            diags,
+            "main",
+            PathBuf::from("."),
+            &mut out,
+        );
+        crate::ranges::set_audit_here(false);
+        r.unwrap_err().remove(0)
+    };
+    // Unplanted, the program fails as it always does: the bounds check
+    // was kept (and the VM's numbers are 128 bits).
+    let honest = run(&|_| {});
+    assert_eq!((honest.code, honest.span.line), ("L1001", 8));
+    let plant = |r: &mut crate::ranges::Report, line: u32, what: crate::ranges::Obligation| {
+        for p in r.proofs.iter_mut() {
+            if p.span.line == line && p.what == what {
+                p.proof = Some("a planted, wrong proof".into());
+            }
+        }
+    };
+    use crate::ranges::Obligation;
+    let overflow = run(&|r| plant(r, 7, Obligation::Fits));
+    assert_eq!((overflow.code, overflow.span.line), ("L1090", 7));
+    assert!(
+        overflow.message.contains("overflow check"),
+        "{}",
+        overflow.message
+    );
+    assert!(overflow.message.contains("a planted, wrong proof"));
+    let bounds = run(&|r| plant(r, 8, Obligation::Index));
+    assert_eq!((bounds.code, bounds.span.line), ("L1090", 8));
+    assert!(
+        bounds.message.contains("bounds check"),
+        "{}",
+        bounds.message
+    );
 }

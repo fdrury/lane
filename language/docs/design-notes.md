@@ -173,7 +173,7 @@ meaning.
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + 2]` a column (`[all]` is a whole dimension, LN-254; `[first for all]` is never written, L0823), and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, widths next (LN-106) |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); the bootstrap still stores every whole number in 64 bits natively (128 in the VM), and widths following from ranges is the next step. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -187,7 +187,7 @@ meaning.
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, `x.size()`, or a context's `restarts()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[context_walk.restarts()]`, `line__text[first + 6 for 7]`. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
-| R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
+| R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
 | R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
@@ -202,7 +202,7 @@ meaning.
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; implemented in stage 0 (13.1): `lane build --certified` and `lane check --certified --start` list each check the listing keeps (L0853), for a person or as JSON; no Advent of Code day or coreutils tool passes yet, mostly for overflow checks (LN-221) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a certified build (`--certified`) refuses to build while any check remains unproven, and lists each one (LN-145). | Decided; implemented in stage 0 (13.1): `lane build --certified` and `lane check --certified --start` list each check the listing keeps (L0853), for a person or as JSON; since the range proofs (5.2a), 2,138 checks remain of 5,214 (overflow 54); no Advent of Code day passes yet, mostly for file and length checks (LN-221) |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -764,7 +764,9 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   corners). Inside an arm,
   its condition narrows the variables (and array elements) it compares
   (`if i < 10` gives `i` at most 9), and so does a guard after it (`leave
-  context_x if i >= 10;`), until they are stored again.
+  context_x if i >= 10;`), until they are stored again; `x + k < n`
+  with a constant `k` narrows `x` too. The same intervals prove the
+  overflow, division, and bounds checks absent (5.2a).
 - **`range ?` (R98).** A local's range is calculated from every value
   stored in it: its initializer, assignments, `++`/`--`, and `+=`/`-=`.
   The stores are iterated to a fixed point (with widening, then
@@ -781,17 +783,14 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   the step. Otherwise the compiler reports L0723, naming the variable,
   the store that makes the range unbounded, and the fix: declare the
   range, or bound the loop. The analysis is sound but simple, and its
-  limits are deliberate: no relations between variables (`i + k < n` does
-  not bound `i`), no use of `requires`, a for-each over an array
-  parameter (whose length is not known when compiling) is unbounded,
-  multiplicative growth (`x := (x * 10) + d`) is never calculated, and a
-  step inside branches that exclude each other counts once per branch. On
-  the Advent of Code solutions (190 locals), `?` calculates 107; of the
-  83 it can't, 54 are running totals in loops with no pass bound
-  (mostly loops over input text read through a `name[]` parameter or up
-  to `.size()`), 17 are computed from such a value, 8 grow by
-  multiplication (number parsing), 3 store a value with no bound, and 1
-  is wider than 64 bits.
+  limits are deliberate: relations only against an array's length (5.2a),
+  `requires` used only as facts at the function's entry, a for-each over
+  an array parameter bounded only when every call of its function passes
+  an array of known size (a module's public function has callers outside
+  it, so never), multiplicative growth (`x := (x * 10) + d`) is never
+  calculated, and a step inside branches that exclude each other counts
+  once per branch. On the Advent of Code solutions, every one of the 122
+  locals that use `?` is calculated (138 more declare a range).
 - **Run-time checks, until the prover exists.** Every store into a
   ranged whole number (a variable, an array element, a field, a
   parameter, a result, a collection's item or a map's value and key) is
@@ -803,7 +802,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   stores are never checked; a store that is always outside is L0724, and
   an array or collection stored whole (assigned, passed, returned) must
   have its range inside the destination's (L0725), since it is not
-  checked item by item. On the Advent of Code solutions, 426 of 621
+  checked item by item. On the Advent of Code solutions, 815 of 1,063
   stores are proved and have no check.
 - **`lane ranges <file>`** lists every range, declared or calculated
   (with the stores each `?` came from), the width it implies, the `?`
@@ -823,6 +822,131 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
 - **Open (review):** freeze widths for calibrated, persisted, or shared
   data; atomicity of shared data whose width exceeds the core's word
   size; smallest width vs. natural word size.
+
+### 5.2a Proving run-time checks absent (R86, R100, R115)
+
+Stage 0 leaves out every run-time check it can prove never fails, by
+fixed rules from the source and the declared ranges (R110): range checks
+(L1020, 5.2), and natively the overflow (L1009), division (L1002), and
+bounds checks (L1001: indices, views, and `argument(k)` positions). What
+it can't prove stays, and `--certified` refuses it (R115).
+
+- **How others do it.** SPARK (GNATprove) proves absence of run-time
+  errors modularly: each subprogram is proved alone, with its
+  precondition assumed and checked at every call, range subtypes as
+  invariants, and loop invariants written by the programmer (some
+  generated); verification conditions go to SMT solvers through Why3.
+  Frama-C's EVA is a whole-program abstract interpreter from the entry
+  point: non-relational values (small sets, intervals with congruences)
+  by default, relational domains (equalities, octagons, gauges) on
+  request, widening with thresholds for loops, and an alarm wherever a
+  check can't be proved. Astrée is an abstract interpreter tuned for
+  synchronous embedded C: intervals, octagons, filter and decision-tree
+  domains, trace partitioning, and widening with thresholds, aimed at
+  no false alarms in its domain. All three are sound: a check is
+  dropped only when it can't fail.
+- **Stage 0's choice: intervals with declared ranges as invariants.**
+  The core is EVA's non-relational interval domain, with SPARK's
+  modular use of declarations: every declared range (variable,
+  parameter, field, result) is an invariant, because every store into
+  it is checked or proved (L1020), so a read assumes it, and loops need
+  no widening when a counter declares its range. `requires` is assumed
+  at a function's entry (it is checked before the body, L1013).
+  Loops are bounded as in 5.2 (`restarts() < N`, a for-each, a
+  counter), not by widening. Two small additions do most of the rest:
+  the sizes of an array parameter come from every call of its function
+  (EVA's whole-program view, merged over calls), and one relational form,
+  a value at most an array's length plus a constant, proves the common
+  `i < xs.length` and `x + 4 <= xs.length` indices. No SMT solver, no
+  octagons, no loop invariants: the analysis runs in milliseconds and
+  every proof is a sentence a reader can check.
+- **Domain.** An interval `[lo, hi]` of whole numbers, exact (the
+  analysis computes in 128 bits, saturating at an "unbounded" bound
+  beyond any 64-bit value). At each point a set of facts `subject rel
+  bound`, where the subject is a local whole number, an element of a
+  local array, or `context_x.restarts()`, and the bound an expression
+  (or an expression plus a constant). Each array dimension has an
+  interval of sizes. A relational bound `e <= length(a) + c` is kept as
+  `(a, c)`.
+- **Transfer functions.** `+ - *` are the interval operations; `/`
+  rounds the quotients of the corners (monotone for each sign of the
+  divisor); `rem` and `mod` are bounded by the divisor and the
+  dividend's sign; unary minus and `absolute_value` negate the bounds;
+  `minimum` and `maximum` take the bounds' minimum and maximum; a
+  conversion maps both bounds (sorted). A read of a variable is its
+  declared range, or its calculated `range ?` (5.2), met with the facts
+  about it. A condition `a rel b` adds `a rel b` and `b rel' a` to its
+  arm (their negations to the arms after it and to the code after a
+  guard), and `x + k rel b` (constant `k`) adds `x rel b - k`. A store
+  ends the facts about its variable; a restarting context starts its
+  arms without the facts about what it stores; after a context, the
+  facts about what is stored on a path that reaches its end are gone (a
+  block that always leaves for an outer context, or returns, doesn't
+  reach it). Sizes: a declared size is exact; `x[n]` is `n` where it is
+  declared; a view's length is its length's interval; an array
+  parameter's is the hull of the sizes every call passes, over three
+  rounds, when every call is seen and the function isn't a module's
+  public one (whose callers are outside); otherwise unknown, which is 0
+  to 2^63 - 1 while proving (no array is longer on any engine).
+  `argument(k)` is at most 65,536 bytes long (a longer one stops where
+  it is read, L1011). Relational: `a.length`, `a.size()`, a constant
+  added or taken away, and a local constant holding one are at most
+  `length(a) + c`; so is a subject with a fact `subject < bound` (or `<=`)
+  whose bound is; a for-each's `restarts()` is at most its array's length
+  minus 1; `argument_count()` is the length of the arguments.
+- **What each check needs.** Overflow: the result's interval fits 64
+  bits (only `MIN / -1` overflows a quotient; only the most negative
+  number has no negation). Division: the divisor's interval excludes 0.
+  An index: its interval is inside 0 to the dimension's fewest elements
+  minus 1, or it is at least 0 and one term of its sum is at most
+  `length(a) + c` with the rest adding at most `-1 - c`. A view: its
+  start in 0 to the length, and start plus length at most the length,
+  the same two ways. `argument(k)`: `k` at least 0 and below
+  `argument_count()`. An expression analysed more than once (a
+  desugaring copies `x[i]` in `x[i]++`) is proved only if every copy is.
+- **Why it is sound.** Every declared range holds wherever it is read
+  (each store is checked or proved; a parameter's at the call; a value
+  from outside is checked where it is stored, R100). Each fact holds at
+  its point, since it is dropped when its subject may change. Every
+  operand natively is the exact value the VM computes, because each
+  operation before it either was proved to fit or stops the program
+  first; so a native check left out could never have fired, and a check
+  the VM makes (bounds, division, ranges) fires with the same error on
+  every engine. The VM computes exactly in 128 bits, so a check left out
+  natively (overflow past 64 bits) never makes the engines differ.
+- **Audit (`lane run --audit-checks`, or the environment variable
+  `LANE_AUDIT_CHECKS`).** The VM evaluates every check the analysis left
+  out: range checks are wrapped as audited checks, each overflow left out
+  natively is checked to fit 64 bits, and a bounds, view, argument, or
+  division failure where the analysis proved that check is reported as
+  a soundness failure (L1090), naming the check, what failed, and the
+  proof (an index of several dimensions is audited when all its indices
+  are proved). Native code is the same with or without the audit. On
+  every Advent of Code entry point and the whole test suite run with
+  `LANE_AUDIT_CHECKS`, it reports none.
+- **Reports.** `lane ranges` lists every overflow, division, bounds, and
+  view check of the program with its proof or why it couldn't be
+  proved, after the range checks; the native listing (`lane build
+  --listing`) gives the same reason for each check it keeps, and
+  `--certified` gives it for each it refuses.
+- **Limits (deliberate).** Relations only against an array's length
+  (or `argument_count()`) and only with constant offsets: `i < n` with
+  `n` a variable bounds `i` by `n`'s range, not `n`; no relation between
+  two arrays (`for x in xs` doesn't bound an index into `ys`), and none
+  for `argument(k)`'s own length, since `k` may change between. A view
+  whose start and length both vary is proved only by intervals. Facts
+  don't survive a loop head for what the loop stores, and a store in an
+  arm that may fall through ends them. The sizes from callers are
+  merged, not per call (no context sensitivity). `range ?` is
+  calculated before the 64-bit assumption about lengths, so a value
+  built from an unknown length still needs a declared range (L0723).
+- **Result** (the Advent of Code solutions' 50 `solve` entry points and
+  the 21 coreutils tools, by `lane check --certified`): 2,138 checks
+  remain of 5,214: overflow 54 of 2,251, bounds 727 of 1,415 (argument
+  positions included), range 526 of 593, and division 7 of 131; the
+  file, length, collection, text, contract, bit-width, and shift checks
+  (764) are outside the ranges. No `solve` passes yet (LN-221), mostly
+  for file and length checks; the reasons left are LN-280 to LN-284.
 
 ### 5.3 Exact expressions and overflow (R14)
 
@@ -2058,10 +2182,12 @@ Only reading the clock is built in. Timing budgets
 - Verification conditions go to SMT solvers (Z3, CVC5, Alt-Ergo,
   possibly through Why3). Functional proof is opt-in per module, like
   SPARK's levels.
-- **Stage 0** checks `requires`/`ensures` while running (L1013, L1014).
-  It also checks bounds, division, overflow, and every store into a
-  ranged whole number that its intervals can't prove in range (L1020,
-  5.2); a proved one has no check.
+- **Stage 0** checks `requires`/`ensures` while running (L1013, L1014),
+  and assumes `requires` inside the function. It checks the bounds,
+  divisions, overflows, and stores into ranged whole numbers (L1020) its
+  intervals can't prove (5.2, 5.2a); a proved one has no check, and
+  `lane run --audit-checks` evaluates the left-out ones on the VM to
+  catch an unsound proof (L1090).
 - **Open (review):** code generation must not depend on proof results;
   justified assumptions for cases the solver can't prove; a checked
   narrowing outcome; per-variable subranges; `global`/`depends` effect
@@ -2341,7 +2467,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   narrowing from conditions and pass bounds of loops (L0723), and checked
   where a store can't be proved in range (L1020) on every engine and
   natively; a proved store has no check, and `lane ranges` lists both.
-  Widths don't follow ranges yet (R86).
+  The same intervals, a relation to array lengths, and array sizes from
+  every call prove overflow, division, and bounds checks absent
+  natively (5.2a); `--audit-checks` audits them on the VM. Widths don't
+  follow ranges yet (R86).
 - **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
   `to_bits8/16/32/64`, `to_byte`, `to_count` (of a bit pattern or a

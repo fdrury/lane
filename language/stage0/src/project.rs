@@ -570,6 +570,7 @@ impl Loader {
         let mut items = constants;
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
+        parsed.program.public = Some(public_names.clone());
         let (program, diags) = check_parsed(parsed, &recipes, imported);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));
@@ -813,6 +814,11 @@ impl Loader {
         items.append(&mut program.items);
         program.items = items;
         program.imported.clear();
+        // Each module was analysed on its own: its proofs that checks
+        // can't fail (R100) go with its items.
+        for (_, m) in &modules {
+            program.ranges.absorb(&m.program.ranges);
+        }
         program
     }
 }

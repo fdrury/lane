@@ -482,11 +482,16 @@ fn listing_catalogues_view_checks() {
             text.contains("a constant view [1 for 3] inside a declared array of 10"),
             "{text}"
         );
-        // A view of a parameter of any size keeps its checks, listed.
+        // A view of a parameter: its one call passes the 10 by 10 grid
+        // (sizes from callers), so its brackets are proved too.
         let kept = text
             .lines()
             .filter(|l| l.contains("kept     L1001") && l.contains(":20:"))
             .count();
-        assert_eq!(kept, 4, "{text}");
+        assert_eq!(kept, 0, "{text}");
+        assert!(
+            text.contains("the start is 1 and the length 3, which end inside an array of 10"),
+            "{text}"
+        );
     }
 }
