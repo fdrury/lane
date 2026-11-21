@@ -1512,6 +1512,60 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 
 Concurrency, real-time and calibration are only proposed; bit packing is deferred though interface records (CAN signals) need it; there are no representation clauses; the main safety claim depends on a prover not built yet, while R100 already removes defensive checks.
 
+#### LN-320: No fully typed tree: four places decide types
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: related LN-080, LN-187
+
+Appel ch. 5, Aho et al. ch. 5-6: semantic analysis should produce one attributed tree. Stage 0 decides types in the checker (some left `Plain`), in `scalars.rs` (by running VM arithmetic on samples), in native code generation (from initializers), and in the VM at run time, so the back end rejects programs the checker accepted (L0701). Recommendation: written typing rules, a type and resolved symbol on every node, and a back end that accepts every checked program.
+
+#### LN-321: Check removal rests on an unverified interval analysis
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: R100, R110, R115; related LN-145
+
+Cousot & Cousot interval domains; CompCert's verified-validator pattern. `ranges.rs` widens and narrows with no written soundness argument and no independent check, against notes 12.1 (code generation must not depend on proof results). Recommendation: document the domain and transfer functions; emit a certificate per removed check, re-checked by a small separate tool; a VM audit mode that runs every removed check and reports any that fire, over the whole test corpus.
+
+#### LN-322: The engines share no IR
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: related LN-159
+
+Cooper & Torczon ch. 5; CompCert's chain of intermediate languages. The VM has its own IR, native code compiles the AST, and Taster probes the VM's IR, so coverage isn't measured on the executable. Recommendation: one typed linear IR after all lowering decisions, consumed by the VM, native code and Taster; template IDs become (IR opcode, machine type). Keep the tree-walker on the AST as the independent oracle.
+
+#### LN-323: The listing checker would check patterns, not composition
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: related LN-153, LN-154
+
+Translation validation (Pnueli et al. 1998; Necula 2000). Patterns like `mov rax,[rbp-X]` accept any X, so a wrong slot or jump target passes; inserted code without its own tag falls into class S. Recommendation: lift machine code back to IR and compare with the compiler's IR dump using slot and label maps; tags produced by each template; cross-check the decoder against XED or llvm-mc in tests (one author, one manual is weak independence).
+
+#### LN-324: Test oracles aren't independent; no random programs
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: related LN-080
+
+Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native code, uses 128-bit integers against native 64-bit, and gets starting values for unassigned variables, so some bugs can't show. Recommendation: a Lane program generator (easier than Csmith: no undefined behaviour), VM integers matching the target, a poison value for unassigned reads, and mutation testing of the checker.
+
+#### LN-325: Lowering passes share one tree; names resolved about six times
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+
+Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
+
+#### LN-326: The grammar isn't normative or quite LL(1); stage 1 can't use recursive descent
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+- Rules: related LN-187
+
+Wirth, *Compiler Construction*; Aho et al. 4.4.4. The grammar is a comment in `parser.rs`; `null :=` and keyed initializers need two tokens of lookahead; record literals in `start` lines need a context flag; Lane forbids recursion, so the parser can't be ported directly. Recommendation: normative EBNF with FIRST/FOLLOW checked in CI, left-factor the two-token cases, and a table-driven parser with an explicit stack for stage 1.
+
+#### LN-327: The bootstrap fixed point is underspecified
+- Status: open
+- Source: compiler-construction review (literature), 2026-11-20
+
+GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes ask stage 2 to reproduce stage 1 byte for byte, but stage 0 and stage 1 generate different code. Recommendation: require stage 2 and stage 3 to be identical, do diverse double-compiling with the rustc-built stage 0, and fix the Lane subset stage 1 is written in.
+
 ## Compiler and checker
 
 #### LN-079: Names without `__` skip the type rules
