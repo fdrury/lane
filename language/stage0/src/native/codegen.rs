@@ -11,7 +11,7 @@
 //! type error (L1010, L1017) that is decided by types alone, nothing is
 //! compiled: the checker reports it (L0834), or the build stops with the
 //! VM's message, computed here by asking the reference semantics
-//! (`Interp::binary` and friends) about sample values of the static
+//! (`operators::binary` and friends) about sample values of the static
 //! types. Code that can never run, such as a check that can't fail, isn't
 //! emitted (R100); every instruction is tagged with the source line or
 //! the inserted code it belongs to, for `lane build --listing`
@@ -52,11 +52,12 @@ use crate::ast::*;
 use crate::builtins::Method;
 use crate::collections::SortKey;
 use crate::diag::{render_human, Diagnostic};
-use crate::interp::{mask, Interp, Value};
 use crate::names::{self, CollKind};
+use crate::operators;
 use crate::ranges::Obligation;
 use crate::semantics::Fault;
 use crate::span::Span;
+use crate::value::{self, mask, Value};
 
 use Reg::*;
 use Width::*;
@@ -2598,7 +2599,7 @@ impl<'p> Cg<'p> {
     /// sizing bit-pattern literals as the VM does.
     fn decl_scalar(&mut self, d: &Decl, v: Val) -> CR<Sc> {
         if let Some(Implied::Sc(Sc::Bits(w))) = self.implied(&d.name, d.name.span)? {
-            Interp::size_bits(v.sc.sample(v.lit), w, d.span).map_err(type_error)?;
+            value::size_bits(v.sc.sample(v.lit), w, d.span).map_err(type_error)?;
             self.fit_check(v, w, d.span);
             return Ok(Sc::Bits(w));
         }
@@ -2658,7 +2659,7 @@ impl<'p> Cg<'p> {
                 let sc = match elem {
                     // A name without a unit takes the width of its first item.
                     Sc::Bits(w) if w != 0 => {
-                        Interp::size_bits(v.sc.sample(v.lit), w, e.span).map_err(type_error)?;
+                        value::size_bits(v.sc.sample(v.lit), w, e.span).map_err(type_error)?;
                         self.fit_check(v, w, span);
                         elem
                     }
@@ -3118,7 +3119,7 @@ impl<'p> Cg<'p> {
     /// value in rax.
     fn store_check(&mut self, target: Sc, v: Val, span: Span) -> CR<()> {
         let mut t = target.sample(None);
-        Interp::store_into(&mut t, v.sc.sample(v.lit), span).map_err(type_error)?;
+        value::store_into(&mut t, v.sc.sample(v.lit), span).map_err(type_error)?;
         if let Sc::Bits(w) = target {
             if w == 0 && v.sc == Sc::Bits(0) && v.lit.is_none() {
                 // Only 0 fits in a width-0 pattern (VM: `size_bits`).
@@ -4065,7 +4066,7 @@ impl<'p> Cg<'p> {
     /// type must match, as for declarations.
     fn init_check(&mut self, want: Sc, v: Val, span: Span) -> CR<()> {
         if let (Sc::Bits(w), Sc::Bits(_)) = (want, v.sc) {
-            Interp::size_bits(v.sc.sample(v.lit), w, span).map_err(type_error)?;
+            value::size_bits(v.sc.sample(v.lit), w, span).map_err(type_error)?;
             self.fit_check(v, w, span);
             return Ok(());
         }
@@ -5122,9 +5123,9 @@ impl<'p> Cg<'p> {
     /// The error the VM reports for `op` on these values.
     fn sample_error(&self, op: BinOp, l: Value, r: Value, span: Span) -> CErr {
         let e = if matches!(op, BinOp::And | BinOp::Or) {
-            Interp::bits_op(op, l, r, span)
+            operators::bits_op(op, l, r, span)
         } else {
-            Interp::binary(op, l, r, span)
+            operators::binary(op, l, r, span)
         };
         match e {
             Err(d) => type_error(d),
@@ -5147,9 +5148,9 @@ impl<'p> Cg<'p> {
         let r = self.expr(rhs)?;
         let (ls, rs) = (l.sc.sample(l.lit), r.sc.sample(r.lit));
         let result = if matches!(op, BinOp::And | BinOp::Or) {
-            Interp::bits_op(op, ls, rs, span)
+            operators::bits_op(op, ls, rs, span)
         } else {
-            Interp::binary(op, ls, rs, span)
+            operators::binary(op, ls, rs, span)
         };
         let result = result.map_err(type_error)?;
         let rsc = Sc::of(&result).ok_or_else(|| unsupported(span, "unexpected array result"))?;
@@ -5199,7 +5200,7 @@ impl<'p> Cg<'p> {
     /// checked first) and the sign put back, since ties to even is
     /// symmetric.
     /// rax = rax converted (R25, R101): `(rax * num + add) / den`, computed
-    /// in 128 bits and rounded as the program wrote, as `Interp::convert`.
+    /// in 128 bits and rounded as the program wrote, as `operators::convert`.
     /// The whole number in rax, stored where the range is `low..=high`
     /// (R22): a compare and a branch each way to the shared failure
     /// routine, with the VM's message (L1020). rax is kept; rcx is used.
@@ -5610,7 +5611,7 @@ impl<'p> Cg<'p> {
                     Arg::S(v, _) => v.sc.sample(v.lit),
                     Arg::A => Value::array(vec![]),
                 };
-                Interp::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(type_error)?;
+                operators::less(&sample(&vals[0]), &sample(&vals[1]), span).map_err(type_error)?;
                 let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {
                     unreachable!("less accepts scalars only")
                 };

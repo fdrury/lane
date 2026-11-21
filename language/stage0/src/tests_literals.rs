@@ -1,6 +1,7 @@
 //! Tests of R101's `reading` keyword, R108's named numbers, and R109's
-//! constant sizes. Programs run on the VM and the tree-walker here (which
-//! must agree), and natively in `native/differential.rs`.
+//! constant sizes. Programs run on the VM and natively here
+//! (`tests::run_in`, which must agree), and on Linux too in
+//! `native/differential.rs`.
 
 use crate::diag::Diagnostic;
 use crate::tests::run_in;

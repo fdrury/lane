@@ -1,5 +1,5 @@
 //! Outcomes (R38) after checking: each outcome becomes a record and a
-//! choice, so the unit checker, both engines, and the native back end see
+//! choice, so the unit checker, the VM, and the native back end see
 //! only constructs they already run.
 //!
 //! `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,

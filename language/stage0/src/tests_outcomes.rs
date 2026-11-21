@@ -1,5 +1,5 @@
 //! Tests of outcomes (R38): the checker's rules, and the same results on
-//! both engines (the native back end runs these programs too, in
+//! the VM and natively (`tests::run_in`; on Linux too in
 //! `native/differential.rs`).
 
 use crate::tests::run_in;

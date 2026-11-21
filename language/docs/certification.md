@@ -34,12 +34,12 @@ The definitions in section 1 belong in the normative specification
 
 ### 1.1 Facts the definitions rely on
 
-Checked against stage 0 at commit `6ae66ae` (VM, tree-walker and
-native back end agree):
+Checked against stage 0 at commit `6ae66ae` (the VM and the native
+back end agree):
 
 - **`and` and `or` on flags stop early.** The right operand is
   evaluated only when the left one doesn't decide the result: `and`
-  stops on false, `or` on true (`vm.rs` `LogicStart`, `interp.rs`,
+  stops on false, `or` on true (`vm.rs` `LogicStart` and
   `native/codegen.rs`, each commented "like Ada's `and then` / `or
   else`"). The checker depends on it: `x is not null and ...` proves `x`
   present on the right (R82, section 8 of the notes), and so does every
@@ -554,7 +554,7 @@ plus these limits".
   that change generated code (R34); reproducible builds (R34).
 - **Project adds:**
   - flight executables come from `lane build`, never from `lane run`
-    (the VM and the tree-walker are development engines);
+    (the VM is a development engine);
   - every warning (L0905, L0907, the casing warnings) is fixed or
     justified;
   - the formatter runs before review;
@@ -905,7 +905,7 @@ DO-330.
 | formatter (R11) | nothing; it writes source that is then reviewed | yes | — | none | — |
 | name renderer (Icing) | nothing if reviews read the raw text | — | 3 if reviews read the rendering | TQL-5 or none | review raw text |
 | reproducibility check (F17) | regenerating the executable at the conformity review (8.3) | no | 3 | TQL-5 | qualify |
-| VM and tree-walker | nothing in a certified process | — | — | none | development only |
+| VM | nothing in a certified process | — | — | none | development only |
 
 Points that shape the plan:
 

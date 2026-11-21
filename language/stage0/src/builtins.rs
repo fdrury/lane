@@ -314,11 +314,11 @@ use std::io::Write;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::interp::{mask, rt, RecordInfo, Value, R};
 use crate::span::Span;
+use crate::value::{mask, rt, RecordInfo, Value, R};
 
-/// A built-in, as both engines run it (LN-355): one table and one
-/// implementation, so the VM and the tree-walker can't drift apart.
+/// A built-in, as the VM runs it (LN-355): one table and one
+/// implementation, which native code's sample evaluation shares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
     ReadFile,
@@ -427,7 +427,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
         Id::Minimum | Id::Maximum => {
             let a = next();
             let b = next();
-            let less = crate::interp::Interp::less(&a, &b, span)?;
+            let less = crate::operators::less(&a, &b, span)?;
             Ok(Some(if (id == Id::Minimum) == less { a } else { b }))
         }
         Id::ToBits(width) => {
@@ -441,7 +441,7 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 )),
             }
         }
-        Id::ToByte => crate::interp::to_byte(next(), span).map(Some),
+        Id::ToByte => to_byte(next(), span).map(Some),
         Id::ToCount => match next() {
             // A pattern of 64 bits may not fit a whole number (LN-350).
             Value::Bits { value, .. } => crate::semantics::from_bits(value)
@@ -462,5 +462,26 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 .map_err(|f| rt(f.code(), span, f.message()))
         }
         Id::Process(_) => unreachable!("run above"),
+    }
+}
+
+/// `to_byte(x)`: a byte (held as an 8-bit pattern) from a whole number in
+/// 0..255 or a character.
+fn to_byte(v: Value, span: Span) -> R<Value> {
+    match v {
+        Value::Int(n) if (0..=255).contains(&n) => Ok(Value::Bits {
+            value: n as u64,
+            width: 8,
+        }),
+        Value::Int(n) => Err(rt("L1017", span, format!("{n} does not fit in a byte"))),
+        Value::Char(c) => Ok(Value::Bits {
+            value: c as u64,
+            width: 8,
+        }),
+        v => Err(rt(
+            "L1010",
+            span,
+            format!("expected a number or a character, found a {}", v.kind()),
+        )),
     }
 }

@@ -1,8 +1,8 @@
 //! Tests of declaring with no value (R112, definite assignment), of
 //! whole-array assignment in a declaration's forms (R113), of the escapes
 //! for alert, backspace, escape, form feed and vertical tab (LN-211), and
-//! of `--proven` (R115). The programs run on both engines here and
-//! natively in `native/differential.rs`.
+//! of `--proven` (R115). The programs run on the VM and natively here
+//! (`tests::run_in`), and on Linux too in `native/differential.rs`.
 
 use crate::tests::run_in;
 use crate::Recipe;

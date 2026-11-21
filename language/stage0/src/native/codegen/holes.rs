@@ -1,7 +1,7 @@
 //! Text literals with holes (LN-253): `"Flew {distance__kilometres_i} km"`.
-//! The semantics are `crate::collections::holes_text`, which the VM and the
-//! tree-walker share: a whole number in decimal, a character as it is, and
-//! text without its padding (R21).
+//! The semantics are `crate::collections::holes_text`, which the VM uses:
+//! a whole number in decimal, a character as it is, and text without its
+//! padding (R21).
 //!
 //! Written by `write_output` or `write_error`, each part is written in
 //! turn, so nothing is built. Used as a value, the text is built in fresh

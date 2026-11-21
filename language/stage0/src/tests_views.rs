@@ -1,7 +1,7 @@
 //! Tests of views on every array (R84, LN-250): blocks, columns, and rows
 //! of more dimensions, read and written in place, with the same output
-//! and errors on both engines (the native back end runs these programs
-//! too, on Windows and Linux, in `native/differential.rs`), and what the
+//! and errors on the VM and natively (`tests::run_in`; on Windows and
+//! Linux in `native/differential.rs`), and what the
 //! checker, the units, and the ranges say about them.
 
 use crate::tests::{main_with, run_in};
@@ -20,22 +20,16 @@ fn codes(src: &str) -> Vec<&'static str> {
     codes_with(src, &[])
 }
 
-/// Run on both engines and give the errors with their messages and lines.
+/// Run on the VM, and natively where native code supports the program
+/// (`tests::run_shown`), and give the errors with their messages and
+/// lines.
 fn errors(src: &str) -> Vec<(&'static str, String, u32)> {
-    let go = |engine| {
-        let mut out = Vec::new();
-        let r = crate::run_program(engine, src, &[], "main", ".".into(), &mut out);
-        let errors = r.err().unwrap_or_default();
-        let shown = crate::tests::rendered(&errors, src, &[]);
-        let errors = errors
-            .iter()
-            .map(|d| (d.code, d.message.clone(), d.span.line))
-            .collect::<Vec<_>>();
-        (errors, shown)
-    };
-    let vm = go(crate::Engine::Vm);
-    assert_eq!(vm, go(crate::Engine::Tree), "VM and tree-walker disagree");
-    vm.0
+    let (_, r) = crate::tests::run_shown(&[], src, "main", ".".into());
+    r.err()
+        .unwrap_or_default()
+        .iter()
+        .map(|d| (d.code, d.message.clone(), d.span.line))
+        .collect()
 }
 
 /// Blocks, columns, and rows of two and three dimensions: printed, passed

@@ -53,8 +53,7 @@ staying inside safe bounds. Tools follow a bakery theme (R48); the
 language and core libraries keep plain names.
 
 Current implementation: `language/stage0`, a Rust bootstrap front end
-with a VM, a tree-walking interpreter, and a first native back end
-(section 13.7). Practice programs live in `projects/advent-of-code/`,
+with a VM and a first native back end (section 13.7). Practice programs live in `projects/advent-of-code/`,
 and GNU coreutils rewritten in Lane, compared with GNU's, in
 `projects/coreutils/` (on the process built-ins, 13.10).
 
@@ -173,7 +172,7 @@ meaning.
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). Each bracket is one dimension, from the first: an index drops it, a range keeps it, and dimensions not written are whole: `grid[first + 2 for 3][first + 4 for 5]` is a 3 by 5 block, `grid[all][first + 2]` a column (`[all]` is a whole dimension, LN-254; `[first for all]` is never written, L0823), and a row stays an index, `grid[first + 1]`. A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809) |
-| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, the tree-walker, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
+| R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
 | R88 | All maps and sets are sorted: predictable lookup time (no hash-collision worst case), ordered iteration, and deterministic behaviour. | Decided; implemented in stage 0, natively too |
 | R89 | A collection's kind is part of its name, after the element type: `todo__point_queue`, `seen__point_set`, `signals__wire_name_to_count_i_map` (R92, R95). | Decided; implemented in stage 0, natively too |
@@ -567,9 +566,9 @@ queue item.
   toward negative infinity").
 - **Run time:** the checker turns each conversion into `(v × num + add) /
   den` over one denominator, with its rounding, in a conversion node
-  (`ExprKind::Convert`) that replaces the rounding method. The VM and
-  the tree-walker compute it in their exact 128-bit intermediates and
-  divide with the written rounding; native code does the same with a
+  (`ExprKind::Convert`) that replaces the rounding method. The VM
+  computes it in an exact 128-bit intermediate and divides with the
+  written rounding; native code does the same with a
   128-bit `imul`, a 128-bit add of the offset (`add`/`adc`), an unsigned
   `div` of the magnitude, and the rounding applied to the magnitude by
   the remainder and the sign. A result that doesn't fit is L1009
@@ -625,9 +624,8 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
   graphs (C# also tracks a struct's fields one by one); Rust has the
   same rule for `let x;` and refuses a struct assigned only in part.
   Lane takes Java's rule with Rust's whole-variable writes, the simplest
-  that is sound, so no invented value can ever be read. The VM and the
-  tree-walker give such a variable a starting value of its type that is
-  never read; native code reserves its storage and writes nothing there
+  that is sound, so no invented value can ever be read. The VM gives
+  such a variable a starting value of its type that is never read; native code reserves its storage and writes nothing there
   (R100).
 - **Declarations come first in every block (R97, L0627):** a function
   or procedure body, a context arm, a for-each body, and an `on` branch
@@ -794,8 +792,8 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
 - **Run-time checks, until the prover exists.** Every store into a
   ranged whole number (a variable, an array element, a field, a
   parameter, a result, a collection's item or a map's value and key) is
-  checked while the program runs, with the same error on the VM, the
-  tree-walker, and natively (L1020: "90 is outside the range 0 to 50 of
+  checked while the program runs, with the same error on the VM and
+  natively (L1020: "90 is outside the range 0 to 50 of
   the result of `clamp__count_i`"; natively a compare and a branch each
   way to the shared failure routine). `null` passes. A store the
   intervals prove in range has no check (R100), so a `?` variable's own
@@ -914,7 +912,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   the VM makes (bounds, division, ranges) fires with the same error on
   every engine. Every engine computes in 64 bits by the same rules
   (`semantics.rs`, LN-350), so an overflow check native code leaves out
-  is one the VM and the tree-walker would never fire either.
+  is one the VM would never fire either.
 - **Audit (`lane run --audit-checks`, or the environment variable
   `LANE_AUDIT_CHECKS`).** The VM evaluates every check the analysis left
   out: range checks are wrapped as audited checks, and an overflow,
@@ -1002,7 +1000,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   with the conversion's five methods (one way to say rounding), and an
   exact division is one proved when compiling, not checked while
   running.
-- **Run time:** the VM and the tree-walker divide with
+- **Run time:** the VM divides with
   `semantics::divide` (64-bit operands, rounded as written); native
   code divides with `idiv` and
   adjusts the truncated quotient by the remainder's sign against the
@@ -1325,8 +1323,8 @@ size needs no runtime parameter, since sizes are static. When the
 destination is also an argument, as here, the result goes to a temporary
 and is copied once, because updating in place would overwrite cells the
 function still needs to read. Arguments are passed as read-only
-references, never copied: natively by address, and in the VM and the
-tree-walker by sharing the value (arrays, records, and collections are
+references, never copied: natively by address, and in the VM by
+sharing the value (arrays, records, and collections are
 reference-counted, and a change copies first only if the value is still
 shared, so no program can tell). The compiler report lists every copy.
 
@@ -1350,7 +1348,7 @@ declaration order, before the start procedure runs. An initializer may
 call functions (`constant SIX__COUNT_I := twice__count_i(3);`); it has
 no caller, so it is no part of the recursion check (L0619). It may use
 only values declared above it, directly or through the functions it
-calls (L0626), the same on both engines and natively.
+calls (L0626), the same on the VM and natively.
 
 ### 7.4 Errors and absence (R38, R82)
 
@@ -1385,7 +1383,7 @@ status too (`true__true_status`), rather than a differently named
 ## 8. Data types (proposed unless noted)
 
 Choices, records, outcomes, nullable values, `on`, and methods are
-implemented in stage 0's checker, tree-walker, and VM, and in the native
+implemented in stage 0's checker and VM, and in the native
 back end (except nullable text and bit patterns, L0701; layouts in
 `language/stage0/src/native/README.md`).
 
@@ -1967,11 +1965,11 @@ dimension, rather than NumPy's views that outlive the expression.
   lengths; every other parameter keeps the natural layout, so its calls
   and its code are as before. Text helpers, `.size()`, and named text
   types read characters side by side, so natively they aren't compiled
-  for a column yet (LN-270). In the tree-walker and the VM, which keep
-  an array as rows, a view of one dimension is a pointer and a length
-  into its array's items; a view of more holds a window of each row it
-  takes, and a column holds the element of each row (LN-272), so no row
-  is copied and making a column costs its length. An array reached
+  for a column yet (LN-270). In the VM, which keeps an array as rows, a
+  view of one dimension is a pointer and a length into its array's
+  items; a view of more holds a window of each row it takes, and a
+  column holds the element of each row (LN-272), so no row is copied
+  and making a column costs its length. An array reached
   through a variable (a name, a row `grid[first + 1]`, a field, or an
   element of an array field) is viewed in place; a view of a call's
   result views that result. A view stored with `:=` (into an array, a
@@ -2069,7 +2067,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   write (L0606, L0614). `null := q.first();` discards nothing (L0817).
 - **In place.** `x := x.add(item);`, `x := x.without_first();`, and `x :=
   x.without_last();`, with the same variable on both sides, change `x` in
-  place in the tree-walker, the VM, and natively: nothing can see `x`
+  place in the VM and natively: nothing can see `x`
   between the read and the store, so the result is the same as storing
   a changed copy, without the copy. Elsewhere (`variable r[8] :=
   q.add(x);`, `total__count_i(q.without_first())`) the method gives a changed copy
@@ -2410,8 +2408,8 @@ use local flight.control.pid { update };
   merged into one program: modules first, a module before its importers;
   items the program imports keep their names, and every other module item
   is renamed `module:name` (`common.parsing:helper__count_i`), which no
-  Lane name can spell. The VM, the tree-walker, and the native back end
-  then run one ordinary program, and `lane build` links everything into
+  Lane name can spell. The VM and the native back end then run one
+  ordinary program, and `lane build` links everything into
   one executable. Every span records its source file, so diagnostics at
   compile time and at run time name the right file.
 - In practice (AoC, `projects/advent-of-code/`): one `lane.bakery` at the
@@ -2488,16 +2486,23 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 `language/stage0` is Rust with zero dependencies:
 - **Front end and checker:** names, scopes, contexts, arms, terminators,
   arrays, purity, recursion, and layout rules.
-- **Lane IR and VM (default engine):** the compiler resolves every name to
-  a numbered slot and turns contexts into jumps; a stack VM runs the
-  flat instruction list. About 5.5x faster than the tree-walker (MD5:
-  0.265 ms to 0.048 ms per hash). `lane run file.lane --start <procedure>`.
-- **Tree-walking interpreter**, kept as a cross-check (`--engine tree`).
-  Every test runs on both engines and requires identical output and
-  identical rendered diagnostics (code, message, line, column, help).
-  Both share whole-number arithmetic (`semantics.rs`) and the built-ins
-  (`builtins::run`), and the VM reaches a record field by a position
-  found when compiling.
+- **Lane IR and VM (the reference engine):** the compiler resolves every
+  name to a numbered slot and turns contexts into jumps; a stack VM runs
+  the flat instruction list (MD5: 0.048 ms per hash), and reaches a
+  record field by a position found when compiling. `lane run file.lane
+  --start <procedure>`. The VM, native code generation, and the checker
+  share values and their storing rules (`value.rs`), the operators
+  (`operators.rs`), whole-number arithmetic (`semantics.rs`), and the
+  built-ins (`builtins::run`).
+- **Cross-checking:** every program a test runs on the VM is also built
+  as a native executable and run, unless native code doesn't support it
+  yet (L0701); output, rendered diagnostics (code, message, line,
+  column, help), and exit status must be identical (`native/agree.rs`).
+  The differential tests (`native/differential.rs`) also run their
+  programs as Linux executables. The tree-walking interpreter that once
+  cross-checked the VM shared too much code with it to be independent,
+  and was retired (LN-359); an independent reference interpreter may be
+  written later from the specification.
 - **Limits** (`limits.rs`, checked before anything runs): nesting 256
   levels (L0120; each pair of parentheses or brackets, call, operator in
   a chain, postfix step, list, and block; Clang's bracket depth and
@@ -2570,8 +2575,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   the units, every conversion, and every `to_count`. Examples:
   `language/examples/units.lane` and `temperature.lane`.
 - **Records, choices, nullable values, `on`, guards, and methods**
-  (R79-R85, R91, R94; section 8): in the checker, the tree-walker, and
-  the VM, with
+  (R79-R85, R91, R94; section 8): in the checker and the VM, with
   the program folder's `.recipe` files read first (section 4.3), and in
   the native back end: records and nullable values are laid out in
   memory and passed by address, choices are their member's position.
@@ -2586,8 +2590,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   checker (L0828), lowered to plain arrays, and run on every engine and
   natively.
 - **Named text types, views, collections, and text helpers** (R84, R88,
-  R92, R95; sections 4.3, 10.4-10.6): in the checker, the tree-walker,
-  and the VM, with the semantics shared in `collections.rs`, and in the
+  R92, R95; sections 4.3, 10.4-10.6): in the checker and the VM, with
+  the semantics in `collections.rs`, and in the
   native back end (`native/README.md`). A set's own order (R103, L0833)
   is checked in the checker and run on every engine and natively.
 - **Outcomes** (R38, section 8): checked in the checker (L0829-L0832),
@@ -2775,7 +2779,7 @@ covers them).
   `.length`. Built-ins, not a parameter of the start, so a procedure
   anywhere can read them; they never change while the program runs, so
   functions may call them. `lane run file.lane --start main -- args...`
-  passes them to the VM and the tree-walker.
+  passes them to the VM.
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
   or value), text (every character, padding too: they write exactly what

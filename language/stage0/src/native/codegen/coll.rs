@@ -1,7 +1,7 @@
 //! Named text types (R95), the text helpers (10.6), and collections
 //! (R88, R92), compiled with the same templates as the rest of
-//! `codegen.rs` (views, R84, are in `views.rs`). The semantics are those of `crate::collections`, which the
-//! VM and the tree-walker share.
+//! `codegen.rs` (views, R84, are in `views.rs`). The semantics are those
+//! of `crate::collections`, which the VM uses.
 //!
 //! **Collection layout.** A collection is one block of memory:
 //! `[count][head][capacity]` (8 bytes each), then `capacity` item slots,

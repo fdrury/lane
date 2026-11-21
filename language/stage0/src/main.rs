@@ -2,7 +2,7 @@
 //!
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json]
-//!   lane run <file.lane> --start <procedure> [--engine vm|tree] [-- arguments...]
+//!   lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]
 //!   lane build <file.lane> --start <procedure> [--target <target>] [-o out]
 //!   lane units <file.lane>
 //!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
@@ -17,12 +17,12 @@ mod collections;
 mod definite;
 mod diag;
 mod help;
-mod interp;
 mod lexer;
 mod limits;
 mod literals;
 mod names;
 mod native;
+mod operators;
 mod outcomes;
 mod parser;
 mod process;
@@ -57,6 +57,7 @@ mod tests_ranges;
 #[cfg(test)]
 mod tests_views;
 mod units;
+mod value;
 mod vm;
 mod walk;
 
@@ -307,40 +308,20 @@ pub fn check_source(source: &str) -> Vec<Diagnostic> {
     front_end(source).1
 }
 
-/// Which execution engine runs a program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Engine {
-    /// The Lane IR virtual machine (default).
-    Vm,
-    /// The original tree-walking interpreter, kept for cross-checking.
-    Tree,
-}
-
-/// Check and run a program with the default engine (the VM).
-/// Ok holds warnings; Err holds the errors that stopped it.
+/// Check and run a program on the VM, the engine `lane run` uses (native
+/// code is `lane build`'s). Ok holds warnings; Err holds the errors that
+/// stopped it.
 pub fn run_source(
     source: &str,
     entry: &str,
     base_dir: std::path::PathBuf,
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    run_source_with(Engine::Vm, source, entry, base_dir, out)
+    run_program(source, &[], entry, base_dir, out)
 }
 
-/// Check and run a program with the chosen engine.
-pub fn run_source_with(
-    engine: Engine,
-    source: &str,
-    entry: &str,
-    base_dir: std::path::PathBuf,
-    out: &mut dyn std::io::Write,
-) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    run_program(engine, source, &[], entry, base_dir, out)
-}
-
-/// Check and run a program, with its folder's recipes, on an engine.
+/// Check and run a program, with its folder's recipes, on the VM.
 pub fn run_program(
-    engine: Engine,
     source: &str,
     recipes: &[Recipe],
     entry: &str,
@@ -348,13 +329,12 @@ pub fn run_program(
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     let (program, diags) = front_end_with(source, recipes);
-    run_checked(engine, program, diags, entry, base_dir, out)
+    run_checked(program, diags, entry, base_dir, out)
 }
 
-/// Run a checked program (with its diagnostics) on an engine, unless it
-/// has errors.
+/// Run a checked program (with its diagnostics) on the VM, unless it has
+/// errors.
 pub fn run_checked(
-    engine: Engine,
     program: ast::Program,
     diags: Vec<Diagnostic>,
     entry: &str,
@@ -362,13 +342,12 @@ pub fn run_checked(
     out: &mut dyn std::io::Write,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
     let process = process::Process::real(Vec::new());
-    run_process(engine, program, diags, entry, base_dir, out, process).map(|(d, _)| d)
+    run_process(program, diags, entry, base_dir, out, process).map(|(d, _)| d)
 }
 
 /// `run_checked` in `process` (its arguments, standard input and error):
 /// Ok holds the warnings and the exit status the program set.
 pub fn run_process(
-    engine: Engine,
     program: ast::Program,
     diags: Vec<Diagnostic>,
     entry: &str,
@@ -379,29 +358,18 @@ pub fn run_process(
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(diags);
     }
-    // Every engine starts only where a program may start (R37), and ends
-    // with its status's exit code (R122).
+    // A program starts only where a program may start (R37), and ends
+    // with its status's exit code (R122), on every engine.
     let mut process = process;
     match start::find(&program, entry) {
         Ok(f) => process.exit_codes = start::exit_codes(&program, f).unwrap_or_default(),
         Err(d) => return Err(vec![d]),
     }
-    if engine == Engine::Vm {
-        let ir = vm::compile(&program);
-        let mut machine = vm::Vm::new(&ir, base_dir, out);
-        machine.process = process;
-        return match machine.run_entry(entry) {
-            Ok(()) => Ok((diags, machine.process.exit_status)),
-            Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e).at_run_time()]),
-        };
-    }
-    let mut it = match interp::Interp::new(&program, base_dir, out) {
-        Ok(it) => it,
-        Err(e) => return Err(vec![e]),
-    };
-    it.process = process;
-    match it.run_entry(entry) {
-        Ok(()) => Ok((diags, it.process.exit_status)),
+    let ir = vm::compile(&program);
+    let mut machine = vm::Vm::new(&ir, base_dir, out);
+    machine.process = process;
+    match machine.run_entry(entry) {
+        Ok(()) => Ok((diags, machine.process.exit_status)),
         Err(e) => Err(vec![ranges::audit_remap(&program.ranges, e).at_run_time()]),
     }
 }
@@ -413,7 +381,7 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--engine vm|tree] [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -471,7 +439,6 @@ fn command() -> ExitCode {
                 return usage();
             };
             let mut entry = None;
-            let mut engine = Engine::Vm;
             // Everything after `--` is the program's own arguments.
             let (args, arguments) = match args.iter().position(|a| a == "--") {
                 Some(at) => (&args[..at], &args[at + 1..]),
@@ -481,8 +448,6 @@ fn command() -> ExitCode {
             while k < args.len() {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
                     ("--start", Some(e)) => entry = Some(e.to_string()),
-                    ("--engine", Some("vm")) => engine = Engine::Vm,
-                    ("--engine", Some("tree")) => engine = Engine::Tree,
                     ("--audit-checks", _) => {
                         // Every check the ranges left out is evaluated
                         // anyway; one that fails is a soundness failure.
@@ -520,7 +485,6 @@ fn command() -> ExitCode {
             let mut out = std::io::BufWriter::new(stdout.lock());
             let process = process::Process::real(arguments_bytes(arguments));
             let result = run_process(
-                engine,
                 loaded.program,
                 loaded.diags,
                 &entry,
@@ -736,6 +700,7 @@ fn command() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::check_source;
+    use crate::diag::Diagnostic;
 
     // Runnable programs, shared with the native back end's differential
     // tests (`native/mod.rs`), which run each on the VM and natively.
@@ -1289,53 +1254,41 @@ procedure scan(void) {
         assert_eq!(codes(ascii), vec!["L0101"]);
     }
 
-    /// Run on both engines; they must agree exactly.
+    /// Run on the VM, and natively where native code supports the
+    /// program; they must agree exactly.
     fn run(src: &str) -> Result<String, Vec<&'static str>> {
         run_in(&[], src, "main", std::path::PathBuf::from("."))
     }
 
-    /// Run with these recipes, entry point, and folder on both engines;
-    /// they must agree exactly: the output, and every diagnostic as a
-    /// person sees it (code, message, line, column, help; LN-355).
+    /// Run with these recipes, entry point, and folder on the VM, and as
+    /// a native executable where native code supports the program
+    /// (`native::agree`): the output, every error as a person sees it
+    /// (code, message, line, column, help; LN-355), and the exit status
+    /// must agree exactly.
     pub(crate) fn run_in(
         recipes: &[super::Recipe],
         src: &str,
         entry: &str,
         dir: std::path::PathBuf,
     ) -> Result<String, Vec<&'static str>> {
-        let go = |engine| {
-            let mut out = Vec::new();
-            let r = super::run_program(engine, src, recipes, entry, dir.clone(), &mut out);
-            let shown = match &r {
-                Ok(warnings) => rendered(warnings, src, recipes),
-                Err(errors) => rendered(errors, src, recipes),
-            };
-            (
-                String::from_utf8(out).unwrap(),
-                shown,
-                r.map(|_| ())
-                    .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>()),
-            )
-        };
-        let vm = go(super::Engine::Vm);
-        let tree = go(super::Engine::Tree);
-        assert_eq!(vm, tree, "VM and tree-walker disagree");
-        match vm.2 {
-            Ok(()) => Ok(vm.0),
-            Err(codes) => Err(codes),
-        }
+        let (out, r) = run_shown(recipes, src, entry, dir);
+        r.map(|_| out)
+            .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>())
     }
 
-    /// Diagnostics as `lane run` shows them.
-    pub(crate) fn rendered(
-        diags: &[crate::diag::Diagnostic],
-        src: &str,
+    /// `run_in`, giving the standard output and the VM's diagnostics.
+    pub(crate) fn run_shown(
         recipes: &[super::Recipe],
-    ) -> String {
-        diags
-            .iter()
-            .map(|d| super::render(d, "main.lane", src, recipes))
-            .collect()
+        src: &str,
+        entry: &str,
+        dir: std::path::PathBuf,
+    ) -> (String, Result<Vec<Diagnostic>, Vec<Diagnostic>>) {
+        let (program, diags) = super::front_end_with(src, recipes);
+        let files = vec![("main.lane".to_string(), src.to_string())];
+        let render = |d: &Diagnostic| super::render(d, "main.lane", src, recipes);
+        let (out, r) =
+            crate::native::agree::vm_and_native(program, diags, files, entry, &dir, &render);
+        (out, r.map(|(d, _)| d))
     }
 
     #[test]
@@ -1561,7 +1514,7 @@ function on__lights__count_i(a__count_i range -1_000_000_000 to 1_000_000_000) r
     }
 
     /// Array sizes and constants made of constant arithmetic (L0615),
-    /// folded when checking; both engines and native code agree.
+    /// folded when checking; the VM and native code agree.
     pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__COUNT_I := 25;
 constant SIZE__COUNT_I := CAPACITY__COUNT_I + 1;
 constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2) - (7 / 2).round_toward_zero()) + ((-7 rem 3) + (-7 mod 3));
@@ -1717,7 +1670,9 @@ procedure main(void) {
             include_str!("lexer.rs"),
             include_str!("names.rs"),
             include_str!("units.rs"),
-            include_str!("interp.rs"),
+            include_str!("value.rs"),
+            include_str!("operators.rs"),
+            include_str!("builtins.rs"),
             include_str!("vm.rs"),
             include_str!("collections.rs"),
             include_str!("main.rs"),
@@ -1825,7 +1780,7 @@ choice Gate {
     variable Front__Wheel_State := ROLLING__WHEEL_STATE;
 ";
 
-    /// Programs using records, with their output on both engines (and
+    /// Programs using records, with their output on the VM (and
     /// natively: `native/differential.rs` runs them too).
     pub(crate) fn record_programs() -> Vec<(String, &'static str)> {
         let fields = main_with(&format!(
@@ -2874,12 +2829,8 @@ variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
              [AoC example removed]\n",
         )
         .unwrap();
-        // Day 6 runs on the VM only: a million-cell grid takes the
-        // tree-walker half a minute in a debug build. The constructs it uses
-        // (views, `starts_with`, `find`, `parse_integer`, `on` over a
-        // choice) are run on both engines by the tests above.
         assert_eq!(
-            run_day("06", "solve", dir.clone(), &[super::Engine::Vm]).unwrap(),
+            run_day("06", "solve", dir.clone()).unwrap(),
             "[AoC example removed]\n[AoC example removed]\n"
         );
         std::fs::write(
@@ -2893,11 +2844,10 @@ variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
             "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
         )
         .unwrap();
-        let both = [super::Engine::Vm, super::Engine::Tree];
         let results = (
-            run_day("07", "example", dir.clone(), &both),
-            run_day("07", "solve", dir.clone(), &both),
-            run_day("09", "solve", dir.clone(), &both),
+            run_day("07", "example", dir.clone()),
+            run_day("07", "solve", dir.clone()),
+            run_day("09", "solve", dir.clone()),
         );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
@@ -2912,41 +2862,28 @@ variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
 
     /// Run day `day` of AoC 2015 as it is on disk, with its project (its
     /// recipes and the shared `common.parsing` module), reading its input
-    /// from `dir`, on each of `engines`; they must agree exactly.
+    /// from `dir`, on the VM and natively; they must agree exactly.
     fn run_day(
         day: &str,
         entry: &str,
         dir: std::path::PathBuf,
-        engines: &[super::Engine],
     ) -> Result<String, Vec<&'static str>> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../projects/advent-of-code/2015")
             .join(format!("day{day}.lane"));
         let source = std::fs::read_to_string(&path).unwrap();
         let loaded = super::project::load(&path, &source).unwrap();
-        let mut results = Vec::new();
-        for &engine in engines {
-            let mut out = Vec::new();
-            let r = super::run_checked(
-                engine,
-                loaded.program.clone(),
-                loaded.diags.clone(),
-                entry,
-                dir.clone(),
-                &mut out,
-            );
-            results.push((
-                String::from_utf8(out).unwrap(),
-                r.map(|_| ())
-                    .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>()),
-            ));
-        }
-        assert!(
-            results.windows(2).all(|w| w[0] == w[1]),
-            "the engines disagree: {results:?}"
+        let sources = &loaded.sources;
+        let (out, r) = crate::native::agree::vm_and_native(
+            loaded.program.clone(),
+            loaded.diags.clone(),
+            sources.file_table(),
+            entry,
+            &dir,
+            &|d| sources.render(d),
         );
-        let (out, r) = results.swap_remove(0);
-        r.map(|()| out)
+        r.map(|_| out)
+            .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>())
     }
 
     #[test]
@@ -3791,23 +3728,16 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
         );
     }
 
-    /// Run on both engines and return the errors with their messages and
-    /// places, which must match too.
+    /// Run as `run_in` does (natively too, where native code supports the
+    /// program, with the same rendered errors) and give the errors with
+    /// their messages and places.
     fn run_errors(recipes: &[super::Recipe], src: &str) -> Vec<(&'static str, String, u32, u32)> {
-        let go = |engine| {
-            let mut out = Vec::new();
-            let r = super::run_program(engine, src, recipes, "main", ".".into(), &mut out);
-            let errors = r.err().unwrap_or_default();
-            let shown = rendered(&errors, src, recipes);
-            let errors = errors
-                .iter()
-                .map(|d| (d.code, d.message.clone(), d.span.line, d.span.col))
-                .collect::<Vec<_>>();
-            (errors, shown)
-        };
-        let vm = go(super::Engine::Vm);
-        assert_eq!(vm, go(super::Engine::Tree), "VM and tree-walker disagree");
-        vm.0
+        let (_, r) = run_shown(recipes, src, "main", ".".into());
+        r.err()
+            .unwrap_or_default()
+            .iter()
+            .map(|d| (d.code, d.message.clone(), d.span.line, d.span.col))
+            .collect()
     }
 
     #[test]
@@ -3924,18 +3854,26 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
                 "the view [4 for 2] goes past the end of an array of 5",
             ),
         ] {
-            let src = format!(
-                "{}{names}",
-                main_with(&format!(
-                    "    variable grid__count_i[3][5] range ? := {{ all 0 }};\n    write_output(grid__count_i{view});\n"
-                ))
+            // Writing a view of whole numbers isn't native yet (L0701), so
+            // the view is also looped over, which runs natively as well.
+            let looped = format!(
+                "    start context_each for x__count_i in grid__count_i{view} {{\n        write_output(x__count_i);\n        restart context_each;\n    }} end context_each\n"
             );
-            let errors = run_errors(&types(), &src);
-            assert_eq!(
-                errors,
-                vec![("L1001", message.to_string(), 3, 18)],
-                "{view}"
-            );
+            let written = format!("    write_output(grid__count_i{view});\n");
+            for (line, column) in [(written, 18), (looped, 42)] {
+                let src = format!(
+                    "{}{names}",
+                    main_with(&format!(
+                        "    variable grid__count_i[3][5] range ? := {{ all 0 }};\n{line}"
+                    ))
+                );
+                let errors = run_errors(&types(), &src);
+                assert_eq!(
+                    errors,
+                    vec![("L1001", message.to_string(), 3, column)],
+                    "{line}"
+                );
+            }
         }
     }
 

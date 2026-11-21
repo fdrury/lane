@@ -178,7 +178,7 @@ pub mod exit {
     pub const COMPILE: u8 = 65;
     /// A source file can't be read (`EX_NOINPUT`).
     pub const NO_INPUT: u8 = 66;
-    /// A run-time check failed (L10xx) on any engine or natively
+    /// A run-time check failed (L10xx) on the VM or natively
     /// (`EX_SOFTWARE`: an internal software error).
     pub const CHECK_FAILED: u8 = 70;
     /// An output file can't be written (`EX_CANTCREAT`).
@@ -1043,8 +1043,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Arithmetic overflow (run time)",
         "A result doesn't fit a whole number: every whole number, and every intermediate \
       result of `+ - * / rem mod`, negation, and `absolute_value`, is a 64-bit signed \
-      number (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807), on the VM, the \
-      tree-walker, and natively alike (LN-350). Only `MIN / -1`, `-MIN`, and \
+      number (-9_223_372_036_854_775_808 to 9_223_372_036_854_775_807), on the VM and \
+      natively alike (LN-350). Only `MIN / -1`, `-MIN`, and \
       `absolute_value(MIN)` overflow a quotient, a negation, or an absolute value; `rem` and \
       `mod` always fit. A unit conversion is one operation: only its rounded result must \
       fit. Where the operands' ranges prove a result fits, native code has no check \
@@ -1086,7 +1086,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       an array element, a field, a parameter, a function's result, or a collection's item \
       (R22). The message names the value, the range, and where it was stored. Until the \
       prover exists, every store the compiler can't prove in range is checked while the \
-      program runs, on every engine and natively; a store it can prove has no check (R100). \
+      program runs, on the VM and natively; a store it can prove has no check (R100). \
       `lane ranges` lists every check, kept or omitted. Widen the range, or validate the \
       value where it enters the program (from a file or `parse_integer()`, R100).",
     ),
@@ -1795,8 +1795,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0870",
         "Too many array dimensions",
         "An array has at most 8 dimensions, a named text type's characters included \
-      (LN-352). The checker, the VM, the tree-walker, and native code share the limit \
-      (`limits.rs`), so a program the checker accepts runs on every engine. C requires \
+      (LN-352). The checker, the VM, and native code share the limit (`limits.rs`), so \
+      a program the checker accepts runs on the VM and natively. C requires \
       compilers to accept at least 12 declarators on a type, Fortran 2008 allows 15 ranks; \
       no program here uses more than 3.\n\
       Fix: combine two dimensions into one of their product, or keep part of the data in \

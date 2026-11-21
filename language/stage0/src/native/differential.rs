@@ -52,18 +52,8 @@ fn on_vm(src: &str, entry: &str, dir: &Path) -> Outcome {
 }
 
 fn on_vm_with(src: &str, recipes: &[Recipe], entry: &str, dir: &Path) -> Outcome {
-    on_engine_with(crate::Engine::Vm, src, recipes, entry, dir)
-}
-
-fn on_engine_with(
-    engine: crate::Engine,
-    src: &str,
-    recipes: &[Recipe],
-    entry: &str,
-    dir: &Path,
-) -> Outcome {
     let mut out = Vec::new();
-    let result = crate::run_program(engine, src, recipes, entry, dir.to_path_buf(), &mut out);
+    let result = crate::run_program(src, recipes, entry, dir.to_path_buf(), &mut out);
     let (stderr, exit) = match result {
         Ok(_) => (String::new(), 0),
         Err(diags) => (
@@ -705,8 +695,8 @@ fn files_match_the_vm() {
 
 /// One integer semantics on every engine (LN-350, `semantics.rs`): every
 /// whole number and every intermediate result is 64-bit, and a result
-/// that doesn't fit stops with L1009 on the VM, the tree-walker, natively,
-/// and on Linux, at the same place with the same message.
+/// that doesn't fit stops with L1009 on the VM, natively, and on Linux,
+/// at the same place with the same message.
 #[test]
 fn whole_numbers_are_64_bit_on_every_engine() {
     // Each value is written, then a line break.
@@ -741,7 +731,7 @@ procedure main(void) {{
         "(small__count_i / 1).round_toward_zero()",
         "a__count_i * m__count_i",
     ]);
-    let o = every_engine("fits_64", &fits);
+    let o = same("fits_64", &fits, "main", &[]);
     assert_eq!(
         (o.stdout.as_str(), o.exit),
         (
@@ -764,27 +754,13 @@ procedure main(void) {{
     .iter()
     .enumerate()
     {
-        let o = every_engine(&format!("overflow_64_{k}"), &program(&[e]));
+        let o = same(&format!("overflow_64_{k}"), &program(&[e]), "main", &[]);
         assert_eq!(
             o.stdout, "9223372036854775807\n-9223372036854775808\n",
             "{e}"
         );
         assert_eq!(error_at(&o), ("L1009".to_string(), 16), "{e}: {}", o.stderr);
     }
-}
-
-/// Run `src` on the VM, the tree-walker, natively, and on Linux (when WSL
-/// is there); every outcome, rendered diagnostics included, must agree.
-fn every_engine(name: &str, src: &str) -> Outcome {
-    let o = same(name, src, "main", &[]);
-    let dir = Dir::new(&format!("{name}_tree"), &[]);
-    let tree = on_engine_with(crate::Engine::Tree, src, &[], "main", &dir.0);
-    assert_eq!(
-        tree,
-        on_vm(src, "main", &dir.0),
-        "{name}: tree-walker and VM disagree"
-    );
-    o
 }
 
 #[test]
@@ -3030,7 +3006,6 @@ fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
     let dir = Dir::new(&name, &[(file.as_str(), input.as_bytes())]);
     let mut out = Vec::new();
     let result = crate::run_checked(
-        crate::Engine::Vm,
         loaded.program.clone(),
         Vec::new(),
         entry,
@@ -3263,13 +3238,11 @@ impl Bytes {
 /// outcome is returned. Standard error is what the program wrote there,
 /// then the error report.
 fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) -> Bytes {
-    process_run(name, src, &[], args, stdin, dir, false)
+    process_same_with(name, src, &[], args, stdin, dir)
 }
 
-/// `process_same`, with these recipes, and on the tree-walker too (for
-/// programs that write no files, which a second run would find). A start
-/// that gives a status is `main__main_status` (R122); one that gives
-/// nothing is `main`.
+/// `process_same`, with these recipes. A start that gives a status is
+/// `main__main_status` (R122); one that gives nothing is `main`.
 fn process_same_with(
     name: &str,
     src: &str,
@@ -3278,24 +3251,12 @@ fn process_same_with(
     stdin: &[u8],
     dir: &Path,
 ) -> Bytes {
-    process_run(name, src, recipes, args, stdin, dir, true)
-}
-
-fn process_run(
-    name: &str,
-    src: &str,
-    recipes: &[Recipe],
-    args: &[&str],
-    stdin: &[u8],
-    dir: &Path,
-    tree: bool,
-) -> Bytes {
     let entry = if src.contains("procedure main__main_status(") {
         "main__main_status"
     } else {
         "main"
     };
-    let interpret = |engine: crate::Engine| {
+    let vm = {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let mut process = crate::process::Process::new(
@@ -3305,15 +3266,8 @@ fn process_run(
         );
         process.directory = Some(dir.to_path_buf());
         let (program, diags) = crate::front_end_with(src, recipes);
-        let result = crate::run_process(
-            engine,
-            program,
-            diags,
-            entry,
-            dir.to_path_buf(),
-            &mut out,
-            process,
-        );
+        let result =
+            crate::run_process(program, diags, entry, dir.to_path_buf(), &mut out, process);
         let (report, exit) = match result {
             Ok((_, status)) => (String::new(), status as i32),
             Err(diags) => (
@@ -3328,16 +3282,6 @@ fn process_run(
             exit,
         }
     };
-    let vm = interpret(crate::Engine::Vm);
-    if tree {
-        let tree = interpret(crate::Engine::Tree);
-        assert!(
-            tree == vm,
-            "{name}: tree-walker and VM disagree:\n{}\n{}",
-            tree.shown(),
-            vm.shown()
-        );
-    }
     let run = |mut cmd: std::process::Command| {
         use std::io::Write;
         let mut child = cmd
@@ -3587,8 +3531,8 @@ fn arguments_and_the_exit_status_match_the_vm() {
 }
 
 /// The start's status leaves the process as its encoding's exit code
-/// (R122): every member, natively on Windows and Linux as on the VM and
-/// the tree-walker, through a member chosen when the program runs.
+/// (R122): every member, natively on Windows and Linux as on the VM,
+/// through a member chosen when the program runs.
 #[test]
 fn every_status_leaves_as_its_exit_code() {
     let dir = Dir::new("statuses", &[]);
@@ -3657,13 +3601,6 @@ procedure main(void) {
     return;
 }
 ";
-    let dir = Dir::new("emptied", &[]);
-    for engine in [crate::Engine::Vm, crate::Engine::Tree] {
-        let mut out = Vec::new();
-        let r = crate::run_program(engine, src, &[], "main", dir.0.clone(), &mut out);
-        assert!(r.is_ok(), "{r:?}");
-        assert_eq!(String::from_utf8(out).unwrap(), "3760\n3760\n");
-    }
     ok("emptied", src, "main", &[], "3760\n3760\n");
 }
 
@@ -4325,31 +4262,6 @@ procedure count(file__count_i range 0 to 9_223_372_036_854_775_807) {
 
 // ----- range proofs: soundness (R86, R100) -----------------------------------
 
-/// The tree-walker's outcome, for comparing a failure with the VM's.
-fn on_tree(src: &str, dir: &Path) -> Outcome {
-    let mut out = Vec::new();
-    let result = crate::run_program(
-        crate::Engine::Tree,
-        src,
-        &[],
-        "main",
-        dir.to_path_buf(),
-        &mut out,
-    );
-    let (stderr, exit) = match result {
-        Ok(_) => (String::new(), 0),
-        Err(diags) => (
-            diags.iter().map(|d| render_human(d, FILE, src)).collect(),
-            i32::from(crate::diag::exit::of_failure(&diags)),
-        ),
-    };
-    Outcome {
-        stdout: String::from_utf8(out).unwrap(),
-        stderr,
-        exit,
-    }
-}
-
 /// The kinds and lines of the checks a proven build of `src` keeps.
 fn kept_checks(src: &str) -> Vec<(&'static str, u32)> {
     let (program, diags) = crate::front_end(src);
@@ -4371,8 +4283,8 @@ fn kept_checks(src: &str) -> Vec<(&'static str, u32)> {
 
 /// Checks the ranges come close to proving but can't: each must stay in
 /// the code, and fire when the program runs, with the same error and
-/// output on the VM, the tree-walker, and natively (Windows and, with WSL,
-/// Linux). A proof that left one out would be unsound.
+/// output on the VM and natively (Windows and, with WSL, Linux). A proof
+/// that left one out would be unsound.
 #[test]
 fn checks_the_ranges_cant_prove_stay_and_fire() {
     let cases: &[(&str, &str, &str, u32)] = &[
@@ -4494,14 +4406,7 @@ procedure main(void) {
             "bounds" => "L1001",
             _ => "L1002",
         };
-        let o = fails(name, src, &[], code, line);
-        let dir = Dir::new(name, &[]);
-        let tree = on_tree(src, &dir.0);
-        assert_eq!(
-            (tree.stdout.as_str(), tree.exit, error_at(&tree)),
-            (o.stdout.as_str(), o.exit, error_at(&o)),
-            "{name}: the tree-walker disagrees"
-        );
+        fails(name, src, &[], code, line);
     }
 }
 
@@ -4602,14 +4507,7 @@ procedure main(void) {
         let (mut program, diags) = crate::front_end(src);
         plant(&mut program.ranges);
         let mut out = Vec::new();
-        let r = crate::run_checked(
-            crate::Engine::Vm,
-            program,
-            diags,
-            "main",
-            PathBuf::from("."),
-            &mut out,
-        );
+        let r = crate::run_checked(program, diags, "main", PathBuf::from("."), &mut out);
         crate::ranges::set_audit_here(false);
         r.unwrap_err().remove(0)
     };

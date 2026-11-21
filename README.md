@@ -73,9 +73,8 @@ cargo test
 ./target/debug/lane build ../../projects/advent-of-code/2015/day01.lane --start solve
 ```
 
-Implemented so far: lexer, parser, checker, the Lane IR virtual machine
-(with the original tree-walking interpreter as a cross-check), and a
-native back end that writes Windows x86-64 executables itself (no C
+Implemented so far: lexer, parser, checker, the Lane IR virtual machine,
+and a native back end that writes Windows x86-64 executables itself (no C
 compiler or linker). Run-time checks stand in for the future prover.
 Types, units, `.recipe` files, the bakery, and proofs are not
 implemented yet.

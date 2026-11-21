@@ -8,10 +8,12 @@
 //! compiling. Only the VM runs this IR: the native back end compiles the
 //! checked syntax tree itself (`native/codegen.rs`).
 //!
-//! Semantics are shared with the tree-walking interpreter (`interp.rs`):
-//! arithmetic through `semantics.rs`, built-ins through `builtins::run`,
-//! and the value helpers; the tests run every program on both engines
-//! and compare the output and the rendered diagnostics.
+//! The VM is the reference engine: `lane run` uses it, and the tests
+//! compare native executables against it (`native/differential.rs`, and
+//! `tests::run_in` for every program native code supports). It shares
+//! with native code generation and the checker the values and their
+//! storing rules (`value.rs`), the operators (`operators.rs`), whole-number
+//! arithmetic (`semantics.rs`), and the built-ins (`builtins::run`).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -22,13 +24,14 @@ use crate::ast::*;
 use crate::builtins::Method;
 use crate::collections::{self, Collection, Spec};
 use crate::diag::Diagnostic;
-use crate::interp::{
-    bits_width, field_ref, label_matches, mask, navigate_mut, program_types, rt, Interp,
-    RecordInfo, RecordValue, Step, Value, R,
-};
 use crate::names;
+use crate::operators;
 use crate::process::Process;
 use crate::span::Span;
+use crate::value::{
+    self, bits_width, field_ref, label_matches, mask, navigate_mut, program_types, rt, RecordInfo,
+    RecordValue, Step, Value, R,
+};
 
 mod probes;
 
@@ -772,7 +775,7 @@ impl Compiler {
     }
 
     /// Push the value of a list initializer for an array with sizes `dims`.
-    /// Each item is fitted to the sizes below its level, as the tree-walker
+    /// Each item is fitted to the sizes below its level, as a declaration
     /// does: text rows are padded with spaces, other arrays must match.
     fn init_list(&mut self, init: &Init, dims: &[Expr]) {
         match init {
@@ -859,7 +862,7 @@ impl Compiler {
                     }
                     _ => {
                         // A field or an element of a field: the value, then
-                        // the path's indices (as the tree-walker does).
+                        // the path's indices.
                         self.expr(value);
                         let mut steps = Vec::new();
                         let slot = self
@@ -1271,7 +1274,7 @@ impl Compiler {
                 // `grid[1]`, a field) is read in place, not copied first,
                 // so a view costs only its window (R84). Indices are
                 // evaluated first, then the brackets, and the path is
-                // followed last, as in the tree-walker.
+                // followed last.
                 let op = match &base.kind {
                     ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
                         Some(Op::ViewAt(self.resolve(&n.norm), 0))
@@ -1578,7 +1581,7 @@ impl<'a> Vm<'a> {
                         (Value::Bits { width: a, .. }, Value::Bits { width: b, .. }) if a == b => {
                             *target = v
                         }
-                        _ => Interp::store_into(target, v, span)?,
+                        _ => value::store_into(target, v, span)?,
                     }
                 }
                 Op::Set(slot) => {
@@ -1625,7 +1628,7 @@ impl<'a> Vm<'a> {
                     let idx = self.pop_path_indices(steps, span)?;
                     let v = self.pop();
                     let target = walk_mut(self.slot_mut(*slot), steps, &idx, span)?;
-                    Interp::store_into(target, v, span)?;
+                    value::store_into(target, v, span)?;
                 }
                 Op::Match(set) => {
                     let v = self.pop();
@@ -1640,7 +1643,7 @@ impl<'a> Vm<'a> {
                 }
                 Op::LoadIndex(slot, n) => {
                     let (idx, k) = self.pop_indices(*n, span)?;
-                    let v = Interp::index_into(self.slot_ref(*slot), &idx[..k], span)?.clone();
+                    let v = value::index_into(self.slot_ref(*slot), &idx[..k], span)?.clone();
                     self.stack.push(v);
                 }
                 Op::StoreIndex(slot, n) => {
@@ -1654,7 +1657,7 @@ impl<'a> Vm<'a> {
                                     return Err(rt(
                                         "L1001",
                                         span,
-                                        crate::interp::outside(i, items.len()),
+                                        crate::value::outside(i, items.len()),
                                     ));
                                 }
                                 target = &mut items.make_mut()[i as usize];
@@ -1668,11 +1671,11 @@ impl<'a> Vm<'a> {
                             }
                         }
                     }
-                    Interp::store_into(target, v, span)?;
+                    value::store_into(target, v, span)?;
                 }
                 Op::LengthOf(slot, n, used) => {
                     let (idx, k) = self.pop_indices(*n, span)?;
-                    let v = Interp::index_into(self.slot_ref(*slot), &idx[..k], span)?;
+                    let v = value::index_into(self.slot_ref(*slot), &idx[..k], span)?;
                     let len = length(v, *used, span)?;
                     self.stack.push(Value::Int(len));
                 }
@@ -1686,12 +1689,12 @@ impl<'a> Vm<'a> {
                     let l = self.pop();
                     let v = match fast_binary(*op, &l, &r) {
                         Some(v) => v,
-                        None => Interp::binary(*op, l, r, span)?,
+                        None => operators::binary(*op, l, r, span)?,
                     };
                     self.stack.push(v);
                 }
                 Op::Negate => match self.pop() {
-                    Value::Int(i) => self.stack.push(crate::interp::negate(i, span)?),
+                    Value::Int(i) => self.stack.push(crate::operators::negate(i, span)?),
                     v => {
                         return Err(rt(
                             "L1010",
@@ -1736,7 +1739,7 @@ impl<'a> Vm<'a> {
                                 ))
                             }
                         },
-                        l => self.stack.push(Interp::bits_op(*op, l, r, span)?),
+                        l => self.stack.push(operators::bits_op(*op, l, r, span)?),
                     }
                 }
                 Op::Jump(t) => pc = *t as usize,
@@ -1771,17 +1774,17 @@ impl<'a> Vm<'a> {
                             _ => return Err(rt("L0615", span, "array size must be positive")),
                         };
                     }
-                    self.stack.push(Interp::filled(&v, &sizes));
+                    self.stack.push(value::filled(&v, &sizes));
                 }
                 Op::FillLike => {
                     let fill = self.pop();
                     let place = self.pop();
-                    self.stack.push(Interp::filled_like(&place, &fill, span)?);
+                    self.stack.push(value::filled_like(&place, &fill, span)?);
                 }
                 Op::FitLike => {
                     let list = self.pop();
                     let place = self.pop();
-                    self.stack.push(Interp::fitted_like(&place, list, span)?);
+                    self.stack.push(value::fitted_like(&place, list, span)?);
                 }
                 Op::Call(f, argc) => {
                     let f = *f;
@@ -1874,7 +1877,7 @@ impl<'a> Vm<'a> {
                     let v = self.pop();
                     let c = self.new_collection(*spec, span)?;
                     let mut target = Value::Collection(Rc::new(c));
-                    Interp::store_into(&mut target, v, span)?;
+                    value::store_into(&mut target, v, span)?;
                     self.stack.push(target);
                 }
                 Op::MapLoad(slot) => {
@@ -1978,13 +1981,13 @@ impl<'a> Vm<'a> {
                 Op::Convert(id) => {
                     let (num, add, den, rounding, from, to) = &self.ir.conversions[*id as usize];
                     let v = self.pop();
-                    let v = Interp::convert(v, *num, *add, *den, *rounding, from, to, span)?;
+                    let v = operators::convert(v, *num, *add, *den, *rounding, from, to, span)?;
                     self.stack.push(v);
                 }
                 Op::RangeCheck(id) => {
                     let (low, high, dest, audit) = &self.ir.ranges[*id as usize];
                     let v = self.pop();
-                    let v = match (Interp::range_check(v, *low, *high, dest, span), audit) {
+                    let v = match (operators::range_check(v, *low, *high, dest, span), audit) {
                         (Err(d), Some(proof)) => {
                             return Err(crate::ranges::audit_error("range", proof, &d))
                         }
@@ -2040,7 +2043,7 @@ impl<'a> Vm<'a> {
             }
         }
         if let Some(w) = info.bits {
-            v = Interp::size_bits(v, w, span)?;
+            v = value::size_bits(v, w, span)?;
         }
         if let Some((depth, n)) = info.text {
             v = collections::fit_text_at(v, depth as usize, n as usize, span)?;
@@ -2148,7 +2151,7 @@ fn walk<'v>(mut v: &'v Value, steps: &[PStep], idx: &[i64], span: Span) -> R<&'v
     for s in steps {
         match s {
             PStep::Index(n) => {
-                v = Interp::index_into(v, &idx[k..k + n], span)?;
+                v = value::index_into(v, &idx[k..k + n], span)?;
                 k += n;
             }
             PStep::Field(f, at) => v = field_at(v, f, *at, span)?,

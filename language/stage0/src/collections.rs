@@ -1,5 +1,5 @@
 //! Language-provided collections (R88, R92, R95), views (R84), and text
-//! helpers, shared by the tree-walker and the VM so both behave the same.
+//! helpers, as the VM runs them.
 //!
 //! - A **queue** is a ring buffer of `capacity` slots: the oldest item is
 //!   at `head`. Adding and removing at either end are O(1).
@@ -29,7 +29,7 @@ use std::rc::Rc;
 use crate::ast::OrderSpec;
 use crate::builtins::Method;
 use crate::diag::Diagnostic;
-use crate::interp::{rt, Arr, Interp, RecordInfo, Value, R};
+use crate::value::{self, rt, Arr, RecordInfo, Value, R};
 
 use crate::names::{self, CollKind};
 use crate::span::Span;
@@ -202,7 +202,7 @@ pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
     match f {
         Fit::Any => Ok(v.kept()),
         Fit::Text(n) => fit_text(v, n, span),
-        Fit::Bits(w) => Interp::size_bits(v, w, span),
+        Fit::Bits(w) => value::size_bits(v, w, span),
     }
 }
 
@@ -527,7 +527,7 @@ impl Collection {
         match self.search(&key, span)? {
             Ok(at) => {
                 let slot = &mut self.values[at];
-                Interp::store_into(slot, value, span)
+                value::store_into(slot, value, span)
             }
             Err(at) => {
                 if self.count == self.capacity {
@@ -657,7 +657,7 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
         sels.push(match cut {
             Cut::Index(i) => {
                 if i < 0 || i >= n {
-                    return Err(rt("L1001", span, crate::interp::outside(i, n as usize)));
+                    return Err(rt("L1001", span, crate::value::outside(i, n as usize)));
                 }
                 Sel::Index(i as usize)
             }
@@ -714,7 +714,7 @@ pub fn view_read(base: &Value, sels: &[Sel]) -> Value {
 /// L1011.
 pub fn view_write(place: &mut Value, sels: &[Sel], value: Value, span: Span) -> R<()> {
     let Some((sel, rest)) = sels.split_first() else {
-        return Interp::store_into(place, value, span);
+        return value::store_into(place, value, span);
     };
     let Value::Array(items) = place else {
         return Err(rt("L1010", span, "a view needs an array"));
@@ -725,7 +725,7 @@ pub fn view_write(place: &mut Value, sels: &[Sel], value: Value, span: Span) -> 
             // The window as an array, stored into as an array is (text
             // padded, lengths checked), then written back.
             let mut window = Value::array(items[s..s + l].to_vec());
-            Interp::store_into(&mut window, value, span)?;
+            value::store_into(&mut window, value, span)?;
             let Value::Array(new) = window else {
                 unreachable!("an array stays an array")
             };

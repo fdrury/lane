@@ -154,16 +154,11 @@ fn project(name: &str, main: &str) -> Project {
 }
 
 /// The same output, the same error (in the module's file), and the same
-/// exit code on the VM, the tree-walker, and natively.
+/// exit code on the VM and natively.
 #[test]
 fn a_program_with_a_module_runs_on_every_engine() {
     let p = project("engines", MAIN);
     let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
-    let tree = p.lane(
-        "app",
-        &["run", "main.lane", "--start", "main", "--engine", "tree"],
-    );
-    assert_eq!(vm, tree);
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
     assert_eq!(vm.2, 70);
     assert!(vm.1.contains("[L1013]"), "{}", vm.1);

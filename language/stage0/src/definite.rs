@@ -23,8 +23,8 @@
 //! A read that may come first is L0628, naming the read and a path on
 //! which nothing assigned the variable. After checking, `lower` gives each
 //! such variable a starting value of its type, which is never read, so
-//! the VM and the tree-walker run unchanged; the native back end reserves
-//! the storage without writing it (`Decl::no_value`).
+//! the VM runs unchanged; the native back end reserves the storage
+//! without writing it (`Decl::no_value`).
 
 use std::collections::HashMap;
 
@@ -538,8 +538,8 @@ struct Types {
 
 /// Give every variable declared with no value a starting value of its
 /// type, for the engines: it is never read (the checker proved it), and
-/// it keeps the VM's and the tree-walker's assignment rules (text padding,
-/// bit-pattern widths, array sizes) as a declared value does. The native
+/// it keeps the VM's assignment rules (text padding, bit-pattern widths,
+/// array sizes) as a declared value does. The native
 /// back end reserves the storage without writing it (`no_value`).
 pub fn lower(program: &mut Program) {
     let mut types = Types {

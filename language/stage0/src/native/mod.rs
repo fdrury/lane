@@ -9,6 +9,8 @@
 //! `lane build` drives it; `lane native-selftest` exercises the encoder
 //! and writer alone. See `README.md` in this folder for the design.
 
+#[cfg(test)]
+pub(crate) mod agree;
 pub mod certify;
 pub mod codegen;
 #[cfg(all(test, windows))]

@@ -20,7 +20,12 @@ collections, views, and the text helpers) and on the ten Advent of Code
 `common.parsing` module); days 6, 7, and 9 also run in their earlier
 versions (`testdata/`), as extra coverage. Every program is built for
 both targets; the Linux executable runs through `wsl.exe` when WSL is
-installed (otherwise those runs are skipped, with a note).
+installed (otherwise those runs are skipped, with a note). Beyond those,
+`agree.rs` builds every program the other tests run on the VM
+(`tests::run_in` and its kin) for the machine running the tests, unless
+native code doesn't support it yet (L0701), and requires the same
+output, rendered errors, and exit status: native code is the VM's
+cross-check.
 
 | File | Role |
 |------|------|
@@ -41,6 +46,7 @@ installed (otherwise those runs are skipped, with a note).
 | `pe.rs` | The PE32+ executable writer (kernel32 and shell32 imports only) |
 | `elf.rs` | The ELF64 executable writer (static, no interpreter, no sections) |
 | `differential.rs` | VM-versus-native tests (on Windows; Linux through WSL) |
+| `agree.rs` | The tests' second engine: each program the tests run on the VM, built and run natively too |
 | `listing_tests.rs` | The listing against the executable, and scans for code that can never run |
 
 ## Targets
@@ -225,7 +231,7 @@ register:
 ## Named text types, views, collections, and text helpers
 
 `codegen/coll.rs` compiles them with the semantics of
-`crate::collections`, which the VM and the tree-walker share.
+`crate::collections`, which the VM uses.
 
 - **Named text types** (`type wire_name is text[2];`, R95): a value is an
   array of its characters, and an array of them has one more size. Every
@@ -463,8 +469,8 @@ arrays).
 - None in whole numbers: every engine is 64-bit by the same rules
   (`semantics.rs`, LN-350), so results outside `i64` (`-i64::MIN`,
   `i64::MIN / -1`, `absolute_value(i64::MIN)`, `to_count` of a 64-bit
-  pattern with the top bit set) stop with L1009 on the VM and the
-  tree-walker too, and `i64::MIN rem -1` is 0 everywhere.
+  pattern with the top bit set) stop with L1009 on the VM too, and
+  `i64::MIN rem -1` is 0 everywhere.
 - The file in an L1008 report is the path as written; `lane run` puts the
   program's folder in front of it.
 - Some programs the VM runs are build errors (L0701): values whose type

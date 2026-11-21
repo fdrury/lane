@@ -1,7 +1,7 @@
 //! Tests of the fixes for Advent of Code 2016's findings 38, 46, 47, and
 //! 50, and of the bounds message for an empty array. Programs run on the
-//! VM and the tree-walker here (which must agree), and natively in
-//! `native/differential.rs`.
+//! VM and natively here (`tests::run_in`, which must agree), and on Linux
+//! too in `native/differential.rs`.
 
 use crate::tests::{main_with, run_in};
 
@@ -165,15 +165,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
 #[test]
 fn an_index_into_an_empty_array_says_it_is_empty() {
     let mut out = Vec::new();
-    let errors = crate::run_program(
-        crate::Engine::Vm,
-        EMPTY_INDEX,
-        &[],
-        "main",
-        ".".into(),
-        &mut out,
-    )
-    .unwrap_err();
+    let errors = crate::run_program(EMPTY_INDEX, &[], "main", ".".into(), &mut out).unwrap_err();
     assert_eq!(String::from_utf8(out).unwrap(), "0\n");
     assert_eq!(errors[0].code, "L1001");
     assert_eq!(errors[0].message, "index 0 is outside an empty array");
@@ -182,15 +174,9 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
     let src = main_with(
         "    constant PAST_END__COUNT_I := 3;\n    constant MARK__COUNT_I := 2;\n    variable x__count_i[3] range 0 to 9 := { all 1 };\n    variable i__count_i range 0 to 9 := PAST_END__COUNT_I;\n    x__count_i[first + i__count_i] := MARK__COUNT_I;\n",
     );
-    let errors = crate::run_program(
-        crate::Engine::Tree,
-        &src,
-        &[],
-        "main",
-        ".".into(),
-        &mut Vec::new(),
-    )
-    .unwrap_err();
+    let errors = crate::tests::run_shown(&[], &src, "main", ".".into())
+        .1
+        .unwrap_err();
     assert_eq!(errors[0].message, "index 3 is outside 0..2");
 }
 

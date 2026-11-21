@@ -405,7 +405,6 @@ fn dead_code_program_matches_the_vm() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut vm_out = Vec::new();
     crate::run_program(
-        crate::Engine::Vm,
         DEAD_CODE,
         &shared::choice_array_types(),
         "main",

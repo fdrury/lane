@@ -1,6 +1,6 @@
 //! Tests of ranges (R22, R98): where they are required, `range ?`, the
-//! run-time checks (identical on both engines; the native back end runs
-//! these programs too, in `native/differential.rs`), and `lane ranges`.
+//! run-time checks (identical on the VM and natively, `tests::run_in`; on
+//! Linux too in `native/differential.rs`), and `lane ranges`.
 
 use crate::tests::{main_with, run_in};
 use crate::Recipe;
@@ -268,7 +268,7 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
 }
 
 /// Stores the checker can't prove in range: checked while running, the
-/// same on both engines and natively. The input picks which store fails.
+/// same on the VM and natively. The input picks which store fails.
 pub(crate) fn failing_store(input: i64) -> String {
     format!(
         "constant HALVES__COUNT_I := 2;
@@ -360,15 +360,8 @@ fn stores_out_of_range_stop_with_the_value_the_range_and_where() {
         let src = failing_store(*input);
         assert_eq!(run(&src), Err(vec!["L1020"]), "{input}");
         let mut out = Vec::new();
-        let d = crate::run_program(
-            crate::Engine::Vm,
-            &src,
-            &types(),
-            "main",
-            ".".into(),
-            &mut out,
-        )
-        .expect_err("fails");
+        let d =
+            crate::run_program(&src, &types(), "main", ".".into(), &mut out).expect_err("fails");
         assert_eq!(d[0].message, *says, "{input}");
         assert!(String::from_utf8(out).unwrap().starts_with("1\n"));
     }

@@ -8,7 +8,7 @@
 //! have to compile a run-time stop with no other path, code that can never
 //! do anything else (R100). This pass reports them when checking instead,
 //! with the VM's own message: it types each expression from the names'
-//! units and the literals, asks the VM's semantics (`Interp::binary`,
+//! units and the literals, asks the VM's semantics (`operators::binary`,
 //! `bits_op`, `store_into`, `size_bits`) about sample values of those
 //! types, and reports what they refuse.
 //!
@@ -29,9 +29,10 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::diag::Diagnostic;
-use crate::interp::{Interp, Value};
 use crate::names;
+use crate::operators;
 use crate::span::Span;
+use crate::value::{self, Value};
 
 /// The type of a single value, as far as this pass is sure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,13 +257,13 @@ impl Pass {
             };
         }
         let r = match want {
-            T::Byte if declare && t == T::Bits(0) => Interp::size_bits(v, 8, e.span).map(|_| ()),
+            T::Byte if declare && t == T::Bits(0) => value::size_bits(v, 8, e.span).map(|_| ()),
             T::Bits(width) if declare && t == T::Bits(0) => {
-                Interp::size_bits(v, width, e.span).map(|_| ())
+                value::size_bits(v, width, e.span).map(|_| ())
             }
             _ => {
                 let mut w = w;
-                Interp::store_into(&mut w, v, e.span)
+                value::store_into(&mut w, v, e.span)
             }
         };
         if let Err(d) = r {
@@ -455,9 +456,9 @@ impl Pass {
                     return T::Unknown;
                 };
                 let result = if matches!(op, BinOp::And | BinOp::Or) {
-                    Interp::bits_op(*op, ls, rs, e.span)
+                    operators::bits_op(*op, ls, rs, e.span)
                 } else {
-                    Interp::binary(*op, ls, rs, e.span)
+                    operators::binary(*op, ls, rs, e.span)
                 };
                 match result {
                     Ok(v) => T::of(&v),

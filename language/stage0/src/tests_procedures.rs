@@ -1,7 +1,7 @@
 //! Tests of procedures that give a result (R37, LN-252), the start's exit
 //! status (LN-197), and bytes (LN-246): the checker's rules, and the same
-//! results on both engines (the native back end runs these programs too,
-//! in `native/differential.rs`).
+//! results on the VM and natively (`tests::run_in`; on Linux too in
+//! `native/differential.rs`).
 
 use crate::tests::run_in;
 use crate::Recipe;

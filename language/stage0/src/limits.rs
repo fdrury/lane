@@ -1,6 +1,6 @@
 //! The fixed limits every engine and the checker share (LN-351, LN-352,
 //! LN-353), so a program the checker accepts never meets a different
-//! limit on the VM, the tree-walker, or natively.
+//! limit on the VM or natively.
 
 /// How deeply a program may nest (L0120): parentheses, brackets, calls,
 /// each step of an operator chain or of a postfix chain (`a.f.g`), list

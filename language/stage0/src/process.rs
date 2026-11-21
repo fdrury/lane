@@ -2,8 +2,8 @@
 //! standard input and output as bytes, files opened, created, or appended
 //! to by name, and the current folder. The exit status is the start
 //! procedure's result, a status the program declares with its exit codes
-//! (R37, R122, `start.rs`). The VM and the tree-walker share this, as they
-//! share `collections.rs`; the native back end compiles the same built-ins
+//! (R37, R122, `start.rs`). The VM uses this, as it uses
+//! `collections.rs`; the native back end compiles the same built-ins
 //! (`native/codegen/io.rs`).
 //!
 //! The types these built-ins give are declared once, in Lane, in the
@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::rc::Rc;
 
-use crate::interp::{rt, RecordInfo, RecordValue, Value, R};
 use crate::span::Span;
+use crate::value::{rt, RecordInfo, RecordValue, Value, R};
 
 /// What one `read_chunk` reads at most (the size of `data__byte`), and the
 /// longest argument.

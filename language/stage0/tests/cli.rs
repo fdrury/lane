@@ -1,7 +1,6 @@
 //! Runs the real `lane` binary: `lane run` and `lane check` report each
-//! diagnostic exactly once, on both engines, for errors found when
-//! checking, warnings beside a successful run, and errors found while
-//! running.
+//! diagnostic exactly once, for errors found when checking, warnings
+//! beside a successful run, and errors found while running.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -64,26 +63,21 @@ fn each_diagnostic_is_reported_once() {
     for (name, source, code) in cases {
         let p = Program::new(name, source);
         let file = p.file();
-        for engine in ["vm", "tree"] {
-            let run = stderr_of(&["run", &file, "--start", "main", "--engine", engine]);
-            let headers: Vec<&str> = run
-                .lines()
-                .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
-                .collect();
-            assert!(
-                !headers.is_empty(),
-                "{name} ({engine}): no diagnostic:\n{run}"
-            );
-            let mut seen = headers.clone();
-            seen.sort();
-            seen.dedup();
-            assert_eq!(
-                seen.len(),
-                headers.len(),
-                "{name} ({engine}): a diagnostic is repeated:\n{run}"
-            );
-            assert_eq!(count(&run, code), 1, "{name} ({engine}):\n{run}");
-        }
+        let run = stderr_of(&["run", &file, "--start", "main"]);
+        let headers: Vec<&str> = run
+            .lines()
+            .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
+            .collect();
+        assert!(!headers.is_empty(), "{name}: no diagnostic:\n{run}");
+        let mut seen = headers.clone();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(
+            seen.len(),
+            headers.len(),
+            "{name}: a diagnostic is repeated:\n{run}"
+        );
+        assert_eq!(count(&run, code), 1, "{name}:\n{run}");
         // Check reports what `run` reports before running.
         if name != "run_error" {
             let check = stderr_of(&["check", &file]);
@@ -217,10 +211,8 @@ fn deep_nesting_is_reported_not_a_crash() {
     assert_eq!(count(&check, "L0120"), 1, "{check}");
     assert!(check.contains("1 error(s)"), "{check}");
     assert_eq!(status_of(&["check", &file]), Some(65));
-    for engine in ["vm", "tree"] {
-        let run = stderr_of(&["run", &file, "--start", "main", "--engine", engine]);
-        assert_eq!(count(&run, "L0120"), 1, "{run}");
-    }
+    let run = stderr_of(&["run", &file, "--start", "main"]);
+    assert_eq!(count(&run, "L0120"), 1, "{run}");
 }
 
 /// LN-358: `lane` exits with 64 for a wrong command line, 65 for compile
@@ -242,14 +234,28 @@ fn exit_statuses_tell_what_happened() {
     );
     assert_eq!(status_of(&["check", &compile.file()]), Some(65));
     assert_eq!(status_of(&["check", &run.file()]), Some(0));
-    for engine in ["vm", "tree"] {
-        let go = |p: &Program| {
-            let file = p.file();
-            status_of(&["run", &file, "--start", "main", "--engine", engine])
-        };
-        assert_eq!(go(&compile), Some(65), "{engine}");
-        assert_eq!(go(&run), Some(70), "{engine}");
-        assert_eq!(go(&fine), Some(0), "{engine}");
+    let go = |p: &Program| {
+        let file = p.file();
+        status_of(&["run", &file, "--start", "main"])
+    };
+    assert_eq!(go(&compile), Some(65));
+    assert_eq!(go(&run), Some(70));
+    assert_eq!(go(&fine), Some(0));
+    // Natively, the same statuses: 65 from `lane build`, then 70 and 0
+    // from the executables.
+    let build = |p: &Program| {
+        let exe = p.0.join("main.exe").display().to_string();
+        let status = status_of(&["build", &p.file(), "--start", "main", "-o", &exe]);
+        (status, exe)
+    };
+    assert_eq!(build(&compile).0, Some(65));
+    if cfg!(windows) {
+        for (p, want) in [(&run, 70), (&fine, 0)] {
+            let (status, exe) = build(p);
+            assert_eq!(status, Some(0));
+            let ran = Command::new(exe).output().expect("run the executable");
+            assert_eq!(ran.status.code(), Some(want));
+        }
     }
     assert_eq!(status_of(&["run", &fine.file()]), Some(64));
     assert_eq!(status_of(&["frobnicate"]), Some(64));

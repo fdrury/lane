@@ -30,12 +30,15 @@ COMMANDS
                      would, and reports every run-time check that
                      remains unproven (L0853), without building.
 
-  run <file.lane> --start <procedure> [--engine vm|tree]
-      Checks the program, then runs it. Lane has no implicit `main`: you
-      say where to start, and a program always starts with a procedure
-      (a function is pure, so it can't read or write). If the start gives
-      a result, it is a status the program declares, a choice, and its
-      recipe gives each member an exit code (R122):
+  run <file.lane> --start <procedure> [--audit-checks]
+      Checks the program, then runs it on the Lane virtual machine: a
+      program inside `lane` that executes Lane's compiled instructions
+      (`lane build` makes an executable instead, with identical results).
+      Lane has no implicit `main`: you say where to start, and a program
+      always starts with a procedure (a function is pure, so it can't
+      read or write). If the start gives a result, it is a status the
+      program declares, a choice, and its recipe gives each member an
+      exit code (R122):
         choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
         encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0,
             FAILED__HEAD_STATUS is 1, }
@@ -43,11 +46,10 @@ COMMANDS
       ends with `return FAILED__HEAD_STATUS;` to fail. A start that gives
       nothing exits with 0; a failed run-time check exits with 70. Paths that the
       program reads (read_file) are relative to the program's own folder.
-      --engine vm    (default) runs on the Lane virtual machine: a
-                     program inside `lane` that executes Lane's
-                     compiled instructions.
-      --engine tree  runs on the original, slower interpreter. Results are
-                     identical; it exists to cross-check the VM.
+      --audit-checks evaluates every run-time check the compiler left
+                     out because it proved the check can't fail; one
+                     that fails is a bug in `lane` (L1090, see
+                     `lane explain L1090`).
       -- arguments   everything after `--` goes to the program, which
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
@@ -396,7 +398,7 @@ WHERE YOUR PROGRAM RUNS: TARGETS
 EXIT STATUS
   0 success; 64 the command line is wrong; 65 the program has compile
   errors; 66 a source file can't be read; 70 a run-time check failed
-  (`lane run` on any engine, and a program built with `lane build`); 73
+  (`lane run`, and a program built with `lane build`); 73
   an output file can't be written; 101 an internal error in `lane`.
   Otherwise, the status the program itself set (R122).
 

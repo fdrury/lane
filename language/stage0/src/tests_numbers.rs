@@ -1,7 +1,7 @@
 //! Tests of numbers: R25's five rounding methods (on conversions), R104's
 //! rounding on division, and R105's digit separators. Each program runs on
-//! the VM and the tree-walker here (which must agree), and natively in
-//! `native/differential.rs`.
+//! the VM and natively here (`tests::run_in`, which must agree), and on
+//! Linux too in `native/differential.rs`.
 
 use crate::tests::{main_with, run_in};
 use crate::Recipe;

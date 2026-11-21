@@ -10,13 +10,13 @@
 use super::{Builtin, Compiler, DeclInfo, Op, PStep, Slot, Vm};
 use crate::ast::*;
 use crate::builtins::Method;
-use crate::interp::{label_matches, Value, R};
 use crate::names;
 use crate::span::Span;
 use crate::taster::{
     BranchKind, BranchPoint, CheckKind, Condition, Decision, DecisionKind, Exit, Hits, Model, Node,
     Outcome,
 };
+use crate::value::{label_matches, Value, R};
 
 /// The coverage state of a compilation.
 #[derive(Default)]

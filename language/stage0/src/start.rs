@@ -178,7 +178,7 @@ fn title(stem: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Engine, Recipe};
+    use crate::Recipe;
 
     /// The status choice and encoding the tests share.
     const STATUS: &str = "choice Main_Status {
@@ -201,31 +201,17 @@ encoding exit_code of Main_Status {
         }]
     }
 
-    /// The diagnostics and exit status of running `src` from `entry`.
-    fn run(
-        engine: Engine,
-        src: &str,
-        recipes: &[Recipe],
-        entry: &str,
-    ) -> (Vec<&'static str>, u8, String) {
+    /// The diagnostics and exit status of running `src` from `entry` on
+    /// the VM, and natively where native code supports the program (the
+    /// output, errors, and exit status must agree).
+    fn run(src: &str, recipes: &[Recipe], entry: &str) -> (Vec<&'static str>, u8, String) {
         let (program, diags) = crate::front_end_with(src, recipes);
-        let mut out = Vec::new();
-        let process = crate::process::Process::new(
-            Vec::new(),
-            Box::new(std::io::empty()),
-            Box::new(std::io::sink()),
-        );
-        match crate::run_process(
-            engine,
-            program,
-            diags,
-            entry,
-            std::path::PathBuf::new(),
-            &mut out,
-            process,
-        ) {
-            Ok((_, status)) => (Vec::new(), status, String::from_utf8(out).unwrap()),
-            Err(e) => (e.iter().map(|d| d.code).collect(), 1, String::new()),
+        let files = vec![("main.lane".to_string(), src.to_string())];
+        let render = |d: &crate::diag::Diagnostic| crate::render(d, "main.lane", src, recipes);
+        let dir = std::path::Path::new(".");
+        match crate::native::agree::vm_and_native(program, diags, files, entry, dir, &render) {
+            (out, Ok((_, status))) => (Vec::new(), status, out),
+            (_, Err(e)) => (e.iter().map(|d| d.code).collect(), 1, String::new()),
         }
     }
 
@@ -252,20 +238,15 @@ procedure quiet(void) {
 }
 ";
         let recipes = recipe(STATUS);
-        for engine in [Engine::Vm, Engine::Tree] {
-            assert_eq!(
-                run(engine, src, &recipes, "main__main_status"),
-                (vec![], 3, "2".to_string())
-            );
-            assert_eq!(
-                run(engine, src, &recipes, "failing__main_status"),
-                (vec![], 1, String::new())
-            );
-            assert_eq!(
-                run(engine, src, &recipes, "quiet"),
-                (vec![], 0, String::new())
-            );
-        }
+        assert_eq!(
+            run(src, &recipes, "main__main_status"),
+            (vec![], 3, "2".to_string())
+        );
+        assert_eq!(
+            run(src, &recipes, "failing__main_status"),
+            (vec![], 1, String::new())
+        );
+        assert_eq!(run(src, &recipes, "quiet"), (vec![], 0, String::new()));
     }
 
     #[test]
@@ -300,9 +281,7 @@ procedure quiet(void) {
             "{STATUS}\nchoice Plain_Status {{\n    DONE__PLAIN_STATUS,\n}}\n"
         ));
         for (src, entry, code) in cases {
-            for engine in [Engine::Vm, Engine::Tree] {
-                assert_eq!(run(engine, src, &recipes, entry).0, vec![code], "{src}");
-            }
+            assert_eq!(run(src, &recipes, entry).0, vec![code], "{src}");
         }
         let (program, _) = crate::front_end_with(cases[1].0, &recipes);
         let d = super::find(&program, "main__count_i").unwrap_err();

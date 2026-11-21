@@ -1,7 +1,7 @@
 //! Tests of the fixes from AoC 2016 days 6-10 (findings 17-21 of
 //! `projects/advent-of-code/2016/README.md`) and of per-set sort orders
-//! (R103): the checker's rules, and the same results on both engines (the
-//! native back end runs these programs too, in `native/differential.rs`).
+//! (R103): the checker's rules, and the same results on the VM and
+//! natively (`tests::run_in`; on Linux too in `native/differential.rs`).
 
 use crate::tests::run_in;
 use crate::Recipe;
@@ -440,8 +440,8 @@ fn views_escapes_and_guards_run_the_same_on_both_engines() {
 
 #[test]
 fn a_view_is_a_window_not_a_copy() {
-    use crate::interp::Value;
     use crate::span::Span;
+    use crate::value::Value;
     // A view of a long array shares its items (R84, 10.4): a pointer and a
     // length, whatever the length.
     let long = Value::array(vec![Value::Char(b'x'); 100_000]);

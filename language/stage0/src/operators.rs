@@ -1,0 +1,353 @@
+//! The operators on values: comparison, arithmetic, bit patterns, unit
+//! conversions, and range checks. One definition, used by the VM, native
+//! code generation's sample evaluation (`native/codegen.rs`), and the
+//! checker's scalar folding (`scalars.rs`). Whole-number arithmetic itself
+//! is `semantics.rs`.
+
+use crate::ast::{BinOp, Rounding};
+use crate::span::Span;
+use crate::value::{mask, rt, Value, R};
+
+/// `a < b`, on whole numbers or characters.
+pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(x < y),
+        (Value::Char(x), Value::Char(y)) => Ok(x < y),
+        _ => Err(rt(
+            "L1010",
+            span,
+            format!("cannot order a {} and a {}", a.kind(), b.kind()),
+        )),
+    }
+}
+
+/// `a == b`: records field by field, arrays item by item (text of the
+/// same length), bit patterns of the same width.
+pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
+    match (a, b) {
+        // Inside records, a nullable field may be null on one side.
+        (Value::Null, Value::Null) => Ok(true),
+        (Value::Null, _) | (_, Value::Null) => Ok(false),
+        (Value::Record(x), Value::Record(y)) => {
+            if x.info.name != y.info.name {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!(
+                        "cannot compare a `{}` record and a `{}` record",
+                        x.info.name, y.info.name
+                    ),
+                ));
+            }
+            // Field by field (R79).
+            for (p, q) in x.fields.iter().zip(&y.fields) {
+                if !equal(p, q, span)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                return Err(rt(
+                    "L1011",
+                    span,
+                    format!(
+                        "cannot compare text of different lengths ({} and {})",
+                        x.len(),
+                        y.len()
+                    ),
+                )
+                .with_help("strings must be the same length to compare"));
+            }
+            for (p, q) in x.iter().zip(y.iter()) {
+                if !equal(p, q, span)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (
+            Value::Bits {
+                value: x,
+                width: wx,
+            },
+            Value::Bits {
+                value: y,
+                width: wy,
+            },
+        ) => {
+            if *wx != 0 && *wy != 0 && wx != wy {
+                return Err(rt(
+                    "L1017",
+                    span,
+                    format!("cannot compare {wx}-bit and {wy}-bit patterns"),
+                ));
+            }
+            Ok(x == y)
+        }
+        _ if std::mem::discriminant(a) == std::mem::discriminant(b) => Ok(a == b),
+        _ => Err(rt(
+            "L1010",
+            span,
+            format!("cannot compare a {} and a {}", a.kind(), b.kind()),
+        )),
+    }
+}
+
+/// Operations on bit patterns (R63): per-bit logic, shifts and rotations
+/// (`<<%`/`>>%`), and wrapping arithmetic (`+%`, `-%`, `*%`).
+pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+    let Value::Bits {
+        value: a,
+        width: wa,
+    } = l
+    else {
+        return Err(rt(
+            "L1010",
+            span,
+            format!("`{}` needs bit patterns", op.symbol()),
+        ));
+    };
+    if matches!(
+        op,
+        BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+    ) {
+        let Value::Int(n) = r else {
+            return Err(rt(
+                "L1010",
+                span,
+                "a shift or rotation amount is a number of bits",
+            ));
+        };
+        if wa == 0 {
+            return Err(rt(
+                "L1017",
+                span,
+                "store the literal in a `__bitsN` value before shifting it",
+            ));
+        }
+        if n < 0 {
+            return Err(rt("L1015", span, format!("shift amount {n} is negative")));
+        }
+        // Defined for every amount (R63): shifting by the width or more
+        // gives 0 (every bit falls off); rotating by n is rotating by
+        // n mod width.
+        let m = mask(wa);
+        if n >= wa as i64 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
+            return Ok(Value::Bits {
+                value: 0,
+                width: wa,
+            });
+        }
+        let n = (n % wa as i64) as u32;
+        let value = match op {
+            BinOp::ShiftLeft => (a << n) & m,
+            BinOp::ShiftRight => a >> n,
+            BinOp::RotateLeft if n == 0 => a,
+            BinOp::RotateRight if n == 0 => a,
+            BinOp::RotateLeft => ((a << n) | (a >> (wa as u32 - n))) & m,
+            _ => ((a >> n) | (a << (wa as u32 - n))) & m,
+        };
+        return Ok(Value::Bits { value, width: wa });
+    }
+    let Value::Bits {
+        value: b,
+        width: wb,
+    } = r
+    else {
+        return Err(rt(
+            "L1010",
+            span,
+            format!(
+                "`{}` needs two bit patterns, found a {}",
+                op.symbol(),
+                r.kind()
+            ),
+        )
+        .with_help("convert numbers with `to_bits32(n)`; write literals as `0x...`"));
+    };
+    let width = match (wa, wb) {
+        (0, w) | (w, 0) => w,
+        (x, y) if x == y => x,
+        (x, y) => {
+            return Err(rt(
+                "L1017",
+                span,
+                format!("cannot combine {x}-bit and {y}-bit patterns"),
+            ))
+        }
+    };
+    if width == 0 {
+        return Err(rt(
+            "L1017",
+            span,
+            "store a literal in a `__bitsN` value first",
+        ));
+    }
+    let m = mask(width);
+    if a > m || b > m {
+        return Err(rt(
+            "L1017",
+            span,
+            format!("a literal does not fit in {width} bits"),
+        ));
+    }
+    let value = match op {
+        BinOp::And => a & b,
+        BinOp::Or => a | b,
+        BinOp::Xor => a ^ b,
+        BinOp::WrapAdd => a.wrapping_add(b) & m,
+        BinOp::WrapSub => a.wrapping_sub(b) & m,
+        BinOp::WrapMul => a.wrapping_mul(b) & m,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("`{}` is not defined on bit patterns", op.symbol()),
+            )
+            .with_help("bit patterns wrap: use `+%`, `-%`, `*%`"))
+        }
+        _ => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("`{}` is not defined on bit patterns", op.symbol()),
+            ))
+        }
+    };
+    Ok(Value::Bits { value, width })
+}
+
+/// A range check (R22, R98): a whole number
+/// stored into `dest`, whose range is `low..=high`, must lie in it
+/// (L1020). `null` passes.
+pub(crate) fn range_check(v: Value, low: i64, high: i64, dest: &str, span: Span) -> R<Value> {
+    if let Value::Int(n) = v {
+        if n < low || n > high {
+            return Err(rt(
+                "L1020",
+                span,
+                format!("{n} is outside the range {low} to {high} of {dest}"),
+            ));
+        }
+    }
+    Ok(v)
+}
+
+/// A unit conversion (R25, R101):
+/// `(v * num + add) / den`, computed exactly and rounded once in the
+/// direction the program wrote (down, up, or nearest with ties to even).
+/// `null` stays `null`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn convert(
+    v: Value,
+    num: i64,
+    add: i64,
+    den: i64,
+    rounding: Rounding,
+    from: &str,
+    to: &str,
+    span: Span,
+) -> R<Value> {
+    let x = match v {
+        Value::Int(x) => x,
+        Value::Null => return Ok(Value::Null),
+        v => {
+            return Err(rt(
+                "L1010",
+                span,
+                format!("only numbers convert, found a {}", v.kind()),
+            ))
+        }
+    };
+    crate::semantics::convert(x, num, add, den, rounding)
+        .map(Value::Int)
+        .map_err(|f| {
+            rt(
+                f.code(),
+                span,
+                format!("{} converting {from} to {to}", f.message()),
+            )
+        })
+}
+
+/// Every binary operator except the short-circuiting `and`/`or` on
+/// conditions.
+pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
+    let op = &op;
+    if let Value::Bits { .. } = l {
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            return bits_op(*op, l, r, span);
+        }
+    }
+    match &op {
+        BinOp::Eq => Ok(Value::Bool(equal(&l, &r, span)?)),
+        BinOp::Ne => Ok(Value::Bool(!equal(&l, &r, span)?)),
+        BinOp::Lt => Ok(Value::Bool(less(&l, &r, span)?)),
+        BinOp::Ge => Ok(Value::Bool(!less(&l, &r, span)?)),
+        BinOp::Gt => Ok(Value::Bool(less(&r, &l, span)?)),
+        BinOp::Le => Ok(Value::Bool(!less(&r, &l, span)?)),
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => {
+            let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!(
+                        "arithmetic needs numbers, found a {} and a {}",
+                        l.kind(),
+                        r.kind()
+                    ),
+                ));
+            };
+            // Whole-number division rounds as written after it (R104);
+            // with no method, the checker proved it exact.
+            arithmetic(*op, *a, *b, span)
+        }
+        BinOp::Rem | BinOp::Mod => {
+            let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
+                return Err(rt(
+                    "L1010",
+                    span,
+                    format!("`{}` needs numbers", op.symbol()),
+                ));
+            };
+            arithmetic(*op, *a, *b, span)
+        }
+        BinOp::Xor
+        | BinOp::ShiftLeft
+        | BinOp::ShiftRight
+        | BinOp::RotateLeft
+        | BinOp::RotateRight
+        | BinOp::WrapAdd
+        | BinOp::WrapSub
+        | BinOp::WrapMul => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` needs bit patterns, found a {}", op.symbol(), l.kind()),
+        )
+        .with_help("bit operations work on `__bits8/16/32/64` values")),
+        BinOp::And | BinOp::Or => unreachable!(),
+    }
+}
+
+/// A whole-number operator on two whole numbers, by the one definition of
+/// arithmetic every engine shares (`semantics`, LN-350).
+pub(crate) fn arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> R<Value> {
+    match crate::semantics::binary(op, a, b) {
+        Some(Ok(v)) => Ok(Value::Int(v)),
+        Some(Err(f)) => Err(rt(f.code(), span, f.message())),
+        None => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` is not whole-number arithmetic", op.symbol()),
+        )),
+    }
+}
+
+/// `-a` on a whole number (`semantics::negate`).
+pub(crate) fn negate(a: i64, span: Span) -> R<Value> {
+    crate::semantics::negate(a)
+        .map(Value::Int)
+        .map_err(|f| rt(f.code(), span, f.message()))
+}

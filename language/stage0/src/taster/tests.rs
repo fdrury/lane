@@ -24,7 +24,6 @@ fn taste(src: &str, entries: &[&str]) -> (Model, Hits, Vec<Source>) {
         drop(vm);
         let mut plain = Vec::new();
         let r2 = crate::run_checked(
-            crate::Engine::Vm,
             program.clone(),
             Vec::new(),
             entry,

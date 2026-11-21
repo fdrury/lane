@@ -3,8 +3,8 @@
 //!
 //! Every whole number, and every intermediate result of an operator, is a
 //! 64-bit signed number. An operation whose exact result doesn't fit is an
-//! overflow (L1009), the same coded run-time error on the VM, the
-//! tree-walker, and natively, unless the ranges prove it can't happen
+//! overflow (L1009), the same coded run-time error on the VM and
+//! natively, unless the ranges prove it can't happen
 //! (design notes 5.2a), in which case native code leaves the check out.
 //! Constant folding (`check::fold_constant`), the ranges (5.2a: "fits 64
 //! bits"), and the unit conversions (R25) use the same functions, so the

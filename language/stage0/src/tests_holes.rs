@@ -1,7 +1,7 @@
 //! Tests of text holes (LN-253) and of `print`'s removal (R120): what a
 //! hole may hold, what it shows, how long a literal with holes is, and the
-//! errors. Programs run on the VM and the tree-walker here (which must
-//! agree), and natively in `native/differential.rs`.
+//! errors. Programs run on the VM and natively here (`tests::run_in`,
+//! which must agree), and on Linux too in `native/differential.rs`.
 
 use crate::diag::Diagnostic;
 use crate::tests::{main_with, run_in};
