@@ -781,7 +781,7 @@ Tasks, channels and protected objects are proposed, not designed.
 - Rules: R26, R96
 
 #### LN-074: Named dimensions
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): multi-dimensional arrays name their dimensions (R56); to be built
 - Source: notes R56 status
 - Rules: R33, R56
 
@@ -1276,7 +1276,7 @@ per dimension; checks a constant or the ranges prove are left out.
 Open parts: LN-270, LN-271, LN-272.
 
 #### LN-251: Infinity allowed, guarded like null
-- Status: decision needed (proposal)
+- Status: wontfix (owner, 2026-11-20): no infinity; "no answer yet" is a nullable, bounds are ranges
 - Source: owner, 2026-11-20; related LN-202
 - Rules: R59, R82, R98, R116
 
@@ -1339,7 +1339,7 @@ emptied only by assigning another empty collection. Options: allow
 changing only through their methods and a method `.cleared()`.
 
 #### LN-223: Do checks of outside values count against a certified build?
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): outside-world failures are handled through outcomes and don't count against `--proven`; built-ins that stop the program on such a failure aren't allowed in a proven build; being built
 - Source: R115 build
 - Rules: R100, R115
 
@@ -1503,7 +1503,7 @@ outside encodings are declared separately). Programs that never exit, such
 as embedded tasks, declare none.
 
 #### LN-256: The proof flag's name: `--certified` overstates it
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): the flag is `--proven`; being built
 - Source: owner, 2026-11-20
 - Rules: R115
 
@@ -1512,7 +1512,7 @@ a whole system. Candidates: `--proven`, `--certifiable`, `--no-runtime-checks`,
 `--strict`. (`--pedantic` means strict standard warnings in GCC.)
 
 #### LN-257: Escapes are part of every text literal, not configurable
-- Status: decision needed (recommended: keep fixed)
+- Status: decided (owner, 2026-11-20): escapes are fixed in every text literal; `echo -e` interpreting its input is the tool's own job
 - Source: owner, 2026-11-20
 - Rules: R21, R105
 
@@ -1529,7 +1529,7 @@ its *input* is the tool's own job, separate from Lane's literals.
 Parnas's information hiding and Ada's private types: representation and unit live in every client's identifiers, so changing an integer to fixed point renames every use, two quantities in one unit can't be distinct types, and ranges can't be named (the same 64-bit range repeats across coreutils signatures). Recommendation: named domain types in recipes (unit, range, representation) that names are checked against, and unit variables in signatures (erased, one body, so R16's reasons don't apply). The owner decided names carry the type (LN-002); this asks to revisit.
 
 #### LN-311: Any context can loop; mark loops at the head
-- Status: decision needed
+- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names) with a mandatory variant; `restart` only in loops; non-looping arms end without a mandatory `leave`. Syntax to confirm
 - Source: language-design review (literature), 2026-11-20
 - Rules: R7, R27, R46; related LN-012
 
@@ -1704,7 +1704,7 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 23 AoC files hand-write the line loop; 2016 day 12 has its own 250-line assembunny interpreter; two days retype `print_malformed_line`; most tools match long options by hand instead of `common.options`; `DASH__BYTE` is defined in 11 tools; md5's end marker is encoded three times. Long procedures (cut `main` 227 lines).
 
 #### LN-340: Recipes can't declare constants
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): `.liner` files may declare shared constants; to be built
 - Source: Lane code review, 2026-11-20
 - Rules: R26, R79
 
@@ -1725,7 +1725,7 @@ The file handle range `0 to 9_223_372_036_854_775_807` and argument index `0 to 
 A value proven present by the caller is still nullable inside the callee, leaving branches that can never run (2016 day 21, 2015 day 7), which R100 forbids. Related to `requires` being used as an assumption (LN-321).
 
 #### LN-343: No multi-line text literals
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): C-style multi-line text, adjacent literals joined when compiling; to be built
 - Source: Lane code review, 2026-11-20
 - Rules: R21
 
@@ -1831,7 +1831,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: decision needed (built provisionally)
+- Status: decision needed: the encoding is already a map of member to value; generalise it beyond exit codes (e.g. protocol codes like 301, 401), each boundary with its own declared range (owner, 2026-11-20)
 - Source: LN-255 build
 - Rules: R80, R96, R122
 
