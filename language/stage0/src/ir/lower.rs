@@ -1,0 +1,1521 @@
+//! Lowering: the checked, typed tree to Lane IR (`ir/mod.rs`), once.
+//!
+//! Every name is resolved to a numbered slot by its symbol (`typed.rs`),
+//! so running a program never looks names up. Contexts become jumps:
+//! `restart` jumps back to the context's arms, `leave` jumps past its end,
+//! and a record field is reached by its position, found here. Every
+//! value an expression gives is typed from the type table, and every
+//! run-time check is recorded with its decision (`Site`): kept, or left
+//! out with the ranges' proof (R100).
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use super::{
+    Builtin, CutKind, Decision, DeclInfo, Failure, FuncInfo, Op, PStep, Site, Slot, StmtMark,
+};
+use crate::ast::*;
+use crate::builtins::Method;
+use crate::collections;
+use crate::names;
+use crate::ranges::Obligation;
+use crate::span::Span;
+use crate::taster::CheckKind;
+use crate::typed::{SymKind, SymbolId, Table};
+use crate::types::Type;
+use crate::value::{bits_width, program_types, RecordInfo, Value};
+
+#[path = "probes.rs"]
+mod probes;
+
+type Ir = super::Program;
+
+struct ContextLabel {
+    name: String,
+    /// Where `restart` jumps: increments the restart counter, then
+    /// re-checks the arms (or moves to the next item).
+    restart: u32,
+    /// Local slot holding `.restarts()` (R77).
+    counter: u32,
+    leaves: Vec<usize>,
+}
+
+struct Compiler<'p> {
+    ir: Ir,
+    /// Every name's symbol (`typed.rs`): names resolve to slots by it.
+    table: &'p Table,
+    /// The ranges' proofs that checks never fail (R100), by position.
+    proofs: &'p crate::ranges::Report,
+    global_slots: HashMap<String, u32>,
+    /// The slot of each local symbol of the function being compiled.
+    locals: HashMap<SymbolId, u32>,
+    next_local: u32,
+    /// The names and types of the function's local slots so far.
+    local_names: Vec<(String, Type)>,
+    contexts: Vec<ContextLabel>,
+    /// For `return` in the function being compiled: (result slot, ensures).
+    ensures: Option<(Option<u32>, Vec<Expr>, String)>,
+    record_index: HashMap<String, u32>,
+    record_decls: HashMap<String, RecordDecl>,
+    members: HashMap<String, Value>,
+    /// Named text types and their sizes (R95).
+    texts: HashMap<String, usize>,
+    /// Coverage model and state, when compiling for `lane taste`.
+    cov: Option<probes::Cover>,
+    /// Record types by name, for the fields a set's order names (R103).
+    record_infos: HashMap<String, Rc<RecordInfo>>,
+    /// Each static type's number in `ir.type_table`.
+    type_ids: HashMap<Type, u32>,
+    /// The spans of the indices of the instruction being compiled, for its
+    /// bounds checks' proofs.
+    index_spans: Vec<Span>,
+}
+
+/// Lower a checked program to Lane IR.
+pub fn lower(program: &Program) -> Ir {
+    lower_with(program, None).0
+}
+
+/// Lower with coverage probes, for `lane taste`; also gives the
+/// coverage model, whose items the probes number. Without its probes, the
+/// code is exactly what `lower` gives (`taster::tests`).
+pub fn lower_covered(program: &Program) -> (Ir, crate::taster::Model) {
+    let (ir, cov) = lower_with(program, Some(probes::Cover::default()));
+    (ir, cov.expect("coverage").model)
+}
+
+fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<probes::Cover>) {
+    let types = program_types(program);
+    let record_infos = types.records;
+    let mut c = Compiler {
+        ir: Ir {
+            code: Vec::new(),
+            spans: Vec::new(),
+            types: Vec::new(),
+            type_table: Vec::new(),
+            consts: Vec::new(),
+            failures: Vec::new(),
+            funcs: Vec::new(),
+            func_index: HashMap::new(),
+            records: Vec::new(),
+            layouts: Vec::new(),
+            paths: Vec::new(),
+            views: Vec::new(),
+            shapes: Vec::new(),
+            label_sets: Vec::new(),
+            specs: Vec::new(),
+            conversions: Vec::new(),
+            ranges: Vec::new(),
+            holes: Vec::new(),
+            globals: 0,
+            global_names: Vec::new(),
+            init_entry: 0,
+            init_end: 0,
+            sites: Vec::new(),
+            stmts: Vec::new(),
+        },
+        table: &program.typed,
+        proofs: &program.ranges,
+        global_slots: HashMap::new(),
+        locals: HashMap::new(),
+        next_local: 0,
+        local_names: Vec::new(),
+        contexts: Vec::new(),
+        ensures: None,
+        record_index: HashMap::new(),
+        record_decls: HashMap::new(),
+        members: types.members,
+        texts: types.texts,
+        cov,
+        record_infos: record_infos.clone(),
+        type_ids: HashMap::new(),
+        index_spans: Vec::new(),
+    };
+    c.type_id(&Type::Void);
+    for item in &program.items {
+        if let Item::Record(r) = item {
+            c.record_index
+                .insert(r.name.norm.clone(), c.ir.records.len() as u32);
+            c.ir.records.push(record_infos[&r.name.norm].clone());
+            c.record_decls.insert(r.name.norm.clone(), r.clone());
+        }
+    }
+    // Function table first, so calls can refer to functions defined later.
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            let index = c.ir.funcs.len() as u32;
+            c.ir.func_index.insert(f.name.norm.clone(), index);
+            c.ir.funcs.push(FuncInfo {
+                name: f.name.text.clone(),
+                entry: 0,
+                end: 0,
+                slots: 0,
+                params: f.params.len() as u8,
+                is_procedure: f.is_procedure,
+                gives: f.result.is_some(),
+                span: f.name.span,
+                locals: Vec::new(),
+            });
+        }
+    }
+    // Global initialization code.
+    c.ir.init_entry = c.ir.code.len() as u32;
+    for item in &program.items {
+        if let Item::Decl(d) = item {
+            let slot = c.ir.globals;
+            c.ir.globals += 1;
+            let ty = c.decl_type(&d.name);
+            c.ir.global_names.push((d.name.text.clone(), ty));
+            let mark = c.stmt_start(d.span, "declaration");
+            c.cov_global(d);
+            c.decl(d, Slot::Global(slot));
+            c.stmt_end(mark);
+            c.global_slots.insert(d.name.norm.clone(), slot);
+        }
+    }
+    c.emit(Op::Return, Span::default());
+    c.ir.init_end = c.here();
+    // Functions.
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            c.function(f);
+        }
+    }
+    c.fill_types();
+    (c.ir, c.cov)
+}
+
+impl Compiler<'_> {
+    fn emit(&mut self, op: Op, span: Span) -> usize {
+        if self.cov.is_some() {
+            self.cov_site(&op, span);
+        }
+        let at = self.emit_plain(op, span);
+        self.sites(at as u32, span);
+        at
+    }
+
+    /// The number of a static type in the type table.
+    fn type_id(&mut self, t: &Type) -> u32 {
+        if let Some(&k) = self.type_ids.get(t) {
+            return k;
+        }
+        let k = self.ir.type_table.len() as u32;
+        self.ir.type_table.push(t.clone());
+        self.type_ids.insert(t.clone(), k);
+        k
+    }
+
+    /// Give the last instruction that pushes a value (not a probe) the
+    /// static type `t`.
+    fn typed(&mut self, t: &Type) {
+        let id = self.type_id(t);
+        if let Some(at) = (0..self.ir.code.len())
+            .rev()
+            .find(|&k| !self.ir.code[k].is_probe())
+        {
+            self.ir.types[at] = id;
+        }
+    }
+
+    /// The static type a declared name holds, from its symbol.
+    fn decl_type(&self, name: &Name) -> Type {
+        self.table.sym(name).map_or(Type::Unknown, |s| s.ty.clone())
+    }
+
+    /// The start of a statement: its mark, to end with `stmt_end`.
+    fn stmt_start(&mut self, span: Span, what: &'static str) -> usize {
+        let start = self.here();
+        self.ir.stmts.push(StmtMark {
+            start,
+            end: start,
+            span,
+            what,
+        });
+        self.ir.stmts.len() - 1
+    }
+
+    fn stmt_end(&mut self, mark: usize) {
+        self.ir.stmts[mark].end = self.here();
+    }
+
+    /// Record the run-time checks instruction `at` carries, with what the
+    /// ranges prove about them (R100).
+    fn sites(&mut self, at: u32, span: Span) {
+        let op = &self.ir.code[at as usize];
+        let index_spans = std::mem::take(&mut self.index_spans);
+        let Some(kind) = site_kind(op, &self.ir.paths) else {
+            return;
+        };
+        let proved = |what: Obligation, span: Span| match self.proofs.proof(span, what) {
+            Some(p) => Decision::Omitted(p.to_string()),
+            None => Decision::Kept,
+        };
+        let mut add = |kind: CheckKind, code: &'static str, decision: Decision| {
+            self.ir.sites.push(Site {
+                at,
+                kind,
+                code,
+                decision,
+            });
+        };
+        match (op, kind) {
+            (Op::Binary(BinOp::Div(_)), _) => {
+                add(
+                    CheckKind::Division,
+                    "L1002",
+                    proved(Obligation::Divisor, span),
+                );
+                add(CheckKind::Overflow, "L1009", proved(Obligation::Fits, span));
+            }
+            (_, CheckKind::Division) => add(
+                CheckKind::Division,
+                "L1002",
+                proved(Obligation::Divisor, span),
+            ),
+            (_, CheckKind::Overflow) => {
+                add(CheckKind::Overflow, "L1009", proved(Obligation::Fits, span))
+            }
+            (Op::RangeCheck(id), _) => {
+                let decision = match &self.ir.ranges[*id as usize].3 {
+                    Some(proof) => Decision::Audited(proof.clone()),
+                    None => Decision::Kept,
+                };
+                add(CheckKind::Range, "L1020", decision)
+            }
+            (_, CheckKind::Index) if !index_spans.is_empty() => {
+                for s in index_spans {
+                    add(CheckKind::Index, "L1001", proved(Obligation::Index, s));
+                }
+            }
+            (_, kind) => add(kind, code_of(kind), Decision::Kept),
+        }
+    }
+
+    /// Give every instruction that pushes a value and has no type yet the
+    /// type its operation gives.
+    fn fill_types(&mut self) {
+        let void = self.type_id(&Type::Void);
+        let ends: Vec<(u32, u32, Vec<Type>)> =
+            std::iter::once((self.ir.init_entry, self.ir.init_end, Vec::new()))
+                .chain(self.ir.funcs.iter().map(|f| {
+                    let locals = f.locals.iter().map(|(_, t)| t.clone()).collect();
+                    (f.entry, f.end, locals)
+                }))
+                .collect();
+        for (start, end, locals) in ends {
+            let operands = self.ir.operands(start, end);
+            for at in start..end {
+                let (_, pushes) = self.ir.effect(at);
+                if !pushes || self.ir.types[at as usize] != void {
+                    continue;
+                }
+                let args = &operands[(at - start) as usize];
+                let t = self.op_type(at, args, &locals);
+                self.ir.types[at as usize] = self.type_id(&t);
+            }
+        }
+    }
+
+    /// The type an instruction gives, for one no expression typed.
+    fn op_type(&self, at: u32, args: &[u32], locals: &[Type]) -> Type {
+        let arg = |k: usize| {
+            args.get(k)
+                .map_or(Type::Unknown, |&a| self.ir.ty(a).clone())
+        };
+        let slot = |s: &Slot| match s {
+            Slot::Local(k) => locals.get(*k as usize).cloned().unwrap_or(Type::Unknown),
+            Slot::Global(k) => self.ir.global_names[*k as usize].1.clone(),
+        };
+        match &self.ir.code[at as usize] {
+            Op::Const(k) => value_type(&self.ir.consts[*k as usize]),
+            Op::Load(s) => slot(s),
+            Op::LoadIndex(s, n) => slot(s).indexed(*n as usize),
+            Op::IsNull | Op::Match(_) => Type::Flag,
+            Op::LengthOf(..) | Op::LengthTop(_) => Type::Whole,
+            Op::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
+                Type::Flag
+            }
+            Op::Binary(_) | Op::LogicEnd(_) | Op::Negate | Op::Not => arg(0),
+            Op::Fit(_) | Op::RangeCheck(_) => arg(args.len().saturating_sub(1)),
+            Op::Items => items_type(&arg(0)),
+            Op::MakeList(n) => arg(0).array(vec![crate::types::Dim::Fixed(*n as u64)]),
+            Op::MakeFill(n) => {
+                arg(*n as usize).array(vec![crate::types::Dim::Dynamic; *n as usize])
+            }
+            Op::FillLike | Op::FitLike => arg(0),
+            Op::MakeRecord(r, _) => Type::Record(
+                self.ir.records[*r as usize]
+                    .name
+                    .to_ascii_lowercase()
+                    .into(),
+            ),
+            Op::Holes(id) => {
+                let n = self.ir.holes[*id as usize].1;
+                let dim = n.map_or(crate::types::Dim::Dynamic, |n| {
+                    crate::types::Dim::Fixed(n.max(1) as u64)
+                });
+                Type::Array(Box::new(Type::Character), vec![dim])
+            }
+            _ => Type::Unknown,
+        }
+    }
+}
+
+/// What a for-each walks: an array as it is, a collection's items (a map's
+/// keys) in order (R92).
+fn items_type(t: &Type) -> Type {
+    match t.present() {
+        Type::Collection(c) => {
+            Type::Array(Box::new(c.item.clone()), vec![crate::types::Dim::Dynamic])
+        }
+        t => t.clone(),
+    }
+}
+
+/// The static type of a constant.
+fn value_type(v: &Value) -> Type {
+    match v {
+        Value::Int(_) => Type::Whole,
+        Value::Bool(_) => Type::Flag,
+        Value::Char(_) => Type::Character,
+        Value::Bits { width, .. } => Type::Bits(*width),
+        Value::Null => Type::Null,
+        Value::Array(items) => Type::Array(
+            Box::new(Type::Character),
+            vec![crate::types::Dim::Fixed(items.len() as u64)],
+        ),
+        _ => Type::Unknown,
+    }
+}
+
+/// The error code of an inserted check of this kind.
+fn code_of(kind: CheckKind) -> &'static str {
+    match kind {
+        CheckKind::Index => "L1001",
+        CheckKind::Division => "L1002",
+        CheckKind::Overflow => "L1009",
+        CheckKind::Shift => "L1015",
+        CheckKind::Range => "L1020",
+        CheckKind::Contract => "L1013",
+        CheckKind::Length => "L1011",
+        CheckKind::BitsRange => "L1017",
+        CheckKind::FullCollection => "L1018",
+        CheckKind::CharacterCode => "L1019",
+        CheckKind::File => "L1008",
+    }
+}
+
+/// The inserted check an instruction carries (certification.md 4.1).
+pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
+    let has_index = |p: &u32| {
+        paths[*p as usize]
+            .iter()
+            .any(|s| matches!(s, PStep::Index(_)))
+    };
+    let length = |info: &DeclInfo| info.sizes == 1 || info.text.is_some();
+    Some(match op {
+        Op::LoadIndex(..) | Op::StoreIndex(..) => CheckKind::Index,
+        Op::LengthOf(_, n, _) if *n > 0 => CheckKind::Index,
+        Op::LoadPath(_, p) | Op::PathTop(p) | Op::StorePath(_, p) if has_index(p) => {
+            CheckKind::Index
+        }
+        Op::ViewAt(..)
+        | Op::ViewTop(..)
+        | Op::ViewPath(..)
+        | Op::ViewPathTop(..)
+        | Op::ViewStore(..) => CheckKind::Index,
+        Op::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul) | Op::Negate | Op::Convert(_) => {
+            CheckKind::Overflow
+        }
+        Op::Binary(BinOp::Div(_) | BinOp::Rem | BinOp::Mod) => CheckKind::Division,
+        Op::Binary(
+            BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight,
+        ) => CheckKind::Shift,
+        Op::RangeCheck(_) => CheckKind::Range,
+        Op::Check(_) => CheckKind::Contract,
+        Op::CheckParamLen(..) | Op::FitText(..) | Op::FitLike => CheckKind::Length,
+        Op::Declare(_, info) | Op::Fit(info) if length(info) => CheckKind::Length,
+        Op::MapStore(_) | Op::MakeCollection(..) | Op::CopyCollection(_) => {
+            CheckKind::FullCollection
+        }
+        Op::MethodInPlace(_, Method::Add, _) => CheckKind::FullCollection,
+        Op::MethodAt(_, Method::ParseInteger, _) | Op::MethodTop(Method::ParseInteger, _) => {
+            CheckKind::Overflow
+        }
+        Op::CallBuiltin(b, _) => match b {
+            Builtin::CharacterFromCode => CheckKind::CharacterCode,
+            Builtin::ToBits(_) => CheckKind::BitsRange,
+            Builtin::AbsoluteValue => CheckKind::Overflow,
+            Builtin::ReadFile | Builtin::FileLength => CheckKind::File,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+impl Compiler<'_> {
+    fn here(&self) -> u32 {
+        self.ir.code.len() as u32
+    }
+
+    fn patch(&mut self, at: usize, target: u32) {
+        match &mut self.ir.code[at] {
+            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => {
+                *t = target
+            }
+            _ => unreachable!("patching a non-jump"),
+        }
+    }
+
+    fn constant(&mut self, v: Value, span: Span) {
+        let i = self.ir.consts.len() as u32;
+        self.ir.consts.push(v);
+        self.emit(Op::Const(i), span);
+    }
+
+    fn failure(&mut self, code: &'static str, message: String, with_call_site: bool) -> u32 {
+        self.ir.failures.push(Failure {
+            code,
+            message,
+            with_call_site,
+        });
+        (self.ir.failures.len() - 1) as u32
+    }
+
+    /// A new local slot for the symbol `name` declares.
+    fn declare_local(&mut self, name: &Name) -> u32 {
+        let slot = self.new_local(&name.text, self.decl_type(name));
+        self.bind_local(name, slot);
+        slot
+    }
+
+    /// A new local slot, named (for printing) and typed.
+    fn new_local(&mut self, name: &str, ty: Type) -> u32 {
+        let slot = self.next_local;
+        self.next_local += 1;
+        self.local_names.push((name.to_string(), ty));
+        slot
+    }
+
+    fn bind_local(&mut self, name: &Name, slot: u32) {
+        if let Some(s) = self.table.symbol_of(name) {
+            self.locals.insert(s, slot);
+        }
+    }
+
+    /// The slot of the value `name` refers to, by its symbol.
+    fn resolve(&self, name: &Name) -> Slot {
+        if let Some(&s) = self.table.symbol_of(name).and_then(|s| self.locals.get(&s)) {
+            return Slot::Local(s);
+        }
+        // The checker has already verified that every name is declared.
+        Slot::Global(*self.global_slots.get(&name.norm).expect("checked name"))
+    }
+
+    fn function(&mut self, f: &Function) {
+        let index = self.ir.func_index[&f.name.norm] as usize;
+        self.ir.funcs[index].entry = self.here();
+        self.cov_entry(f);
+        self.locals.clear();
+        self.next_local = 0;
+        self.local_names.clear();
+        for p in &f.params {
+            self.declare_local(&p.name);
+        }
+        // A single character passed as text is a text of one (R21).
+        for (k, p) in f.params.iter().enumerate() {
+            if collections::is_text_param(&p.name.norm, p.dims.len()) {
+                self.emit(Op::CharAsText(k as u32), p.name.span);
+            }
+        }
+        // R75: exact-size array parameters are checked on entry.
+        for (k, p) in f.params.iter().enumerate() {
+            for (depth, d) in p.dims.iter().enumerate() {
+                if let Some(d) = d {
+                    self.expr(d);
+                    self.emit(Op::CheckParamLen(k as u32, depth as u8), p.name.span);
+                }
+            }
+        }
+        // A named text type's parameter holds text of its size (R95).
+        for (k, p) in f.params.iter().enumerate() {
+            if let Some(fit) = self.text_fit(&p.name.norm, p.dims.len()) {
+                self.emit(Op::FitText(k as u32, fit.0, fit.1), p.name.span);
+            }
+        }
+        // Preconditions, checked on entry (stage 0; proven later).
+        self.cov_quiet(true);
+        for c in &f.requires {
+            self.expr(c);
+            let msg = format!("precondition of `{}` failed at the call", f.name.text);
+            let id = self.failure("L1013", msg, true);
+            self.emit(Op::Check(id), c.span);
+        }
+        self.cov_quiet(false);
+        // Postconditions see the result under its own name.
+        self.ensures = if f.ensures.is_empty() {
+            None
+        } else {
+            let slot = f.result.as_ref().map(|r| self.declare_local(r));
+            Some((slot, f.ensures.clone(), f.name.text.clone()))
+        };
+        self.block(&f.body);
+        let id = self.failure(
+            "L0504",
+            format!("`{}` ended without `return`", f.name.text),
+            false,
+        );
+        self.emit(Op::FallOff(id), f.body.close);
+        self.ir.funcs[index].slots = self.next_local;
+        self.ir.funcs[index].end = self.here();
+        self.ir.funcs[index].locals = std::mem::take(&mut self.local_names);
+        self.ensures = None;
+    }
+
+    /// Emit postcondition checks before a return. The returned value (if
+    /// any) is on the stack.
+    fn emit_ensures(&mut self, has_value: bool, span: Span) {
+        let Some((slot, ensures, fname)) = self.ensures.clone() else {
+            return;
+        };
+        if let (true, Some(slot)) = (has_value, slot) {
+            self.emit(Op::Set(Slot::Local(slot)), span);
+        }
+        self.cov_quiet(true);
+        for c in &ensures {
+            self.expr(c);
+            let id = self.failure("L1014", format!("postcondition of `{fname}` failed"), true);
+            self.emit(Op::Check(id), c.span);
+        }
+        self.cov_quiet(false);
+        if let (true, Some(slot)) = (has_value, slot) {
+            self.emit(Op::Load(Slot::Local(slot)), span);
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+    }
+
+    /// The collection a value name holds, with a set's order (R103),
+    /// numbered for `MakeCollection`.
+    fn spec(&mut self, norm: &str, order: &Option<OrderSpec>) -> Option<u32> {
+        let spec = collections::spec_with_order(norm, order, &self.texts, &self.record_infos)?;
+        self.ir.specs.push(spec);
+        Some((self.ir.specs.len() - 1) as u32)
+    }
+
+    /// A named text type's fit for a value name with `depth` array sizes.
+    fn text_fit(&self, norm: &str, depth: usize) -> Option<(u8, u32)> {
+        collections::text_size(norm, &self.texts).map(|n| (depth as u8, n as u32))
+    }
+
+    /// Push a collection's starting value: its capacity, then its items
+    /// or the collection it copies (R92).
+    fn collection_value(&mut self, spec: u32, dims: &[Expr], init: &Init, span: Span) {
+        self.expr(&dims[0]);
+        match init {
+            Init::List { items, .. } => {
+                for item in items {
+                    if let Init::Expr(e) = item {
+                        self.expr(e);
+                    }
+                }
+                self.emit(Op::MakeCollection(spec, items.len() as u32), span);
+            }
+            Init::Expr(e) => {
+                self.expr(e);
+                self.emit(Op::CopyCollection(spec), span);
+            }
+            Init::Fill { span, .. } => {
+                let id = self.failure(
+                    "L0820",
+                    "a collection starts empty (`{}`) or with a list of items".into(),
+                    false,
+                );
+                self.emit(Op::Fail(id), *span);
+            }
+        }
+    }
+
+    fn decl(&mut self, d: &Decl, slot: Slot) {
+        if let Some(spec) = self.spec(&d.name.norm, &d.order) {
+            self.collection_value(spec, &d.dims, d.value(), d.span);
+            let ty = self.decl_type(&d.name);
+            self.typed(&ty);
+            let info = DeclInfo {
+                sizes: 0,
+                pad_text: false,
+                bits: None,
+                text: None,
+            };
+            self.emit(Op::Declare(slot, info), d.span);
+            return;
+        }
+        let mut info = DeclInfo {
+            sizes: 0,
+            pad_text: false,
+            bits: bits_width(&d.name.norm),
+            text: self.text_fit(&d.name.norm, d.dims.len()),
+        };
+        match d.value() {
+            Init::Fill { value, span } => {
+                for dim in &d.dims {
+                    self.expr(dim);
+                }
+                self.expr(value);
+                self.emit(Op::MakeFill(d.dims.len() as u8), *span);
+            }
+            init @ Init::List { .. } => self.init_list(init, &d.dims),
+            Init::Expr(e) => {
+                if let Some(first) = d.dims.first() {
+                    self.expr(first);
+                    info.sizes = 1;
+                    // Declared text is padded from any text (R21, R97).
+                    info.pad_text = matches!(
+                        e.kind,
+                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
+                    ) || (d.dims.len() == 1 && names::is_text_unit(&d.name.norm));
+                }
+                self.expr(e);
+            }
+        }
+        self.emit(Op::Declare(slot, info), d.span);
+    }
+
+    /// Push the starting value of record field `norm` (with array sizes
+    /// `dims`), fitted as a declaration would be.
+    fn field_value(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) {
+        let mut info = DeclInfo {
+            sizes: 0,
+            pad_text: false,
+            bits: bits_width(norm),
+            text: self.text_fit(norm, dims.len()),
+        };
+        match init {
+            Init::Fill { value, span } => {
+                for dim in dims {
+                    self.expr(dim);
+                }
+                self.expr(value);
+                self.emit(Op::MakeFill(dims.len() as u8), *span);
+            }
+            Init::List { .. } => self.init_list(init, dims),
+            Init::Expr(e) => {
+                if let Some(first) = dims.first() {
+                    self.expr(first);
+                    info.sizes = 1;
+                    info.pad_text = matches!(
+                        e.kind,
+                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
+                    );
+                }
+                self.expr(e);
+            }
+        }
+        self.emit(Op::Fit(info), span);
+    }
+
+    /// The spans of the indices `path_parts` compiles for `e`, in order:
+    /// where the ranges' proofs of their bounds checks are (R100).
+    fn path_index_spans(&self, e: &Expr, out: &mut Vec<Span>) {
+        match &e.kind {
+            ExprKind::Index { indices, .. } => out.extend(indices.iter().map(|i| i.span)),
+            ExprKind::Field { base, .. } => self.path_index_spans(base, out),
+            ExprKind::Element { base, indices } => {
+                self.path_index_spans(base, out);
+                out.extend(indices.iter().map(|i| i.span));
+            }
+            _ => {}
+        }
+    }
+
+    /// Emit an instruction that indexes along the path of `e` (or `e`'s
+    /// own indices), recording each index's bounds-check decision.
+    fn emit_indexed(&mut self, op: Op, e: &Expr, span: Span) -> usize {
+        let mut spans = Vec::new();
+        self.path_index_spans(e, &mut spans);
+        self.index_spans = spans;
+        let at = self.emit(op, span);
+        self.index_spans.clear();
+        at
+    }
+
+    /// Compile the indices of a path expression (`a[i].b.c[j]`) from the
+    /// root outward, recording its steps. Returns the variable it starts
+    /// from, or `None` after pushing the computed value it starts from.
+    fn path_parts(&mut self, e: &Expr, steps: &mut Vec<PStep>) -> Option<Slot> {
+        match &e.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(n)),
+            ExprKind::Index { base, indices } => {
+                for i in indices {
+                    self.expr(i);
+                }
+                steps.push(PStep::Index(indices.len()));
+                Some(self.resolve(base))
+            }
+            ExprKind::Field { base, field } => {
+                let root = self.path_parts(base, steps);
+                // The field's position in its record, from its symbol.
+                let at = match self.table.sym(field).map(|s| &s.kind) {
+                    Some(SymKind::Field { position }) => Some(*position),
+                    _ => None,
+                };
+                steps.push(PStep::Field(field.norm.clone(), at));
+                root
+            }
+            ExprKind::Element { base, indices } => {
+                let root = self.path_parts(base, steps);
+                for i in indices {
+                    self.expr(i);
+                }
+                steps.push(PStep::Index(indices.len()));
+                root
+            }
+            _ => {
+                self.expr(e);
+                None
+            }
+        }
+    }
+
+    /// Push a view's brackets in order (R84) and give its shape's number.
+    fn view_brackets(&mut self, e: &Expr) -> u32 {
+        let ExprKind::View {
+            start,
+            length,
+            rest,
+            ..
+        } = &e.kind
+        else {
+            unreachable!("a view")
+        };
+        self.expr(start);
+        let mut shape = vec![match length {
+            Some(l) => {
+                self.expr(l);
+                CutKind::Count
+            }
+            None => CutKind::All,
+        }];
+        for part in rest {
+            self.expr(&part.start);
+            shape.push(match &part.length {
+                None => CutKind::Index,
+                Some(None) => CutKind::All,
+                Some(Some(l)) => {
+                    self.expr(l);
+                    CutKind::Count
+                }
+            });
+        }
+        self.ir.shapes.push(shape);
+        (self.ir.shapes.len() - 1) as u32
+    }
+
+    /// `view := value;` (R84, R113), with the value on the stack: the
+    /// path's indices and the view's brackets, then the store.
+    fn view_store(&mut self, target: &Expr) {
+        let ExprKind::View { base, .. } = &target.kind else {
+            unreachable!("a view")
+        };
+        let mut steps = Vec::new();
+        let slot = self
+            .path_parts(base, &mut steps)
+            .expect("checked assignment target");
+        let id = self.add_path(steps);
+        let shape = self.view_brackets(target);
+        self.emit(Op::ViewStore(slot, id, shape), target.span);
+    }
+
+    fn add_path(&mut self, steps: Vec<PStep>) -> u32 {
+        self.ir.paths.push(steps);
+        (self.ir.paths.len() - 1) as u32
+    }
+
+    /// Push the value `grid := { all 0 };` or `row := { a, b, };` stores
+    /// (R113): the place's value now, then the fill value or the list,
+    /// fitted to the place's sizes as a declaration fits it.
+    fn list_value(&mut self, target: &Expr, init: &Init, span: Span) {
+        self.expr(target);
+        match init {
+            Init::Fill { value, span } => {
+                self.expr(value);
+                self.emit(Op::FillLike, *span);
+            }
+            _ => {
+                self.init_list(init, &[]);
+                self.emit(Op::FitLike, span);
+            }
+        }
+    }
+
+    /// Push the value of a list initializer for an array with sizes `dims`.
+    /// Each item is fitted to the sizes below its level, as a declaration
+    /// does: text rows are padded with spaces, other arrays must match.
+    fn init_list(&mut self, init: &Init, dims: &[Expr]) {
+        match init {
+            Init::List { items, open, .. } => {
+                let inner = dims.get(1..).unwrap_or(&[]);
+                for item in items {
+                    self.init_list(item, inner);
+                }
+                self.emit(Op::MakeList(items.len() as u32), *open);
+            }
+            Init::Expr(e) => match dims.first() {
+                Some(size) => {
+                    self.expr(size);
+                    self.expr(e);
+                    let info = DeclInfo {
+                        sizes: 1,
+                        pad_text: matches!(e.kind, ExprKind::Str(_) | ExprKind::Holes { .. }),
+                        bits: None,
+                        text: None,
+                    };
+                    self.emit(Op::Fit(info), e.span);
+                }
+                None => self.expr(e),
+            },
+            Init::Fill { value, span } => {
+                // Nested fill inside a list is not produced by the parser
+                // for well-formed programs; treat it as a single value.
+                self.expr(value);
+                self.emit(Op::MakeFill(0), *span);
+            }
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        let what = match &s.kind {
+            StmtKind::Decl(_) => "declaration",
+            StmtKind::Assign { .. } | StmtKind::AssignList { .. } => "assignment",
+            StmtKind::Call(_) | StmtKind::Discard(_) => "call",
+            StmtKind::Return { .. } => "return",
+            StmtKind::Leave { .. } => "leave",
+            StmtKind::Restart { .. } => "restart",
+            StmtKind::Context { .. } | StmtKind::On { .. } => "start",
+        };
+        let mark = self.stmt_start(s.span, what);
+        self.stmt_kind(s);
+        self.stmt_end(mark);
+    }
+
+    fn stmt_kind(&mut self, s: &Stmt) {
+        self.cov_statement(s);
+        match &s.kind {
+            StmtKind::Decl(d) => {
+                // The initializer is compiled before the name exists.
+                let slot = self.new_local(&d.name.text, self.decl_type(&d.name));
+                self.decl(d, Slot::Local(slot));
+                self.bind_local(&d.name, slot);
+            }
+            StmtKind::Assign { target, value }
+                if crate::builtins::in_place_method(target, value).is_some() =>
+            {
+                // `q := q.add(item);` changes `q` in place (R92).
+                let (x, m, args) =
+                    crate::builtins::in_place_method(target, value).expect("checked");
+                for a in args {
+                    self.expr(a);
+                }
+                let slot = self.resolve(x);
+                self.emit(Op::MethodInPlace(slot, m, args.len() as u8), value.span);
+            }
+            StmtKind::Assign { target, value } => {
+                match &target.kind {
+                    ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
+                        // `m[key] := value;` (R92): the value, then the key.
+                        self.expr(value);
+                        self.expr(&indices[0]);
+                        let slot = self.resolve(base);
+                        self.emit(Op::MapStore(slot), target.span);
+                    }
+                    ExprKind::Name(n) => {
+                        self.expr(value);
+                        let slot = self.resolve(n);
+                        self.emit(Op::Store(slot), target.span);
+                    }
+                    ExprKind::View { .. } => {
+                        self.expr(value);
+                        self.view_store(target);
+                    }
+                    ExprKind::Index { base, indices } => {
+                        for i in indices {
+                            self.expr(i);
+                        }
+                        self.expr(value);
+                        let slot = self.resolve(base);
+                        self.emit_indexed(
+                            Op::StoreIndex(slot, indices.len() as u8),
+                            target,
+                            target.span,
+                        );
+                    }
+                    _ => {
+                        // A field or an element of a field: the value, then
+                        // the path's indices.
+                        self.expr(value);
+                        let mut steps = Vec::new();
+                        let slot = self
+                            .path_parts(target, &mut steps)
+                            .expect("checked assignment target");
+                        let id = self.add_path(steps);
+                        self.emit_indexed(Op::StorePath(slot, id), target, target.span);
+                    }
+                }
+            }
+            StmtKind::AssignList { target, init } => match &target.kind {
+                ExprKind::Name(n) => {
+                    self.list_value(target, init, s.span);
+                    let slot = self.resolve(n);
+                    self.emit(Op::Store(slot), target.span);
+                }
+                ExprKind::View { .. } => {
+                    self.list_value(target, init, s.span);
+                    self.view_store(target);
+                }
+                ExprKind::Index { base, indices } => {
+                    // A row: the indices, the value, then the store.
+                    for i in indices {
+                        self.expr(i);
+                    }
+                    self.list_value(target, init, s.span);
+                    let slot = self.resolve(base);
+                    self.emit_indexed(
+                        Op::StoreIndex(slot, indices.len() as u8),
+                        target,
+                        target.span,
+                    );
+                }
+                _ => {
+                    // An array field: the value, then the path's indices.
+                    self.list_value(target, init, s.span);
+                    let mut steps = Vec::new();
+                    let slot = self
+                        .path_parts(target, &mut steps)
+                        .expect("checked assignment target");
+                    let id = self.add_path(steps);
+                    self.emit_indexed(Op::StorePath(slot, id), target, target.span);
+                }
+            },
+            StmtKind::Discard(e) => {
+                self.expr(e);
+                self.emit(Op::Pop, s.span);
+            }
+            StmtKind::On {
+                name,
+                value,
+                branches,
+                ..
+            } => {
+                // Layout:
+                //     counter := 0; jump top
+                //   restart: counter := counter + 1
+                //   top: temp := value
+                //     for each branch: if temp matches: body (jump end)
+                //     fail (no branch: impossible once checked)
+                //   end:
+                let counter = self.new_local(&format!("{}.restarts()", name.text), Type::Whole);
+                let ty = self.table.ty(value).clone();
+                let temp = self.new_local(&format!("{} value", name.text), ty);
+                self.constant(Value::Int(0), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let to_top = self.emit(Op::Jump(0), s.span);
+                let restart = self.here();
+                self.emit(Op::Load(Slot::Local(counter)), s.span);
+                self.constant(Value::Int(1), s.span);
+                self.emit_plain(Op::Binary(BinOp::Add), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let top = self.here();
+                self.patch(to_top, top);
+                self.contexts.push(ContextLabel {
+                    name: name.norm.clone(),
+                    restart,
+                    counter,
+                    leaves: Vec::new(),
+                });
+                self.expr(value);
+                self.emit(Op::Set(Slot::Local(temp)), value.span);
+                let bp = self.cov_on(s, name, branches);
+                let mut to_end = Vec::new();
+                for (k, b) in branches.iter().enumerate() {
+                    self.ir.label_sets.push(b.labels.clone());
+                    let set = (self.ir.label_sets.len() - 1) as u32;
+                    self.emit(Op::Load(Slot::Local(temp)), value.span);
+                    self.emit(Op::Match(set), value.span);
+                    let skip = self.emit(Op::JumpIfFalse(0), value.span);
+                    self.cov_on_branch(bp, k, set, temp, value.span);
+                    self.block(&b.body);
+                    to_end.push(self.emit(Op::Jump(0), b.body.close));
+                    let next = self.here();
+                    self.patch(skip, next);
+                }
+                let id = self.failure("L1005", "no branch of `on` matches".into(), false);
+                self.emit(Op::Fail(id), value.span);
+                let end = self.here();
+                let label = self.contexts.pop().expect("context");
+                for at in label.leaves.into_iter().chain(to_end) {
+                    self.patch(at, end);
+                }
+            }
+            StmtKind::Call(e) => {
+                if let ExprKind::Call { callee, args } = &e.kind {
+                    self.call(callee, args, e.span);
+                }
+            }
+            StmtKind::Return { value: v, cond } => {
+                // `return ... if cond;` returns only when the condition holds.
+                let skip = cond.as_ref().map(|c| {
+                    self.cov_condition(c, || crate::taster::DecisionKind::Guard {
+                        verb: "return",
+                        context: None,
+                    });
+                    self.emit(Op::JumpIfFalse(0), s.span)
+                });
+                match v {
+                    Some(e) => {
+                        self.expr(e);
+                        self.emit_ensures(true, s.span);
+                        self.emit(Op::ReturnValue, s.span);
+                    }
+                    None => {
+                        self.emit_ensures(false, s.span);
+                        self.emit(Op::Return, s.span);
+                    }
+                }
+                if let Some(at) = skip {
+                    let next = self.here();
+                    self.patch(at, next);
+                }
+            }
+            StmtKind::Leave { target, cond } | StmtKind::Restart { target, cond } => {
+                let is_leave = matches!(s.kind, StmtKind::Leave { .. });
+                if let Some(c) = cond {
+                    self.cov_condition(c, || crate::taster::DecisionKind::Guard {
+                        verb: if is_leave { "leave" } else { "restart" },
+                        context: Some(target.text.clone()),
+                    });
+                }
+                let at = match cond {
+                    Some(_) => self.emit(Op::JumpIfTrue(0), s.span),
+                    None => self.emit(Op::Jump(0), s.span),
+                };
+                let label = self
+                    .contexts
+                    .iter_mut()
+                    .rev()
+                    .find(|l| l.name == target.norm)
+                    .expect("checked context target");
+                if is_leave {
+                    label.leaves.push(at);
+                } else {
+                    let restart = label.restart;
+                    self.patch(at, restart);
+                }
+            }
+            StmtKind::Context {
+                name,
+                each,
+                arms,
+                default,
+                ..
+            } => {
+                // Layout:
+                //     counter := 0; [array := ...]; jump top
+                //   restart: counter := counter + 1
+                //   top: arms (or: if counter < length, item := array[counter]) ...
+                //   end:
+                let counter = self.new_local(&format!("{}.restarts()", name.text), Type::Whole);
+                let array = each.as_ref().map(|fe| {
+                    let ty = items_type(self.table.ty(&fe.array));
+                    let slot = self.new_local(&format!("{} items", name.text), ty);
+                    self.expr(&fe.array);
+                    // A collection's items, in order (R92).
+                    self.emit(Op::Items, fe.array.span);
+                    self.emit(Op::Set(Slot::Local(slot)), fe.array.span);
+                    slot
+                });
+                self.constant(Value::Int(0), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let to_top = self.emit(Op::Jump(0), s.span);
+                let restart = self.here();
+                self.emit(Op::Load(Slot::Local(counter)), s.span);
+                self.constant(Value::Int(1), s.span);
+                self.emit_plain(Op::Binary(BinOp::Add), s.span);
+                self.emit(Op::Set(Slot::Local(counter)), s.span);
+                let top = self.here();
+                self.patch(to_top, top);
+                self.contexts.push(ContextLabel {
+                    name: name.norm.clone(),
+                    restart,
+                    counter,
+                    leaves: Vec::new(),
+                });
+                let mut to_end = Vec::new();
+                if let (Some(fe), Some(array)) = (each, array) {
+                    // R76: stop when the items run out; otherwise bind the item.
+                    let arr = Slot::Local(array);
+                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
+                    self.emit(Op::LengthOf(arr, 0, false), fe.item.span);
+                    self.emit(Op::Binary(BinOp::Lt), fe.item.span);
+                    self.cov_for_each(name, s.span);
+                    to_end.push(self.emit(Op::JumpIfFalse(0), fe.item.span));
+                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
+                    self.emit_plain(Op::LoadIndex(arr, 1), fe.item.span);
+                    let item = self.new_local(&fe.item.text, self.decl_type(&fe.item));
+                    self.emit(Op::Set(Slot::Local(item)), fe.item.span);
+                    self.bind_local(&fe.item, item);
+                    if let Some(d) = default {
+                        self.block(d);
+                        to_end.push(self.emit(Op::Jump(0), d.close));
+                    }
+                } else {
+                    for (k, arm) in arms.iter().enumerate() {
+                        self.cov_condition(&arm.cond, || crate::taster::DecisionKind::Arm {
+                            context: name.text.clone(),
+                            index: k,
+                        });
+                        let skip = self.emit(Op::JumpIfFalse(0), arm.cond.span);
+                        self.block(&arm.body);
+                        to_end.push(self.emit(Op::Jump(0), arm.body.close));
+                        let next = self.here();
+                        self.patch(skip, next);
+                    }
+                    if let Some(d) = default {
+                        self.block(d);
+                    }
+                }
+                let end = self.here();
+                let label = self.contexts.pop().expect("context");
+                for at in label.leaves.into_iter().chain(to_end) {
+                    self.patch(at, end);
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, callee: &Name, args: &[Expr], span: Span) {
+        self.call_on(None, callee, args, span);
+    }
+
+    /// Does the name hold a collection (by its unit)?
+    fn is_collection(&self, norm: &str) -> bool {
+        names::collection_of(norm).is_some()
+    }
+
+    /// A language-provided method (collections and text). A receiver that
+    /// is a plain name is read in place, not copied; otherwise the receiver
+    /// is evaluated first, then the arguments.
+    fn method(&mut self, receiver: &Expr, m: Method, args: &[Expr], span: Span) {
+        let at = match &receiver.kind {
+            ExprKind::Name(n) if !self.members.contains_key(&n.norm) => Some(self.resolve(n)),
+            _ => {
+                self.expr(receiver);
+                None
+            }
+        };
+        for a in args {
+            self.expr(a);
+        }
+        let op = match at {
+            Some(slot) => Op::MethodAt(slot, m, args.len() as u8),
+            None => Op::MethodTop(m, args.len() as u8),
+        };
+        self.emit(op, span);
+    }
+
+    /// A call, or with `receiver` the method call `receiver.f(args)`,
+    /// which means `f(receiver, args)` (R85).
+    fn call_on(&mut self, receiver: Option<&Expr>, callee: &Name, args: &[Expr], span: Span) {
+        if let Some(r) = receiver {
+            self.expr(r);
+        }
+        let process = receiver.is_none() && crate::process::NAMES.contains(&callee.norm.as_str());
+        for a in args {
+            match &a.kind {
+                // Text with holes is written exactly (LN-253).
+                ExprKind::Holes { parts, .. } if process => self.holes(parts, None, a.span),
+                _ => self.expr(a),
+            }
+        }
+        let argc = args.len() + usize::from(receiver.is_some());
+        if let (Some(b), None) = (Builtin::from_name(&callee.norm), receiver) {
+            self.emit(Op::CallBuiltin(b, args.len() as u8), span);
+        } else {
+            let f = self.ir.func_index[&callee.norm];
+            self.emit(Op::Call(f, argc as u8), span);
+        }
+    }
+
+    /// Push a text literal with holes (LN-253): each hole's value, then
+    /// `Op::Holes` formats them, padded to `cap` if given.
+    fn holes(&mut self, parts: &[HolePart], cap: Option<usize>, span: Span) {
+        let mut texts = Vec::new();
+        for p in parts {
+            match p {
+                HolePart::Text(t) => texts.push(Some(t.clone())),
+                HolePart::Value(v) => {
+                    self.expr(v);
+                    texts.push(None);
+                }
+            }
+        }
+        self.ir.holes.push((texts, cap));
+        let id = (self.ir.holes.len() - 1) as u32;
+        self.emit(Op::Holes(id), span);
+    }
+
+    /// Push the value of `e`, typed from the type table.
+    fn expr(&mut self, e: &Expr) {
+        self.expr_value(e);
+        let mut at = e;
+        while let ExprKind::RangeCheck { value, .. } = &at.kind {
+            at = value;
+        }
+        let t = self.table.ty(at);
+        if *t != Type::Unknown {
+            let t = t.clone();
+            self.typed(&t);
+        }
+    }
+
+    fn expr_value(&mut self, e: &Expr) {
+        if self.cov.is_some() && self.cov_value(e) {
+            return;
+        }
+        match &e.kind {
+            ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Holes { parts, cap } => self.holes(parts, *cap, e.span),
+            ExprKind::Convert {
+                value,
+                num,
+                add,
+                den,
+                rounding,
+                from,
+                to,
+            } => {
+                self.expr(value);
+                self.ir
+                    .conversions
+                    .push((*num, *add, *den, *rounding, from.clone(), to.clone()));
+                let id = (self.ir.conversions.len() - 1) as u32;
+                self.emit(Op::Convert(id), e.span);
+            }
+            ExprKind::RangeCheck {
+                value,
+                low,
+                high,
+                dest,
+                audit,
+            } => {
+                self.expr(value);
+                self.ir
+                    .ranges
+                    .push((*low, *high, dest.clone(), audit.clone()));
+                let id = (self.ir.ranges.len() - 1) as u32;
+                self.emit(Op::RangeCheck(id), e.span);
+            }
+            ExprKind::Int(s) => match crate::semantics::literal(s) {
+                Some(v) => self.constant(Value::Int(v), e.span),
+                None => {
+                    let id = self.failure("L1009", "number too large".into(), false);
+                    self.emit(Op::Fail(id), e.span);
+                }
+            },
+            ExprKind::Bits(v) => self.constant(
+                Value::Bits {
+                    value: *v,
+                    width: 0,
+                },
+                e.span,
+            ),
+            ExprKind::Bool(b) => self.constant(Value::Bool(*b), e.span),
+            ExprKind::Decimal(_) => {
+                let id = self.failure(
+                    "L1012",
+                    "decimal numbers are not supported by the stage 0 interpreter yet".into(),
+                    false,
+                );
+                self.emit(Op::Fail(id), e.span);
+            }
+            ExprKind::Str(s) => {
+                let bytes: Vec<Value> = s.bytes().map(Value::Char).collect();
+                let v = if bytes.len() == 1 {
+                    bytes.into_iter().next().unwrap()
+                } else {
+                    Value::array(bytes)
+                };
+                self.constant(v, e.span);
+            }
+            ExprKind::Name(n) => {
+                if let Some(v) = self.members.get(&n.norm).cloned() {
+                    self.constant(v, e.span);
+                } else {
+                    let slot = self.resolve(n);
+                    self.emit(Op::Load(slot), e.span);
+                }
+            }
+            ExprKind::Null => self.constant(Value::Null, e.span),
+            ExprKind::Field { .. } | ExprKind::Element { .. } => {
+                let mut steps = Vec::new();
+                let root = self.path_parts(e, &mut steps);
+                let id = self.add_path(steps);
+                match root {
+                    Some(slot) => self.emit_indexed(Op::LoadPath(slot, id), e, e.span),
+                    None => self.emit_indexed(Op::PathTop(id), e, e.span),
+                };
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => match Method::find(&method.norm) {
+                Some(m) => self.method(receiver, m, args, e.span),
+                None => self.call_on(Some(receiver), method, args, e.span),
+            },
+            ExprKind::View { base, .. } => {
+                // An array read through a variable (`line__text`, a row
+                // `grid[1]`, a field) is read in place, not copied first,
+                // so a view costs only its window (R84). Indices are
+                // evaluated first, then the brackets, and the path is
+                // followed last.
+                let op = match &base.kind {
+                    ExprKind::Name(n) if !self.members.contains_key(&n.norm) => {
+                        Some(Op::ViewAt(self.resolve(n), 0))
+                    }
+                    ExprKind::Index { base: b, .. } if self.is_collection(&b.norm) => None,
+                    ExprKind::Index { .. } | ExprKind::Field { .. } | ExprKind::Element { .. } => {
+                        let mut steps = Vec::new();
+                        let root = self.path_parts(base, &mut steps);
+                        let path = self.add_path(steps);
+                        self.ir.views.push((path, base.span));
+                        let id = (self.ir.views.len() - 1) as u32;
+                        Some(match root {
+                            Some(slot) => Op::ViewPath(slot, id, 0),
+                            None => Op::ViewPathTop(id, 0),
+                        })
+                    }
+                    _ => None,
+                };
+                if op.is_none() {
+                    self.expr(base);
+                }
+                let shape = self.view_brackets(e);
+                let op = match op {
+                    Some(Op::ViewAt(slot, _)) => Op::ViewAt(slot, shape),
+                    Some(Op::ViewPath(slot, id, _)) => Op::ViewPath(slot, id, shape),
+                    Some(Op::ViewPathTop(id, _)) => Op::ViewPathTop(id, shape),
+                    _ => Op::ViewTop(shape),
+                };
+                self.emit(op, e.span);
+            }
+            ExprKind::RecordLit { ty, fields, .. } => {
+                let decl = self.record_decls[&ty.norm].clone();
+                let mut layout = Vec::new();
+                for f in fields {
+                    let k = decl
+                        .fields
+                        .iter()
+                        .position(|d| d.name.norm == f.name.norm)
+                        .expect("checked field");
+                    layout.push(k);
+                    self.field_value(&f.name.norm, &decl.fields[k].dims, &f.init, f.span);
+                }
+                self.ir.layouts.push(layout);
+                let layout = (self.ir.layouts.len() - 1) as u32;
+                let record = self.record_index[&ty.norm];
+                self.emit(Op::MakeRecord(record, layout), e.span);
+            }
+            ExprKind::IsNull { value, negated } => {
+                self.expr(value);
+                self.emit(Op::IsNull, e.span);
+                if *negated {
+                    self.emit(Op::Not, e.span);
+                }
+            }
+            // R99: the first position.
+            ExprKind::First => self.constant(Value::Int(0), e.span),
+            // R99: the last position, the length of what is indexed less one.
+            ExprKind::Last { length } => {
+                self.expr(length);
+                self.constant(Value::Int(1), e.span);
+                self.emit_plain(Op::Binary(BinOp::Sub), e.span);
+            }
+            ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
+                // `m[key]`: the value, or null (R92).
+                self.expr(&indices[0]);
+                let slot = self.resolve(base);
+                self.emit(Op::MapLoad(slot), e.span);
+            }
+            ExprKind::Index { base, indices } => {
+                for i in indices {
+                    self.expr(i);
+                }
+                let slot = self.resolve(base);
+                self.emit_indexed(Op::LoadIndex(slot, indices.len() as u8), e, e.span);
+            }
+            ExprKind::Length { base, used } => match &base.kind {
+                ExprKind::Name(n) => {
+                    let slot = self.resolve(n);
+                    self.emit(Op::LengthOf(slot, 0, *used), e.span);
+                }
+                ExprKind::Index { base: arr, indices } => {
+                    for i in indices {
+                        self.expr(i);
+                    }
+                    let slot = self.resolve(arr);
+                    self.emit_indexed(Op::LengthOf(slot, indices.len() as u8, *used), base, e.span);
+                }
+                _ => {
+                    self.expr(base);
+                    self.emit(Op::LengthTop(*used), e.span);
+                }
+            },
+            ExprKind::Call { callee, args } => self.call(callee, args, e.span),
+            ExprKind::Restarts(ctx) => {
+                let counter = self
+                    .contexts
+                    .iter()
+                    .rev()
+                    .find(|l| l.name == ctx.norm)
+                    .expect("checked context")
+                    .counter;
+                self.emit(Op::Load(Slot::Local(counter)), e.span);
+            }
+            ExprKind::Unary { op, operand } => {
+                // `-9_223_372_036_854_775_808`: the smallest whole number,
+                // whose digits alone don't fit.
+                if let (UnOp::Neg, ExprKind::Int(s)) = (op, &operand.kind) {
+                    if let Some(v) = crate::semantics::negative_literal(s) {
+                        self.constant(Value::Int(v), e.span);
+                        return;
+                    }
+                }
+                self.expr(operand);
+                let op = match op {
+                    UnOp::Neg => Op::Negate,
+                    UnOp::Not => Op::Not,
+                };
+                self.emit(op, e.span);
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    self.expr(lhs);
+                    let start = self.emit(Op::LogicStart(*op, 0), e.span);
+                    self.expr(rhs);
+                    self.emit(Op::LogicEnd(*op), e.span);
+                    let end = self.here();
+                    self.patch(start, end);
+                } else {
+                    self.expr(lhs);
+                    self.expr(rhs);
+                    self.emit(Op::Binary(*op), e.span);
+                }
+            }
+        }
+    }
+}

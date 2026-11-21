@@ -24,7 +24,7 @@ use crate::names::CollKind;
 use crate::span::Span;
 
 /// The static type of a value or an expression.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     /// A whole number (`_i`, R70): 64 bits, signed, on every engine
     /// (LN-350). Its unit is checked by `units.rs` and its range by
@@ -63,7 +63,7 @@ pub enum Type {
 }
 
 /// One size of an array.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dim {
     /// Known when compiling.
     Fixed(u64),
@@ -73,7 +73,7 @@ pub enum Dim {
 }
 
 /// What a collection holds (R92, R103).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Coll {
     pub kind: CollKind,
     /// The items of a queue or set, the keys of a map.

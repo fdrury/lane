@@ -125,7 +125,7 @@ pub fn number_unit(unit: &str) -> Option<&str> {
 }
 
 /// The three kinds of collection (R92).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CollKind {
     Queue,
     Set,

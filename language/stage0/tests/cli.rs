@@ -262,3 +262,33 @@ fn exit_statuses_tell_what_happened() {
     assert_eq!(status_of(&["check", "no-such-file.lane"]), Some(66));
     assert_eq!(status_of(&["explain", "L9999"]), Some(64));
 }
+
+/// `lane ir` writes the Lane IR: every instruction with its value, its
+/// operands, its static type, its template, and its checks.
+#[test]
+fn ir_prints_the_lowered_program() {
+    let p = Program::new(
+        "ir",
+        "procedure main(void) {\n    variable total__count_i range ? := 1;\n    total__count_i := total__count_i + 1;\n    write_output(\"{total__count_i}\\n\");\n    return;\n}\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["ir", &p.file(), "--start", "main"])
+        .output()
+        .expect("run lane");
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    for want in [
+        "procedure main  (start)",
+        "[add/i64]",
+        "{L1009 overflow",
+        "; 3:5 assignment",
+        "holes",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert_eq!(status_of(&["ir", &p.file()]), Some(64));
+    assert_eq!(
+        status_of(&["ir", &p.file(), "--start", "nowhere"]),
+        Some(65)
+    );
+}

@@ -4,6 +4,7 @@
 //!   lane check <file.lane>... [--format human|json]
 //!   lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]
 //!   lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+//!   lane ir <file.lane> --start <procedure>
 //!   lane units <file.lane>
 //!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
 //!   lane explain <CODE>
@@ -20,6 +21,7 @@ mod dims;
 #[cfg(test)]
 mod fuzz;
 mod help;
+mod ir;
 mod lexer;
 mod limits;
 mod literals;
@@ -394,6 +396,48 @@ pub fn run_process(
     }
 }
 
+/// `lane ir <file.lane> --start <procedure>`: the Lane IR every engine
+/// runs or compiles, written out (`ir/print.rs`).
+fn ir_command(args: &[String]) -> ExitCode {
+    let (file, entry) = match args {
+        [file, flag, entry] if flag == "--start" => (file, entry),
+        [flag, entry, file] if flag == "--start" => (file, entry),
+        [file] => {
+            let _ = file;
+            eprintln!("lane ir needs `--start <procedure>` (there is no implicit `main`)");
+            return ExitCode::from(diag::exit::USAGE);
+        }
+        _ => return usage(),
+    };
+    let source = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cannot read `{file}`: {e}");
+            return ExitCode::from(diag::exit::NO_INPUT);
+        }
+    };
+    let loaded = match project::load(std::path::Path::new(file), &source) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(diag::exit::NO_INPUT);
+        }
+    };
+    for d in &loaded.diags {
+        eprint!("{}", loaded.sources.render(d));
+    }
+    if loaded.diags.iter().any(|d| d.severity == Severity::Error) {
+        return ExitCode::from(diag::exit::COMPILE);
+    }
+    if let Err(d) = start::find(&loaded.program, entry) {
+        eprint!("{}", loaded.sources.render(&d));
+        return ExitCode::from(diag::exit::COMPILE);
+    }
+    let lowered = ir::lower(&loaded.program);
+    print!("{}", ir::print(&lowered, file, entry));
+    ExitCode::SUCCESS
+}
+
 /// The program's arguments as the bytes the system gave.
 fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
     arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
@@ -401,7 +445,7 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -633,6 +677,7 @@ fn command() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "ir" => ir_command(&args[1..]),
         "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),
         "keywords" => lexer::keywords_command(&args[1..]),

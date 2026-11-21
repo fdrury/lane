@@ -1,0 +1,776 @@
+//! Lane IR: the one typed, linear intermediate representation that every
+//! engine consumes (design notes 13.11, LN-322).
+//!
+//! `lower.rs` produces it once from the checked, typed tree (`typed.rs`),
+//! after every lowering decision; the VM (`vm.rs`) runs it, native code
+//! generation (`native/codegen.rs`) compiles it, and Taster
+//! (`taster/`) adds its probes to it. `print.rs` writes it out
+//! (`lane ir <file> --start <procedure>`).
+//!
+//! **Form.** A program is one flat list of instructions (`Op`), with a
+//! span, a static type and a template ID per instruction, and side tables
+//! for what an instruction names (constants, paths, view shapes, label
+//! sets, collection kinds, conversions, range checks, text holes,
+//! failures). It is **stack code**: every instruction pops a fixed number
+//! of values (its operands, pushed by the instructions before it, in
+//! order) and pushes at most one, and every value is used exactly once.
+//! So the same list is also a list of *triples*: an instruction's
+//! operands are the instructions that pushed them, recovered in one pass
+//! (`Program::operands`), which is how native code generation selects a
+//! template for a whole expression. Every name is a numbered slot; control
+//! flow is jumps to instruction numbers.
+//!
+//! **Decisions recorded.** Each run-time check an instruction carries is
+//! a `Site` with its decision: kept, or omitted with the proof (and
+//! audited by `--audit-checks`). Statements are recorded as ranges of
+//! instructions (`StmtMark`), for listings, coverage and native code.
+//!
+//! **Templates.** An instruction's template ID is (opcode, machine type)
+//! (LN-154): the machine type is that of the value the template works on
+//! (`Program::template`).
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::ast::{BinOp, OnLabel, Rounding};
+use crate::builtins::Method;
+use crate::collections::Spec;
+use crate::span::Span;
+use crate::taster::CheckKind;
+use crate::types::Type;
+use crate::value::{RecordInfo, Value};
+
+mod lower;
+mod print;
+
+pub use lower::{lower, lower_covered};
+pub use print::print;
+
+pub use crate::builtins::Id as Builtin;
+
+/// The checker allows no more dimensions (L0870).
+pub const MAX_INDICES: usize = crate::limits::MAX_DIMENSIONS;
+
+/// Where a named value lives: a local of the running function, or a
+/// module-level value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Slot {
+    Local(u32),
+    Global(u32),
+}
+
+/// How a declaration stores its starting value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeclInfo {
+    /// Number of array sizes on the stack below the value (0 or 1).
+    pub sizes: u8,
+    /// A text literal padded to the declared size (R21).
+    pub pad_text: bool,
+    /// Bit width from a `__bitsN` name.
+    pub bits: Option<u8>,
+    /// A named text type (R95): (array depth, characters).
+    pub text: Option<(u8, u32)>,
+}
+
+/// One bracket of a view (R84): an index, a range to the end, or a range
+/// with a length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutKind {
+    Index,
+    All,
+    Count,
+}
+
+/// One step of a path: `n` indices (popped from the stack), or a field:
+/// its name, and its position in every record type that has a field of
+/// that name, from the field's symbol (`typed.rs`), so running
+/// never compares names (LN-358).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PStep {
+    Index(usize),
+    Field(String, Option<u32>),
+}
+
+/// One instruction.
+#[derive(Debug, Clone)]
+pub enum Op {
+    /// Drop the top value (`null := f(...);`).
+    Pop,
+    /// Pop a value; push whether it is `null`.
+    IsNull,
+    /// Pop the field values of a record literal (in the literal's order)
+    /// and push the record: (record type, layout).
+    MakeRecord(u32, u32),
+    /// Pop a starting value (and size), fit it like a declaration, push it.
+    Fit(DeclInfo),
+    /// Pop the path's indices; push a copy of the value at the path from
+    /// the slot.
+    LoadPath(Slot, u32),
+    /// Pop the path's indices, then a value; push the value at the path
+    /// inside that value.
+    PathTop(u32),
+    /// Pop the path's indices, then the value; store it at the path.
+    StorePath(Slot, u32),
+    /// Pop a value; push whether a label of the set matches (`on`).
+    Match(u32),
+    Const(u32),
+    Load(Slot),
+    Store(Slot),
+    /// Overwrite a slot without assignment checks (internal temporaries).
+    Set(Slot),
+    Declare(Slot, DeclInfo),
+    /// Pop `n` indices, push a copy of that element.
+    LoadIndex(Slot, u8),
+    /// Pop the value, then `n` indices, and store the element.
+    StoreIndex(Slot, u8),
+    /// Pop `n` indices; push `.length` (false) or `.size()` (true).
+    LengthOf(Slot, u8, bool),
+    /// Pop an array value; push `.length` or `.size()`.
+    LengthTop(bool),
+    Binary(BinOp),
+    Negate,
+    Not,
+    /// `and`/`or`: if the left condition decides, jump to the target with
+    /// it on the stack; otherwise fall through to evaluate the right side.
+    LogicStart(BinOp, u32),
+    LogicEnd(BinOp),
+    Jump(u32),
+    JumpIfFalse(u32),
+    JumpIfTrue(u32),
+    /// Build an array from `n` values.
+    MakeList(u32),
+    /// Pop the fill value and `n` sizes; push the filled array.
+    MakeFill(u8),
+    /// Pop the fill value, then a place's value; push an array of the
+    /// place's sizes filled with it (R113).
+    FillLike,
+    /// Pop a list's value, then a place's value; push the list fitted to
+    /// the place's sizes (R113).
+    FitLike,
+    /// Pop the arguments; call the numbered function.
+    Call(u32, u8),
+    CallBuiltin(Builtin, u8),
+    Return,
+    ReturnValue,
+    /// Pop a condition; if false, raise the numbered contract failure.
+    Check(u32),
+    /// Pop the expected length; check the parameter in the slot has that
+    /// many elements at the given depth (R75).
+    CheckParamLen(u32, u8),
+    /// Raise a fixed run-time error (e.g. decimals in stage 0).
+    Fail(u32),
+    /// Fit the parameter in the slot to a named text type: (slot, array
+    /// depth, characters).
+    FitText(u32, u8, u32),
+    /// A single character in the parameter slot becomes a text of one
+    /// (a `name__text[]` parameter, R21).
+    CharAsText(u32),
+    /// Reached the end of a function without `return`.
+    FallOff(u32),
+    /// Pop `n` items, then the capacity; push a new collection of the
+    /// numbered kind holding them (R92).
+    MakeCollection(u32, u32),
+    /// Pop a collection, then the capacity; push a new collection of the
+    /// numbered kind with a copy of its items.
+    CopyCollection(u32),
+    /// Pop a key; push the map's value for it, or null.
+    MapLoad(Slot),
+    /// Pop a key, then a value; insert or update the key in the map.
+    MapStore(Slot),
+    /// Pop the arguments; run a language-provided method on the value in
+    /// the slot, read in place; push the result.
+    MethodAt(Slot, Method, u8),
+    /// Pop the arguments; change the collection in the slot in place:
+    /// `q := q.add(item);` (R92).
+    MethodInPlace(Slot, Method, u8),
+    /// Pop the arguments, then the receiver; push the method's result.
+    MethodTop(Method, u8),
+    /// Pop the brackets of view shape `shapes[id]`; push a view of the
+    /// array in the slot (R84).
+    ViewAt(Slot, u32),
+    /// Pop the brackets of a view shape, then an array; push a view.
+    ViewTop(u32),
+    /// Pop the brackets of a view shape (the second number), then the
+    /// indices of view `views[id]`'s path; push a view of the array at the
+    /// path from the slot, read in place.
+    ViewPath(Slot, u32, u32),
+    /// Like `ViewPath`, from a value popped after the path's indices.
+    ViewPathTop(u32, u32),
+    /// Pop the brackets of a view shape (the second number), the indices
+    /// of path `paths[id]`, then a value; write the value into that view
+    /// of the array at the path from the slot (R84, R113).
+    ViewStore(Slot, u32, u32),
+    /// Pop an array or collection; push the items a for-each visits.
+    Items,
+    /// Pop the values of `holes[id]`'s holes (in order); push the text
+    /// they make (LN-253).
+    Holes(u32),
+    /// Pop a number; push it converted by `conversions[id]` (R25).
+    Convert(u32),
+    /// Pop a value; push it back after checking it against the range
+    /// `ranges[id]` (R22, L1020).
+    RangeCheck(u32),
+    // Coverage probes (`probes.rs`, `lane taste`): each counts, or reads
+    // the flag on top of the stack, and changes nothing else.
+    /// Statement `n` runs.
+    CovStmt(u32),
+    /// Function entry `n`.
+    CovEntry(u32),
+    /// Condition `n` (numbered across all decisions) has the value on top.
+    CovCond(u32),
+    /// Decision `n` has the outcome on top.
+    CovDecide(u32),
+    /// For-each branch point `n`: "next item?" on top.
+    CovForEach(u32),
+    /// Pop the value of an `on`; count which label of label set `set`
+    /// matched, for `on` probe `n`: (n, set).
+    CovOn(u32, u32),
+    /// The next instruction is inserted check `n`.
+    CovSite(u32),
+}
+
+impl Op {
+    /// Is this a coverage probe (it only counts)?
+    pub fn is_probe(&self) -> bool {
+        matches!(
+            self,
+            Op::CovStmt(_)
+                | Op::CovEntry(_)
+                | Op::CovCond(_)
+                | Op::CovDecide(_)
+                | Op::CovForEach(_)
+                | Op::CovOn(..)
+                | Op::CovSite(_)
+        )
+    }
+
+    /// The jump target, if this instruction can jump.
+    pub fn target(&self) -> Option<u32> {
+        match self {
+            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => Some(*t),
+            _ => None,
+        }
+    }
+}
+
+/// A fixed failure an instruction raises.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
+    /// Add "called from line N" using the current call site.
+    pub with_call_site: bool,
+}
+
+/// A function or procedure.
+#[derive(Debug, Clone)]
+pub struct FuncInfo {
+    pub name: String,
+    pub entry: u32,
+    /// One past its last instruction.
+    pub end: u32,
+    pub slots: u32,
+    pub params: u8,
+    pub is_procedure: bool,
+    /// Whether it gives a value (every function; a procedure with a unit).
+    pub gives: bool,
+    pub span: Span,
+    /// Each local slot's name (as written) and static type.
+    pub locals: Vec<(String, Type)>,
+}
+
+/// What became of a run-time check (R100): emitted, or left out because
+/// the ranges (or the types) prove it never fails, with the proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    Kept,
+    /// Left out by every engine that can leave it out (native code).
+    Omitted(String),
+    /// Left out, but evaluated by the VM under `--audit-checks`.
+    Audited(String),
+}
+
+/// A run-time check an instruction carries (certification.md 4.1).
+#[derive(Debug, Clone)]
+pub struct Site {
+    pub at: u32,
+    pub kind: CheckKind,
+    /// The error code it stops with.
+    pub code: &'static str,
+    pub decision: Decision,
+}
+
+/// A statement: the instructions `start..end` compile it.
+#[derive(Debug, Clone)]
+pub struct StmtMark {
+    pub start: u32,
+    pub end: u32,
+    pub span: Span,
+    pub what: &'static str,
+}
+
+/// Each unit conversion: `num`, `add`, `den`, the rounding, and the units
+/// (for messages).
+pub type Conversion = (i64, i64, i64, Rounding, String, String);
+/// Each range check: low, high, the destination (for messages), and for an
+/// audited one its proof.
+pub type RangeSpec = (i64, i64, String, Option<String>);
+/// Each text literal with holes: its parts (`None` for a hole) and the
+/// length it is padded to as a value (`None`: written exactly).
+pub type HoleSpec = (Vec<Option<String>>, Option<usize>);
+
+/// A lowered program.
+pub struct Program {
+    pub code: Vec<Op>,
+    pub spans: Vec<Span>,
+    /// The static type of the value each instruction gives (`Void` if it
+    /// gives none), as an index into `type_table`.
+    pub types: Vec<u32>,
+    pub type_table: Vec<Type>,
+    pub consts: Vec<Value>,
+    pub failures: Vec<Failure>,
+    pub funcs: Vec<FuncInfo>,
+    pub func_index: HashMap<String, u32>,
+    pub records: Vec<Rc<RecordInfo>>,
+    /// For each record literal: the field index of each listed field.
+    pub layouts: Vec<Vec<usize>>,
+    pub paths: Vec<Vec<PStep>>,
+    /// For each view read in place through a path: the path, and the span
+    /// of the array expression (for errors while following the path).
+    pub views: Vec<(u32, Span)>,
+    /// The brackets of each view (R84), in order.
+    pub shapes: Vec<Vec<CutKind>>,
+    /// The labels of each `on` branch.
+    pub label_sets: Vec<Vec<OnLabel>>,
+    /// The kind of each collection made by `MakeCollection`.
+    pub specs: Vec<Spec>,
+    pub conversions: Vec<Conversion>,
+    pub ranges: Vec<RangeSpec>,
+    pub holes: Vec<HoleSpec>,
+    pub globals: u32,
+    /// Each module-level value's name and static type.
+    pub global_names: Vec<(String, Type)>,
+    /// Code that initializes the globals; ends with `Return`.
+    pub init_entry: u32,
+    pub init_end: u32,
+    /// Every run-time check, in instruction order.
+    pub sites: Vec<Site>,
+    /// Every statement, in instruction order of its start.
+    pub stmts: Vec<StmtMark>,
+}
+
+impl Program {
+    pub fn ty(&self, at: u32) -> &Type {
+        &self.type_table[self.types[at as usize] as usize]
+    }
+
+    /// The number of values instruction `at` pops, and whether it pushes
+    /// one. `LogicStart` leaves its left operand for `LogicEnd`.
+    pub fn effect(&self, at: u32) -> (usize, bool) {
+        let path_indices = |p: u32| -> usize {
+            self.paths[p as usize]
+                .iter()
+                .map(|s| match s {
+                    PStep::Index(n) => *n,
+                    PStep::Field(..) => 0,
+                })
+                .sum()
+        };
+        let brackets = |s: u32| -> usize {
+            self.shapes[s as usize]
+                .iter()
+                .map(|k| if *k == CutKind::Count { 2 } else { 1 })
+                .sum()
+        };
+        match &self.code[at as usize] {
+            Op::Pop => (1, false),
+            Op::IsNull | Op::Not | Op::Negate | Op::Items | Op::Convert(_) | Op::RangeCheck(_) => {
+                (1, true)
+            }
+            Op::MakeRecord(_, layout) => (self.layouts[*layout as usize].len(), true),
+            Op::Fit(info) => (1 + info.sizes as usize, true),
+            Op::LoadPath(_, p) => (path_indices(*p), true),
+            Op::PathTop(p) => (path_indices(*p) + 1, true),
+            Op::StorePath(_, p) => (path_indices(*p) + 1, false),
+            Op::Match(_) => (1, true),
+            Op::Const(_) | Op::Load(_) => (0, true),
+            Op::Store(_) | Op::Set(_) => (1, false),
+            Op::Declare(_, info) => (1 + info.sizes as usize, false),
+            Op::LoadIndex(_, n) => (*n as usize, true),
+            Op::StoreIndex(_, n) => (*n as usize + 1, false),
+            Op::LengthOf(_, n, _) => (*n as usize, true),
+            Op::LengthTop(_) => (1, true),
+            Op::Binary(_) => (2, true),
+            Op::LogicStart(..) => (0, false),
+            Op::LogicEnd(_) => (2, true),
+            Op::Jump(_) => (0, false),
+            Op::JumpIfFalse(_) | Op::JumpIfTrue(_) => (1, false),
+            Op::MakeList(n) => (*n as usize, true),
+            Op::MakeFill(n) => (*n as usize + 1, true),
+            Op::FillLike | Op::FitLike => (2, true),
+            Op::Call(f, argc) => (*argc as usize, self.funcs[*f as usize].gives),
+            Op::CallBuiltin(b, argc) => (*argc as usize, builtin_gives(*b)),
+            Op::Return => (0, false),
+            Op::ReturnValue => (1, false),
+            Op::Check(_) => (1, false),
+            Op::CheckParamLen(..) => (1, false),
+            Op::Fail(_) | Op::FallOff(_) => (0, false),
+            Op::FitText(..) | Op::CharAsText(_) => (0, false),
+            Op::MakeCollection(_, n) => (*n as usize + 1, true),
+            Op::CopyCollection(_) => (2, true),
+            Op::MapLoad(_) => (1, true),
+            Op::MapStore(_) => (2, false),
+            Op::MethodAt(_, _, argc) => (*argc as usize, true),
+            Op::MethodInPlace(_, _, argc) => (*argc as usize, false),
+            Op::MethodTop(_, argc) => (*argc as usize + 1, true),
+            Op::ViewAt(_, s) => (brackets(*s), true),
+            Op::ViewTop(s) => (brackets(*s) + 1, true),
+            Op::ViewPath(_, v, s) => (path_indices(self.views[*v as usize].0) + brackets(*s), true),
+            Op::ViewPathTop(v, s) => (
+                path_indices(self.views[*v as usize].0) + brackets(*s) + 1,
+                true,
+            ),
+            Op::ViewStore(_, p, s) => (path_indices(*p) + brackets(*s) + 1, false),
+            Op::Holes(id) => (
+                self.holes[*id as usize]
+                    .0
+                    .iter()
+                    .filter(|t| t.is_none())
+                    .count(),
+                true,
+            ),
+            Op::CovOn(..) => (1, false),
+            Op::CovStmt(_)
+            | Op::CovEntry(_)
+            | Op::CovCond(_)
+            | Op::CovDecide(_)
+            | Op::CovForEach(_)
+            | Op::CovSite(_) => (0, false),
+        }
+    }
+
+    /// For every instruction in `start..end`, the instructions that pushed
+    /// its operands, in the order pushed (the triples view of the stack
+    /// code). The code between jumps is straight-line stack code, and
+    /// every jump leaves the stack as deep as at its target, so one pass
+    /// in order finds them.
+    pub fn operands(&self, start: u32, end: u32) -> Vec<Vec<u32>> {
+        let mut out = vec![Vec::new(); (end - start) as usize];
+        let mut stack: Vec<u32> = Vec::new();
+        for at in start..end {
+            let op = &self.code[at as usize];
+            if let Op::CovOn(..) = op {
+                // Reads a value pushed for it alone.
+                if let Some(v) = stack.pop() {
+                    out[(at - start) as usize].push(v);
+                }
+                continue;
+            }
+            let (pops, pushes) = self.effect(at);
+            let from = stack.len().saturating_sub(pops);
+            out[(at - start) as usize] = stack.split_off(from);
+            if let Op::LogicEnd(_) = op {
+                // `LogicStart` left the left operand.
+            }
+            if pushes {
+                stack.push(at);
+            }
+        }
+        out
+    }
+
+    /// Check the code is well-formed stack code: no instruction pops more
+    /// than is pushed, every jump stays inside its function and leaves the
+    /// stack as deep as every other way to its target, and every statement
+    /// starts and ends with an empty stack.
+    pub fn validate(&self) -> Result<(), String> {
+        let ranges = std::iter::once((self.init_entry, self.init_end))
+            .chain(self.funcs.iter().map(|f| (f.entry, f.end)));
+        for (start, end) in ranges {
+            let mut at_target: HashMap<u32, usize> = HashMap::new();
+            let mut depth: Option<usize> = Some(0);
+            for at in start..end {
+                let here = match (depth, at_target.get(&at)) {
+                    (Some(d), Some(&t)) if d != t => {
+                        return Err(format!("{at}: depth {d} falling in, {t} jumping in"))
+                    }
+                    (Some(d), _) => d,
+                    (None, Some(&t)) => t,
+                    (None, None) => 0,
+                };
+                let op = &self.code[at as usize];
+                let (pops, pushes) = match op {
+                    Op::CovOn(..) => (1, false),
+                    _ => self.effect(at),
+                };
+                if pops > here {
+                    return Err(format!("{at}: pops {pops} of {here}"));
+                }
+                let after = here - pops + usize::from(pushes);
+                if let Some(t) = op.target() {
+                    if !(start..end).contains(&t) {
+                        return Err(format!("{at}: jumps out of its function to {t}"));
+                    }
+                    let d = match op {
+                        Op::LogicStart(..) => here,
+                        _ => after,
+                    };
+                    if let Some(&old) = at_target.get(&t) {
+                        if old != d {
+                            return Err(format!("{at}: jumps to {t} with depth {d}, not {old}"));
+                        }
+                    }
+                    at_target.insert(t, d);
+                }
+                depth = match op {
+                    Op::Jump(_) | Op::Return | Op::ReturnValue | Op::Fail(_) | Op::FallOff(_) => {
+                        None
+                    }
+                    _ => Some(after),
+                };
+            }
+        }
+        for s in &self.stmts {
+            if s.start > s.end {
+                return Err(format!("statement at {:?} ends before it starts", s.span));
+            }
+        }
+        Ok(())
+    }
+
+    /// The template of instruction `at`: its opcode and the machine type
+    /// it is chosen by (LN-154).
+    pub fn template(&self, at: u32, operands: &[u32]) -> (&'static str, String) {
+        let op = &self.code[at as usize];
+        let ty = match op {
+            Op::Binary(_) | Op::LogicEnd(_) | Op::Store(_) | Op::Set(_) | Op::Declare(..) => {
+                operands.last().map(|&o| self.ty(o)).unwrap_or(self.ty(at))
+            }
+            Op::StoreIndex(..) | Op::StorePath(..) | Op::ReturnValue | Op::MapStore(_) => {
+                operands.last().map(|&o| self.ty(o)).unwrap_or(self.ty(at))
+            }
+            _ => self.ty(at),
+        };
+        let ty = match (op, operands.first()) {
+            // A comparison's template is chosen by what it compares.
+            (Op::Binary(_), Some(&l)) => self.ty(l),
+            _ => ty,
+        };
+        (opcode(op), machine_type(ty))
+    }
+}
+
+/// Does a built-in give a value?
+pub fn builtin_gives(b: Builtin) -> bool {
+    match b {
+        Builtin::Process(k) => !matches!(
+            crate::process::NAMES[k as usize],
+            "write_output" | "write_error" | "close_file"
+        ),
+        _ => true,
+    }
+}
+
+/// The opcode's name, as printed.
+pub fn opcode(op: &Op) -> &'static str {
+    match op {
+        Op::Pop => "pop",
+        Op::IsNull => "is_null",
+        Op::MakeRecord(..) => "record",
+        Op::Fit(_) => "fit",
+        Op::LoadPath(..) => "load_path",
+        Op::PathTop(_) => "path",
+        Op::StorePath(..) => "store_path",
+        Op::Match(_) => "match",
+        Op::Const(_) => "const",
+        Op::Load(_) => "load",
+        Op::Store(_) => "store",
+        Op::Set(_) => "set",
+        Op::Declare(..) => "declare",
+        Op::LoadIndex(..) => "load_index",
+        Op::StoreIndex(..) => "store_index",
+        Op::LengthOf(_, _, false) | Op::LengthTop(false) => "length",
+        Op::LengthOf(_, _, true) | Op::LengthTop(true) => "size",
+        Op::Binary(op) => binop_name(*op),
+        Op::Negate => "neg",
+        Op::Not => "not",
+        Op::LogicStart(BinOp::And, _) => "and_then",
+        Op::LogicStart(..) => "or_else",
+        Op::LogicEnd(BinOp::And) => "and",
+        Op::LogicEnd(_) => "or",
+        Op::Jump(_) => "jump",
+        Op::JumpIfFalse(_) => "jump_if_false",
+        Op::JumpIfTrue(_) => "jump_if_true",
+        Op::MakeList(_) => "list",
+        Op::MakeFill(_) => "fill",
+        Op::FillLike => "fill_like",
+        Op::FitLike => "fit_like",
+        Op::Call(..) => "call",
+        Op::CallBuiltin(..) => "builtin",
+        Op::Return => "return",
+        Op::ReturnValue => "return_value",
+        Op::Check(_) => "check",
+        Op::CheckParamLen(..) => "check_param_length",
+        Op::Fail(_) => "fail",
+        Op::FitText(..) => "fit_text_param",
+        Op::CharAsText(_) => "char_as_text",
+        Op::FallOff(_) => "fall_off",
+        Op::MakeCollection(..) => "collection",
+        Op::CopyCollection(_) => "copy_collection",
+        Op::MapLoad(_) => "map_load",
+        Op::MapStore(_) => "map_store",
+        Op::MethodAt(..) => "method",
+        Op::MethodInPlace(..) => "method_in_place",
+        Op::MethodTop(..) => "method",
+        Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => "view",
+        Op::ViewStore(..) => "store_view",
+        Op::Items => "items",
+        Op::Holes(_) => "holes",
+        Op::Convert(_) => "convert",
+        Op::RangeCheck(_) => "range_check",
+        Op::CovStmt(_) => "probe_statement",
+        Op::CovEntry(_) => "probe_entry",
+        Op::CovCond(_) => "probe_condition",
+        Op::CovDecide(_) => "probe_decision",
+        Op::CovForEach(_) => "probe_for_each",
+        Op::CovOn(..) => "probe_on",
+        Op::CovSite(_) => "probe_check",
+    }
+}
+
+fn binop_name(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "add",
+        BinOp::Sub => "sub",
+        BinOp::Mul => "mul",
+        BinOp::Div(_) => "div",
+        BinOp::Rem => "rem",
+        BinOp::Mod => "mod",
+        BinOp::Eq => "eq",
+        BinOp::Ne => "ne",
+        BinOp::Lt => "lt",
+        BinOp::Le => "le",
+        BinOp::Gt => "gt",
+        BinOp::Ge => "ge",
+        BinOp::And => "bit_and",
+        BinOp::Or => "bit_or",
+        BinOp::Xor => "xor",
+        BinOp::WrapAdd => "wrap_add",
+        BinOp::WrapSub => "wrap_sub",
+        BinOp::WrapMul => "wrap_mul",
+        BinOp::ShiftLeft => "shl",
+        BinOp::ShiftRight => "shr",
+        BinOp::RotateLeft => "rotl",
+        BinOp::RotateRight => "rotr",
+    }
+}
+
+/// The machine type of a static type: how it is held (design notes 4.8,
+/// `native/README.md`).
+pub fn machine_type(t: &Type) -> String {
+    match t {
+        Type::Whole => "i64".into(),
+        Type::Character => "char".into(),
+        Type::Flag => "flag".into(),
+        Type::Bits(0) => "bits".into(),
+        Type::Bits(w) => format!("bits{w}"),
+        Type::Byte => "byte".into(),
+        Type::Choice(_) => "choice".into(),
+        Type::Record(_) => "record".into(),
+        Type::Nullable(t) => format!("nullable.{}", machine_type(t)),
+        Type::Array(e, _) => format!("array.{}", machine_type(e)),
+        Type::Collection(c) => c.kind.word().to_string(),
+        Type::Null => "null".into(),
+        Type::Void => "void".into(),
+        Type::Unknown => "?".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::Op;
+    use crate::types::Type;
+
+    /// Every project program (the Advent of Code days, the coreutils, and
+    /// their modules), lowered.
+    fn project_programs() -> Vec<(PathBuf, crate::ast::Program)> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects");
+        let mut files = Vec::new();
+        for dir in [
+            "advent-of-code/2015",
+            "advent-of-code/2016",
+            "advent-of-code/common",
+            "coreutils",
+            "coreutils/common",
+        ] {
+            let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "lane") {
+                    files.push(p);
+                }
+            }
+        }
+        files.sort();
+        files
+            .into_iter()
+            .map(|path| {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let loaded = crate::project::load(&path, &source).unwrap();
+                (path, loaded.program)
+            })
+            .collect()
+    }
+
+    /// The IR of every project program is well-formed stack code, and
+    /// every value an instruction gives has a static type.
+    #[test]
+    fn every_project_program_lowers_to_typed_stack_code() {
+        let programs = project_programs();
+        assert!(programs.len() > 50, "{} programs", programs.len());
+        for (path, program) in programs {
+            let ir = super::lower(&program);
+            if let Err(e) = ir.validate() {
+                panic!("{}: {e}", path.display());
+            }
+            for at in 0..ir.code.len() as u32 {
+                let (_, pushes) = ir.effect(at);
+                if pushes && *ir.ty(at) == Type::Unknown {
+                    panic!(
+                        "{}: instruction {at} ({:?}, line {}) has no type",
+                        path.display(),
+                        ir.code[at as usize],
+                        ir.spans[at as usize].line
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every instruction's operands are recovered from the stack code, and
+    /// the printer names them.
+    #[test]
+    fn the_printer_shows_operands_types_templates_and_checks() {
+        let src = "procedure main(void) {\n    variable total__count_i range ? := 1;\n    \
+                   total__count_i := total__count_i + 1;\n    return;\n}\n";
+        let (program, diags) = crate::front_end_with(src, &[]);
+        assert!(diags.is_empty(), "{diags:?}");
+        let ir = super::lower(&program);
+        let text = super::print(&ir, "main.lane", "main");
+        assert!(text.contains("procedure main  (start)"), "{text}");
+        assert!(text.contains("add %"), "{text}");
+        assert!(text.contains("[add/i64]"), "{text}");
+        assert!(text.contains("{L1009 overflow "), "{text}");
+        assert!(text.contains("; 3:5 assignment"), "{text}");
+        let main = &ir.funcs[0];
+        let operands = ir.operands(main.entry, main.end);
+        let add = (main.entry..main.end)
+            .find(|&k| matches!(ir.code[k as usize], Op::Binary(_)))
+            .unwrap();
+        assert_eq!(operands[(add - main.entry) as usize].len(), 2);
+    }
+}

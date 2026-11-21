@@ -137,6 +137,15 @@ COMMANDS
       run, and build read every module, and build puts them all in one
       .exe. Errors name the file they are in.
 
+  ir <file.lane> --start <procedure>
+      Checks the program, then writes the Lane IR it is lowered to: the
+      one list of instructions that `run` executes, `build` compiles,
+      and `taste` measures. One line per instruction: `%n =` when it
+      gives a value (later instructions name it `%n`), the operation and
+      its operands, the value's type, its template (operation/machine
+      type), what became of each run-time check it carries (kept, or
+      omitted with the proof), and its line and column.
+
   units <file.lane>
       Lists the units the program's recipes declare (readings with their
       offset), every place a value is converted to another unit (with
