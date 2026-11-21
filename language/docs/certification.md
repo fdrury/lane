@@ -860,11 +860,15 @@ Still needed for full object-code verification (6.4.4.2.b):
    compiler's own tags; only the decoding is independent. The checker
    must confirm every instruction against its template's pattern and
    every routine against its catalogued bytes.
-2. **Template IDs per source operation** (LN-154): class S is one entry today;
-   each operation (`CMP-LT-I64`, `ARM-JUMP`, a copy) needs its own
-   template and pattern, and class M is only partly separated from S
-   (snapshots and argument copies are; record zeroing, padding and
-   ordinary copies are still under their statement).
+2. **Template IDs per source operation** (LN-154): every instruction of
+   the shared IR now has one, its opcode and machine type (`lt/i64`,
+   `jump_if_false/flag`, design notes 13.11), and native code has one
+   template per ID; what remains is tagging each listed machine
+   instruction with the ID of the IR instruction it came from (class S
+   is one entry in the listing today), so the checker can compare the
+   listing with `lane ir` (LN-323), and separating class M from S where
+   it isn't yet (snapshots and argument copies are; record zeroing,
+   padding and ordinary copies are still under their statement).
 3. **The condition table** for Taster (1.9), and per-site constants
    (LN-155).
 4. **The published catalogue** (4.5) (LN-156): requirements, tests and

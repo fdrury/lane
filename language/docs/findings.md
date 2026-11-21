@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **133** | **87** | **26** | **96** | **4** | **346** |
+| **Total** | | **135** | **87** | **26** | **99** | **4** | **351** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1638,7 +1638,7 @@ Appel ch. 5, Aho et al. ch. 5-6: semantic analysis should produce one attributed
 Cousot & Cousot interval domains; CompCert's verified-validator pattern. `ranges.rs` widens and narrows with no written soundness argument and no independent check, against notes 12.1 (code generation must not depend on proof results). Recommendation: document the domain and transfer functions; emit a certificate per removed check, re-checked by a small separate tool; a VM audit mode that runs every removed check and reports any that fire, over the whole test corpus.
 
 #### LN-322: The engines share no IR
-- Status: open
+- Status: fixed (6bdffac, e2e3f3b, d32dd52, 280ae69, ad69a0e, 3bd41ec): one typed, linear IR (notes 13.11), lowered once after every lowering decision (checks kept or left out with their proofs, for-each copies, restart counters, `on` compares, result destinations' facts, steps of views), is run by the VM, compiled by native code (byte-identical output) and probed by Taster; `lane ir` prints it; each engine's own lowering is deleted. What remains engine-specific is LN-440
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-159
 
@@ -2196,7 +2196,7 @@ expression's address. Fix: lower after resolving, or resolve the written
 program first and keep node numbers through the lowerings (with LN-373).
 
 #### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
-- Status: open
+- Status: open; native code now compiles the shared IR (280ae69), which gives every instruction its static type and every slot its name and type, but it still works out its own machine types from names and from what it compiled (LN-443)
 - Source: LN-357 build
 - Rules: related LN-322, LN-357
 
@@ -2689,6 +2689,68 @@ showed one natively through its own display routine, removed with it.
 A text hole of a column, or of a row of a block, is copied together
 first, so `write_output("{row__text}")` in a loop over a block works.
 
+#### LN-440: The VM fits and checks parameters on entry; native code at the call
+- Status: open
+- Source: LN-322 build
+- Rules: R21, R75, R95; related LN-322
+
+The one piece of lowering the engines still do apart. The IR fits a
+parameter on the callee's entry (`CharAsText`, `FitText`,
+`CheckParamLen`), which the VM runs; native code skips them and does the
+same at each call (a character as text of one, a named text fitted once
+every argument is known, an exact size checked when compiling or
+refused). The errors are the same (each at the call). Fix: lower the
+fits and checks to the call, after the arguments, so both engines run
+the same instructions.
+
+#### LN-441: Native statement templates rely on the IR's layout, unchecked
+- Status: open
+- Source: LN-322 build
+- Rules: related LN-322, LN-323
+
+Native code compiles a for-each's item from rcx, still holding the
+counter its test compared (the lowering always puts `EachItem` right
+after the test's jump), and finds a context's body by the statement that
+owns the block. Tests pin both (every project program builds
+byte-identically), but `Program::validate` checks only the stack
+discipline. Fix: validate these layout rules too, or make the item's
+template reload the counter (one instruction).
+
+#### LN-442: Two IR facts exist only for native code's choices by syntax
+- Status: open
+- Source: LN-322 build
+- Rules: R85; related LN-322
+
+A call records whether it was written as a method (`x.f()`), because
+native code passes a result destination for `f(x)` but not for `x.f()`
+in an assignment or a `return`; and each path step records its span, for
+native code's messages. The first is a decision by syntax, not by type.
+Fix: decide result destinations in the lowering from the types alone
+(this changes some executables' bytes, so it waits for its own change).
+
+#### LN-443: Native code works out shapes and types again instead of reading the IR's
+- Status: open
+- Source: LN-322 build
+- Rules: related LN-382
+
+`shape`, `array_ty` and `path_ty` in `native/codegen` derive what a tree
+gives from the slots' names and what was compiled, while the IR already
+records each instruction's static type. They agree on every test and
+project program, but nothing checks it. Fix: read the IR's types, with a
+debug check against the old derivation while it is removed (LN-382).
+
+#### LN-444: The IR lists every function; native code compiles what the start reaches, in call order
+- Status: open
+- Source: LN-322 build
+- Rules: related LN-323
+
+`lane ir` prints the module-level code and every function in source
+order; native code compiles only the functions the start reaches, each
+the first time a call needs it (sometimes inside another function, with
+a jump over it). A listing checker (LN-323) must match functions by
+name, not by position. Fix: print the IR in the order native code
+compiles it, or record that order in the listing.
+
 ---
 
 ## Standard library
@@ -2905,7 +2967,7 @@ is independent. A separate, qualified checker must confirm each
 instruction against its template.
 
 #### LN-154: Template IDs per source operation
-- Status: open
+- Status: fixed (6bdffac): every IR instruction has a template ID, its opcode and machine type (`add/i64`, `store_index/char`), shown by `lane ir`; native code has one template per ID (notes 13.11). Tagging each listed instruction with its ID is part of LN-323
 - Source: certification 4.7 item 2
 
 #### LN-155: The condition table for Taster
@@ -2929,7 +2991,7 @@ evidence.
 - Source: certification 4.7 item 6
 
 #### LN-159: Taster measures the VM, not the executable
-- Status: open
+- Status: fixed in part (ad69a0e): Taster measures the shared IR, which without its probes is exactly what native code compiles (a test checks it on every project program); object-code coverage (the templates' own branches, the runtime) is still not measured (certification 7.2, 7.7)
 - Source: certification 7.7
 
 #### LN-160: Requirement IDs and the test harness

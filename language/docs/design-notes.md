@@ -744,8 +744,9 @@ numbers every expression and name, gives every declaration a symbol
 (constants, variables, parameters, for-each items, results, functions,
 built-ins, members, contexts, fields, and the recipes' types), resolves
 every use, and records each expression's type in a side table keyed by
-node. The range checker, the VM compiler and native code generation read
-names and types from it; the checker of the program as written
+node. The range checker and the lowering to the Lane IR (13.11) read
+names and types from it, and the engines read them from the IR, which
+gives every value a slot and a static type; the checker of the program as written
 (`check.rs`) still keeps its own scopes, since it reports on constructs
 the lowering removes (LN-381). A type error certain from the names'
 units and the literals is a check error (L0834, L0835); any other the VM
@@ -758,7 +759,7 @@ annotates the tree itself (every entity and expression carries its
 attributed trees, attributes on the nodes. Stage 0 uses rustc's side
 table: the tree keeps its shape through the lowerings, a node number is
 a plain integer a Lane compiler (stage 1, no pointers) can use as an
-array index, and the IR of LN-322 can be produced by walking the tree
+array index, and the Lane IR (13.11) is produced by walking the tree
 with the table beside it.
 
 ---
@@ -2793,13 +2794,15 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   the grammar and parses every project file with a table-driven LL(1)
   parser built from it. After lowering, one pass (`typed.rs`) resolves
   every name to a symbol and records every expression's static type in a
-  table keyed by node (4.8), which the range checker, the VM compiler,
-  and native code read; the typing rules of the operators, storing, and
+  table keyed by node (4.8), which the range checker and the lowering
+  to the Lane IR read; the typing rules of the operators, storing, and
   the built-ins are pure functions (`types.rs`), tested against the VM's
   operators.
-- **Lane IR and VM (the reference engine):** the compiler gives every
-  symbol a numbered slot and turns contexts into jumps; a stack VM runs
-  the flat instruction list (MD5: 0.048 ms per hash), and reaches a
+- **Lane IR (13.11) and VM (the reference engine):** the program is
+  lowered once to one typed, linear IR that every engine consumes: the
+  VM runs it, native code compiles it, Taster adds its probes to it, and
+  `lane ir file.lane --start <procedure>` prints it. A stack VM runs the
+  flat instruction list as it is (MD5: 0.048 ms per hash), and reaches a
   record field by its position, from the field's symbol. `lane run
   file.lane --start <procedure>`. The VM and native code share
   whole-number arithmetic (`semantics.rs`); the VM's values, storing
@@ -2830,8 +2833,11 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   operating-system-neutral runtime are shared; only the I/O, exit, and
   entry routines differ (`windows.rs`, `linux.rs`). On Linux the program
   runs on its own stack in static memory, sized from the call graph.
-  Machine types come from declarations and
-  names (whole numbers are 64-bit with overflow checks; see 14x), one
+  It compiles the shared IR, choosing a template for each tree of its
+  instructions and reading every lowering decision from it (which checks
+  are left out, copies, counters); machine types come from the IR's
+  static types and its slots' names (whole numbers are 64-bit with
+  overflow checks; see 14x), one
   fixed template per operation, run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
@@ -2844,14 +2850,16 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Coverage, Taster** (R48, 12.2; certification.md sections 1 and 7):
   `lane taste file.lane --start <procedure>` runs on the VM with probes
-  added to the Lane IR (same output, errors, and exit code as
+  added to the shared Lane IR, which is otherwise exactly what native
+  code compiles (same output, errors, and exit code as
   `lane run`; about 1.35x the time on 2015 day 18) and reports
   statement, decision (with `on` branches, for-each outcomes, entries,
   and exits), and MC/DC coverage (masking, `and`/`or` stopping early,
   with the vectors that would show each condition not yet shown), per
   source file as written, plus the inserted checks (executed, failed)
   for information. `--save`/`--load` and `lane taste merge` combine
-  runs. VM only: native and object-code coverage later.
+  runs. Measured on the IR, not on the executable: object-code coverage
+  later (certification.md 7.2).
 - **Ranges** (R22, R98, section 5.2): declared after a whole number's
   name and sizes (`range 0 to 9`) or calculated (`range ?`), required at
   boundaries (L0720-L0722), calculated by interval arithmetic with
@@ -3151,6 +3159,97 @@ covers them).
   that isn't open gives `FAILED` with `OTHER`); there is no seeking, no
   directories, links, metadata, permissions, environment, signals, or
   time (the blockers in `projects/coreutils/README.md`).
+
+### 13.11 The Lane IR (implemented in stage 0)
+
+One typed, linear intermediate representation sits between the checked
+program and every engine (LN-322): `ir/lower.rs` produces it once, after
+every lowering decision; the VM runs it (`vm.rs`), native code compiles
+it (`native/codegen.rs`), and Taster adds its probes to it
+(`ir/probes.rs`). `lane ir file.lane --start <procedure>` prints it
+(`ir/print.rs`), the text a listing checker would compare native code
+against (LN-323).
+
+**Form.** A program is one flat list of instructions with side tables
+(constants, paths, view shapes, label sets, collection kinds,
+conversions, range checks, text holes, failures). Every name is a
+numbered slot, each carrying its declared name (whose unit gives its
+type, R1) and static type; control flow is jumps to instruction
+numbers. It is **stack code**: each instruction pops a fixed number of
+values, the ones the instructions before it pushed, and pushes at most
+one, and each value is used once. So the same list is also a list of
+**triples**: an instruction's operands are the instructions that pushed
+them, recovered in one pass (`Program::operands`), and `lane ir` names
+each value `%n` after the instruction that gives it. Every instruction
+carries its span, the static type of its value (4.8), and a **template
+ID**, its opcode and machine type (`add/i64`, `eq/char`, `load/array.char`):
+native code has one template per ID (LN-154). `Program::validate` checks
+the stack discipline; debug builds check every program they run.
+
+**Decisions it records**, so no engine makes them again:
+- each run-time check an instruction carries (a *site*): its kind and
+  code, and whether it is kept or left out with the ranges' proof
+  (R100), or audited by `--audit-checks`; view brackets' proofs;
+- contexts as jumps: a restart counter only where `.restarts()` is read
+  or a for-each walks; no jump after a body that never reaches its end;
+  an `on`'s compares for every branch but the last, nothing after them;
+  the stop at the end of a function left out when every path returns;
+- for-each copies: whether the body may change what it walks;
+- which parameters take views with steps of their own (R84);
+- declarations: constant sizes and values, set orders, `no_value`;
+- text holes, conversions with their rounding, range checks, nullable
+  tests (`is null` / `is not null`), outcomes (already records),
+  collection operations (`map_load`, `method_in_place`, ...);
+- statements and blocks as ranges of instructions (for listing tags,
+  coverage, and native code's leaving out what follows a statement that
+  always stops), and what was left out (`Omission`).
+
+**Why stack code.** Compared with three-address code (Cooper & Torczon
+ch. 5): three-address code names every intermediate value, which an
+optimiser and a register allocator need; stack code is denser, simpler
+to produce from a tree and to interpret, but hides the expression
+structure a code generator selects instructions over. Lane has no
+optimiser and no register allocator (13.1: one fixed template per
+operation): its consumers are an interpreter, which wants stack code
+(the VM's own IR was one, and keeps its speed), and a template
+selector, which wants trees. Stack code in which each value is used
+once is a postfix tree, so it serves both: the VM runs it as it is, and
+native code reads it as triples. CompCert's chain makes the same split
+at a different point: Cminor and CminorSel keep expression trees for
+instruction selection, RTL turns them into three-address code over
+pseudo-registers for its optimisations and register allocation, and
+LTL, Linear and Mach add locations, linear code and the stack frame.
+The Lane IR is between CminorSel and Linear: expression trees (as
+postfix code) inside already linear control flow, with frame layout
+left to native code, which has no further intermediate language: its
+templates go straight to machine code. JVM bytecode and WebAssembly are
+typed stack code read the same two ways (interpreted, and rebuilt into
+trees by a baseline compiler).
+
+**What is not shared yet.** The VM fits a parameter on entry (a
+character as text of one, a named text's length, an exact size), where
+native code does it at the call (LN-440). Native code still keeps its own
+machine types for what it computes (LN-382) and lays out the frame and
+static memory itself, as it should.
+
+Example (`lane ir day01.lane --start solve`, 2015 day 1):
+
+```
+  ; 14:5 start
+     11  %11 =    load L0                            : text[10000]          [load/array.char]  ; 14:49
+     12           each_start L3 %11                                         [each_start/array.char]  ; 14:49
+     13           counter_reset L4 -> 15                                    [counter_reset/void]  ; 14:5
+     14           counter_step L4                                           [counter_step/void]  ; 14:5
+     15  %15 =    each_test L3[L4]                   : flag                 [each_test/flag]  ; 14:28
+     16           jump_if_false -> 52 %15                                   [jump_if_false/flag]  ; 14:28
+     17           each_item L5 := L3[L4]                                    [each_item/void]  ; 14:28
+  ...
+  ; 16:13 assignment
+     22  %22 =    load L1                            : whole                [load/i64]  ; 16:31
+     23  %23 =    const 1                            : whole                [const/i64]  ; 16:48
+     24  %24 =    add %22 %23                        : whole                [add/i64]  {L1009 overflow omitted: the result is -9999 to 10001, inside 64 bits (`lane ranges`)}  ; 16:31
+     25           store L1 %24                                              [store/i64]  ; 16:13
+```
 
 ---
 

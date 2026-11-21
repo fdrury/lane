@@ -27,11 +27,23 @@ native code doesn't support it yet (L0701), and requires the same
 output, rendered errors, and exit status: native code is the VM's
 cross-check.
 
+The input is the Lane IR (`../ir/mod.rs`, design notes 13.11), lowered
+once from the checked program: the same instructions `lane run` executes
+and `lane taste` measures (`lane ir` prints them). The back end makes no
+lowering decision of its own: which checks are left out and why, the
+copies a for-each needs, restart counters, the compares of an `on`,
+which parameters take views with steps, constant sizes and values are
+all read from the IR. What is left to it is choosing a template for
+each tree of instructions (the IR's stack code read as triples), the
+frame and static-memory layout, and the encoding.
+
 | File | Role |
 |------|------|
-| `codegen.rs` | Static types and template code generation |
+| `codegen.rs` | Machine types, and the templates of values: expressions, arrays, records, calls |
+| `codegen/stmts.rs` | Functions and statements, walking the IR: declarations, assignments, contexts, returns |
+| `codegen/places.rs` | Paths (`a[i].b.c[j]`), views' bases and brackets, receivers, and constants, read from the IR |
 | `codegen/coll.rs` | Named text types, the text helpers, and collections |
-| `codegen/views.rs` | Views (R84): blocks, columns, and rows with steps of their own, and which parameters take steps |
+| `codegen/views.rs` | Views (R84): blocks, columns, and rows with steps of their own |
 | `codegen/io.rs` | The process built-ins (provisional, design notes 13.10) |
 | `codegen/holes.rs` | Text holes (LN-253): written part by part, or built as text of the literal's longest length |
 | `runtime.rs` | Support routines that don't depend on the system: buffered output, number printing, text helpers, error reports, the entry point |
@@ -157,7 +169,10 @@ Parameters have no initializer, so their type comes from the name alone
 its name gives. `_q`, `_r` and `_f` names are rejected (L0701), and so
 are nullable plain text and bit patterns (`__text_n`, `__bits8_n`: the
 VM stores into a null one without sizing it); a nullable named text
-type (`__wire_name_n`) has a size, so it is compiled.
+type (`__wire_name_n`) has a size, so it is compiled. Every value is in
+a numbered slot of the IR, which carries the slot's declared name (for
+what its unit implies) and its static type from the type table
+(`typed.rs`); each instruction's static type is in the IR too.
 
 ## Records, choices, and nullable values
 
@@ -388,20 +403,27 @@ One fixed template per operation, no optimisation (13.1):
   (callee: `[rbp + 16 + 8k]`), scalar results in rax, every register
   except rsp and rbp clobbered. Runtime routines use the Windows x64
   convention.
-- Contexts become jumps as in the VM: `restart` re-checks the arms,
-  `leave` jumps past the end. A for-each counts its position, and a
-  context whose `.restarts()` is read counts its passes (`restart`
-  increments the counter); any other context has no counter (R100,
-  certification.md D7). No jump is emitted after a branch that never
-  reaches its end (it returns, leaves, or restarts), nor to the very
-  next instruction. A for-each walks a copy of its array only
-  when the body could change the original (an assignment to it, or a
-  procedure call for module-level arrays); parameters never need one.
+- Contexts are jumps in the IR, laid out by the lowering for every
+  engine: `restart` re-checks the arms, `leave` jumps past the end. A
+  for-each counts its position, and a context whose `.restarts()` is
+  read counts its passes (`restart` increments the counter); any other
+  context has no counter (R100, certification.md D7). No jump follows a
+  branch that never reaches its end (it returns, leaves, or restarts),
+  nor goes to the very next instruction. A for-each walks a copy of its
+  array only when the lowering found the body could change the original
+  (an assignment to it, or a procedure call for module-level arrays);
+  parameters never need one. A for-each's test and its item compile as
+  one compare and jump, then the item's address (the counter stays in
+  rcx between them).
 - `on` compares the value with each branch's members but the last's:
-  the checker makes it exhaustive (L0811), and the back end checks the
-  same before relying on it, so the last branch is the fall-through and
-  nothing follows the branches. Nor does anything follow a function's
-  body: every path ends in `return` (L0504).
+  the checker makes it exhaustive (L0811), so the lowering makes the last
+  branch the fall-through with nothing after the branches. Nor does
+  anything follow a function's body: every path ends in `return`
+  (L0504), as the IR records.
+- A parameter's own checks and fits, which the VM makes on entry (a
+  character as text of one, a named text's length, an exact size), are
+  made by the caller here: the fits when every argument is known, the
+  sizes when compiling.
 - A function is emitted the first time it is needed (its result type is
   needed at the call), with a jump over it when that is in the middle of
   another function. Functions nobody calls are not compiled.
@@ -429,8 +451,8 @@ literals, L0834 (`scalars.rs`); any other is a build error here, with the
 VM's message. Both take it from the typing rules of the operators,
 storing and the built-ins (`types.rs`), pure functions of types that the
 tests check against the VM's own operators; nothing evaluates a sample
-value. Names are found by their symbols, and a declaration's type is
-read from the type table (`typed.rs`).
+value. Every name is a slot of the IR, and a declaration's type is its
+slot's static type.
 A length or size known when compiling not to fit (L1011, L0620, a
 literal beyond 64 bits) is still a compiled stop at the same point as
 the VM's, and the code after it is not compiled.
