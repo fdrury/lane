@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **125** | **86** | **27** | **82** | **4** | **324** |
+| **Total** | | **133** | **86** | **27** | **85** | **4** | **335** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -685,7 +685,7 @@ guard on `++`, `--`, `+=` and `-=`.
 
 #### LN-061: No guard form for outcomes
 - Status: open
-- Source: coreutils finding 4
+- Source: coreutils finding 4; coreutils third chunk (`sort`: `result is FAILED__WRITE_RESULT` is L0201)
 - Rules: R38, R91
 
 Each `write_file` takes ten lines of `on` when most callers only stop or
@@ -1711,7 +1711,7 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 `md5.liner:20,31` has no `requires`, so a long key traps on an index inside `message_bytes`. Fix: `requires key.size() + digits <= 55` (named), checked at call sites.
 
 #### LN-335: `head -x` reports an invalid number, not an invalid option
-- Status: open
+- Status: fixed (ed753df): an unknown option letter is GNU's "invalid option", GNU's other options are refused as not supported, and an unknown long option is "unrecognized"; `compare.sh` checks `-x`, `-yz`, `--bogus`, and an ambiguous `--v`
 - Source: Lane code review, 2026-11-20
 
 `coreutils/head.lane:115` treats every `-X` as a line count; GNU says "invalid option". `compare.sh` has no such case.
@@ -1729,14 +1729,14 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 2015 day 7's `example` reads the input file instead of an embedded example; 2016 day 5 computes each interesting digest twice; `assembunny.lane:108-115` holds an `on … null` right after a null guard, which is dead code the checker didn't flag (R100); stale comments say "text has no slices"; constants carry hand-counted sizes despite R109; lines up to 531 characters despite R117.
 
 #### LN-338: coreutils codes kinds and errors as integers, not choices
-- Status: open
+- Status: fixed in part (ed753df and the third chunk): `common.options` gives an `Option_Match` outcome (no -1 and -2), used by `cut`, `tail`, `head`, `uniq` and the new tools; `head`'s argument kinds are the choice `Head_Argument`, and `uniq`'s the shared `Argument_Kind`; the 14 new tools use choices and outcomes (`Key_Problem`, `Parsed_Key`, `Join_Step`, `Od_Kind`, `Sum_Option`, ...). Left: `cut`'s and `tr`'s failure codes and option positions
 - Source: Lane code review, 2026-11-20
 - Rules: R38, R80, R102
 
 `head`, `cut`, `tr` and `tail` use numbered argument kinds, option positions and failure codes; `options.liner` returns -1 and -2 sentinels; `coreutils.recipe` declares no choices. Fix: choices, choice-indexed tables, and an outcome for option lookup.
 
 #### LN-339: Duplicated code across AoC and coreutils
-- Status: open
+- Status: fixed in part (ed753df and the third chunk): `DASH__BYTE` and `same_bytes__flag` are in `common.bytes`, and `uniq` reads its long options with `common.options` (so `--cou` works, as in GNU); new shared modules serve the new tools (`common/tabs`, `lines`, `encodings`, `digests`, `sums`). Left: the AoC items, and the line loop each tool writes (LN-400)
 - Source: Lane code review, 2026-11-20
 - Rules: R26
 
@@ -1974,9 +1974,9 @@ settled.
 than 65,536 bytes. A proven build refuses it (L0872) as it refuses
 `read_file`, but there is nothing to use instead: no built-in gives an
 argument as an outcome. All 256 refused `argument` calls are in the
-coreutils, so no tool can pass `--proven` until there is one. Options:
-(a) an outcome, `ARGUMENT__ARGUMENT_RESULT gives (text__byte[65_536],
-size__count_i ...)` and `TOO_LONG__ARGUMENT_RESULT`; (b) arguments
+coreutils (and 278 more in its third chunk's 14 tools), so no tool can
+pass `--proven` until there is one. Options: (a) an outcome,
+`ARGUMENT__ARGUMENT_RESULT gives (text__byte[65_536], size__count_i ...)` and `TOO_LONG__ARGUMENT_RESULT`; (b) arguments
 declared with a maximum length where the start declares them (LN-240),
 checked once at entry as validation (R100).
 
@@ -3014,7 +3014,10 @@ Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
 - Rules: R5
 
 `sort`, `tsort` and `shuf` need temporary files and merging, under a
-no-heap rule.
+no-heap rule. `sort` now sorts in memory, up to 16 MiB and 1_048_576
+lines of static memory (about 40 MiB with its line tables), and beyond
+them stops with a message and status 2; the external merge is what is
+left.
 
 #### LN-182: Decimal numbers
 - Status: open
@@ -3045,6 +3048,161 @@ A held line, field or set is limited to what a tool declares (lines over
 - Source: coreutils status, "What the GNU test suite would take"
 
 GNU's tests check that both exist and exit 0.
+
+#### LN-400: A procedure can't fill its caller's buffer, so readers and writers can't be helpers
+- Status: open
+- Source: coreutils third chunk (`sort -o`, `comm`, `join`, `md5sum -c`)
+- Rules: R37, R53, 7.2; related LN-312, LN-015
+
+Parameters are read-only (R37), so a helper can't add bytes to a
+buffer its caller holds. `sort` first wrote `procedure
+buffered__count_i(file__count_i ..., buffer__byte[], held__count_i ...,
+bytes__byte[])`, which compiled and wrote zeros: the bytes were never
+copied in, and nothing can copy them. Returning the state instead
+(`reader := next_line(reader);`, a 64 KiB chunk and a 64 KiB line)
+copies it once per line, since the in-place rule of 7.2 covers only the
+collections' methods. So `comm` and `join` write their reading once,
+inline, and drive the rest as a state machine (`Join_Step`, 11 steps,
+with a pending-read flag); `common/sums` (`-c`) copies `uniq`'s
+chunk-and-line code by hand; and `sort` copies into its `-o` buffer in
+the caller. Suggested fix: (a) extend the in-place rule (LN-312) to
+`x := x.f(...)` for a user procedure or function whose result is its
+receiver's type, so state records update where they are; or (b)
+standard-library streams: a buffered writer and a line reader that keep
+each file's state and give a line as an outcome (R72).
+
+#### LN-401: A guarded statement's own value can't use what its guard proves
+- Status: open
+- Source: coreutils third chunk (`sort`)
+- Rules: R82, R91, R114
+
+`return FAILED__PARSED_KEY(ORDERING__KEY_PROBLEM, at__count_i +
+unsupported__count_ni) if unsupported__count_ni is not null;` is L0815
+("may be null"): the guard proves `unsupported__count_ni` present for the
+statements after it, but not inside the statement it guards. `sort`
+writes a one-arm context instead (`start context_unsupported if
+unsupported__count_ni is not null { return ...; } end
+context_unsupported`). Suggested fix: a guard `if C` proves C inside the
+statement it ends, as it does after it.
+
+#### LN-402: Clashes of case-insensitive names don't name the other declaration
+- Status: open
+- Source: coreutils third chunk (`sort`, `expand`, `split`)
+- Rules: R31, R73, R80; related LN-004
+
+Names ignore case, so `function key_limit__count_i(...)` clashes with
+`constant KEY_LIMIT__COUNT_I`, `procedure parsed__parsed_tabs(...)` with
+the member `PARSED__PARSED_TABS` of `Parsed_Tabs`, and `constant
+SIZE__PARSED_SIZE := ...` with the member `SIZE__PARSED_SIZE`. L0604
+("is already declared") points only at the second name, and says
+neither what it clashes with nor where; L0607 names the member, but the
+natural names for an outcome's value and its procedure are taken by its
+members. Suggested fix: name the other declaration and its line in
+L0604; give naming guidance for outcome members (`OK__PARSED_SIZE`) and
+results (verb-first procedures, `read_tabs__parsed_tabs`).
+
+#### LN-403: A fill value inside a procedure counts as a number in an expression
+- Status: open
+- Source: coreutils third chunk (`od`, `common/digests`)
+- Rules: R42, R108
+
+`constant OUTER__BYTE[4] := { all 0x20 };` is accepted at module level,
+but the same fill in a procedure, `variable text__byte[4] := { all 0x20
+};`, is L0851 ("`0x20` is a number in an expression: name it"), while
+`{ all 0x00 }` passes. `od` fills with `{ all 0x0 }` and writes its
+padding bytes in a loop; `common/digests` names a `SPACE__BYTE`.
+Suggested fix: a declaration's fill value is part of the declaration
+(R108 allows literals there), wherever the declaration is.
+
+#### LN-404: An outcome's payload names are shared by all its members
+- Status: open
+- Source: coreutils third chunk (`split`)
+- Rules: R38, R80
+
+`outcome Parsed_Size { SIZE__PARSED_SIZE gives (size__count_i ...,
+overflowed__flag), INVALID__PARSED_SIZE gives overflowed__flag, }` is
+L0829 ("`Parsed_Size` already gives `overflowed__flag`"), though each
+payload is read only in its own member's arm, so the two can't be
+confused. `split` renamed one `digits_overflowed__flag`. Suggested fix:
+scope payload names to their member, or say in L0829's help why they
+must differ.
+
+#### LN-405: Natively, a text literal can't be passed where bytes are expected
+- Status: open
+- Source: coreutils third chunk (`split`)
+- Rules: R21, notes 13.10 (bytes); related LN-119
+
+A text literal passed to a `name__byte[]` parameter runs on the VM, but
+`lane build` refuses it (L0701, "a character[0] ... holds a bits8
+pattern[]"), so `split` writes an empty byte view as `DASH__BYTE[first
+for 0]`. Suggested fix: accept an ASCII text literal where bytes are
+expected on every engine (the built-ins `write_output` and `write_file`
+already take text), or refuse it in `lane check` too, and give an empty
+byte array a literal.
+
+#### LN-406: No wide multiplication, so a product modulo N is slow and `factor` stops at 2^62
+- Status: open
+- Source: coreutils third chunk (`factor`)
+- Rules: R14, R86
+
+Every intermediate must fit 64 bits (R86), so `(a * b) mod m` for `m`
+near 2^62 can't be written: `factor` builds it by doubling and adding,
+62 steps a product, and refuses numbers over 2^62 - 1 (GNU factors any
+size). Suggested fix: a built-in `product_mod(a, b, m)` with a 128-bit
+intermediate, proved in range by its result (`0 to m - 1`), or a
+`bits64` widening multiply giving two words.
+
+#### LN-407: A call that gives a choice can't be compared with `==`
+- Status: open
+- Source: coreutils third chunk (`comm`)
+- Rules: R80, R81
+
+`start context_same if order__byte_order(a__byte, b__byte) ==
+SAME__BYTE_ORDER {` is L0810, "can't compare a `Byte_Order` choice with
+a `Byte_Order` choice", which contradicts itself: R80 allows `==` within
+one choice, and a constant holding the call's result compares fine.
+Suggested fix: allow `==` and `!=` on a call whose result is a choice,
+or at least say that the call is the problem.
+
+#### LN-408: Natively, a nullable proven present by a context can't be stored
+- Status: open
+- Source: coreutils third chunk (`comm`)
+- Rules: R82, R100; related LN-119
+
+In `start context_read if read__count_ni is not null { constant
+SIDE__COUNT_I := read__count_ni; ...`, `lane check` and the VM accept
+the store, but `lane build` gives L0701 ("can't hold this value").
+`comm` keeps a flag and a plain variable instead of a nullable.
+Suggested fix: narrow a value proven present natively, as the checker
+does.
+
+#### LN-409: A choice's outside names are written twice, with nothing to keep them in step
+- Status: open
+- Source: coreutils third chunk (`md5sum`, `sort`, `uniq`)
+- Rules: R80, R102; related LN-301, LN-338
+
+A tool's long options are a text of names for `common.options`
+(`LONG_NAMES__TEXT := "check ignore-missing quiet ..."`) beside a table
+from each position to a choice member (`LONG_OPTIONS__SUM_OPTION[12] := {
+CHECK__SUM_OPTION, ... }`) or to a letter (`sort`'s `LONG_LETTERS__TEXT
+:= "b????????k??n..."`), and nothing checks that the two stay in the same
+order. Suggested fix: a text encoding of a choice, as `exit_code` is a
+number encoding (R80, R122): `encoding long_name of Sum_Option {
+CHECK__SUM_OPTION is "check", ... }`, which `common.options` could read
+to give the member itself.
+
+#### LN-410: The VM stops on a fill assigned to an empty view
+- Status: open
+- Source: coreutils third chunk (`od` on `lane run`)
+- Rules: R84, R113; related LN-119
+
+`data__byte[first + AT__COUNT_I for width__count_i] := { all 0x0 };`
+runs natively for any width, but when `width__count_i` is 0 the VM stops
+with L1010, "cannot store a bit pattern where a array is held" (exit
+70), whose words don't fit the cause. `od` padded its last block this
+way, so every `od` run on the VM stopped; it now pads only a padding of
+some bytes. Suggested fix: a fill of an empty view stores nothing on
+every engine, and a differential test for it.
 
 ---
 

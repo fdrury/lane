@@ -215,7 +215,7 @@ meaning.
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853) and each call of a built-in that stops on an outside failure (L0872), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50); no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853) and each call of a built-in that stops on an outside failure (L0872), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50) in the Advent of Code and the first 21 coreutils tools (5.2a; the 14 later tools add 1,456 and 278); no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -965,7 +965,11 @@ it can't prove stays, and `--proven` refuses it (R115).
   306 calls, `argument` 256 (all in the coreutils, LN-360) and
   `read_file` 50 (one per `solve`). In all: Advent of Code 872 checks
   and 50 calls, coreutils 660 checks and 256 calls. No `solve` passes
-  yet (LN-221); the reasons left are LN-280 to LN-284.
+  yet (LN-221); the reasons left are LN-280 to LN-284. The coreutils'
+  third chunk (14 more tools, `sort` to `md5sum`) isn't in these
+  numbers: by the same command, summed over its tools, it keeps 1,456
+  checks and makes 278 `argument` calls, so none of its tools passes
+  either (LN-360).
 
 ### 5.3 Exact expressions and overflow (R14)
 
