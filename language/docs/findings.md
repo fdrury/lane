@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **86** | **77** | **21** | **62** | **3** | **249** |
+| **Total** | | **125** | **85** | **21** | **63** | **3** | **297** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1296,7 +1296,7 @@ returning: a function is pure (same inputs, same answer, no outside
 world); a procedure may have effects. Nim's `func` and `proc` work the
 same way; SPARK's functions are pure too.
 #### LN-220: Native code keeps overflow checks on constant positions
-- Status: open
+- Status: fixed (11f79d5, notes 5.2a): the operands' intervals prove `first + 1` and every other arithmetic whose result fits 64 bits, so its overflow check is left out
 - Source: R115 build (`--certified` counts)
 - Rules: R100, R99
 
@@ -1310,21 +1310,20 @@ compiling, as sizes already are (L0615).
 
 #### LN-221: No program passes a certified build yet
 - Status: open
-- Source: R115 build (`lane check --certified --start solve|main` on every Advent of Code day and coreutils tool)
+- Source: R115 build (`lane check --certified --start solve|main` on every Advent of Code day and coreutils tool); range-proof build (11f79d5)
 - Rules: R86, R100, R115
 
-0 of 50 Advent of Code days and 1 of 21 coreutils tools (`true`) pass.
-The 5,134 unproven checks, by kind: overflow 2,269 (44%, in 69 of the
-71 programs), bounds 1,374 (27%), range 586 (11%), file 350 (7%),
-division 131, argument position 115, length 94, full collection 62,
-text fits 52, precondition 45, bit width 39, shift 14, character code
-3. Overflow checks go only with proofs that results fit from the
-operands' ranges (R86); bounds checks with index ranges proven against
-array sizes (most indices are `first + i` with `i` ranged); file and
-argument checks are LN-223; full collections are LN-032; contracts
-LN-150. `false` failed on one check alone, `set_exit_status`'s range
-(listed as an argument position); since its status is its start's
-result, `range 1 to 1` (LN-197), it passes too.
+0 of 50 Advent of Code `solve` entry points and 2 of 21 coreutils tools
+(`true`, `false`) pass. Since the range proofs (notes 5.2a), 2,138 checks
+remain, from 5,214: overflow 54 (from 2,251), bounds 727 (from 1,415,
+argument positions included), range 526 (from 593), division 7 (from
+131), file 350, length 277, full collection 62, text fits 52,
+precondition 46, bit width 20, shift 14, character code 3. The most
+common reasons left: file checks (LN-223), stores wider than their
+destination (LN-281), whole-array lengths (LN-280), indices and views
+wider than their array (LN-282), sizes unknown when compiling (LN-283),
+and argument positions (LN-284). Full collections are LN-032; contracts
+LN-150.
 
 #### LN-222: A collection can't be emptied with `{}` by assignment
 - Status: fixed (R121, c120c6f): `q := {};` empties a queue, set, or map, which keeps its capacity, on every engine and natively; a fill or a list in an assignment is still refused (L0616)
@@ -1355,6 +1354,77 @@ built-ins that give outcomes (`open_file`, LN-167) and handles every
 failure; (b) checks at an entry point are listed as validation and
 allowed. Recommendation: (a), which keeps "certified" meaning no
 inserted stop at all.
+
+#### LN-280: Whole-array length checks are never proved
+- Status: open
+- Source: range-proof build (`lane check --certified` on every Advent of Code day and coreutils tool)
+- Rules: R100, R115
+
+277 of the 2,138 checks left are length checks (L1011): an array stored
+or passed whole, or a view stored into a place, compares two lengths
+when the program runs. The ranges know both sizes in most of them (two
+declared sizes, or a view's length interval against a declared size),
+but nothing proves the comparison yet. Proposed: prove it from the
+sizes' intervals (notes 5.2a), as an index is.
+
+#### LN-281: Stores wider than their destination's range
+- Status: open
+- Source: range-proof build
+- Rules: R22, R98, R100
+
+435 range checks (L1020) stay because the stored value's interval is
+wider than the destination's range, and 91 more because it has no
+bound (a value built from a length or a pass count with none). Mostly
+a counter stored one past
+its declared bound (`k__count_i + 1` may be 1 to 2147483648, but
+`k__count_i` holds 0 to 2147483647), and values passed to parameters,
+fields, and results with narrower ranges. The guard that keeps the
+value in range relates two variables (`k < n` with `n` a variable), or
+comes from the loop the store is in, which the intervals don't keep.
+Options: declare the ranges the program means (one past the bound
+where a counter reaches it), or relational facts between two variables
+(octagons; notes 5.2a, limits).
+
+#### LN-282: Indices and views wider than their array
+- Status: open
+- Source: range-proof build
+- Rules: R100
+
+313 bounds checks stay because an index's (or a view's start and
+length) interval is wider than the array, with no condition relating it
+to the array's length: 186 indices (`word_starts__count_i[first +
+word_count__count_i]`, with the count up to 11 in an array of 11), 18
+view starts, and 109 view ends (a start and a length that both vary, as
+`line__text[first + start__count_i for LENGTH__COUNT_I]`). The
+relational bound (notes 5.2a) proves one term against an array's length,
+with constant offsets only. Options: a view's start plus its length
+against the length as one fact; guards written as the analysis reads
+them.
+
+#### LN-283: Array sizes unknown when compiling
+- Status: open
+- Source: range-proof build
+- Rules: R43, R100
+
+253 bounds checks stay because the array's size isn't known when
+compiling: views of `argument(k)` (its length is known only as 0 to
+65,536), array parameters of a module's public functions (their callers
+are outside the module, so their sizes aren't merged from calls), and
+views passed on. Options: `requires xs.length >= N` on a public
+function, assumed inside it and checked at each call as SPARK does; a
+relation for `argument(k)`'s length while `k` isn't stored.
+
+#### LN-284: Argument positions not proved below `argument_count()`
+- Status: open
+- Source: range-proof build
+- Rules: R100; notes 13.10
+
+156 argument position checks (L1001) stay: `argument(k)` with `k` a
+parameter (`argument_kind__count_i(position__count_i)`), or a loop
+counter whose `k < argument_count()` a store on a path that falls
+through ended (`k++` in an inner arm). Options: `requires k <
+argument_count()` on the helpers, assumed inside them; keeping a fact
+across a store that only moves the counter toward its bound.
 
 #### LN-260: The start's name changes with its result
 - Status: fixed (c120c6f): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery naming each start (R45) is still to come. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
