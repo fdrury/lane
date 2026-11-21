@@ -1582,7 +1582,7 @@ Parnas's information hiding and Ada's private types: representation and unit liv
 `x := x.add(...)` runs in place by an optimisation the source doesn't show, so stack and timing claims rest on something hidden. Recommendation: make a checked `x := f(x)` in-place form part of the semantics.
 
 #### LN-313: A module's meaning depends on context outside it
-- Status: decided in part (owner, 2026-11-20): units from different modules are different units unless declared equal; formats travel with units. Open: two libraries needing different versions of a third
+- Status: decided (owner, 2026-11-21): see LN-470 for two versions of one library
 - Source: language-design review (literature), 2026-11-20
 - Rules: R26, R53; related LN-237, LN-249
 
@@ -2041,7 +2041,7 @@ array as rows and has no shape for an empty one; native code has every
 length. Fix: every engine carries each dimension's length.
 
 #### LN-372: A function over arrays is written for one set of dimension names
-- Status: decision needed
+- Status: decided in principle (owner, 2026-11-21): a function may be called with an array whose dimension names differ, but the mapping is written explicitly in the call; syntax open (LN-475)
 - Source: LN-074 build
 - Rules: R16, R56, R75
 
@@ -2076,7 +2076,7 @@ characters (72 of their originals already were), such as
 exists they are left as written.
 
 #### LN-390: A unit conversion writes two expressions side by side
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): a conversion is written `unit feet equals 381/1250 * metres;`
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R25, R96; related LN-326, LN-370
 
@@ -2169,7 +2169,7 @@ languages may still peek, since they only choose a message), so that
 stage 1 can use the table-driven parser LN-326 recommends.
 
 #### LN-380: Most certain type errors still wait for run time
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): a name with no unit is a compile error
 - Source: LN-320 build
 - Rules: R100; related LN-320
 
@@ -2228,6 +2228,54 @@ its items are renamed). The analysis is the same each time, but the
 lowerings after it don't keep the table up to date. Fix: give range
 checks and starting values their node and type as they are made, and
 merge the modules' tables.
+
+#### LN-470: Two versions of one library: the compiler refuses, and a vendored copy resolves it
+- Status: decided
+- Source: owner, 2026-11-21
+- Rules: R26, R119; related LN-313
+
+npm-style coexistence, but never silent. When two libraries need different versions of a third, the compiler stops and tells the developer to find versions with compatible dependencies. In a pinch the developer opens one library and changes its dependency version. A second copy of a library goes under a different folder name and is imported `as` a different name, so its types are visibly different from the first copy's. The docs must walk developers through this.
+
+#### LN-471: `count` is not built in; the docs recommend it for a unitless value
+- Status: decision needed
+- Source: owner, 2026-11-21
+- Rules: R96; related LN-317
+
+Like C's `int i`, `count` is a name the docs suggest, not a type the language ships. Open: built-ins that return a plain number (`.size()`, `find`, `index_of`, `restarts()`, `character_code`) need some unit. Options: a unit named in the language's own recipe, as `exit_status` once was; or each project declares a dimensionless unit and built-ins use it.
+
+#### LN-472: Showcase programs queue; Advent of Code and coreutils paused
+- Status: decided
+- Source: owner, 2026-11-21
+
+Paused to save effort: Advent of Code (2015 and 2016 done) and coreutils (48 tools). Queue, in no order: Tokeneer (the public SPARK case study), a PID controller, a Kalman filter, CAN frame decoding, a state machine, a ring buffer and CRC, a Computer Language Benchmarks Game subset (n-body, spectral-norm, mandelbrot, fannkuch-redux, fasta), Rosetta Code tasks, Project Euler.
+
+#### LN-473: Library and module wording
+- Status: decision needed
+- Source: owner, 2026-11-21
+- Rules: R26, R43
+
+Today a module is one `.lane` and `.liner` pair, and `use lib` names something published and pinned by the bakery. Options: keep both words (module = one pair, library = a published set of modules), or use one word. Either way a library's own name must not contain `lib` or `library`, and the `use lib` keyword may need a new word.
+
+#### LN-474: Nesting depth counts nesting, not the length of a chain
+- Status: decided
+- Source: owner, 2026-11-21
+- Rules: R14
+
+A real nesting level (parentheses, blocks) beyond the limit means split the expression into named intermediates. A chain of one associative operator (`a + b + c + …`) is flat, so it should not count as nesting; generated code with a long sum is the case that could need it. Fix the parser to count only real nesting.
+
+#### LN-475: Syntax for mapping dimension names in a call
+- Status: decision needed
+- Source: owner, 2026-11-21
+- Rules: R56; related LN-372
+
+Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
+
+#### LN-476: Regular expressions
+- Status: decision needed
+- Source: owner, 2026-11-21
+- Rules: related LN-180
+
+Needed for `expr :`, and later `grep` and `sed`. Safety constraints: a non-backtracking matcher (no exponential time) with memory bounded by the pattern, patterns known when compiling checked then. Owner to choose the comparison semantics. Options: POSIX basic and extended syntax (GNU compatibility), or a smaller Lane-own pattern syntax.
 
 ## Compiler and checker
 
