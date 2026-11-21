@@ -3157,6 +3157,17 @@ receiver's type, so state records update where they are; or (b)
 standard-library streams: a buffered writer and a line reader that keep
 each file's state and give a line as an outcome (R72).
 
+The fourth chunk adds more (LN-450 on): `pr` turns GNU's
+`getc`/`ungetc` loops into a 9-state machine (`Pr_Step`) with its
+refills inline; `fmt`, whose fmt.c reads bytes in four functions, into
+one procedure that feeds each byte to 8 states in 3 phases
+(`Fmt_State`, `Fmt_Phase`); `tsort` keeps Knuth's balanced-tree
+insertion (about 150 lines) inline in its byte loop, since it changes
+nine arrays its caller holds and returning them would copy about 40 MB
+per token; and a BLAKE2b mix written as a function giving back the 16
+working words made `b2sum` take 6.1 s for 50 MB, against 2.0 s inline
+(GNU: 0.07 s).
+
 #### LN-401: A guarded statement's own value can't use what its guard proves
 - Status: open
 - Source: coreutils third chunk (`sort`)
@@ -3186,6 +3197,13 @@ natural names for an outcome's value and its procedure are taken by its
 members. Suggested fix: name the other declaration and its line in
 L0604; give naming guidance for outcome members (`OK__PARSED_SIZE`) and
 results (verb-first procedures, `read_tabs__parsed_tabs`).
+
+The fourth chunk meets it again: `block_bytes__count_i` and
+`BLOCK_BYTES__COUNT_I`, `wide__flag` and `WIDE__FLAG`,
+`line_cost__count_i` and `LINE_COST__COUNT_I`, and a constant
+`BITS__TAG_BITS` against the member of that name; `expr` and `test` meet
+LN-004 nine times (a function and the constant holding its result,
+`inner__flag` and `INNER__FLAG`).
 
 #### LN-403: A fill value inside a procedure counts as a number in an expression
 - Status: open
@@ -3268,6 +3286,11 @@ constant initialized from a nullable proven present by a guard or an
 fill (`{ all n__count_ni }`, "fill values are single values"); 175 of
 10,000 programs aren't built natively for these.
 
+`pr` meets it on a record's field: inside a `not null` arm,
+`Options__Pr_Options.page_length__count_i := VALUE__COUNT_NI;` is L0701
+natively, even when the nullable is a constant; assigning it to a plain
+variable first builds.
+
 #### LN-409: A choice's outside names are written twice, with nothing to keep them in step
 - Status: open
 - Source: coreutils third chunk (`md5sum`, `sort`, `uniq`)
@@ -3300,6 +3323,158 @@ The random programs (LN-430 on) find it too, as a VM stop where native
 code goes on (16 of 10,000 programs, among them seeds 135, 958 and
 961):
 `g__count_i[row: first for 3, col: first for 0] := { all 0 };`.
+
+#### LN-450: Every text literal has holes, even a constant used as data
+- Status: open
+- Source: coreutils fourth chunk (`basenc`)
+- Rules: R21, R120 (10.3)
+
+Z85's alphabet holds `{` and `}`, but a constant holding it,
+`"...()[]{}@%$#"`, is L0115 ("an empty hole `{}`"): every text literal
+is read for holes, so `common/encodings` writes `"...()[]{{}}@%$#"`,
+which reads wrong as data and has to be counted by hand where it is
+indexed. Holes matter only where a text is formatted for output.
+Suggested fix: holes only in a literal that is written (`write_output`,
+`write_error`) or marked for formatting, or a raw literal for data.
+
+#### LN-451: A constant can't be declared after statements
+- Status: open
+- Source: coreutils fourth chunk (`basenc`, `seq`)
+- Rules: R97, R112; related LN-013, LN-344
+
+`constant GOT__COUNT_I := decoded__decoded_group.count__count_i;` after
+a call in the same block is L0627, so `common/encodings` declares
+`variable got__count_i range 0 to 5;` at the top of the block (R112) and
+assigns it later, which loses the constant and repeats the range; `seq`
+opens a context only to declare what follows its zero-increment check
+(LN-344). Suggested fix: a `constant` anywhere before its first use in
+its block, or `constant X;` assigned once later (R112 for constants).
+
+#### LN-452: Natively, a function's returns must have one form
+- Status: open
+- Source: coreutils fourth chunk (`b2sum`, `numfmt`)
+- Rules: R61, R109; related LN-119, LN-405
+
+`function names__text(sized__flag) { return B__TEXT if sized__flag;
+return A__TEXT; }` passes `lane check` and runs on the VM, but `lane
+build` gives L0701 ("returns a character[4] here but a character[11]
+elsewhere"); `common/sums` keeps one long-options text for every digest
+tool instead, with `b2sum`'s `length` last. Likewise a function giving a
+byte can't `return 0x00;` beside other returns (L0701, "returns a
+bit-pattern literal here but a bits8 pattern elsewhere"); `numfmt`
+writes `return to_byte(0);`. Suggested fix: a text result is a view on
+every engine, and a bit literal takes the type of the function's
+result; or refuse both in `lane check` in the same words.
+
+#### LN-453: R117 doesn't say where a signature, an index, or an argument list breaks
+- Status: open
+- Source: coreutils fourth chunk (`expr`, `test`, `fmt`, `pr`, `printf`, `seq`, `numfmt`)
+- Rules: R117; related LN-422
+
+The fourth chunk's tools keep to 90 columns by hand, and about 600
+lines had to be broken (180 in `expr` and `test`, 140 in `printf` and
+`seq`, 130 in `fmt`, 40 in `pr`). With long names, deep nesting (`fmt`'s
+machine is six contexts deep), and record fields
+(`Options__Pr_Options.body_lines__count_i`,
+`Options__Numfmt_Options.invalid__numfmt_invalid`; `numfmt` had 261
+lines over 90 columns, broken by a throwaway script), most breaks fall
+where R117
+says nothing: in a signature before `range`, in a view before `for`,
+before or after `:=` (the tools do both), after `(` or `[`
+(`held__fmt_paragraph.periods__flag[` then `first + COUNT__COUNT_I]`),
+and between arguments. Suggested fix: name these break points in R117
+for Tin, as LN-422 asks for `.`; or a short local alias for a field or a
+view; and move Tin up, since every author breaks lines differently.
+
+#### LN-454: An exhaustive `on` makes a helper handle members it never receives
+- Status: open
+- Source: coreutils fourth chunk (`fmt`)
+- Rules: R38, R100
+
+`refused_width__fmt_status(parsed__parsed_width)` is called only for a
+refused width, but its `on` must still have an arm for
+`WIDTH__PARSED_WIDTH`, which can't arrive: dead code, which R100 forbids
+in spirit. Suggested fix: a parameter typed as a subset of an outcome's
+members, or a `requires` that the checker uses to drop the arm.
+
+#### LN-455: `xor` on a flag field still passes `lane check`
+- Status: open
+- Source: coreutils fourth chunk (`test`)
+- Rules: R63, R100; L0834, L1010; related LN-144
+
+LN-144 made `xor` on two flags L0834 when checking, but
+`read__test_value.value__flag xor negate__flag` (a record's field and a
+local) checks clean, then stops `lane run` with L1010 ("`xor` needs bit
+patterns, found a condition"); two local flag constants do get L0834.
+`test` writes `!=`. Suggested fix: decide LN-144 (a); until then, base
+L0834 on the operands' types, so every `xor` of flags is caught.
+
+#### LN-456: Recursive grammars become hand-written stack machines
+- Status: open
+- Source: coreutils fourth chunk (`expr`, `test`)
+- Rules: R5; notes 6.1b
+
+GNU's `expr` parses with eight small mutually recursive functions
+(`eval`, `eval1` to `eval7`) and `test` with five; with no recursion
+(R5) they became explicit stack machines of about 230 and 130 lines,
+with a depth limit (16384), the hardest new code to review. Suggested
+fix: document the pattern in 6.1b (a stack of pending operators and a
+state per level of the grammar) with these two tools as the worked
+example, and consider a library for operator-precedence parsing.
+
+#### LN-457: A null guard is dropped in a whole context that assigns the nullable later
+- Status: open
+- Source: coreutils fourth chunk (`seq`)
+- Rules: R82; related LN-087
+
+`return ... if seen__count_ni is null;`, then `start context_x if c {
+kept := seen__count_ni; seen__count_ni := f(); ... }` is L0815 at `kept
+:= seen__count_ni`, though the context never restarts and the
+assignment comes after the read. Suggested fix: drop the proof only
+from the assignment on, or, for a context that restarts, at the
+restart.
+
+#### LN-458: `range ?` can't bound a counter whose context starts on an `or`
+- Status: open
+- Source: coreutils fourth chunk (`seq`)
+- Rules: R98
+
+`start context_walk if ((step > 0) and (at <= last)) or ((step < 0) and
+(at >= last))`, with `at := at + step` inside, gives L0723 for
+`variable at__count_i range ?;`, while two contexts, one per direction,
+are accepted (`seq` keeps two). Suggested fix: bound the counter when
+every disjunct bounds it.
+
+#### LN-459: No unsigned or wide 64-bit arithmetic
+- Status: open
+- Source: coreutils fourth chunk (`printf`, `numfmt`; `od` before them)
+- Rules: R63, R86, R116; related LN-182, LN-406
+
+`printf %u` and `%x` of a negative number write it modulo 2^64 (up to
+18446744073709551615), past every whole-number range (R86), and
+`bits64` has no `<` or `/` (R63), so `common/formats` keeps the value
+as two 32-bit halves and divides by hand, as `od` already does.
+`numfmt` goes further: GNU computes in C's 80-bit `long double`,
+whose rounding shows (`--to=iec 3804640965202595021` is `3.3E`, where
+exact arithmetic gives `3.4E`), so about 700 of its 2500 lines are a
+wide-number and soft-float layer on 16-bit limbs that repeats each of
+GNU's `long double` steps; even the planned `_f` floats (R116) wouldn't
+reproduce them. Suggested fix: unsigned comparison and division on
+`bits64` and a widening multiply giving two words (LN-406), or a
+standard-library wide-number module, and built-ins writing a bit
+pattern in decimal or hex.
+
+#### LN-460: A view can't be chosen by a condition
+- Status: open
+- Source: coreutils fourth chunk (`numfmt`)
+- Rules: R84
+
+A view is read where it is written (R84), so a constant can't hold
+"the rest of the suffix, or else the rest of the line" for the code
+after it: `field__numfmt_status` calls `number__numfmt_status` twice,
+once in each arm, with the two views. Suggested fix: a constant that
+holds a view for the rest of its block (the view's array outlives it),
+or a conditional view expression.
 
 ---
 
