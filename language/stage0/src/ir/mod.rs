@@ -32,7 +32,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{BinOp, OnLabel, Rounding};
+use crate::ast::{BinOp, Name, OnLabel, OrderSpec, Rounding};
 use crate::builtins::Method;
 use crate::collections::Spec;
 use crate::span::Span;
@@ -40,6 +40,7 @@ use crate::taster::CheckKind;
 use crate::types::Type;
 use crate::value::{RecordInfo, Value};
 
+mod analysis;
 mod lower;
 mod print;
 
@@ -96,8 +97,12 @@ pub enum PStep {
 pub enum Op {
     /// Drop the top value (`null := f(...);`).
     Pop,
-    /// Pop a value; push whether it is `null`.
-    IsNull,
+    /// Pop a value; push whether it is `null` (`true`: whether it isn't).
+    IsNull(bool),
+    /// Push the first position, 0 (R99).
+    First,
+    /// Pop a length; push the last position, one less (R99).
+    Last,
     /// Pop the field values of a record literal (in the literal's order)
     /// and push the record: (record type, layout).
     MakeRecord(u32, u32),
@@ -111,8 +116,6 @@ pub enum Op {
     PathTop(u32),
     /// Pop the path's indices, then the value; store it at the path.
     StorePath(Slot, u32),
-    /// Pop a value; push whether a label of the set matches (`on`).
-    Match(u32),
     Const(u32),
     Load(Slot),
     Store(Slot),
@@ -200,8 +203,6 @@ pub enum Op {
     /// of path `paths[id]`, then a value; write the value into that view
     /// of the array at the path from the slot (R84, R113).
     ViewStore(Slot, u32, u32),
-    /// Pop an array or collection; push the items a for-each visits.
-    Items,
     /// Pop the values of `holes[id]`'s holes (in order); push the text
     /// they make (LN-253).
     Holes(u32),
@@ -210,6 +211,27 @@ pub enum Op {
     /// Pop a value; push it back after checking it against the range
     /// `ranges[id]` (R22, L1020).
     RangeCheck(u32),
+    /// A context's restart counter (local slot) starts at 0, then jump to
+    /// the context's arms (R77).
+    CounterReset(u32, u32),
+    /// `restart` lands here: the counter (local slot) counts one more.
+    CounterStep(u32),
+    /// Pop the array or collection a for-each walks; its items (in order,
+    /// R92) go to the local slot. With `true`, the body may change the
+    /// original, so the walk must see a copy taken now (the VM's items
+    /// always are one).
+    EachStart(u32, bool),
+    /// Push whether the for-each's items (first local) have one at the
+    /// position its counter (second) holds (R76).
+    EachTest(u32, u32),
+    /// The for-each's item (third local) is the item of the items (first)
+    /// at the counter's position (second).
+    EachItem(u32, u32, u32),
+    /// Pop the value an `on` chooses by (R81) into the local slot.
+    OnValue(u32),
+    /// Jump to the target if the label set (one label) matches the `on`
+    /// value in the local slot.
+    OnTest(u32, u32, u32),
     // Coverage probes (`probes.rs`, `lane taste`): each counts, or reads
     // the flag on top of the stack, and changes nothing else.
     /// Statement `n` runs.
@@ -222,9 +244,9 @@ pub enum Op {
     CovDecide(u32),
     /// For-each branch point `n`: "next item?" on top.
     CovForEach(u32),
-    /// Pop the value of an `on`; count which label of label set `set`
-    /// matched, for `on` probe `n`: (n, set).
-    CovOn(u32, u32),
+    /// Count which label of label set `set` the `on` value in the local
+    /// slot matched, for `on` probe `n`: (n, set, slot).
+    CovOn(u32, u32, u32),
     /// The next instruction is inserted check `n`.
     CovSite(u32),
 }
@@ -247,7 +269,12 @@ impl Op {
     /// The jump target, if this instruction can jump.
     pub fn target(&self) -> Option<u32> {
         match self {
-            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => Some(*t),
+            Op::Jump(t)
+            | Op::JumpIfFalse(t)
+            | Op::JumpIfTrue(t)
+            | Op::LogicStart(_, t)
+            | Op::CounterReset(_, t)
+            | Op::OnTest(_, _, t) => Some(*t),
             _ => None,
         }
     }
@@ -275,8 +302,63 @@ pub struct FuncInfo {
     /// Whether it gives a value (every function; a procedure with a unit).
     pub gives: bool,
     pub span: Span,
-    /// Each local slot's name (as written) and static type.
-    pub locals: Vec<(String, Type)>,
+    /// Each local slot: its parameters first.
+    pub locals: Vec<SlotInfo>,
+    /// Its name, whose unit gives a record or nullable result its type.
+    pub fname: Name,
+    /// Its result, as `ensures` names it.
+    pub result: Option<Name>,
+    /// It has `requires` or `ensures`: a failed one names the call's line.
+    pub has_contracts: bool,
+    pub has_ensures: bool,
+    /// Where its body starts, after the entry checks and preconditions.
+    pub body: u32,
+}
+
+/// A named value's slot: its name (whose unit gives its type, R1), its
+/// static type, and what its declaration says.
+#[derive(Debug, Clone)]
+pub struct SlotInfo {
+    pub name: Name,
+    pub ty: Type,
+    /// Each array size: its value, when it is a constant (a parameter's
+    /// `[]` has none).
+    pub dims: Vec<Option<i128>>,
+    /// Declared with no value (R112): never read before it is assigned.
+    pub no_value: bool,
+    /// A whole-number constant's value.
+    pub konst: Option<i128>,
+    /// A set's own order (R103).
+    pub order: Option<OrderSpec>,
+    /// A parameter or a for-each item: never assigned.
+    pub read_only: bool,
+}
+
+impl SlotInfo {
+    /// A slot the lowering makes for itself (a counter, an `on` value).
+    pub fn internal(text: &str, ty: Type) -> SlotInfo {
+        SlotInfo {
+            name: Name {
+                text: text.to_string(),
+                norm: text.to_ascii_lowercase(),
+                span: Span::default(),
+                id: crate::ast::NodeId::NONE,
+            },
+            ty,
+            dims: Vec::new(),
+            no_value: false,
+            konst: None,
+            order: None,
+            read_only: false,
+        }
+    }
+}
+
+/// A record type (R79): its name and each field's name and array sizes.
+#[derive(Debug, Clone)]
+pub struct RecordType {
+    pub name: Name,
+    pub fields: Vec<(Name, Vec<Option<u64>>)>,
 }
 
 /// What became of a run-time check (R100): emitted, or left out because
@@ -348,8 +430,14 @@ pub struct Program {
     pub ranges: Vec<RangeSpec>,
     pub holes: Vec<HoleSpec>,
     pub globals: u32,
-    /// Each module-level value's name and static type.
-    pub global_names: Vec<(String, Type)>,
+    /// Each module-level value.
+    pub global_names: Vec<SlotInfo>,
+    /// Every record type, in declaration order.
+    pub record_types: Vec<RecordType>,
+    /// Every choice (R80): its name and members, in order.
+    pub choices: Vec<(Name, Vec<Name>)>,
+    /// Every named text type (R95) and its length.
+    pub text_types: Vec<(Name, u32)>,
     /// Code that initializes the globals; ends with `Return`.
     pub init_entry: u32,
     pub init_end: u32,
@@ -357,6 +445,22 @@ pub struct Program {
     pub sites: Vec<Site>,
     /// Every statement, in instruction order of its start.
     pub stmts: Vec<StmtMark>,
+    /// Every block of statements: the instructions `start..end`.
+    pub blocks: Vec<(u32, u32)>,
+    /// What the lowering left out because it can never run (R100), in
+    /// instruction order: recorded before instruction `at`.
+    pub omitted: Vec<Omission>,
+}
+
+/// Code left out because it can never run (R100): a restart counter
+/// nothing reads, the compare of an `on`'s last branch, the stop at the
+/// end of a function every path of which returns.
+#[derive(Debug, Clone)]
+pub struct Omission {
+    pub at: u32,
+    pub what: &'static str,
+    pub span: Span,
+    pub reason: String,
 }
 
 impl Program {
@@ -384,15 +488,14 @@ impl Program {
         };
         match &self.code[at as usize] {
             Op::Pop => (1, false),
-            Op::IsNull | Op::Not | Op::Negate | Op::Items | Op::Convert(_) | Op::RangeCheck(_) => {
-                (1, true)
-            }
+            Op::IsNull(_) | Op::Not | Op::Negate | Op::Convert(_) | Op::RangeCheck(_) => (1, true),
+            Op::First => (0, true),
+            Op::Last => (1, true),
             Op::MakeRecord(_, layout) => (self.layouts[*layout as usize].len(), true),
             Op::Fit(info) => (1 + info.sizes as usize, true),
             Op::LoadPath(_, p) => (path_indices(*p), true),
             Op::PathTop(p) => (path_indices(*p) + 1, true),
             Op::StorePath(_, p) => (path_indices(*p) + 1, false),
-            Op::Match(_) => (1, true),
             Op::Const(_) | Op::Load(_) => (0, true),
             Op::Store(_) | Op::Set(_) => (1, false),
             Op::Declare(_, info) => (1 + info.sizes as usize, false),
@@ -439,8 +542,14 @@ impl Program {
                     .count(),
                 true,
             ),
-            Op::CovOn(..) => (1, false),
-            Op::CovStmt(_)
+            Op::CounterReset(..) | Op::CounterStep(_) => (0, false),
+            Op::EachStart(..) => (1, false),
+            Op::EachTest(..) => (0, true),
+            Op::EachItem(..) => (0, false),
+            Op::OnValue(_) => (1, false),
+            Op::OnTest(..) => (0, false),
+            Op::CovOn(..)
+            | Op::CovStmt(_)
             | Op::CovEntry(_)
             | Op::CovCond(_)
             | Op::CovDecide(_)
@@ -458,20 +567,9 @@ impl Program {
         let mut out = vec![Vec::new(); (end - start) as usize];
         let mut stack: Vec<u32> = Vec::new();
         for at in start..end {
-            let op = &self.code[at as usize];
-            if let Op::CovOn(..) = op {
-                // Reads a value pushed for it alone.
-                if let Some(v) = stack.pop() {
-                    out[(at - start) as usize].push(v);
-                }
-                continue;
-            }
             let (pops, pushes) = self.effect(at);
             let from = stack.len().saturating_sub(pops);
             out[(at - start) as usize] = stack.split_off(from);
-            if let Op::LogicEnd(_) = op {
-                // `LogicStart` left the left operand.
-            }
             if pushes {
                 stack.push(at);
             }
@@ -499,10 +597,7 @@ impl Program {
                     (None, None) => 0,
                 };
                 let op = &self.code[at as usize];
-                let (pops, pushes) = match op {
-                    Op::CovOn(..) => (1, false),
-                    _ => self.effect(at),
-                };
+                let (pops, pushes) = self.effect(at);
                 if pops > here {
                     return Err(format!("{at}: pops {pops} of {here}"));
                 }
@@ -523,9 +618,12 @@ impl Program {
                     at_target.insert(t, d);
                 }
                 depth = match op {
-                    Op::Jump(_) | Op::Return | Op::ReturnValue | Op::Fail(_) | Op::FallOff(_) => {
-                        None
-                    }
+                    Op::Jump(_)
+                    | Op::CounterReset(..)
+                    | Op::Return
+                    | Op::ReturnValue
+                    | Op::Fail(_)
+                    | Op::FallOff(_) => None,
                     _ => Some(after),
                 };
             }
@@ -575,13 +673,15 @@ pub fn builtin_gives(b: Builtin) -> bool {
 pub fn opcode(op: &Op) -> &'static str {
     match op {
         Op::Pop => "pop",
-        Op::IsNull => "is_null",
+        Op::IsNull(false) => "is_null",
+        Op::IsNull(true) => "is_not_null",
+        Op::First => "first",
+        Op::Last => "last",
         Op::MakeRecord(..) => "record",
         Op::Fit(_) => "fit",
         Op::LoadPath(..) => "load_path",
         Op::PathTop(_) => "path",
         Op::StorePath(..) => "store_path",
-        Op::Match(_) => "match",
         Op::Const(_) => "const",
         Op::Load(_) => "load",
         Op::Store(_) => "store",
@@ -624,10 +724,16 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::MethodTop(..) => "method",
         Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => "view",
         Op::ViewStore(..) => "store_view",
-        Op::Items => "items",
         Op::Holes(_) => "holes",
         Op::Convert(_) => "convert",
         Op::RangeCheck(_) => "range_check",
+        Op::CounterReset(..) => "counter_reset",
+        Op::CounterStep(_) => "counter_step",
+        Op::EachStart(..) => "each_start",
+        Op::EachTest(..) => "each_test",
+        Op::EachItem(..) => "each_item",
+        Op::OnValue(_) => "on_value",
+        Op::OnTest(..) => "on_test",
         Op::CovStmt(_) => "probe_statement",
         Op::CovEntry(_) => "probe_entry",
         Op::CovCond(_) => "probe_condition",

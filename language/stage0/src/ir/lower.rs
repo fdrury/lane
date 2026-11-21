@@ -12,7 +12,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::{
-    Builtin, CutKind, Decision, DeclInfo, Failure, FuncInfo, Op, PStep, Site, Slot, StmtMark,
+    Builtin, CutKind, Decision, DeclInfo, Failure, FuncInfo, Op, PStep, Site, Slot, SlotInfo,
+    StmtMark,
 };
 use crate::ast::*;
 use crate::builtins::Method;
@@ -29,6 +30,8 @@ use crate::value::{bits_width, program_types, RecordInfo, Value};
 mod probes;
 
 type Ir = super::Program;
+
+use super::analysis;
 
 struct ContextLabel {
     name: String,
@@ -51,7 +54,7 @@ struct Compiler<'p> {
     locals: HashMap<SymbolId, u32>,
     next_local: u32,
     /// The names and types of the function's local slots so far.
-    local_names: Vec<(String, Type)>,
+    local_names: Vec<SlotInfo>,
     contexts: Vec<ContextLabel>,
     /// For `return` in the function being compiled: (result slot, ensures).
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
@@ -112,7 +115,12 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             init_entry: 0,
             init_end: 0,
             sites: Vec::new(),
+            record_types: Vec::new(),
+            choices: Vec::new(),
+            text_types: Vec::new(),
             stmts: Vec::new(),
+            blocks: Vec::new(),
+            omitted: Vec::new(),
         },
         table: &program.typed,
         proofs: &program.ranges,
@@ -155,7 +163,46 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 gives: f.result.is_some(),
                 span: f.name.span,
                 locals: Vec::new(),
+                fname: f.name.clone(),
+                result: f.result.clone(),
+                has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
+                has_ensures: !f.ensures.is_empty(),
+                body: 0,
             });
+        }
+    }
+    // The types the program declares, as native code lays them out.
+    for item in &program.items {
+        match item {
+            Item::Record(r) => {
+                let fields = r
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        let dims = f
+                            .dims
+                            .iter()
+                            .map(|d| match &d.kind {
+                                ExprKind::Int(s) => s.parse::<u64>().ok(),
+                                _ => None,
+                            })
+                            .collect();
+                        (f.name.clone(), dims)
+                    })
+                    .collect();
+                c.ir.record_types.push(super::RecordType {
+                    name: r.name.clone(),
+                    fields,
+                });
+            }
+            Item::Choice(ch) => c.ir.choices.push((ch.name.clone(), ch.members.clone())),
+            Item::TextType(t) => {
+                if let ExprKind::Int(s) = &t.size.kind {
+                    c.ir.text_types
+                        .push((t.name.clone(), s.parse().unwrap_or(1)));
+                }
+            }
+            _ => {}
         }
     }
     // Global initialization code.
@@ -164,8 +211,8 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         if let Item::Decl(d) = item {
             let slot = c.ir.globals;
             c.ir.globals += 1;
-            let ty = c.decl_type(&d.name);
-            c.ir.global_names.push((d.name.text.clone(), ty));
+            let info = c.decl_info(d);
+            c.ir.global_names.push(info);
             let mark = c.stmt_start(d.span, "declaration");
             c.cov_global(d);
             c.decl(d, Slot::Global(slot));
@@ -299,7 +346,7 @@ impl Compiler<'_> {
         let ends: Vec<(u32, u32, Vec<Type>)> =
             std::iter::once((self.ir.init_entry, self.ir.init_end, Vec::new()))
                 .chain(self.ir.funcs.iter().map(|f| {
-                    let locals = f.locals.iter().map(|(_, t)| t.clone()).collect();
+                    let locals = f.locals.iter().map(|s| s.ty.clone()).collect();
                     (f.entry, f.end, locals)
                 }))
                 .collect();
@@ -325,20 +372,20 @@ impl Compiler<'_> {
         };
         let slot = |s: &Slot| match s {
             Slot::Local(k) => locals.get(*k as usize).cloned().unwrap_or(Type::Unknown),
-            Slot::Global(k) => self.ir.global_names[*k as usize].1.clone(),
+            Slot::Global(k) => self.ir.global_names[*k as usize].ty.clone(),
         };
         match &self.ir.code[at as usize] {
             Op::Const(k) => value_type(&self.ir.consts[*k as usize]),
             Op::Load(s) => slot(s),
             Op::LoadIndex(s, n) => slot(s).indexed(*n as usize),
-            Op::IsNull | Op::Match(_) => Type::Flag,
+            Op::IsNull(_) | Op::EachTest(..) => Type::Flag,
+            Op::First | Op::Last => Type::Whole,
             Op::LengthOf(..) | Op::LengthTop(_) => Type::Whole,
             Op::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
                 Type::Flag
             }
             Op::Binary(_) | Op::LogicEnd(_) | Op::Negate | Op::Not => arg(0),
             Op::Fit(_) | Op::RangeCheck(_) => arg(args.len().saturating_sub(1)),
-            Op::Items => items_type(&arg(0)),
             Op::MakeList(n) => arg(0).array(vec![crate::types::Dim::Fixed(*n as u64)]),
             Op::MakeFill(n) => {
                 arg(*n as usize).array(vec![crate::types::Dim::Dynamic; *n as usize])
@@ -461,9 +508,12 @@ impl Compiler<'_> {
 
     fn patch(&mut self, at: usize, target: u32) {
         match &mut self.ir.code[at] {
-            Op::Jump(t) | Op::JumpIfFalse(t) | Op::JumpIfTrue(t) | Op::LogicStart(_, t) => {
-                *t = target
-            }
+            Op::Jump(t)
+            | Op::JumpIfFalse(t)
+            | Op::JumpIfTrue(t)
+            | Op::LogicStart(_, t)
+            | Op::CounterReset(_, t)
+            | Op::OnTest(_, _, t) => *t = target,
             _ => unreachable!("patching a non-jump"),
         }
     }
@@ -485,17 +535,52 @@ impl Compiler<'_> {
 
     /// A new local slot for the symbol `name` declares.
     fn declare_local(&mut self, name: &Name) -> u32 {
-        let slot = self.new_local(&name.text, self.decl_type(name));
+        let info = self.slot_info(name);
+        let slot = self.new_slot(info);
         self.bind_local(name, slot);
         slot
     }
 
-    /// A new local slot, named (for printing) and typed.
+    /// A new local slot the lowering makes for itself.
     fn new_local(&mut self, name: &str, ty: Type) -> u32 {
+        self.new_slot(SlotInfo::internal(name, ty))
+    }
+
+    fn new_slot(&mut self, info: SlotInfo) -> u32 {
         let slot = self.next_local;
         self.next_local += 1;
-        self.local_names.push((name.to_string(), ty));
+        self.local_names.push(info);
         slot
+    }
+
+    /// What a declared name's slot is: its name and static type.
+    fn slot_info(&self, name: &Name) -> SlotInfo {
+        let sym = self.table.sym(name);
+        SlotInfo {
+            name: name.clone(),
+            ty: self.decl_type(name),
+            dims: Vec::new(),
+            no_value: false,
+            konst: sym.and_then(|s| s.value),
+            order: None,
+            read_only: sym.is_some_and(|s| matches!(s.kind, SymKind::Param | SymKind::Item)),
+        }
+    }
+
+    /// A declaration's slot: its sizes folded when constant (R72).
+    fn decl_info(&self, d: &Decl) -> SlotInfo {
+        let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+        let fold = |e: &Expr| crate::check::fold_constant(e, &value_of).and_then(|r| r.ok());
+        SlotInfo {
+            dims: d.dims.iter().map(fold).collect(),
+            no_value: d.no_value,
+            konst: match (&d.init, d.is_const) {
+                (Some(Init::Expr(e)), true) => fold(e),
+                _ => None,
+            },
+            order: d.order.clone(),
+            ..self.slot_info(&d.name)
+        }
     }
 
     fn bind_local(&mut self, name: &Name, slot: u32) {
@@ -521,7 +606,24 @@ impl Compiler<'_> {
         self.next_local = 0;
         self.local_names.clear();
         for p in &f.params {
-            self.declare_local(&p.name);
+            let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+            let dims = p
+                .dims
+                .iter()
+                .map(|d| {
+                    d.as_ref().and_then(|e| {
+                        crate::check::fold_constant(e, &value_of).and_then(|r| r.ok())
+                    })
+                })
+                .collect();
+            let info = SlotInfo {
+                dims,
+                order: p.order.clone(),
+                read_only: true,
+                ..self.slot_info(&p.name)
+            };
+            let slot = self.new_slot(info);
+            self.bind_local(&p.name, slot);
         }
         // A single character passed as text is a text of one (R21).
         for (k, p) in f.params.iter().enumerate() {
@@ -560,6 +662,7 @@ impl Compiler<'_> {
             let slot = f.result.as_ref().map(|r| self.declare_local(r));
             Some((slot, f.ensures.clone(), f.name.text.clone()))
         };
+        self.ir.funcs[index].body = self.here();
         self.block(&f.body);
         let id = self.failure(
             "L0504",
@@ -595,9 +698,76 @@ impl Compiler<'_> {
     }
 
     fn block(&mut self, b: &Block) {
+        let start = self.here();
         for s in &b.stmts {
             self.stmt(s);
         }
+        self.ir.blocks.push((start, self.here()));
+    }
+
+    /// A context's restart counter and its `restart` path: (where
+    /// `restart` jumps, the counter's local slot). A context with no
+    /// counter (`used` false) restarts by checking its arms again (R100).
+    fn counter(&mut self, name: &Name, used: bool, span: Span) -> (u32, u32) {
+        if !used {
+            let top = self.here();
+            self.omit(
+                top,
+                "restart counter",
+                name.span,
+                format!("`{}.restarts()` is never read", name.text),
+            );
+            return (top, u32::MAX);
+        }
+        let counter = self.new_local(&format!("{}.restarts()", name.text), Type::Whole);
+        let reset = self.emit_plain(Op::CounterReset(counter, 0), span);
+        let restart = self.here();
+        self.emit_plain(Op::CounterStep(counter), span);
+        let top = self.here();
+        self.patch(reset, top);
+        (restart, counter)
+    }
+
+    /// Record code left out before instruction `at` (R100).
+    fn omit(&mut self, at: u32, what: &'static str, span: Span, reason: String) {
+        self.ir.omitted.push(super::Omission {
+            at,
+            what,
+            span,
+            reason,
+        });
+    }
+
+    /// Whether a for-each's body may change the array or collection it
+    /// walks, so the walk must see a copy taken first: it assigns the
+    /// variable (an array) or mentions it (a collection), or the variable
+    /// is module-level and the body calls a procedure. Parameters and
+    /// for-each items are never changed; a call's result is a copy.
+    fn body_changes(&self, array: &Expr, body: Option<&Block>) -> bool {
+        let (Some(base), Some(body)) = (analysis::root(array), body) else {
+            return false;
+        };
+        let Some(sym) = self.table.sym(base) else {
+            return false;
+        };
+        if matches!(sym.kind, SymKind::Param | SymKind::Item) {
+            return false;
+        }
+        let is_coll = matches!(self.table.ty(array).present(), Type::Collection(_));
+        let touches = if is_coll {
+            analysis::stmts_mention(&body.stmts, &base.norm)
+        } else {
+            analysis::assigns(&body.stmts, &base.norm)
+        };
+        let procedure = |norm: &str| {
+            self.table.global(norm).is_some_and(|s| {
+                matches!(
+                    self.table.symbol(s).kind,
+                    SymKind::Function { procedure: true }
+                )
+            })
+        };
+        touches || (sym.global && analysis::calls_procedure(&body.stmts, &procedure))
     }
 
     /// The collection a value name holds, with a set's order (R103),
@@ -908,7 +1078,8 @@ impl Compiler<'_> {
         match &s.kind {
             StmtKind::Decl(d) => {
                 // The initializer is compiled before the name exists.
-                let slot = self.new_local(&d.name.text, self.decl_type(&d.name));
+                let info = self.decl_info(d);
+                let slot = self.new_slot(info);
                 self.decl(d, Slot::Local(slot));
                 self.bind_local(&d.name, slot);
             }
@@ -1011,51 +1182,72 @@ impl Compiler<'_> {
                 branches,
                 ..
             } => {
-                // Layout:
-                //     counter := 0; jump top
-                //   restart: counter := counter + 1
-                //   top: temp := value
-                //     for each branch: if temp matches: body (jump end)
-                //     fail (no branch: impossible once checked)
+                // Layout (R81):
+                //     [counter := 0; jump top; restart: counter + 1;] top:
+                //     temp := value
+                //     each branch but the last: if a label matches, jump to
+                //       its body, else to the next branch;
+                //     body: ... (jump end, unless it never reaches its end)
                 //   end:
-                let counter = self.new_local(&format!("{}.restarts()", name.text), Type::Whole);
-                let ty = self.table.ty(value).clone();
-                let temp = self.new_local(&format!("{} value", name.text), ty);
-                self.constant(Value::Int(0), s.span);
-                self.emit(Op::Set(Slot::Local(counter)), s.span);
-                let to_top = self.emit(Op::Jump(0), s.span);
-                let restart = self.here();
-                self.emit(Op::Load(Slot::Local(counter)), s.span);
-                self.constant(Value::Int(1), s.span);
-                self.emit_plain(Op::Binary(BinOp::Add), s.span);
-                self.emit(Op::Set(Slot::Local(counter)), s.span);
-                let top = self.here();
-                self.patch(to_top, top);
+                // Every case has exactly one branch (the checker, L0811),
+                // so the last is taken without a compare, and nothing
+                // follows the branches (R100).
+                let used = branches
+                    .iter()
+                    .any(|b| analysis::stmts_use_restarts(&b.body.stmts, &name.norm));
+                let restart = self.counter(name, used, s.span);
                 self.contexts.push(ContextLabel {
                     name: name.norm.clone(),
-                    restart,
-                    counter,
+                    restart: restart.0,
+                    counter: restart.1,
                     leaves: Vec::new(),
                 });
+                let ty = self.table.ty(value).clone();
                 self.expr(value);
-                self.emit(Op::Set(Slot::Local(temp)), value.span);
+                let temp = self.new_local(&format!("{} value", name.text), ty);
+                self.emit(Op::OnValue(temp), value.span);
                 let bp = self.cov_on(s, name, branches);
                 let mut to_end = Vec::new();
+                let last = branches.len().saturating_sub(1);
                 for (k, b) in branches.iter().enumerate() {
                     self.ir.label_sets.push(b.labels.clone());
                     let set = (self.ir.label_sets.len() - 1) as u32;
-                    self.emit(Op::Load(Slot::Local(temp)), value.span);
-                    self.emit(Op::Match(set), value.span);
-                    let skip = self.emit(Op::JumpIfFalse(0), value.span);
+                    let mut skip = None;
+                    if k < last {
+                        let mut tests = Vec::new();
+                        for l in &b.labels {
+                            self.ir.label_sets.push(vec![l.clone()]);
+                            let one = (self.ir.label_sets.len() - 1) as u32;
+                            tests.push(self.emit(Op::OnTest(temp, one, 0), value.span));
+                        }
+                        skip = Some(self.emit(Op::Jump(0), value.span));
+                        let body = self.here();
+                        for at in tests {
+                            self.patch(at, body);
+                        }
+                    }
                     self.cov_on_branch(bp, k, set, temp, value.span);
                     self.block(&b.body);
-                    to_end.push(self.emit(Op::Jump(0), b.body.close));
-                    let next = self.here();
-                    self.patch(skip, next);
+                    if k < last && !crate::check::terminates(&b.body) {
+                        to_end.push(self.emit(Op::Jump(0), b.body.close));
+                    }
+                    if let Some(at) = skip {
+                        let next = self.here();
+                        self.patch(at, next);
+                    }
                 }
-                let id = self.failure("L1005", "no branch of `on` matches".into(), false);
-                self.emit(Op::Fail(id), value.span);
                 let end = self.here();
+                let compares = branches.last().map_or(0, |b| b.labels.len());
+                self.omit(
+                    end,
+                    "L1005 `on`",
+                    value.span,
+                    format!(
+                        "every case has a branch (L0811): the last branch is taken without a \
+                         compare, and there is no stop after the branches ({compares} compare(s) \
+                         left out)"
+                    ),
+                );
                 let label = self.contexts.pop().expect("context");
                 for at in label.leaves.into_iter().chain(to_end) {
                     self.patch(at, end);
@@ -1124,30 +1316,33 @@ impl Compiler<'_> {
                 ..
             } => {
                 // Layout:
-                //     counter := 0; [array := ...]; jump top
-                //   restart: counter := counter + 1
-                //   top: arms (or: if counter < length, item := array[counter]) ...
+                //     [items := array;] [counter := 0; jump top;
+                //   restart: counter + 1;] top:
+                //     arms: if not cond, jump next; body (jump end); next: ...
+                //     or a for-each: if no item at counter, jump end;
+                //       item := items[counter]; body
                 //   end:
-                let counter = self.new_local(&format!("{}.restarts()", name.text), Type::Whole);
+                // A for-each walks by its counter; any other context has
+                // one only if `.restarts()` is read (R100): `restart` just
+                // checks the arms again.
                 let array = each.as_ref().map(|fe| {
                     let ty = items_type(self.table.ty(&fe.array));
-                    let slot = self.new_local(&format!("{} items", name.text), ty);
+                    let changes = self.body_changes(&fe.array, default.as_ref());
                     self.expr(&fe.array);
+                    let slot = self.new_local(&format!("{} items", name.text), ty);
                     // A collection's items, in order (R92).
-                    self.emit(Op::Items, fe.array.span);
-                    self.emit(Op::Set(Slot::Local(slot)), fe.array.span);
+                    self.emit(Op::EachStart(slot, changes), fe.array.span);
                     slot
                 });
-                self.constant(Value::Int(0), s.span);
-                self.emit(Op::Set(Slot::Local(counter)), s.span);
-                let to_top = self.emit(Op::Jump(0), s.span);
-                let restart = self.here();
-                self.emit(Op::Load(Slot::Local(counter)), s.span);
-                self.constant(Value::Int(1), s.span);
-                self.emit_plain(Op::Binary(BinOp::Add), s.span);
-                self.emit(Op::Set(Slot::Local(counter)), s.span);
-                let top = self.here();
-                self.patch(to_top, top);
+                let used = each.is_some()
+                    || arms.iter().any(|a| {
+                        analysis::expr_uses_restarts(&a.cond, &name.norm)
+                            || analysis::stmts_use_restarts(&a.body.stmts, &name.norm)
+                    })
+                    || default
+                        .as_ref()
+                        .is_some_and(|d| analysis::stmts_use_restarts(&d.stmts, &name.norm));
+                let (restart, counter) = self.counter(name, used, s.span);
                 self.contexts.push(ContextLabel {
                     name: name.norm.clone(),
                     restart,
@@ -1157,20 +1352,16 @@ impl Compiler<'_> {
                 let mut to_end = Vec::new();
                 if let (Some(fe), Some(array)) = (each, array) {
                     // R76: stop when the items run out; otherwise bind the item.
-                    let arr = Slot::Local(array);
-                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
-                    self.emit(Op::LengthOf(arr, 0, false), fe.item.span);
-                    self.emit(Op::Binary(BinOp::Lt), fe.item.span);
+                    self.emit(Op::EachTest(array, counter), fe.item.span);
                     self.cov_for_each(name, s.span);
                     to_end.push(self.emit(Op::JumpIfFalse(0), fe.item.span));
-                    self.emit(Op::Load(Slot::Local(counter)), fe.item.span);
-                    self.emit_plain(Op::LoadIndex(arr, 1), fe.item.span);
-                    let item = self.new_local(&fe.item.text, self.decl_type(&fe.item));
-                    self.emit(Op::Set(Slot::Local(item)), fe.item.span);
+                    let info = self.slot_info(&fe.item);
+                    let item = self.new_slot(info);
+                    self.emit_plain(Op::EachItem(array, counter, item), fe.item.span);
                     self.bind_local(&fe.item, item);
                     if let Some(d) = default {
+                        // Falling off the body leaves the for-each.
                         self.block(d);
-                        to_end.push(self.emit(Op::Jump(0), d.close));
                     }
                 } else {
                     for (k, arm) in arms.iter().enumerate() {
@@ -1180,7 +1371,12 @@ impl Compiler<'_> {
                         });
                         let skip = self.emit(Op::JumpIfFalse(0), arm.cond.span);
                         self.block(&arm.body);
-                        to_end.push(self.emit(Op::Jump(0), arm.body.close));
+                        // After the last arm with no `else`, `end` is next;
+                        // a body that never reaches its end needs no jump.
+                        let last = k + 1 == arms.len();
+                        if (default.is_some() || !last) && !crate::check::terminates(&arm.body) {
+                            to_end.push(self.emit(Op::Jump(0), arm.body.close));
+                        }
                         let next = self.here();
                         self.patch(skip, next);
                     }
@@ -1432,18 +1628,17 @@ impl Compiler<'_> {
             }
             ExprKind::IsNull { value, negated } => {
                 self.expr(value);
-                self.emit(Op::IsNull, e.span);
-                if *negated {
-                    self.emit(Op::Not, e.span);
-                }
+                self.emit(Op::IsNull(*negated), e.span);
             }
             // R99: the first position.
-            ExprKind::First => self.constant(Value::Int(0), e.span),
-            // R99: the last position, the length of what is indexed less one.
+            ExprKind::First => {
+                self.emit(Op::First, e.span);
+            }
+            // R99: the last position, the length of what is indexed less
+            // one (a length is never negative, so this can't overflow).
             ExprKind::Last { length } => {
                 self.expr(length);
-                self.constant(Value::Int(1), e.span);
-                self.emit_plain(Op::Binary(BinOp::Sub), e.span);
+                self.emit_plain(Op::Last, e.span);
             }
             ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
                 // `m[key]`: the value, or null (R92).

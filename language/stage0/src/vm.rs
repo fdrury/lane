@@ -215,9 +215,15 @@ impl<'a> Vm<'a> {
                 Op::Pop => {
                     self.pop();
                 }
-                Op::IsNull => {
+                Op::IsNull(negated) => {
                     let v = self.pop();
-                    self.stack.push(Value::Bool(v == Value::Null));
+                    self.stack.push(Value::Bool((v == Value::Null) != *negated));
+                }
+                Op::First => self.stack.push(Value::Int(0)),
+                Op::Last => {
+                    let n = self.pop();
+                    let v = operators::binary(BinOp::Sub, n, Value::Int(1), span)?;
+                    self.stack.push(v);
                 }
                 Op::MakeRecord(record, layout) => {
                     let info = self.ir.records[*record as usize].clone();
@@ -249,13 +255,6 @@ impl<'a> Vm<'a> {
                     let v = self.pop();
                     let target = walk_mut(self.slot_mut(*slot), steps, &idx, span)?;
                     value::store_into(target, v, span)?;
-                }
-                Op::Match(set) => {
-                    let v = self.pop();
-                    let matched = self.ir.label_sets[*set as usize]
-                        .iter()
-                        .any(|l| label_matches(l, &v));
-                    self.stack.push(Value::Bool(matched));
                 }
                 Op::Declare(slot, info) => {
                     let v = self.fit(*info, span)?;
@@ -585,10 +584,50 @@ impl<'a> Vm<'a> {
                     let sels = collections::view_cuts(array, &cuts, span)?;
                     collections::view_write(array, &sels, v, span)?;
                 }
-                Op::Items => {
+                Op::CounterReset(c, top) => {
+                    *self.slot_mut(Slot::Local(*c)) = Value::Int(0);
+                    pc = *top as usize;
+                }
+                Op::CounterStep(c) => {
+                    if let Value::Int(n) = self.slot_mut(Slot::Local(*c)) {
+                        *n += 1;
+                    }
+                }
+                Op::EachStart(slot, _) => {
+                    // The VM's items are always a copy of their own.
                     let v = self.pop();
                     let items = collections::items_of(v, span)?;
-                    self.stack.push(Value::Array(items));
+                    *self.slot_mut(Slot::Local(*slot)) = Value::Array(items);
+                }
+                Op::EachTest(items, c) => {
+                    let k = match self.slot_ref(Slot::Local(*c)) {
+                        Value::Int(k) => *k,
+                        _ => 0,
+                    };
+                    let n = match self.slot_ref(Slot::Local(*items)) {
+                        Value::Array(items) => items.len() as i64,
+                        _ => 0,
+                    };
+                    self.stack.push(Value::Bool(k < n));
+                }
+                Op::EachItem(items, c, item) => {
+                    let k = match self.slot_ref(Slot::Local(*c)) {
+                        Value::Int(k) => *k,
+                        _ => 0,
+                    };
+                    let v = value::index_into(self.slot_ref(Slot::Local(*items)), &[k], span)?;
+                    let v = v.clone();
+                    *self.slot_mut(Slot::Local(*item)) = v;
+                }
+                Op::OnValue(slot) => {
+                    let v = self.pop();
+                    *self.slot_mut(Slot::Local(*slot)) = v;
+                }
+                Op::OnTest(slot, set, target) => {
+                    let label = &self.ir.label_sets[*set as usize][0];
+                    if label_matches(label, self.slot_ref(Slot::Local(*slot))) {
+                        pc = *target as usize;
+                    }
                 }
                 Op::Holes(id) => {
                     let (texts, cap) = &self.ir.holes[*id as usize];

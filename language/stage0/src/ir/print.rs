@@ -26,7 +26,8 @@ pub fn print(ir: &Program, file: &str, start: &str) -> String {
     );
     if !ir.global_names.is_empty() {
         let _ = writeln!(out, "\nmodule-level values");
-        for (k, (name, ty)) in ir.global_names.iter().enumerate() {
+        for (k, s) in ir.global_names.iter().enumerate() {
+            let (name, ty) = (&s.name.text, &s.ty);
             let _ = writeln!(out, "  G{k:<4} {name} : {}", show_type(ty));
         }
     }
@@ -52,7 +53,8 @@ pub fn print(ir: &Program, file: &str, start: &str) -> String {
             "\n{kind} {}{marker}  line {}  [{}..{})  {} parameter(s), {} slot(s)",
             f.name, f.span.line, f.entry, f.end, f.params, f.slots
         );
-        for (k, (name, ty)) in f.locals.iter().enumerate() {
+        for (k, s) in f.locals.iter().enumerate() {
+            let (name, ty) = (&s.name.text, &s.ty);
             let role = if k < f.params as usize {
                 "parameter"
             } else {
@@ -60,7 +62,7 @@ pub fn print(ir: &Program, file: &str, start: &str) -> String {
             };
             let _ = writeln!(out, "  L{k:<4} {name} : {}  ({role})", show_type(ty));
         }
-        let names: Vec<&str> = f.locals.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = f.locals.iter().map(|s| s.name.text.as_str()).collect();
         body(ir, &mut out, f.entry, f.end, &names);
     }
     out
@@ -185,7 +187,7 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
         Op::LengthOf(s, n, _) => with(format!("{}[{n}]", slot(*s))),
         Op::LoadPath(s, p) | Op::StorePath(s, p) => with(format!("{}{}", slot(*s), path(ir, *p))),
         Op::PathTop(p) => with(path(ir, *p)),
-        Op::Match(set) | Op::CovOn(_, set) => {
+        Op::CovOn(_, set, _) => {
             let labels: Vec<String> = ir.label_sets[*set as usize]
                 .iter()
                 .map(|l| match l {

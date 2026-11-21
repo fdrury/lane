@@ -39,11 +39,11 @@ impl Vm<'_> {
             Some(Value::Bool(b)) => Some(*b),
             _ => None,
         };
-        if let Op::CovOn(probe, set) = op {
-            let v = self.pop();
+        if let Op::CovOn(probe, set, slot) = op {
+            let v = self.slot_ref(crate::ir::Slot::Local(*slot));
             let k = self.ir.label_sets[*set as usize]
                 .iter()
-                .position(|l| label_matches(l, &v));
+                .position(|l| label_matches(l, v));
             if let (Some(h), Some(k)) = (self.cov.as_deref_mut(), k) {
                 h.on_label(*probe, k);
             }

@@ -7,7 +7,7 @@
 //! goes, so a program runs the same with them as without them. A program
 //! lowered with `ir::lower` has none, and is otherwise the same code.
 
-use super::{site_kind, Compiler, Op, Slot};
+use super::{site_kind, Compiler, Op};
 use crate::ast::*;
 use crate::builtins::Method;
 use crate::names;
@@ -386,7 +386,6 @@ impl Compiler<'_> {
             .position(|o| o.branch == k)
             .unwrap_or(0);
         let probe = cov.model.add_on_probe(bp, first as u32);
-        self.emit_plain(Op::Load(Slot::Local(temp)), span);
-        self.emit_plain(Op::CovOn(probe, set), span);
+        self.emit_plain(Op::CovOn(probe, set, temp), span);
     }
 }
