@@ -17,6 +17,8 @@ mod collections;
 mod definite;
 mod diag;
 mod dims;
+#[cfg(test)]
+mod fuzz;
 mod help;
 mod lexer;
 mod limits;

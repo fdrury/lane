@@ -1,0 +1,466 @@
+//! Random programs as a differential oracle, in the spirit of Csmith and
+//! EMI (findings LN-324, LN-430 on).
+//!
+//! `gen.rs` makes a valid Lane program from a seed; `oracle.rs` checks it
+//! and runs it on the VM, on the VM with `--audit-checks`, natively on
+//! Windows, and natively on Linux (in WSL); `reduce.rs` shrinks a program
+//! that makes them disagree. Lane has no undefined behaviour and every
+//! run-time stop is a coded error, so the engines must agree exactly:
+//! standard output, the rendered error, and the exit status; and the
+//! audit must never find a check left out as proved that fails (L1090).
+//!
+//! `cargo test` runs 200 seeds. More, from any start:
+//!
+//! ```text
+//! LANE_FUZZ_SEEDS=10000 LANE_FUZZ_START=0 cargo test --release fuzz -- --nocapture
+//! ```
+//!
+//! Every program the checker rejects, and every disagreement, is reduced
+//! and saved with its seed in `target/lane-fuzz/seed-N/`. A known
+//! disagreement (a register entry, `known_one`) is reported but doesn't fail
+//! the run; anything else does.
+//!
+//! The oracle isn't independent where the engines share code: constant
+//! folding, the ranges, and 64-bit arithmetic come from one definition
+//! (`semantics.rs`), and both native targets share one code generator,
+//! so a bug there gives the same wrong answer everywhere (certification
+//! 4).
+
+mod gen;
+mod oracle;
+mod reduce;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use gen::{Gen, Prog};
+use oracle::{Engines, Mismatch, Outcome};
+
+/// One generated program and what the engines did with it.
+struct Case {
+    seed: u64,
+    prog: Prog,
+    /// Stores clamped because the checker found them always outside
+    /// their range (`reduce::repair`).
+    repairs: usize,
+    outcome: Outcome,
+}
+
+/// Generate the program for `seed`, repair what the checker's sharper
+/// intervals reject, and run it (Linux in a later batch).
+fn prepare(seed: u64, engines: Engines) -> Case {
+    let mut prog = Gen::program(seed);
+    let mut repairs = 0;
+    for _ in 0..8 {
+        let src = prog.render();
+        let o = oracle::evaluate(&src, &prog.recipe, engines);
+        let only_ranges = !o.rejected.is_empty() && o.rejected.iter().all(|(c, _)| c == "L0724");
+        if only_ranges {
+            let n = reduce::repair(&mut prog, &o.errors);
+            if n > 0 {
+                repairs += n;
+                continue;
+            }
+        }
+        return Case {
+            seed,
+            prog,
+            repairs,
+            outcome: o,
+        };
+    }
+    let src = prog.render();
+    let outcome = oracle::evaluate(&src, &prog.recipe, engines);
+    Case {
+        seed,
+        prog,
+        repairs,
+        outcome,
+    }
+}
+
+/// What a run of many seeds found.
+#[derive(Default)]
+struct Summary {
+    seeds: u64,
+    ran: u64,
+    finished: u64,
+    repairs: usize,
+    repaired_programs: u64,
+    linux_runs: u64,
+    windows_runs: u64,
+    /// Programs the checker rejected: seed and error codes.
+    rejected: Vec<(u64, String)>,
+    /// Run-time stops by code, on the VM.
+    stops: BTreeMap<String, u64>,
+    /// Why native code didn't build a program (L0701), with names
+    /// taken out, and the seeds.
+    unsupported: BTreeMap<String, Vec<u64>>,
+    /// Disagreements: seed, the register entry if known, and what.
+    mismatches: Vec<(u64, Option<&'static str>, Vec<Mismatch>)>,
+    lines: u64,
+    elapsed: Duration,
+}
+
+impl Summary {
+    fn show(&self) -> String {
+        let mut s = format!(
+            "random programs: {} seeds in {:.1}s; {} ran ({} to the end), {} rejected; \
+             {} stores clamped in {} programs; {} Windows and {} Linux runs; {} lines generated\n",
+            self.seeds,
+            self.elapsed.as_secs_f64(),
+            self.ran,
+            self.finished,
+            self.rejected.len(),
+            self.repairs,
+            self.repaired_programs,
+            self.windows_runs,
+            self.linux_runs,
+            self.lines,
+        );
+        s += &format!("run-time stops: {:?}\n", self.stops);
+        for (why, seeds) in &self.unsupported {
+            s += &format!(
+                "not built natively (L0701): {why}: {} programs, seeds {:?}\n",
+                seeds.len(),
+                &seeds[..seeds.len().min(5)]
+            );
+        }
+        for (seed, codes) in &self.rejected {
+            s += &format!("rejected: seed {seed}: {codes}\n");
+        }
+        for (seed, known, ms) in &self.mismatches {
+            let engines: Vec<&str> = ms.iter().map(|m| m.engine.as_str()).collect();
+            s += &format!(
+                "mismatch: seed {seed} ({}): {}\n",
+                engines.join(", "),
+                known.unwrap_or("NEW")
+            );
+        }
+        s
+    }
+}
+
+/// Where failing programs are saved.
+fn save_dir(seed: u64) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("lane-fuzz")
+        .join(format!("seed-{seed}"))
+}
+
+fn signature(o: &Outcome) -> Vec<String> {
+    let mut v: Vec<String> = o.mismatches.iter().map(|m| m.engine.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Disagreements already in the register are counted, not failed: the
+/// entry of one, if known.
+fn known_one(m: &Mismatch, o: &Outcome) -> Option<&'static str> {
+    let native = m.engine == "windows" || m.engine == "linux";
+    if !native {
+        return None;
+    }
+    // LN-410: the VM stops on a fill assigned to an empty view; native
+    // code stores nothing and goes on.
+    if m.detail.contains("array is held") {
+        return Some("LN-410");
+    }
+    // LN-430: a position past its dimension, with `last` in a later
+    // dimension: the VM stops there before it computes the value stored,
+    // and reports it at the later dimension's name; native code computes
+    // the value first, and reports a bounds failure at the whole bracket.
+    let vm = o.vm.as_ref()?;
+    if vm.code().as_deref() != Some("L1001") {
+        return None;
+    }
+    // The VM's error: the line from where it points, and what it marks.
+    let at = || -> Option<(&str, usize)> {
+        let lines: Vec<&str> = vm.stderr.lines().collect();
+        let col: usize = lines.get(1)?.rsplit(':').next()?.trim().parse().ok()?;
+        let text = lines.get(3)?.split_once(" | ")?.1;
+        let width = lines.get(4)?.matches('^').count();
+        Some((text.get(col - 1..)?, width))
+    };
+    let (from, width) = at()?;
+    let shown = from.get(..width.min(from.len()))?;
+    if let Some((dim, rest)) = from.split_once(": ") {
+        let named = dim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if named && rest.starts_with("last") {
+            return Some("LN-430");
+        }
+    }
+    // LN-433: a grid with no rows: `.col.length` stops on every engine
+    // (shown at different widths), and a column of it stops on the VM.
+    let empty = vm.stderr.contains("is outside an empty array");
+    (empty && (shown.ends_with(".length") || shown.contains(": all"))).then_some("LN-433")
+}
+
+/// The register entry of a program's disagreements, if every one is
+/// known.
+fn known(o: &Outcome) -> Option<&'static str> {
+    let ids = o
+        .mismatches
+        .iter()
+        .map(|m| known_one(m, o))
+        .collect::<Option<Vec<&'static str>>>()?;
+    ids.first().copied()
+}
+
+/// Reduce a failing case and save it, with its report.
+fn reduce_and_save(case: &Case, time: Duration) -> String {
+    let dir = save_dir(case.seed);
+    let _ = std::fs::create_dir_all(&dir);
+    let src = case.prog.render();
+    let _ = std::fs::write(dir.join("program.lane"), &src);
+    let _ = std::fs::write(dir.join(oracle::RECIPE_FILE), &case.prog.recipe);
+    let o = &case.outcome;
+    let rejected_codes: Vec<String> = o.rejected.iter().map(|(c, _)| c.clone()).collect();
+    let mut sig = signature(o);
+    // Linux runs cost a WSL start each: reduce on Windows when it fails
+    // there too.
+    if sig.iter().any(|e| e == "windows") {
+        sig.retain(|e| e != "linux");
+    }
+    let engines = Engines {
+        audit: sig.iter().any(|e| e == "audit" || e == "soundness"),
+        windows: sig
+            .iter()
+            .any(|e| e == "windows" || e == "build" || e.starts_with("panic")),
+        linux: sig.iter().any(|e| e == "linux"),
+    };
+    let recipe = case.prog.recipe.clone();
+    let mut still = |p: &Prog| {
+        let o = oracle::evaluate_fully(&p.render(), &recipe, engines);
+        if rejected_codes.is_empty() {
+            o.rejected.is_empty() && signature(&o) == sig
+        } else {
+            let mut c: Vec<String> = o.rejected.iter().map(|(c, _)| c.clone()).collect();
+            c.dedup();
+            let mut want = rejected_codes.clone();
+            want.dedup();
+            c == want
+        }
+    };
+    let (small, tried) = reduce::reduce(case.prog.clone(), &mut still, time);
+    let small_src = small.render();
+    let after = oracle::evaluate_fully(&small_src, &recipe, Engines::ALL);
+    let mut report = format!(
+        "seed {}\nreduced from {} to {} lines ({tried} candidates)\n",
+        case.seed,
+        src.lines().count(),
+        small_src.lines().count()
+    );
+    for (code, text) in &o.rejected {
+        report += &format!("rejected [{code}]:\n{text}\n");
+    }
+    for m in &o.mismatches {
+        report += &format!("mismatch ({}):\n{}\n", m.engine, m.detail);
+    }
+    report += "\nreduced program:\n";
+    for (code, text) in &after.rejected {
+        report += &format!("rejected [{code}]:\n{text}\n");
+    }
+    for m in &after.mismatches {
+        report += &format!("mismatch ({}):\n{}\n", m.engine, m.detail);
+    }
+    if let Some(vm) = &after.vm {
+        report += &format!(
+            "VM: exit {}\nstdout:\n{}\nstderr:\n{}\n",
+            vm.exit, vm.stdout, vm.stderr
+        );
+    }
+    let _ = std::fs::write(dir.join("reduced.lane"), &small_src);
+    let _ = std::fs::write(dir.join("report.txt"), &report);
+    report
+}
+
+/// Run `count` seeds from `start` on every engine, `threads` at a time.
+fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summary {
+    let began = Instant::now();
+    let next = AtomicU64::new(start);
+    let end = start + count;
+    let cases: Mutex<Vec<Case>> = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 8);
+    let progress = count >= 1000;
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            std::thread::Builder::new()
+                .stack_size(64 * 1024 * 1024)
+                .spawn_scoped(s, || loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= end {
+                        break;
+                    }
+                    if progress && (seed - start).is_multiple_of(500) {
+                        eprintln!("seed {seed} ({:.0}s)", began.elapsed().as_secs_f64());
+                    }
+                    let case = prepare(seed, engines);
+                    cases.lock().unwrap().push(case);
+                })
+                .unwrap();
+        }
+    });
+    let mut cases = cases.into_inner().unwrap();
+    cases.sort_by_key(|c| c.seed);
+    // Linux: one WSL session per batch.
+    if engines.linux && oracle::wsl() {
+        let with: Vec<usize> = (0..cases.len())
+            .filter(|&k| cases[k].outcome.linux_exe.is_some())
+            .collect();
+        for chunk in with.chunks(400) {
+            let exes: Vec<Vec<u8>> = chunk
+                .iter()
+                .map(|&k| cases[k].outcome.linux_exe.take().unwrap())
+                .collect();
+            let refs: Vec<&[u8]> = exes.iter().map(Vec::as_slice).collect();
+            let runs = oracle::run_linux_batch(&refs);
+            for (&k, r) in chunk.iter().zip(runs) {
+                cases[k].outcome.linux = Some(r);
+                oracle::compare_linux(&mut cases[k].outcome);
+            }
+        }
+    }
+    let mut sum = Summary {
+        seeds: count,
+        ..Summary::default()
+    };
+    for c in &cases {
+        sum.lines += c.prog.render().lines().count() as u64;
+        sum.repairs += c.repairs;
+        sum.repaired_programs += u64::from(c.repairs > 0);
+        let o = &c.outcome;
+        if !o.rejected.is_empty() {
+            let mut codes: Vec<&str> = o.rejected.iter().map(|(c, _)| c.as_str()).collect();
+            codes.dedup();
+            sum.rejected.push((c.seed, codes.join(" ")));
+        }
+        if let Some(vm) = &o.vm {
+            sum.ran += 1;
+            match vm.code() {
+                Some(code) => *sum.stops.entry(code).or_default() += 1,
+                None => sum.finished += 1,
+            }
+        }
+        if let Some(u) = &o.unsupported {
+            let why: String = u
+                .split('`')
+                .enumerate()
+                .map(|(k, part)| if k % 2 == 1 { "`x`" } else { part })
+                .collect();
+            sum.unsupported.entry(why).or_default().push(c.seed);
+            // Kept, unreduced, for a look at what native code lacks.
+            let dir = save_dir(c.seed);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("unsupported.lane"), c.prog.render());
+            let _ = std::fs::write(dir.join(oracle::RECIPE_FILE), &c.prog.recipe);
+        }
+        sum.windows_runs += u64::from(o.windows.is_some());
+        sum.linux_runs += u64::from(o.linux.is_some());
+        if !o.mismatches.is_empty() {
+            sum.mismatches
+                .push((c.seed, known(o), o.mismatches.clone()));
+        }
+    }
+    // Reduce and save every new failure (and each rejection).
+    for c in &cases {
+        let new_mismatch = !c.outcome.mismatches.is_empty() && known(&c.outcome).is_none();
+        if new_mismatch || !c.outcome.rejected.is_empty() {
+            let report = reduce_and_save(c, reduce_time);
+            eprintln!("{report}");
+        }
+    }
+    sum.elapsed = began.elapsed();
+    sum
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.replace('_', "").parse().ok())
+        .unwrap_or(default)
+}
+
+/// 200 seeds on every engine (more with `LANE_FUZZ_SEEDS`): every
+/// program checks cleanly, and every engine agrees, apart from the
+/// register's known entries.
+#[test]
+fn random_programs_agree_on_every_engine() {
+    let count = env_u64("LANE_FUZZ_SEEDS", 200);
+    let start = env_u64("LANE_FUZZ_START", 0);
+    // `LANE_FUZZ_NATIVE=0` runs the VM and the audit only;
+    // `LANE_FUZZ_REDUCE_SECS` bounds each reduction (0: save unreduced).
+    let native = env_u64("LANE_FUZZ_NATIVE", 1) != 0;
+    let engines = Engines {
+        audit: true,
+        windows: native,
+        linux: native,
+    };
+    let reduce_time = Duration::from_secs(env_u64("LANE_FUZZ_REDUCE_SECS", 300));
+    let sum = run(start, count, engines, reduce_time);
+    eprintln!("{}", sum.show());
+    let new: Vec<_> = sum
+        .mismatches
+        .iter()
+        .filter(|(_, k, _)| k.is_none())
+        .collect();
+    assert!(
+        sum.rejected.is_empty() && new.is_empty(),
+        "{}\n(see target/lane-fuzz/)",
+        sum.show()
+    );
+    // The programs do something: most run to their end, and some stop
+    // at a run-time check.
+    assert!(sum.finished * 4 >= sum.ran, "{}", sum.show());
+    assert!(!sum.stops.is_empty(), "{}", sum.show());
+}
+
+#[test]
+fn the_generator_is_deterministic() {
+    for seed in [0, 1, 77, 12_345] {
+        let a = Gen::program(seed);
+        let b = Gen::program(seed);
+        assert_eq!(a.render(), b.render());
+        assert_eq!(a.recipe, b.recipe);
+    }
+    assert_ne!(Gen::program(1).render(), Gen::program(2).render());
+}
+
+/// The reducer keeps what the predicate needs and drops the rest.
+#[test]
+fn the_reducer_shrinks_a_program() {
+    let prog = (0..50)
+        .map(Gen::program)
+        .find(|p| p.render().contains(" rem ") && p.render().lines().count() > 40)
+        .expect("a program with `rem`");
+    let recipe = prog.recipe.clone();
+    let mut still = |p: &Prog| {
+        p.render().contains(" rem ")
+            && oracle::evaluate(
+                &p.render(),
+                &recipe,
+                Engines {
+                    audit: false,
+                    windows: false,
+                    linux: false,
+                },
+            )
+            .rejected
+            .is_empty()
+    };
+    assert!(still(&prog));
+    let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(60));
+    assert!(still(&small));
+    assert!(
+        small.render().lines().count() * 3 < prog.render().lines().count(),
+        "{}",
+        small.render()
+    );
+}
