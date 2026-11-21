@@ -54,7 +54,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **133** | **86** | **27** | **85** | **4** | **335** |
+| **Total** | | **133** | **87** | **26** | **89** | **4** | **339** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1624,7 +1624,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 Concurrency, real-time and calibration are only proposed; bit packing is deferred though interface records (CAN signals) need it; there are no representation clauses; the main safety claim depends on a prover not built yet, while R100 already removes defensive checks.
 
 #### LN-320: No fully typed tree: four places decide types
-- Status: open
+- Status: fixed in part (adf08bd, 6c72b5d): the typing rules are written (notes 4.8); after lowering, `typed.rs` records every expression's and declaration's static type in a table keyed by node, complete for every checked program (tested on every test program and every project program); the operators', storing's and built-ins' rules are pure functions (`types.rs`), tested against the VM's operators; `scalars.rs` applies them with no sample values, and `check.rs` has no `Kind::Plain`; the range checker, the VM and native code read the table. Open: certain type errors outside the units-and-literals policy still wait for run time (LN-380); native code still carries machine types while emitting (LN-382)
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-080, LN-187
 
@@ -1659,7 +1659,7 @@ Translation validation (Pnueli et al. 1998; Necula 2000). Patterns like `mov rax
 Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native code, uses 128-bit integers against native 64-bit, and gets starting values for unassigned variables, so some bugs can't show. Recommendation: a Lane program generator (easier than Csmith: no undefined behaviour), VM integers matching the target, a poison value for unassigned reads, and mutation testing of the checker.
 
 #### LN-325: Lowering passes share one tree; names resolved about six times
-- Status: open
+- Status: fixed in part (adf08bd, 6c72b5d): one pass after lowering (`typed::analyse`) gives every declaration a symbol and every use its symbol; the range checker (no more file, line and column), the VM compiler, native code, and `scalars.rs` read it. Open: the passes on the program as written keep their own scopes (LN-381), and the table is rebuilt after late lowerings and after merging modules (LN-383)
 - Source: compiler-construction review (literature), 2026-11-20
 
 Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
@@ -1831,7 +1831,7 @@ Both implement every built-in separately; a `file_length` error points at differ
 `Cargo.toml` has no `overflow-checks = true` for release; arithmetic like `pe.rs:186` (u32) and `project.rs:175` (`as u16`) can wrap silently. Fix: enable overflow checks; use `checked_add` and `try_from`.
 
 #### LN-357: Native infers types by evaluating one sample value
-- Status: open
+- Status: fixed (6c72b5d): native code asks the pure typing rules (`types.rs`) and evaluates no sample value; a declaration's type comes from the type table (`typed.rs`); what it refuses once checked is listed in LN-382
 - Source: Rust compiler code review, 2026-11-20
 - Rules: related LN-320
 
@@ -2144,6 +2144,67 @@ tokens; in the grammar it doesn't. Remaining: the parser decides as the
 grammar does, keeping its messages (the hints for words from other
 languages may still peek, since they only choose a message), so that
 stage 1 can use the table-driven parser LN-326 recommends.
+
+#### LN-380: Most certain type errors still wait for run time
+- Status: decision needed
+- Source: LN-320 build
+- Rules: R100; related LN-320
+
+The type table knows every type, but `lane check` reports a type error
+(L0834, L0835) only where the names' units and the literals decide it,
+as before: `variable x := 1; x := "a";` checks, `lane run` stops at it
+with L1010 (exit 70), and `lane build` refuses it. Reporting every
+certain error when checking turns those programs from "checks, fails
+when run" into "doesn't check". Options: (a) report all of them (L0834);
+(b) keep the current line.
+
+#### LN-381: Names are still resolved in the checker and other passes of the written program
+- Status: open
+- Source: LN-325 build
+- Rules: related LN-325, LN-373
+
+`typed.rs` resolves the lowered program once, and the range checker, the
+VM compiler and native code read it. Passes on the program as written
+keep scope tables of their own: `check.rs` (it reports on outcomes and
+choice-indexed arrays, which lowering removes), `definite.rs`,
+`sizes.rs`, `dims.rs`, the range checker's bound validator (constants by
+name), and `units.rs`, which also keeps the conversions it finds by the
+expression's address. Fix: lower after resolving, or resolve the written
+program first and keep node numbers through the lowerings (with LN-373).
+
+#### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
+- Status: open
+- Source: LN-357 build
+- Rules: related LN-322, LN-357
+
+Native code reads names, declaration types and the operators' rules from
+the type table, with no sample values, but still passes each value's
+machine type up from what it compiled, and compiles a function when a
+call first needs its result, so the order of functions in the executable
+follows the calls. What it refuses (L0701) once checked is unimplemented
+features: `_q`, `_r`, `_f` numbers and decimal literals; nullable plain
+text and bit patterns; collections of some item types; `ensures` on a
+function with an array, record or collection result; an array result
+whose size is known only when running, or whose `return`s differ in
+size; `write_output` of an array of numbers; views with steps of their
+own in some places (`read_file` into a view, holes, assigning part of
+the same array); a module-level value read by a function run while the
+values are initialized, before it is declared; very large frames or
+arrays. The start's own errors (a function, parameters, a status that
+isn't a choice) are reported as L0701 too. The rest are defensive and
+can't be reached by a checked program. Fix: the shared IR (LN-322).
+
+#### LN-383: The type table is built again after late lowerings and after merging modules
+- Status: open
+- Source: LN-320 build
+
+`typed::analyse` runs once before the range checker, again on the final
+program (range checks and starting values are added after it), and again
+on the merged program of a project (each module was analysed alone and
+its items are renamed). The analysis is the same each time, but the
+lowerings after it don't keep the table up to date. Fix: give range
+checks and starting values their node and type as they are made, and
+merge the modules' tables.
 
 ## Compiler and checker
 

@@ -654,6 +654,113 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
 - Base types don't exist in user code (R2). Even a yes/no value has a
   declared type (`flag`).
 
+### 4.8 Static types and typing rules (implemented in stage 0)
+
+Every expression and every declaration of a checked program has one
+static type, decided when compiling. Stage 0 records it in a table beside
+the tree (`typed.rs`, below); the rules for operators and built-ins are
+pure functions of types (`types.rs`), checked against the engines by a
+test, so the checker, the VM and native code can't disagree.
+
+**The types.** A name's unit (R1, R3) gives its type; a name without a
+unit (stage 0 allows `variable x := 1;`) takes its starting value's.
+- **Whole number** (`_i`, R70): 64 bits, signed, on every engine
+  (LN-350). Its **unit** (`metres`, `count`) is part of its type for the
+  unit checker (R96, 4.3): `+`, `-`, comparison and storing need one
+  dimension, and a different scale or offset converts (R25, R101);
+  `*` and `/` combine units. Its **range** (R22, R98) is part of its
+  declaration: what may be stored, checked by the range checker (5.2),
+  not how it is held or which operators apply. `_q`, `_r` and `_f` are
+  not supported by any engine yet.
+- **Character** (`__character`): one character, 0 to 127.
+- **Text** (`__text[n]`): an array of characters; a **named text type**
+  (`type wire_name is text[2]`, R95) is text of exactly that length.
+- **Flag** (`__flag`): `true` or `false`.
+- **Bit pattern** (`__bits8` to `__bits64`, R61): exactly that many bits.
+  A literal (`0x0f`) has no width until it is used.
+- **Byte** (`__byte`, LN-246): raw data, held as 8 bits, only compared
+  with another byte and converted (`to_byte`, `to_count`).
+- **Choice** (R80): a member of one choice. **Record** (R79): its fields,
+  by name. **Outcome** (R38): a choice whose members may carry values;
+  once checked it is a record holding the member and every payload
+  (`outcomes.rs`).
+- **Nullable** (R82, `_n`, `_ni`): a value of the base type, or `null`.
+  On a text name the `n` is the whole text's; on any other array, each
+  element's.
+- **Array** (R42, R56): an element type and one size per dimension,
+  known when compiling or only when running (a parameter `x[]`); a
+  dimension may have a name (`x:`), and one indexed by a choice (R102)
+  has that choice's member count once checked.
+- **Collection** (R92): a queue or set of items, or a map from keys to
+  values, with a capacity; a set's order (R103) is part of its type.
+- **View** (R84): an expression, not a type: it has the type of an array
+  of its base's element, one dimension per range.
+- `null` has its own type, stored only where a nullable is held; a
+  procedure with no result gives nothing.
+
+**Rules for expressions** (the result, or the error every engine stops
+with: L1010 for kinds, L1017 for bit widths):
+- A literal: `5` whole, `true` flag, `"a"` character, `"ab"` text of 2,
+  text with holes text of its worked-out length (R109), `0x..` a literal
+  bit pattern. A name: its symbol's type. `x[i, ...]`: the element after
+  that many indices; `m[k]` on a map: the value, nullable. `r.f`: the
+  field's type. A call: the function's result type (its name's unit and
+  the sizes worked out from its `return`s, R109).
+- `+ - * /` (with rounding, R104), `rem`, `mod`: whole numbers, giving a
+  whole number. On bit patterns, `+ - * /` are refused; `+% -% *%`
+  (wrapping), `and or xor` give a pattern of the operands' width (a
+  literal takes the other's; two literals, or two widths, are refused);
+  `<< >> <<% >>%` take a pattern of known width and a whole number.
+- `== !=`: two values of the same kind (bit patterns of one width,
+  records of one type, arrays item by item), or anything with `null`;
+  a flag. `< <= > >=`: two whole numbers or two characters; a flag.
+- `and`, `or` on flags stop early and need a flag on the right; `not`
+  takes a flag or a pattern of known width; `-` a whole number.
+- `x is null`: a flag. `.length`, `.size()`, `first`, `last`,
+  `context_x.restarts()`: whole numbers.
+- Storing (`:=`, a starting value, an argument, a field, `return`): the
+  same kind; a bit pattern only of the destination's width (a literal
+  must fit it); a character into text is text of one; text into longer
+  text is padded (R21); `null` only where a nullable is held. Units and
+  ranges are checked by their own passes.
+- Built-ins: `character_code(character)` whole; `character_from_code(
+  whole)` character; `minimum`, `maximum` of two whole numbers or two
+  characters, the same type; `to_bits8` to `to_bits64(whole)` the
+  pattern; `to_byte(whole or character)` a byte; `to_count(pattern or
+  whole)` whole; `absolute_value(whole)` whole; `read_file(text)` text
+  of a length known when running; `file_length(text)`,
+  `argument_count()`, `standard_input()` whole; `argument(whole)` bytes
+  known when running; `write_output`, `write_error`, `close_file`
+  nothing; `open_file`, `create_file`, `append_file` give `Open_Result`,
+  `read_chunk` `Read_Result`, `write_file` `Write_Result`,
+  `current_folder` `Folder_Result` (13.10).
+- Methods (R85, R92): `add`, `without_first`, `without_last` give the
+  receiver's collection; `first`, `last` a nullable item (a map's value);
+  `index_of`, `find`, `find_last`, `parse_integer()` a nullable whole
+  number; `contains`, `starts_with` a flag; `.round_...()` its value.
+
+**Where it is decided.** After parsing and lowering, `typed::analyse`
+numbers every expression and name, gives every declaration a symbol
+(constants, variables, parameters, for-each items, results, functions,
+built-ins, members, contexts, fields, and the recipes' types), resolves
+every use, and records each expression's type in a side table keyed by
+node. The range checker, the VM compiler and native code generation read
+names and types from it; the checker of the program as written
+(`check.rs`) still keeps its own scopes, since it reports on constructs
+the lowering removes (LN-381). A type error certain from the names'
+units and the literals is a check error (L0834, L0835); any other the VM
+stops at when it gets there, and native code refuses to compile (LN-380).
+
+Compared: rustc lowers to HIR and keeps types in side tables
+(`TypeckResults`) keyed by `HirId`, which the MIR is built from; GNAT
+annotates the tree itself (every entity and expression carries its
+`Etype`, every name its `Entity`); Appel and Cooper & Torczon describe
+attributed trees, attributes on the nodes. Stage 0 uses rustc's side
+table: the tree keeps its shape through the lowerings, a node number is
+a plain integer a Lane compiler (stage 1, no pointers) can use as an
+array index, and the IR of LN-322 can be produced by walking the tree
+with the table beside it.
+
 ---
 
 ## 5. Numbers and accuracy
@@ -2646,15 +2753,21 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   arrays, purity, recursion, and layout rules. The parser is recursive
   descent and follows [grammar.md](grammar.md); `tests/grammar.rs` checks
   the grammar and parses every project file with a table-driven LL(1)
-  parser built from it.
-- **Lane IR and VM (the reference engine):** the compiler resolves every
-  name to a numbered slot and turns contexts into jumps; a stack VM runs
+  parser built from it. After lowering, one pass (`typed.rs`) resolves
+  every name to a symbol and records every expression's static type in a
+  table keyed by node (4.8), which the range checker, the VM compiler,
+  and native code read; the typing rules of the operators, storing, and
+  the built-ins are pure functions (`types.rs`), tested against the VM's
+  operators.
+- **Lane IR and VM (the reference engine):** the compiler gives every
+  symbol a numbered slot and turns contexts into jumps; a stack VM runs
   the flat instruction list (MD5: 0.048 ms per hash), and reaches a
-  record field by a position found when compiling. `lane run file.lane
-  --start <procedure>`. The VM, native code generation, and the checker
-  share values and their storing rules (`value.rs`), the operators
-  (`operators.rs`), whole-number arithmetic (`semantics.rs`), and the
-  built-ins (`builtins::run`).
+  record field by its position, from the field's symbol. `lane run
+  file.lane --start <procedure>`. The VM and native code share
+  whole-number arithmetic (`semantics.rs`); the VM's values, storing
+  rules, operators and built-ins (`value.rs`, `operators.rs`,
+  `builtins::run`) are what the typing rules (`types.rs`) are tested
+  against.
 - **Cross-checking:** every program a test runs on the VM is also built
   as a native executable and run, unless native code doesn't support it
   yet (L0701); output, rendered diagnostics (code, message, line,
