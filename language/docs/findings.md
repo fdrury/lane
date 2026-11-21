@@ -1565,7 +1565,7 @@ its *input* is the tool's own job, separate from Lane's literals.
 Parnas's information hiding and Ada's private types: representation and unit live in every client's identifiers, so changing an integer to fixed point renames every use, two quantities in one unit can't be distinct types, and ranges can't be named (the same 64-bit range repeats across coreutils signatures). Recommendation: named domain types in recipes (unit, range, representation) that names are checked against, and unit variables in signatures (erased, one body, so R16's reasons don't apply). The owner decided names carry the type (LN-002); this asks to revisit.
 
 #### LN-311: Any context can loop; mark loops at the head
-- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names) with a variant; the owner leans to a loop body continuing to its next pass by itself (no trailing `restart`); revisit later
+- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names); the variant goes on its own line, and formal-methods lines (variant, and possibly requires and ensures) are set apart by a prefix such as `-- `; the owner leans to a loop body continuing by itself; revisit later
 - Source: language-design review (literature), 2026-11-20
 - Rules: R7, R27, R46; related LN-012
 
@@ -1600,14 +1600,14 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 `tr` codes errors as `problem__count_i range 0 to 7`, `fold`/`cut` use `-1` sentinels, `Escape` uses `256` for none. Recommendation: choices and outcomes declared in modules, and a lint for ranges starting at -1 and integer-coded failure fields.
 
 #### LN-316: "One way to do each thing" still leaks
-- Status: decided (owner, 2026-11-20): remove `++`, `--`, `+=` and `-=`; a change is `x := x + 1`; one spelling for the restart anchor, `x[ctx.restarts()]`
+- Status: decided (owner, 2026-11-20): remove `++`, `--`, `+=` and `-=`; a change is `x := x + 1`; the restart index is written only `x[first + ctx.restarts()]`, so nobody needs to know where counting starts
 - Source: language-design review (literature), 2026-11-20
 - Rules: R51, R99; related LN-005, LN-011
 
 `x[ctx.restarts()]` (61) and `x[first + ctx.restarts()]` (23); `x++`, `x += 1` and `x := x + 1`; four ways to prove presence; `argument(k)` takes a bare position. Recommendation: an `index` unit per array and one spelling for the restart anchor.
 
 #### LN-317: The literal `1` and `++` depend on the unit's scale
-- Status: decided (owner, 2026-11-20): a literal in an expression carries its unit and representation, e.g. `1__count_i`, so `d__metres_i + 1__count_i` is a unit error
+- Status: decision needed: the owner wants a literal in an expression to carry its kind (`1__count_i` was suggested), but feels `count` needn't be a unit, more like C's loop variable `i`; to settle how a unit-less whole number is named
 - Source: language-design review (literature), 2026-11-20
 - Rules: R4, R108
 
@@ -1846,6 +1846,26 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 - Rules: R5, R16
 
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
+
+#### LN-260a: Formal-methods lines set apart from code
+- Status: decision needed
+- Source: owner, 2026-11-20; related LN-311
+- Rules: R13
+
+The owner suggests formal-methods annotations (loop variants, and maybe
+`requires`/`ensures`) sit on their own lines with a distinct prefix such as
+`-- `, so proof material reads apart from the code. The original SPARK did
+this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
+
+#### LN-261a: Bit packing for interface records
+- Status: decision needed (proposal being drafted)
+- Source: owner, 2026-11-20; related LN-318
+- Rules: R23, R24, R80
+
+Specifying bits is optional on a record field, not a new kind of record.
+The owner prefers syntax close to `this.bits[0 to 11] := message`, made
+consistent with Lane's views. Byte order (most or least significant byte
+first) and bit numbering must be explicit. To iterate a few times.
 
 ## Compiler and checker
 
