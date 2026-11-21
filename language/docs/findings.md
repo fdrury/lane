@@ -1565,49 +1565,49 @@ its *input* is the tool's own job, separate from Lane's literals.
 Parnas's information hiding and Ada's private types: representation and unit live in every client's identifiers, so changing an integer to fixed point renames every use, two quantities in one unit can't be distinct types, and ranges can't be named (the same 64-bit range repeats across coreutils signatures). Recommendation: named domain types in recipes (unit, range, representation) that names are checked against, and unit variables in signatures (erased, one body, so R16's reasons don't apply). The owner decided names carry the type (LN-002); this asks to revisit.
 
 #### LN-311: Any context can loop; mark loops at the head
-- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names) with a mandatory variant; `restart` only in loops; non-looping arms end without a mandatory `leave`. Syntax to confirm
+- Status: decided in principle (owner, 2026-11-20): loops are marked at the head (`loop_` names) with a variant; the owner leans to a loop body continuing to its next pass by itself (no trailing `restart`); revisit later
 - Source: language-design review (literature), 2026-11-20
 - Rules: R7, R27, R46; related LN-012
 
 `restart` is legal in any arm, so a reader must scan every arm to know whether a context repeats, and `restart` means re-test in one place and next element in a for-each. Recommendation: mark looping contexts at the head with a mandatory variant, allow `restart` only there, and let non-looping arms end implicitly (183 `leave`s in 406 contexts in AoC 2016).
 
 #### LN-312: In-place update is an optimisation, not a rule
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): `x := x.method(...)` updating `x` in place is a stated language rule, not an optimisation
 - Source: language-design review (literature), 2026-11-20
 - Rules: R5, R37, R110; related LN-112, LN-263
 
 `x := x.add(...)` runs in place by an optimisation the source doesn't show, so stack and timing claims rest on something hidden. Recommendation: make a checked `x := f(x)` in-place form part of the semantics.
 
 #### LN-313: A module's meaning depends on context outside it
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-20): units from different modules are different units unless declared equal; formats travel with units. Open: two libraries needing different versions of a third
 - Source: language-design review (literature), 2026-11-20
 - Rules: R26, R53; related LN-237, LN-249
 
 Recipes are inherited from parent folders and formats are bakery-only, so a library's holes resolve against whichever bakery builds it, against Ada's rule that a unit depends only on what it imports. Recommendation: formats in recipes or modules; recipes visible only through explicit imports.
 
 #### LN-314: Features are piling up in small rules
-- Status: open
+- Status: decided (owner, 2026-11-20): write the normative grammar; the owner will review keywords by hand
 - Source: language-design review (literature), 2026-11-20
 - Rules: R27; related LN-187, LN-248
 
 About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about 30 proposed (Ada 2012 has 73). Recommendation (Hoare, Wirth): freeze the keyword count, write the formal grammar before adding more, measure rules per feature.
 
 #### LN-315: Outcomes cost enough that programs use sentinels
-- Status: open
+- Status: decided (owner, 2026-11-20): catch sentinels with a lint, and strict guidance for AI agents
 - Source: language-design review (literature), 2026-11-20
 - Rules: R38, R82
 
 `tr` codes errors as `problem__count_i range 0 to 7`, `fold`/`cut` use `-1` sentinels, `Escape` uses `256` for none. Recommendation: choices and outcomes declared in modules, and a lint for ranges starting at -1 and integer-coded failure fields.
 
 #### LN-316: "One way to do each thing" still leaks
-- Status: open
+- Status: decided (owner, 2026-11-20): remove `++`, `--`, `+=` and `-=`; a change is `x := x + 1`; one spelling for the restart anchor, `x[ctx.restarts()]`
 - Source: language-design review (literature), 2026-11-20
 - Rules: R51, R99; related LN-005, LN-011
 
 `x[ctx.restarts()]` (61) and `x[first + ctx.restarts()]` (23); `x++`, `x += 1` and `x := x + 1`; four ways to prove presence; `argument(k)` takes a bare position. Recommendation: an `index` unit per array and one spelling for the restart anchor.
 
 #### LN-317: The literal `1` and `++` depend on the unit's scale
-- Status: decision needed
+- Status: decided (owner, 2026-11-20): a literal in an expression carries its unit and representation, e.g. `1__count_i`, so `d__metres_i + 1__count_i` is a unit error
 - Source: language-design review (literature), 2026-11-20
 - Rules: R4, R108
 
@@ -1662,7 +1662,7 @@ Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native 
 Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
 
 #### LN-326: The grammar isn't normative or quite LL(1); stage 1 can't use recursive descent
-- Status: open
+- Status: decided via LN-314 (owner, 2026-11-20): normative EBNF, checked mechanically
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-187
 
@@ -1841,7 +1841,7 @@ Both implement every built-in separately; a `file_length` error points at differ
 VM fields are looked up by name on every access, and a header comment wrongly says native consumes the VM's IR; cascade suppression is a hard-coded list (`print('é')` reports a wrong argument-count error before the lexer error); compile errors, run-time errors and a program status of 1 all exit 1; dead code and 12 clippy warnings; Taster measures VM instructions, not native code; tests read files outside the crate and skip Linux silently without WSL. Files over 6,000 lines (`check.rs`, `native/codegen.rs`) and functions over 400 lines should be split.
 
 #### LN-359: Prepare the Rust compiler's structure for self-hosting
-- Status: open
+- Status: decided in part (owner, 2026-11-20): retire the tree-walker for now; an independent reference interpreter may come later from the spec
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5, R16
 
