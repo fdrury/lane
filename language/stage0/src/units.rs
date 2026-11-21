@@ -634,6 +634,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         let value = std::mem::replace(
             e,
             Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Null,
                 span,
             },
@@ -641,9 +642,14 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         // `x.round_toward_negative()` becomes the conversion of `x`.
         let value = match value.kind {
             ExprKind::MethodCall { receiver, .. } if c.rounding != Rounding::Exact => *receiver,
-            kind => Expr { kind, span },
+            kind => Expr {
+                id: crate::ast::NodeId::NONE,
+                kind,
+                span,
+            },
         };
         *e = Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::Convert {
                 value: Box::new(value),
                 num: c.num,
@@ -2119,6 +2125,7 @@ impl UnitChecker {
             None => self.name_u(&d.name.norm),
         };
         let target = Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::Name(d.name.clone()),
             span: d.name.span,
         };
@@ -2330,6 +2337,7 @@ impl UnitChecker {
                     let want = self.name_u(&each.item.norm);
                     let msg_dest = format!("its item `{}`", each.item.text);
                     let target = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Name(each.item.clone()),
                         span: each.item.span,
                     };
@@ -2478,6 +2486,7 @@ impl UnitChecker {
                 for f in fields {
                     let want = self.name_u(&f.name.norm);
                     let target = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Name(f.name.clone()),
                         span: f.name.span,
                     };

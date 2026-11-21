@@ -829,6 +829,9 @@ impl Loader {
         for (_, m) in &modules {
             program.ranges.absorb(&m.program.ranges);
         }
+        // The merged program is one program: its names and types again,
+        // with every module's items (renamed) beside the program's own.
+        program.typed = crate::typed::analyse(&mut program);
         program
     }
 }

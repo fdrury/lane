@@ -2,6 +2,22 @@
 
 use crate::span::Span;
 
+/// A node of the tree: an expression or a name. Nodes are numbered by
+/// `typed::analyse` once lowering is done, and the number is the key of
+/// the type table (`typed::Table`): each expression's static type and
+/// each name's symbol. Until then it is `NodeId::NONE`, which every pass
+/// that builds nodes writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+pub struct NodeId(pub u32);
+
+impl NodeId {
+    pub const NONE: NodeId = NodeId(0);
+
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Name {
     /// As written in the source.
@@ -9,6 +25,9 @@ pub struct Name {
     /// Lowercased. Names are case-insensitive (R28).
     pub norm: String,
     pub span: Span,
+    /// The name's node: `typed::Table::symbol` gives what it declares or
+    /// refers to.
+    pub id: NodeId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,6 +495,19 @@ pub const DIMENSION_PLACEHOLDER: &str = "#dimension";
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
+    /// The expression's node: `typed::Table::ty` gives its static type.
+    pub id: NodeId,
+}
+
+impl Expr {
+    /// A new node, not numbered yet.
+    pub fn new(kind: ExprKind, span: Span) -> Expr {
+        Expr {
+            kind,
+            span,
+            id: NodeId::NONE,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -957,6 +989,9 @@ pub struct Program {
     /// The ranges of this program's whole numbers and its run-time range
     /// checks, for `lane ranges` (R22, R98).
     pub ranges: crate::ranges::Report,
+    /// Every name's symbol and every expression's static type, by node
+    /// (`typed::analyse`), for the program as the engines see it.
+    pub typed: crate::typed::Table,
     /// For a module's body: its public functions and procedures, which
     /// callers outside it may call (R43). `None` for a program, whose every
     /// call is its own.

@@ -643,5 +643,9 @@ fn zero(norm: &str, span: Span, types: &Types) -> Expr {
             }
         }
     };
-    Expr { kind, span }
+    Expr {
+        id: crate::ast::NodeId::NONE,
+        kind,
+        span,
+    }
 }

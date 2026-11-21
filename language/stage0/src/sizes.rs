@@ -180,10 +180,12 @@ fn dims_exprs(dims: &[Dim], span: Span) -> Vec<Expr> {
     dims.iter()
         .map(|d| match d {
             Dim::N(n) => Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Int(n.to_string()),
                 span,
             },
             Dim::Choice(c) => Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Name(c.clone()),
                 span,
             },

@@ -42,6 +42,7 @@ struct Lower {
 
 fn hidden(text: String, span: crate::span::Span) -> Name {
     Name {
+        id: crate::ast::NodeId::NONE,
         norm: text.to_ascii_lowercase(),
         text,
         span,
@@ -138,6 +139,7 @@ impl Lower {
         let mut fields = vec![FieldInit {
             name: info.tag.clone(),
             init: Init::Expr(Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Name(member.clone()),
                 span,
             }),
@@ -151,6 +153,7 @@ impl Lower {
             });
         }
         Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::RecordLit {
                 ty: Name {
                     span,
@@ -192,11 +195,13 @@ impl VisitMut for Lower {
                 let base = std::mem::replace(
                     value,
                     Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Null,
                         span,
                     },
                 );
                 *value = Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Field {
                         base: Box::new(base),
                         field: Name { span, ..tag },

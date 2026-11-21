@@ -3644,6 +3644,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
                 ExprKind::Index { base, indices } => {
                     let array = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Name(base.clone()),
                         span: base.span,
                     };
@@ -4750,11 +4751,13 @@ pub fn apply(program: &mut Program, plan: &Plan) {
                 let value = std::mem::replace(
                     e,
                     Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Null,
                         span,
                     },
                 );
                 *e = Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::RangeCheck {
                         value: Box::new(value),
                         low,
@@ -4790,6 +4793,7 @@ pub fn strip_audits(program: &mut Program) {
                 let inner = std::mem::replace(
                     value.as_mut(),
                     Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Null,
                         span: e.span,
                     },

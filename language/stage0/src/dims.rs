@@ -683,6 +683,7 @@ impl Resolver {
                 self.exprs(indices);
                 let array = self.lookup(&base.norm);
                 let of = Expr {
+                    id: crate::ast::NodeId::NONE,
                     span: base.span,
                     kind: ExprKind::Name(base.clone()),
                 };
@@ -1005,6 +1006,7 @@ impl Resolver {
                     None => NamedPart {
                         name: n.clone(),
                         kind: NamedKind::Index(Expr {
+                            id: crate::ast::NodeId::NONE,
                             kind: ExprKind::First,
                             span: at,
                         }),
@@ -1074,6 +1076,7 @@ fn rows(array: &Expr, k: usize, span: Span) -> Expr {
     }
     let firsts = (0..k)
         .map(|_| Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::First,
             span,
         })
@@ -1085,6 +1088,7 @@ fn rows(array: &Expr, k: usize, span: Span) -> Expr {
 /// as the parser writes them.
 fn indexed(array: &Expr, indices: Vec<Expr>, span: Span) -> Expr {
     Expr {
+        id: crate::ast::NodeId::NONE,
         span,
         kind: match &array.kind {
             ExprKind::Name(n) => ExprKind::Index {
@@ -1110,6 +1114,7 @@ impl VisitMut for FillLast<'_> {
         if let ExprKind::Last { length } = &mut e.kind {
             if matches!(&length.kind, ExprKind::Name(n) if n.norm == DIMENSION_PLACEHOLDER) {
                 **length = Expr {
+                    id: crate::ast::NodeId::NONE,
                     span: length.span,
                     kind: ExprKind::Length {
                         base: Box::new(self.length.clone()),
@@ -1176,6 +1181,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
         }
         NamedKind::All(at) => (
             Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::First,
                 span: at,
             },
@@ -1188,6 +1194,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
     for (m, p) in iter.enumerate() {
         let mut ix = indices.clone();
         ix.extend((0..=m).map(|_| Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::First,
             span,
         }));
@@ -1209,6 +1216,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
             }
             NamedKind::All(at) => ViewPart {
                 start: Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::First,
                     span: at,
                 },
@@ -1219,6 +1227,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
         rest.push(part);
     }
     Expr {
+        id: crate::ast::NodeId::NONE,
         span,
         kind: ExprKind::View {
             base: Box::new(array),

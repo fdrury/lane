@@ -59,6 +59,8 @@ mod tests_procedures;
 mod tests_ranges;
 #[cfg(test)]
 mod tests_views;
+mod typed;
+mod types;
 mod units;
 mod value;
 mod vm;
@@ -242,15 +244,13 @@ pub fn check_parsed(
     c.check_program(&program);
     // R112: a variable declared with no value is assigned before any read.
     c.diags.extend(definite::check(&program));
-    // Type errors certain from the program alone (L0834), once the rest
-    // checks: the VM would stop at them every time (R100).
-    if !diags
+    // Type errors certain from the program alone (L0834) are reported
+    // once the rest checks, below, in this place among the diagnostics.
+    let certain = !diags
         .iter()
         .chain(&c.diags)
-        .any(|d| d.severity == Severity::Error)
-    {
-        c.diags.extend(scalars::check(&program));
-    }
+        .any(|d| d.severity == Severity::Error);
+    let certain_at = c.diags.len();
     // R102: arrays indexed by a choice become plain arrays for the unit
     // checker and the engines (member counts, lists in member order).
     check::lower_choice_arrays(&mut program);
@@ -262,6 +262,15 @@ pub fn check_parsed(
     let (unit_diags, unit_report) = units::check(&program);
     c.diags.extend(unit_diags);
     units::apply(&mut program, &unit_report);
+    // Every name resolved and every expression typed (LN-320, LN-325),
+    // for the checks below; again at the end, once range checks and
+    // starting values are in.
+    let table = typed::analyse(&mut program);
+    // The type errors the VM would stop at every time (R100).
+    if certain {
+        let found = scalars::check(&program, &table);
+        c.diags.splice(certain_at..certain_at, found);
+    }
     // Ranges (R22, R98) are checked on the program as the engines will
     // see it; what reaches them is a range check around a stored value
     // that can't be proved in range, wrapped below.
@@ -307,6 +316,9 @@ pub fn check_parsed(
     // R112: the engines give a variable declared with no value a starting
     // value nobody reads.
     definite::lower(&mut program);
+    // Every name resolved and every expression typed, on the program the
+    // engines get (LN-320, LN-325).
+    program.typed = typed::analyse(&mut program);
     (program, diags)
 }
 

@@ -4751,6 +4751,7 @@ impl Checker {
             .map_or(Vec::new(), |s| s.choice_dims.clone());
         for (k, i) in indices.iter().enumerate() {
             let of = Expr {
+                id: crate::ast::NodeId::NONE,
                 span: name.span,
                 kind: match k {
                     0 => ExprKind::Name(name.clone()),
@@ -4772,6 +4773,7 @@ impl Checker {
             let of = match k {
                 0 => base.clone(),
                 _ => Expr {
+                    id: crate::ast::NodeId::NONE,
                     span: base.span,
                     kind: ExprKind::Element {
                         base: Box::new(base.clone()),
@@ -6313,6 +6315,7 @@ fn strip_first(e: &Expr) -> Option<(bool, Expr)> {
     Some((
         negative,
         Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::Binary {
                 op,
                 lhs: Box::new(rest),

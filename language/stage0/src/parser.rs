@@ -322,6 +322,7 @@ impl<'a> Parser<'a> {
         if let Tok::Ident(text) = self.peek().clone() {
             let span = self.bump().span;
             Ok(Name {
+                id: crate::ast::NodeId::NONE,
                 norm: text.to_ascii_lowercase(),
                 text,
                 span,
@@ -1656,10 +1657,12 @@ impl<'a> Parser<'a> {
                     self.diags.push(no_increment(at, sign, &shown));
                     let end = self.expect(Tok::Semi, "`;`")?;
                     let one = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Int("1".into()),
                         span: at,
                     };
                     let value = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Binary {
                             op,
                             lhs: Box::new(place.clone()),
@@ -1705,6 +1708,7 @@ impl<'a> Parser<'a> {
                     );
                     let end = self.expect(Tok::Semi, "`;`")?;
                     let value = Expr {
+                        id: crate::ast::NodeId::NONE,
                         span: place.span.to(rhs.span),
                         kind: ExprKind::Binary {
                             op,
@@ -1924,6 +1928,7 @@ impl<'a> Parser<'a> {
         for ((op, _), rhs) in ops.into_iter().zip(iter) {
             let span = acc.span.to(rhs.span);
             acc = Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Binary {
                     op,
                     lhs: Box::new(acc),
@@ -2005,6 +2010,7 @@ impl<'a> Parser<'a> {
         let end = self.expect_kw(Kw::Null, "`null` (the test is `is null` or `is not null`)")?;
         let span = value.span.to(end);
         Ok(Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::IsNull {
                 value: Box::new(value),
                 negated,
@@ -2081,6 +2087,7 @@ impl<'a> Parser<'a> {
             self.reach(self.depth + height + 1)?;
             let span = start.to(operand.span);
             return Ok(Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Unary {
                     op,
                     operand: Box::new(operand),
@@ -2116,6 +2123,7 @@ impl<'a> Parser<'a> {
                         e.clone()
                     } else {
                         Expr {
+                            id: crate::ast::NodeId::NONE,
                             span: e.span.to(self.prev_span()),
                             kind: ExprKind::Element {
                                 base: Box::new(e.clone()),
@@ -2131,6 +2139,7 @@ impl<'a> Parser<'a> {
                             let mut all = rows.clone();
                             all.extend(ix);
                             Expr {
+                                id: crate::ast::NodeId::NONE,
                                 span: base.span,
                                 kind: ExprKind::Element {
                                     base: Box::new(base.clone()),
@@ -2146,6 +2155,7 @@ impl<'a> Parser<'a> {
                 if !indices.is_empty() {
                     let span = e.span.to(self.prev_span());
                     e = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Element {
                             base: Box::new(e),
                             indices,
@@ -2173,6 +2183,7 @@ impl<'a> Parser<'a> {
                 };
                 let span = self.bump().span;
                 Name {
+                    id: crate::ast::NodeId::NONE,
                     text: word.to_string(),
                     norm: word.to_string(),
                     span,
@@ -2194,6 +2205,7 @@ impl<'a> Parser<'a> {
                 self.expect(Tok::RParen, "`)`")?;
                 let span = e.span.to(self.prev_span());
                 e = Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Restarts(ctx),
                     span,
                 };
@@ -2240,6 +2252,7 @@ impl<'a> Parser<'a> {
                             unreachable!("matched above")
                         };
                         e = Expr {
+                            id: crate::ast::NodeId::NONE,
                             kind: ExprKind::Binary {
                                 op: BinOp::Div(rounding),
                                 lhs,
@@ -2250,6 +2263,7 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                     e = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::MethodCall {
                             receiver: Box::new(e),
                             method: member,
@@ -2262,6 +2276,7 @@ impl<'a> Parser<'a> {
                 (_, false) => {
                     let span = e.span.to(member.span);
                     e = Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Field {
                             base: Box::new(e),
                             field: member,
@@ -2277,6 +2292,7 @@ impl<'a> Parser<'a> {
             }
             let span = e.span.to(self.prev_span());
             e = Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::Length {
                     base: Box::new(e),
                     used,
@@ -2355,6 +2371,7 @@ impl<'a> Parser<'a> {
                 .with_help("name the dimension with another word for what it runs along, such as `x`, `row`, or `column`"),
             );
             return Ok(Name {
+                id: crate::ast::NodeId::NONE,
                 norm: word.clone(),
                 text: word,
                 span,
@@ -2587,8 +2604,10 @@ impl<'a> Parser<'a> {
                 NamedKind::All(self.bump().span)
             } else {
                 let placeholder = Expr {
+                    id: crate::ast::NodeId::NONE,
                     span: name.span,
                     kind: ExprKind::Name(Name {
+                        id: crate::ast::NodeId::NONE,
                         text: DIMENSION_PLACEHOLDER.to_string(),
                         norm: DIMENSION_PLACEHOLDER.to_string(),
                         span: name.span,
@@ -2652,6 +2671,7 @@ impl<'a> Parser<'a> {
             return Err(());
         }
         Ok(Expr {
+            id: crate::ast::NodeId::NONE,
             span,
             kind: ExprKind::Named {
                 base: Box::new(base),
@@ -2672,12 +2692,14 @@ impl<'a> Parser<'a> {
             let all = self.bump().span;
             self.bump();
             let first = Expr {
+                id: crate::ast::NodeId::NONE,
                 kind: ExprKind::First,
                 span: all,
             };
             return Ok((first, Some(None)));
         }
         let length = Expr {
+            id: crate::ast::NodeId::NONE,
             span: of.span,
             kind: ExprKind::Length {
                 base: Box::new(of),
@@ -2730,6 +2752,7 @@ impl<'a> Parser<'a> {
     ) -> Expr {
         let span = base.span.to(self.prev_span());
         Expr {
+            id: crate::ast::NodeId::NONE,
             kind: ExprKind::View {
                 base: Box::new(base),
                 start: Box::new(start),
@@ -2752,6 +2775,7 @@ impl<'a> Parser<'a> {
             let span = self.prev_span();
             let ix: Vec<Expr> = (0..=rest.len())
                 .map(|_| Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::First,
                     span,
                 })
@@ -2827,6 +2851,7 @@ impl<'a> Parser<'a> {
         self.no_record = saved;
         let close = self.expect(Tok::RBrace, "`}`")?;
         Ok(Expr {
+            id: crate::ast::NodeId::NONE,
             span: ty.span.to(close),
             kind: ExprKind::RecordLit { ty, fields, close },
         })
@@ -2838,6 +2863,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword(Kw::Null) => {
                 self.bump();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Null,
                     span: start,
                 })
@@ -2845,6 +2871,7 @@ impl<'a> Parser<'a> {
             Tok::Int(s) => {
                 self.bump();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Int(s),
                     span: start,
                 })
@@ -2853,6 +2880,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 match self.last_of.last() {
                     Some(Some(_)) => Ok(Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::First,
                         span: start,
                     }),
@@ -2888,6 +2916,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 match self.last_of.last() {
                     Some(Some(length)) => Ok(Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Last {
                             length: Box::new(length.clone()),
                         },
@@ -2925,6 +2954,7 @@ impl<'a> Parser<'a> {
                 let value = self.at_kw(Kw::True);
                 self.bump();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Bool(value),
                     span: start,
                 })
@@ -2932,6 +2962,7 @@ impl<'a> Parser<'a> {
             Tok::Bits(v) => {
                 self.bump();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Bits(v),
                     span: start,
                 })
@@ -2939,6 +2970,7 @@ impl<'a> Parser<'a> {
             Tok::Decimal(s) => {
                 self.bump();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Decimal(s),
                     span: start,
                 })
@@ -2949,6 +2981,7 @@ impl<'a> Parser<'a> {
                 let pieces = match literal {
                     Tok::Str(s) => {
                         return Ok(Expr {
+                            id: crate::ast::NodeId::NONE,
                             kind: ExprKind::Str(s),
                             span,
                         })
@@ -2966,16 +2999,19 @@ impl<'a> Parser<'a> {
                             for (text, mut span) in segments {
                                 span.file = start.file;
                                 let name = Name {
+                                    id: crate::ast::NodeId::NONE,
                                     norm: text.to_ascii_lowercase(),
                                     text,
                                     span,
                                 };
                                 value = Some(match value {
                                     None => Expr {
+                                        id: crate::ast::NodeId::NONE,
                                         kind: ExprKind::Name(name),
                                         span,
                                     },
                                     Some(base) => Expr {
+                                        id: crate::ast::NodeId::NONE,
                                         span: base.span.to(span),
                                         kind: ExprKind::Field {
                                             base: Box::new(base),
@@ -2989,6 +3025,7 @@ impl<'a> Parser<'a> {
                     })
                     .collect();
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: ExprKind::Holes { parts, cap: None },
                     span: start,
                 })
@@ -2998,6 +3035,7 @@ impl<'a> Parser<'a> {
                 let inner = self.inner_expr()?;
                 let end = self.expect(Tok::RParen, "`)`")?;
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     kind: inner.kind,
                     span: start.to(end),
                 })
@@ -3011,12 +3049,14 @@ impl<'a> Parser<'a> {
                     let args = self.call_args()?;
                     let end = self.prev_span();
                     return Ok(Expr {
+                        id: crate::ast::NodeId::NONE,
                         kind: ExprKind::Call { callee: name, args },
                         span: start.to(end),
                     });
                 }
                 if self.at_named_bracket() {
                     let base = Expr {
+                        id: crate::ast::NodeId::NONE,
                         span: name.span,
                         kind: ExprKind::Name(name),
                     };
@@ -3028,11 +3068,13 @@ impl<'a> Parser<'a> {
                     while *self.peek() == Tok::LBracket {
                         let of = if indices.is_empty() {
                             Expr {
+                                id: crate::ast::NodeId::NONE,
                                 span: name.span,
                                 kind: ExprKind::Name(name.clone()),
                             }
                         } else {
                             Expr {
+                                id: crate::ast::NodeId::NONE,
                                 span: start.to(self.prev_span()),
                                 kind: ExprKind::Index {
                                     base: name.clone(),
@@ -3048,6 +3090,7 @@ impl<'a> Parser<'a> {
                                 let mut all = rows.clone();
                                 all.extend(ix);
                                 Expr {
+                                    id: crate::ast::NodeId::NONE,
                                     span: array.span,
                                     kind: ExprKind::Index {
                                         base: array.clone(),
@@ -3063,11 +3106,13 @@ impl<'a> Parser<'a> {
                     let end = self.prev_span();
                     let base = if indices.is_empty() {
                         Expr {
+                            id: crate::ast::NodeId::NONE,
                             span: name.span,
                             kind: ExprKind::Name(name),
                         }
                     } else {
                         Expr {
+                            id: crate::ast::NodeId::NONE,
                             kind: ExprKind::Index {
                                 base: name,
                                 indices,
@@ -3081,6 +3126,7 @@ impl<'a> Parser<'a> {
                     });
                 }
                 Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
                     span: name.span,
                     kind: ExprKind::Name(name),
                 })

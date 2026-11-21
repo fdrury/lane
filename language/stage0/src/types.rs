@@ -1,0 +1,802 @@
+//! Lane's static types, and the typing rules of its operators and
+//! built-ins (design notes 4.8).
+//!
+//! `Type` is what `typed.rs` records for every expression and declaration
+//! of a checked program. The rules here are pure functions of types: they
+//! give an operation's result type, or the error every engine stops with
+//! when the operation's types don't fit (L1010, L1017), with the VM's own
+//! message. Nothing here evaluates a value: the test
+//! `rules_agree_with_the_engines` checks every rule against the VM's
+//! operators (`operators.rs`, `value.rs`, `builtins.rs`) on one value of
+//! each type, so the rules and the engines can't drift apart.
+//!
+//! Who uses them: `typed.rs`, to type expressions and to report the type
+//! errors certain from the program (L0834, L0835); native code generation,
+//! to choose a template and to refuse to compile a statement that can only
+//! stop (R100); and the checker (`check.rs`), for the kind of a single
+//! value.
+
+use std::rc::Rc;
+
+use crate::ast::{BinOp, UnOp};
+use crate::diag::Diagnostic;
+use crate::names::CollKind;
+use crate::span::Span;
+
+/// The static type of a value or an expression.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Type {
+    /// A whole number (`_i`, R70): 64 bits, signed, on every engine
+    /// (LN-350). Its unit is checked by `units.rs` and its range by
+    /// `ranges.rs`; neither changes how it is held.
+    Whole,
+    /// One character (`__character`), 0 to 127.
+    Character,
+    /// A condition (`__flag`): `true` or `false`.
+    Flag,
+    /// A bit pattern of 8, 16, 32 or 64 bits (R61); 0 is a literal
+    /// (`0x0f`), which takes the width of where it is used.
+    Bits(u8),
+    /// A byte of raw data (`__byte`, LN-246), held as an 8-bit pattern but
+    /// only compared with another byte and converted (`to_byte`,
+    /// `to_count`).
+    Byte,
+    /// A member of a choice (R80), by the choice's lowercased name.
+    Choice(Rc<str>),
+    /// A record (R79), by its lowercased name. Outcomes (R38) are records
+    /// once lowered (`outcomes.rs`).
+    Record(Rc<str>),
+    /// A value that may be `null` (R82).
+    Nullable(Box<Type>),
+    /// An array: its element and one size per dimension, outermost first.
+    /// Text is an array of characters; a named text type (R95) is text of
+    /// a fixed length.
+    Array(Box<Type>, Vec<Dim>),
+    /// A queue, set, or map (R92).
+    Collection(Rc<Coll>),
+    /// The literal `null`.
+    Null,
+    /// What a procedure with no result gives: nothing.
+    Void,
+    /// Not known: only in a program with errors, never in a checked one.
+    Unknown,
+}
+
+/// One size of an array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dim {
+    /// Known when compiling.
+    Fixed(u64),
+    /// Known only when the program runs: a parameter's (`x[]`), a text
+    /// read from a file, a view whose length is computed.
+    Dynamic,
+}
+
+/// What a collection holds (R92, R103).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coll {
+    pub kind: CollKind,
+    /// The items of a queue or set, the keys of a map.
+    pub item: Type,
+    /// A map's values.
+    pub value: Option<Type>,
+    /// A set's order, as `OrderSpec::canonical` writes it (`None`: the
+    /// default). Part of the type.
+    pub order: Option<String>,
+    /// The capacity, when known when compiling.
+    pub capacity: Option<u64>,
+}
+
+impl Type {
+    /// The value a nullable holds when present (anything else is itself).
+    pub fn present(&self) -> &Type {
+        match self {
+            Type::Nullable(t) => t,
+            t => t,
+        }
+    }
+
+    /// An array of `dims` around this element; the element itself if
+    /// there are none.
+    pub fn array(self, dims: Vec<Dim>) -> Type {
+        if dims.is_empty() {
+            return self;
+        }
+        match self {
+            // An array of text: one more dimension of characters.
+            Type::Array(e, inner) => {
+                let mut all = dims;
+                all.extend(inner);
+                Type::Array(e, all)
+            }
+            e => Type::Array(Box::new(e), dims),
+        }
+    }
+
+    /// The element after `n` indices (`Unknown` past the last dimension).
+    pub fn indexed(&self, n: usize) -> Type {
+        if n == 0 {
+            return self.clone();
+        }
+        match self {
+            Type::Array(e, dims) if n < dims.len() => Type::Array(e.clone(), dims[n..].to_vec()),
+            Type::Array(e, dims) if n == dims.len() => (**e).clone(),
+            _ => Type::Unknown,
+        }
+    }
+
+    /// The number of dimensions (0 for a single value).
+    pub fn rank(&self) -> usize {
+        match self {
+            Type::Array(_, d) => d.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn is_known(&self) -> bool {
+        match self {
+            Type::Unknown => false,
+            Type::Nullable(t) => t.is_known(),
+            Type::Array(e, _) => e.is_known(),
+            Type::Collection(c) => c.item.is_known() && c.value.as_ref().is_none_or(Type::is_known),
+            _ => true,
+        }
+    }
+
+    /// The operand the rules see for a value of this type.
+    pub fn operand(&self, literal: Option<u64>) -> Operand {
+        match self.present() {
+            Type::Whole => Operand::Whole,
+            Type::Character => Operand::Character,
+            Type::Flag => Operand::Flag,
+            Type::Bits(w) => Operand::Bits {
+                width: *w,
+                literal: if *w == 0 { literal } else { None },
+            },
+            Type::Byte => Operand::Bits {
+                width: 8,
+                literal: None,
+            },
+            Type::Choice(_) => Operand::Choice,
+            Type::Record(_) => Operand::Record,
+            Type::Array(..) => Operand::Array,
+            Type::Collection(c) => Operand::Collection(c.kind),
+            Type::Null => Operand::Null,
+            Type::Nullable(_) | Type::Void | Type::Unknown => Operand::Unknown,
+        }
+    }
+}
+
+/// A value as the operators see it: its kind, and a bit-pattern literal's
+/// value (which decides whether it fits where it is used).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operand {
+    Whole,
+    Character,
+    Flag,
+    Bits {
+        width: u8,
+        literal: Option<u64>,
+    },
+    Choice,
+    Record,
+    Array,
+    Collection(CollKind),
+    Null,
+    /// Not known (an expression with errors).
+    Unknown,
+}
+
+impl Operand {
+    /// The word every engine's messages use (`Value::kind`).
+    pub fn kind(self) -> &'static str {
+        match self {
+            Operand::Whole => "number",
+            Operand::Character => "character",
+            Operand::Flag => "condition",
+            Operand::Bits { .. } => "bit pattern",
+            Operand::Choice => "choice",
+            Operand::Record => "record",
+            Operand::Array => "array",
+            Operand::Collection(k) => k.word(),
+            Operand::Null => "null",
+            Operand::Unknown => "value",
+        }
+    }
+
+    fn bits(width: u8) -> Operand {
+        Operand::Bits {
+            width,
+            literal: None,
+        }
+    }
+
+    /// The type of a result the rules give.
+    pub fn ty(self) -> Type {
+        match self {
+            Operand::Whole => Type::Whole,
+            Operand::Character => Type::Character,
+            Operand::Flag => Type::Flag,
+            Operand::Bits { width, .. } => Type::Bits(width),
+            _ => Type::Unknown,
+        }
+    }
+}
+
+/// Why an operation can't be done on these types: the error every engine
+/// stops with when it gets there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub code: &'static str,
+    pub message: String,
+    pub help: Option<String>,
+}
+
+impl Fault {
+    fn new(code: &'static str, message: impl Into<String>) -> Fault {
+        Fault {
+            code,
+            message: message.into(),
+            help: None,
+        }
+    }
+
+    fn help(mut self, help: impl Into<String>) -> Fault {
+        self.help = Some(help.into());
+        self
+    }
+
+    /// The diagnostic, at `span`, as the VM reports it.
+    pub fn at(&self, span: Span) -> Diagnostic {
+        let d = Diagnostic::error(self.code, span, self.message.clone());
+        match &self.help {
+            Some(h) => d.with_help(h.clone()),
+            None => d,
+        }
+    }
+}
+
+pub type Rule = Result<Operand, Fault>;
+
+fn is_shift(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
+    )
+}
+
+/// `l op r` for every operator except `and` and `or` on conditions
+/// (`operators::binary`).
+pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
+    if let Operand::Bits { .. } = l {
+        if !matches!(op, BinOp::Eq | BinOp::Ne) {
+            return bits(op, l, r);
+        }
+    }
+    match op {
+        BinOp::Eq | BinOp::Ne => equal(l, r).map(|_| Operand::Flag),
+        BinOp::Lt | BinOp::Ge => less(l, r).map(|_| Operand::Flag),
+        BinOp::Gt | BinOp::Le => less(r, l).map(|_| Operand::Flag),
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => match (l, r) {
+            (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
+            _ => Err(Fault::new(
+                "L1010",
+                format!(
+                    "arithmetic needs numbers, found a {} and a {}",
+                    l.kind(),
+                    r.kind()
+                ),
+            )),
+        },
+        BinOp::Rem | BinOp::Mod => match (l, r) {
+            (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
+            _ => Err(Fault::new(
+                "L1010",
+                format!("`{}` needs numbers", op.symbol()),
+            )),
+        },
+        BinOp::Xor
+        | BinOp::ShiftLeft
+        | BinOp::ShiftRight
+        | BinOp::RotateLeft
+        | BinOp::RotateRight
+        | BinOp::WrapAdd
+        | BinOp::WrapSub
+        | BinOp::WrapMul => Err(Fault::new(
+            "L1010",
+            format!("`{}` needs bit patterns, found a {}", op.symbol(), l.kind()),
+        )
+        .help("bit operations work on `__bits8/16/32/64` values")),
+        BinOp::And | BinOp::Or => logic(op, l, r),
+    }
+}
+
+/// `l and r`, `l or r`: on conditions they stop early and give a
+/// condition (the right side must be one); on bit patterns they work per
+/// bit.
+pub fn logic(op: BinOp, l: Operand, r: Operand) -> Rule {
+    match l {
+        Operand::Flag => match r {
+            Operand::Flag => Ok(Operand::Flag),
+            _ => Err(condition(r)),
+        },
+        _ => bits(op, l, r),
+    }
+}
+
+/// The error for a value used as a condition that isn't one.
+pub fn condition(found: Operand) -> Fault {
+    Fault::new(
+        "L1010",
+        format!("expected a condition, found a {}", found.kind()),
+    )
+}
+
+/// `a == b` (`operators::equal`): any two values of the same kind, bit
+/// patterns of one width, and `null` with anything.
+pub fn equal(a: Operand, b: Operand) -> Rule {
+    use Operand::*;
+    match (a, b) {
+        (Null, _) | (_, Null) => Ok(Flag),
+        (
+            Bits {
+                width: wx,
+                literal: _,
+            },
+            Bits {
+                width: wy,
+                literal: _,
+            },
+        ) => {
+            if wx != 0 && wy != 0 && wx != wy {
+                return Err(Fault::new(
+                    "L1017",
+                    format!("cannot compare {wx}-bit and {wy}-bit patterns"),
+                ));
+            }
+            Ok(Flag)
+        }
+        (Collection(_), Collection(_)) => Ok(Flag),
+        _ if std::mem::discriminant(&a) == std::mem::discriminant(&b) => Ok(Flag),
+        _ => Err(Fault::new(
+            "L1010",
+            format!("cannot compare a {} and a {}", a.kind(), b.kind()),
+        )),
+    }
+}
+
+/// `a < b` (`operators::less`): whole numbers, or characters.
+pub fn less(a: Operand, b: Operand) -> Rule {
+    match (a, b) {
+        (Operand::Whole, Operand::Whole) | (Operand::Character, Operand::Character) => {
+            Ok(Operand::Flag)
+        }
+        _ => Err(Fault::new(
+            "L1010",
+            format!("cannot order a {} and a {}", a.kind(), b.kind()),
+        )),
+    }
+}
+
+/// The operators on bit patterns (`operators::bits_op`).
+pub fn bits(op: BinOp, l: Operand, r: Operand) -> Rule {
+    let Operand::Bits {
+        width: wa,
+        literal: la,
+    } = l
+    else {
+        return Err(Fault::new(
+            "L1010",
+            format!("`{}` needs bit patterns", op.symbol()),
+        ));
+    };
+    if is_shift(op) {
+        if r != Operand::Whole {
+            return Err(Fault::new(
+                "L1010",
+                "a shift or rotation amount is a number of bits",
+            ));
+        }
+        if wa == 0 {
+            return Err(Fault::new(
+                "L1017",
+                "store the literal in a `__bitsN` value before shifting it",
+            ));
+        }
+        return Ok(Operand::bits(wa));
+    }
+    let Operand::Bits {
+        width: wb,
+        literal: lb,
+    } = r
+    else {
+        return Err(Fault::new(
+            "L1010",
+            format!(
+                "`{}` needs two bit patterns, found a {}",
+                op.symbol(),
+                r.kind()
+            ),
+        )
+        .help("convert numbers with `to_bits32(n)`; write literals as `0x...`"));
+    };
+    let width = match (wa, wb) {
+        (0, w) | (w, 0) => w,
+        (x, y) if x == y => x,
+        (x, y) => {
+            return Err(Fault::new(
+                "L1017",
+                format!("cannot combine {x}-bit and {y}-bit patterns"),
+            ))
+        }
+    };
+    if width == 0 {
+        return Err(Fault::new(
+            "L1017",
+            "store a literal in a `__bitsN` value first",
+        ));
+    }
+    let m = mask(width);
+    if la.unwrap_or(0) > m || lb.unwrap_or(0) > m {
+        return Err(Fault::new(
+            "L1017",
+            format!("a literal does not fit in {width} bits"),
+        ));
+    }
+    match op {
+        BinOp::And | BinOp::Or | BinOp::Xor | BinOp::WrapAdd | BinOp::WrapSub | BinOp::WrapMul => {
+            Ok(Operand::bits(width))
+        }
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => Err(Fault::new(
+            "L1010",
+            format!("`{}` is not defined on bit patterns", op.symbol()),
+        )
+        .help("bit patterns wrap: use `+%`, `-%`, `*%`")),
+        _ => Err(Fault::new(
+            "L1010",
+            format!("`{}` is not defined on bit patterns", op.symbol()),
+        )),
+    }
+}
+
+/// `-x` and `not x`.
+pub fn unary(op: UnOp, x: Operand) -> Rule {
+    match (op, x) {
+        (UnOp::Neg, Operand::Whole) => Ok(Operand::Whole),
+        (UnOp::Not, Operand::Flag) => Ok(Operand::Flag),
+        (UnOp::Not, Operand::Bits { width, .. }) if width != 0 => Ok(Operand::bits(width)),
+        _ => Err(Fault::new(
+            "L1010",
+            format!("invalid operand: a {}", x.kind()),
+        )),
+    }
+}
+
+/// A value stored where a `__bits{width}` value is held, as a declaration
+/// sizes it (`value::size_bits`).
+pub fn size_bits(v: Operand, width: u8) -> Rule {
+    match v {
+        Operand::Null => Ok(Operand::Null),
+        Operand::Bits {
+            width: 0,
+            literal: value,
+        } => {
+            let value = value.unwrap_or(0);
+            if value <= mask(width) {
+                Ok(Operand::bits(width))
+            } else {
+                Err(Fault::new(
+                    "L1017",
+                    format!("0x{value:x} does not fit in {width} bits"),
+                ))
+            }
+        }
+        Operand::Bits { width: w, .. } if w == width => Ok(v),
+        Operand::Bits { width: w, .. } => Err(Fault::new(
+            "L1017",
+            format!("a {w}-bit pattern can't be stored as {width} bits"),
+        )
+        .help(format!(
+            "convert explicitly with `to_bits{width}(to_count(x))`"
+        ))),
+        // An array's items are sized one by one: by the type alone, every
+        // one fits or none does, and the engines check each.
+        Operand::Array => Ok(Operand::Array),
+        other => Err(Fault::new(
+            "L1010",
+            format!(
+                "a `__bits{width}` value needs a bit pattern, found a {}",
+                other.kind()
+            ),
+        )
+        .help("write `0x...`/`0b...`, or convert with `to_bits32(n)`")),
+    }
+}
+
+/// A single value `v` stored where a `want` is held (`value::store_into`):
+/// the same kind, a bit pattern of the same width, a character into text,
+/// and `null` anywhere (the checker allows it only in nullable names).
+pub fn store(want: Operand, v: Operand) -> Result<(), Fault> {
+    if v == Operand::Null || want == Operand::Null {
+        return Ok(());
+    }
+    if let (Operand::Collection(_), Operand::Collection(_)) = (want, v) {
+        return Ok(());
+    }
+    if let Operand::Bits { width, .. } = want {
+        if let Operand::Bits { .. } = v {
+            return size_bits(v, width).map(|_| ());
+        }
+    }
+    // A single character stored in text is a text of one (R21).
+    let v = match (want, v) {
+        (Operand::Array, Operand::Character) => Operand::Array,
+        (_, v) => v,
+    };
+    if std::mem::discriminant(&want) != std::mem::discriminant(&v) {
+        return Err(Fault::new(
+            "L1010",
+            format!(
+                "cannot store a {} where a {} is held",
+                v.kind(),
+                want.kind()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The bits a pattern of `width` can hold.
+pub fn mask(width: u8) -> u64 {
+    crate::value::mask(width)
+}
+
+/// What a built-in function gives, from its arguments' types, or the
+/// error it stops with on these types (`builtins::run`). Process
+/// built-ins and those giving arrays or records are typed in `typed.rs`.
+pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
+    let whole = |a: Operand| match a {
+        Operand::Whole => Ok(()),
+        a => Err(Fault::new(
+            "L1010",
+            format!("expected a number, found a {}", a.kind()),
+        )),
+    };
+    let first = args.first().copied().unwrap_or(Operand::Unknown);
+    Some(match name {
+        "character_code" => match first {
+            Operand::Character => Ok(Operand::Whole),
+            a => Err(Fault::new(
+                "L1010",
+                format!("expected a character, found a {}", a.kind()),
+            )),
+        },
+        "character_from_code" => whole(first).map(|_| Operand::Character),
+        "minimum" | "maximum" => {
+            let second = args.get(1).copied().unwrap_or(Operand::Unknown);
+            less(first, second).map(|_| first)
+        }
+        "to_bits8" => whole(first).map(|_| Operand::bits(8)),
+        "to_bits16" => whole(first).map(|_| Operand::bits(16)),
+        "to_bits32" => whole(first).map(|_| Operand::bits(32)),
+        "to_bits64" => whole(first).map(|_| Operand::bits(64)),
+        "to_byte" => match first {
+            Operand::Whole | Operand::Character => Ok(Operand::bits(8)),
+            a => Err(Fault::new(
+                "L1010",
+                format!("expected a number or a character, found a {}", a.kind()),
+            )),
+        },
+        "to_count" => match first {
+            Operand::Bits { .. } | Operand::Whole => Ok(Operand::Whole),
+            a => Err(Fault::new(
+                "L1010",
+                format!("expected a bit pattern or a number, found a {}", a.kind()),
+            )),
+        },
+        "absolute_value" => whole(first).map(|_| Operand::Whole),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::Rounding;
+    use crate::value::Value;
+    use std::rc::Rc;
+
+    /// One value of each operand, as the engines hold it.
+    fn sample(o: Operand) -> Value {
+        match o {
+            Operand::Whole => Value::Int(1),
+            Operand::Character => Value::Char(b'a'),
+            Operand::Flag => Value::Bool(true),
+            Operand::Bits { width, literal } => Value::Bits {
+                value: literal.unwrap_or(0),
+                width,
+            },
+            Operand::Choice => Value::Choice {
+                index: 0,
+                member: Rc::from(""),
+            },
+            Operand::Array => Value::array(vec![]),
+            Operand::Null => Value::Null,
+            Operand::Record | Operand::Collection(_) | Operand::Unknown => {
+                unreachable!("not sampled")
+            }
+        }
+    }
+
+    fn of(v: &Value) -> Operand {
+        match v {
+            Value::Int(_) => Operand::Whole,
+            Value::Char(_) => Operand::Character,
+            Value::Bool(_) => Operand::Flag,
+            Value::Bits { width, .. } => Operand::bits(*width),
+            Value::Array(_) => Operand::Array,
+            Value::Null => Operand::Null,
+            Value::Choice { .. } => Operand::Choice,
+            _ => Operand::Unknown,
+        }
+    }
+
+    fn operands() -> Vec<Operand> {
+        let mut all = vec![
+            Operand::Whole,
+            Operand::Character,
+            Operand::Flag,
+            Operand::Choice,
+            Operand::Array,
+            Operand::Null,
+        ];
+        for width in [0, 8, 16, 32, 64] {
+            all.push(Operand::bits(width));
+        }
+        for literal in [0x0f, 0x1ff, 0x1_0000, 0x1_0000_0000] {
+            all.push(Operand::Bits {
+                width: 0,
+                literal: Some(literal),
+            });
+        }
+        all
+    }
+
+    fn same(rule: Rule, engine: crate::value::R<Value>, what: &str) {
+        match (rule, engine) {
+            (Ok(t), Ok(v)) => assert_eq!(t.ty(), of(&v).ty(), "{what}"),
+            (Err(f), Err(d)) => {
+                assert_eq!((f.code, &f.message), (d.code, &d.message), "{what}");
+                assert_eq!(f.help.as_deref(), d.help.as_deref(), "{what}");
+            }
+            (r, e) => panic!("{what}: the rule gives {r:?}, the engines {e:?}"),
+        }
+    }
+
+    const OPS: [BinOp; 23] = [
+        BinOp::Add,
+        BinOp::Sub,
+        BinOp::Mul,
+        BinOp::Div(Rounding::TowardZero),
+        BinOp::Eq,
+        BinOp::Ne,
+        BinOp::Lt,
+        BinOp::Le,
+        BinOp::Gt,
+        BinOp::Ge,
+        BinOp::And,
+        BinOp::Or,
+        BinOp::Xor,
+        BinOp::ShiftLeft,
+        BinOp::ShiftRight,
+        BinOp::RotateLeft,
+        BinOp::RotateRight,
+        BinOp::WrapAdd,
+        BinOp::WrapSub,
+        BinOp::WrapMul,
+        BinOp::Rem,
+        BinOp::Mod,
+        BinOp::Div(Rounding::Exact),
+    ];
+
+    #[test]
+    fn rules_agree_with_the_engines() {
+        let span = Span::default();
+        for l in operands() {
+            for r in operands() {
+                for op in OPS {
+                    let what = format!("{l:?} {} {r:?}", op.symbol());
+                    if matches!(op, BinOp::And | BinOp::Or) {
+                        // The VM: a condition on the left stops early and
+                        // needs a condition on the right; anything else is
+                        // per bit.
+                        let engine = match sample(l) {
+                            Value::Bool(_) => match sample(r) {
+                                Value::Bool(b) => Ok(Value::Bool(b)),
+                                v => Err(crate::value::rt(
+                                    "L1010",
+                                    span,
+                                    format!("expected a condition, found a {}", v.kind()),
+                                )),
+                            },
+                            lv => crate::operators::bits_op(op, lv, sample(r), span),
+                        };
+                        same(logic(op, l, r), engine, &what);
+                        continue;
+                    }
+                    let engine = crate::operators::binary(op, sample(l), sample(r), span);
+                    same(binary(op, l, r), engine, &what);
+                }
+                // The array a single value is stored into is text.
+                let mut want = match l {
+                    Operand::Array => Value::array(vec![Value::Char(b'a')]),
+                    _ => sample(l),
+                };
+                let engine = crate::value::store_into(&mut want, sample(r), span);
+                let rule = store(l, r).map(|_| l);
+                same(
+                    rule,
+                    engine.map(|_| sample(l)),
+                    &format!("store {r:?} in {l:?}"),
+                );
+                for name in [
+                    "character_code",
+                    "character_from_code",
+                    "to_bits8",
+                    "to_bits16",
+                    "to_bits32",
+                    "to_bits64",
+                    "to_byte",
+                    "to_count",
+                    "absolute_value",
+                ] {
+                    let id = crate::builtins::Id::from_name(name).unwrap();
+                    let engine = run(id, vec![sample(l)]);
+                    let rule = builtin(name, &[l]).unwrap();
+                    same(rule, engine, &format!("{name}({l:?})"));
+                }
+                for name in ["minimum", "maximum"] {
+                    let id = crate::builtins::Id::from_name(name).unwrap();
+                    let engine = run(id, vec![sample(l), sample(r)]);
+                    let rule = builtin(name, &[l, r]).unwrap();
+                    same(rule, engine, &format!("{name}({l:?}, {r:?})"));
+                }
+            }
+            for op in [UnOp::Neg, UnOp::Not] {
+                let engine = match (op, sample(l)) {
+                    (UnOp::Neg, Value::Int(i)) => crate::operators::negate(i, span),
+                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+                    (UnOp::Not, Value::Bits { value, width }) if width != 0 => {
+                        Ok(Value::Bits { value, width })
+                    }
+                    (_, v) => Err(crate::value::rt(
+                        "L1010",
+                        span,
+                        format!("invalid operand: a {}", v.kind()),
+                    )),
+                };
+                same(unary(op, l), engine, &format!("{op:?} {l:?}"));
+            }
+            for width in [8, 16, 32, 64] {
+                let engine = crate::value::size_bits(sample(l), width, span);
+                same(
+                    size_bits(l, width),
+                    engine,
+                    &format!("{l:?} as bits{width}"),
+                );
+            }
+        }
+    }
+
+    fn run(id: crate::builtins::Id, args: Vec<Value>) -> crate::value::R<Value> {
+        let mut out = Vec::new();
+        let mut process = crate::process::Process::real(Vec::new());
+        let world = crate::builtins::World {
+            out: &mut out,
+            base_dir: std::path::Path::new("."),
+            process: &mut process,
+            records: &|_| None,
+        };
+        crate::builtins::run(id, args, world, Span::default()).map(|v| v.unwrap())
+    }
+}

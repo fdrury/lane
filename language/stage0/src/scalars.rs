@@ -1,21 +1,24 @@
 //! Type errors in single values, found when checking (L0834).
 //!
-//! The checker leaves the types of numbers, flags, characters and bit
-//! patterns to run time (`check.rs`, `Kind::Plain`). Some type errors are
-//! certain from the program alone, whatever its input: `"a" + 1`, a number
-//! as a condition, `+` on bit patterns. The VM would stop at them with
-//! L1010 or L1017 every time it got there, and the native back end would
-//! have to compile a run-time stop with no other path, code that can never
-//! do anything else (R100). This pass reports them when checking instead,
-//! with the VM's own message: it types each expression from the names'
-//! units and the literals, asks the VM's semantics (`operators::binary`,
-//! `bits_op`, `store_into`, `size_bits`) about sample values of those
-//! types, and reports what they refuse.
+//! Some type errors are certain from the program alone, whatever its
+//! input: `"a" + 1`, a number as a condition, `+` on bit patterns. The VM
+//! would stop at them with L1010 or L1017 every time it got there, and the
+//! native back end would have to compile a run-time stop with no other
+//! path, code that can never do anything else (R100). This pass reports
+//! them when checking instead, with the VM's own message: it types each
+//! expression from the names' units and the literals, and applies the
+//! typing rules of the operators and of storing (`types.rs`, pure
+//! functions of types, checked against the engines by their tests), and
+//! reports what they refuse.
 //!
-//! It is deliberately conservative: an expression whose type it can't be
-//! sure of (a name without a unit, a call, a field, an array) is not
-//! checked. Whatever it doesn't catch, the native back end refuses to
-//! compile (L0701) rather than compiling a stop.
+//! It runs on the lowered program, reading each name's symbol from the
+//! type table (`typed.rs`), and is deliberately conservative: it reports
+//! only what the names' units and the literals decide (a name without a
+//! unit, a call, a field, or an array is not relied on), so `lane check`
+//! accepts what it accepted before the table was complete. The table
+//! knows the rest; the native back end refuses to compile such a
+//! statement (with the VM's message) rather than compiling a stop. Moving
+//! every certain error to the checker is LN-380.
 //!
 //! It also keeps bytes apart (L0835, LN-246). A byte (`data__byte`) is raw
 //! data, 0 to 255; every engine holds it as an 8-bit pattern, so the VM
@@ -30,9 +33,9 @@ use std::collections::HashMap;
 use crate::ast::*;
 use crate::diag::Diagnostic;
 use crate::names;
-use crate::operators;
 use crate::span::Span;
-use crate::value::{self, Value};
+use crate::typed::{SymbolId, Table};
+use crate::types::{self, Operand};
 
 /// The type of a single value, as far as this pass is sure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,23 +52,31 @@ enum T {
 }
 
 impl T {
-    fn sample(self) -> Option<Value> {
+    /// What the typing rules see (a bit-pattern literal's value is left
+    /// out unless given).
+    fn operand(self) -> Option<Operand> {
         Some(match self {
-            T::Number => Value::Int(1),
-            T::Flag => Value::Bool(true),
-            T::Char => Value::Char(b'a'),
-            T::Bits(width) => Value::Bits { value: 0, width },
-            T::Byte => Value::Bits { value: 0, width: 8 },
+            T::Number => Operand::Whole,
+            T::Flag => Operand::Flag,
+            T::Char => Operand::Character,
+            T::Bits(width) => Operand::Bits {
+                width,
+                literal: None,
+            },
+            T::Byte => Operand::Bits {
+                width: 8,
+                literal: None,
+            },
             T::Unknown => return None,
         })
     }
 
-    fn of(v: &Value) -> T {
-        match v {
-            Value::Int(_) => T::Number,
-            Value::Bool(_) => T::Flag,
-            Value::Char(_) => T::Char,
-            Value::Bits { width, .. } => T::Bits(*width),
+    fn of(o: Operand) -> T {
+        match o {
+            Operand::Whole => T::Number,
+            Operand::Flag => T::Flag,
+            Operand::Character => T::Char,
+            Operand::Bits { width, .. } => T::Bits(width),
             _ => T::Unknown,
         }
     }
@@ -73,12 +84,12 @@ impl T {
     fn kind(self) -> &'static str {
         match self {
             T::Byte => "byte",
-            _ => self.sample().map_or("value", |v| v.kind()),
+            _ => self.operand().map_or("value", Operand::kind),
         }
     }
 }
 
-/// A name in scope: its element type and number of dimensions.
+/// A name's element type and number of dimensions.
 #[derive(Clone, Copy)]
 struct Var {
     t: T,
@@ -103,15 +114,20 @@ fn unit_type(norm: &str) -> Option<(T, usize)> {
     })
 }
 
-struct Pass {
-    scopes: Vec<HashMap<String, Var>>,
+struct Pass<'t> {
+    table: &'t Table,
+    /// What this pass relies on for each value symbol, from its
+    /// declaration.
+    vars: HashMap<SymbolId, Var>,
     diags: Vec<Diagnostic>,
 }
 
-/// Report every certain type error in `program` (L0834).
-pub fn check(program: &Program) -> Vec<Diagnostic> {
+/// Report every certain type error in `program` (L0834), whose names and
+/// types are `table`.
+pub fn check(program: &Program, table: &Table) -> Vec<Diagnostic> {
     let mut p = Pass {
-        scopes: vec![HashMap::new()],
+        table,
+        vars: HashMap::new(),
         diags: Vec::new(),
     };
     for item in &program.items {
@@ -121,24 +137,22 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     }
     for item in &program.items {
         if let Item::Function(f) = item {
-            p.scopes.push(HashMap::new());
             for prm in &f.params {
                 if let Some((t, d)) = unit_type(&prm.name.norm) {
                     let dims = if d == 1 { 1 } else { prm.dims.len() };
-                    p.declare(&prm.name.norm, Var { t, dims });
+                    p.declare(&prm.name, Var { t, dims });
                 }
             }
             for c in f.requires.iter().chain(&f.ensures) {
                 p.cond(c);
             }
             p.block(&f.body);
-            p.scopes.pop();
         }
     }
     p.diags
 }
 
-impl Pass {
+impl Pass<'_> {
     fn err(&mut self, span: Span, msg: String) {
         self.diags
             .push(Diagnostic::error("L0834", span, msg).with_help(
@@ -153,22 +167,22 @@ impl Pass {
             .push(Diagnostic::error("L0835", span, msg).with_help(help));
     }
 
-    fn declare(&mut self, norm: &str, v: Var) {
-        if let Some(s) = self.scopes.last_mut() {
-            s.insert(norm.to_string(), v);
+    fn declare(&mut self, name: &Name, v: Var) {
+        if let Some(id) = self.table.symbol_of(name) {
+            self.vars.insert(id, v);
         }
     }
 
-    fn lookup(&self, norm: &str) -> Option<Var> {
-        self.scopes.iter().rev().find_map(|s| s.get(norm).copied())
+    fn lookup(&self, name: &Name) -> Option<Var> {
+        self.table
+            .symbol_of(name)
+            .and_then(|id| self.vars.get(&id).copied())
     }
 
     fn block(&mut self, b: &Block) {
-        self.scopes.push(HashMap::new());
         for s in &b.stmts {
             self.stmt(s);
         }
-        self.scopes.pop();
     }
 
     fn decl(&mut self, d: &Decl) {
@@ -208,7 +222,7 @@ impl Pass {
                 dims: d.dims.len(),
             },
         };
-        self.declare(&d.name.norm, var);
+        self.declare(&d.name, var);
     }
 
     fn init_items(&mut self, init: &Init) {
@@ -247,28 +261,23 @@ impl Pass {
             );
             return;
         }
-        let (Some(w), Some(mut v)) = (want.sample(), t.sample()) else {
+        let (Some(w), Some(mut v)) = (want.operand(), t.operand()) else {
             return;
         };
         if let ExprKind::Bits(lit) = &e.kind {
-            v = Value::Bits {
-                value: *lit,
+            v = Operand::Bits {
                 width: 0,
+                literal: Some(*lit),
             };
         }
         let r = match want {
-            T::Byte if declare && t == T::Bits(0) => value::size_bits(v, 8, e.span).map(|_| ()),
-            T::Bits(width) if declare && t == T::Bits(0) => {
-                value::size_bits(v, width, e.span).map(|_| ())
-            }
-            _ => {
-                let mut w = w;
-                value::store_into(&mut w, v, e.span)
-            }
+            T::Byte if declare && t == T::Bits(0) => types::size_bits(v, 8).map(|_| ()),
+            T::Bits(width) if declare && t == T::Bits(0) => types::size_bits(v, width).map(|_| ()),
+            _ => types::store(w, v),
         };
-        if let Err(d) = r {
-            if matches!(d.code, "L1010" | "L1017") {
-                self.err(e.span, d.message);
+        if let Err(f) = r {
+            if matches!(f.code, "L1010" | "L1017") {
+                self.err(e.span, f.message);
             }
         }
     }
@@ -322,7 +331,6 @@ impl Pass {
                     self.block(&arm.body);
                 }
                 if let Some(d) = default {
-                    self.scopes.push(HashMap::new());
                     if let Some(fe) = each {
                         self.ty(&fe.array);
                         let item = match unit_type(&fe.item.norm) {
@@ -334,7 +342,7 @@ impl Pass {
                         };
                         // Only a one-dimensional array gives single items.
                         let one = match &fe.array.kind {
-                            ExprKind::Name(n) => self.lookup(&n.norm).is_some_and(|v| v.dims == 1),
+                            ExprKind::Name(n) => self.lookup(n).is_some_and(|v| v.dims == 1),
                             _ => false,
                         };
                         let item = if one {
@@ -345,10 +353,9 @@ impl Pass {
                                 dims: 0,
                             }
                         };
-                        self.declare(&fe.item.norm, item);
+                        self.declare(&fe.item, item);
                     }
                     self.block(d);
-                    self.scopes.pop();
                 }
             }
             StmtKind::On {
@@ -377,7 +384,7 @@ impl Pass {
                 }
                 T::Unknown
             }
-            ExprKind::Name(n) => match self.lookup(&n.norm) {
+            ExprKind::Name(n) => match self.lookup(n) {
                 Some(Var { t, dims: 0 }) => t,
                 _ => T::Unknown,
             },
@@ -385,7 +392,7 @@ impl Pass {
                 for i in indices {
                     self.ty(i);
                 }
-                match self.lookup(&base.norm) {
+                match self.lookup(base) {
                     Some(Var { t, dims }) if dims == indices.len() && dims > 0 => t,
                     _ => T::Unknown,
                 }
@@ -398,6 +405,15 @@ impl Pass {
             ExprKind::IsNull { value, .. } => {
                 self.ty(value);
                 T::Flag
+            }
+            // A conversion rounded as written replaced the rounding method
+            // after its value (`x.round_toward_zero()`), whose result this
+            // pass doesn't rely on.
+            ExprKind::Convert {
+                value, rounding, ..
+            } if *rounding != Rounding::Exact => {
+                self.ty(value);
+                T::Unknown
             }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => self.ty(value),
             ExprKind::Unary { op, operand } => {
@@ -453,18 +469,18 @@ impl Pass {
                     }
                     return if compare { T::Flag } else { T::Unknown };
                 }
-                let (Some(ls), Some(rs)) = (l.sample(), r.sample()) else {
+                let (Some(ls), Some(rs)) = (l.operand(), r.operand()) else {
                     return T::Unknown;
                 };
                 let result = if matches!(op, BinOp::And | BinOp::Or) {
-                    operators::bits_op(*op, ls, rs, e.span)
+                    types::bits(*op, ls, rs)
                 } else {
-                    operators::binary(*op, ls, rs, e.span)
+                    types::binary(*op, ls, rs)
                 };
                 match result {
-                    Ok(v) => T::of(&v),
-                    Err(d) if matches!(d.code, "L1010" | "L1017") => {
-                        self.err(e.span, d.message);
+                    Ok(o) => T::of(o),
+                    Err(f) if matches!(f.code, "L1010" | "L1017") => {
+                        self.err(e.span, f.message);
                         T::Unknown
                     }
                     Err(_) => T::Unknown,

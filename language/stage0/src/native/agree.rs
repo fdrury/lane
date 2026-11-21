@@ -46,6 +46,12 @@ pub(crate) fn vm_and_native(
     render: &dyn Fn(&Diagnostic) -> String,
 ) -> (String, VmResult) {
     let checked = !diags.iter().any(|d| d.severity == Severity::Error);
+    // A checked program has every expression typed (LN-320).
+    if checked {
+        if let Some(at) = program.typed.first_unknown(&program) {
+            panic!("an expression at {at:?} has no type");
+        }
+    }
     // Built before the VM runs, so the build sees the program the VM gets.
     let built =
         checked.then(|| super::codegen::build_files_for(&program, entry, files, Target::host()));
