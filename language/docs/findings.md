@@ -932,7 +932,7 @@ return values today (R37), so this is a single, named exception for the
 start procedure.
 
 #### LN-198: Command-line arguments as declared, typed parameters
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): arguments are declared in a recipe and the runtime parses them; to be built
 - Source: owner, 2026-11-20; replaces provisional `argument_count()` / `argument(k)` (LN-163-170)
 - Rules: R37, R100
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 4; decisions LN-240 to LN-243
@@ -1822,13 +1822,13 @@ Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `comp
 `lane check` crashes (exit 127) on 500 nested parentheses or a 1,000-term sum; the parser and later passes recurse with no depth limit. Fix: a nesting limit with a diagnostic (about 128), plus a large-stack thread as a backstop; the limit also gives the self-hosted compiler its static bound.
 
 #### LN-352: The VM refuses arrays of more than 8 dimensions; other engines accept them
-- Status: fixed (7afffdf): at most 8 dimensions, a named text type's characters included, enforced by the checker (L0870) and shared with the VM's buffer
+- Status: reopened (owner, 2026-11-21): the dimension limit is arbitrary; derive it, and set it in the bakery
 - Source: Rust compiler code review, 2026-11-20
 
 `vm.rs:32` `MAX_INDICES = 8`; the checker has no limit. Fix: one limit enforced by the checker, or no fixed buffer.
 
 #### LN-353: Array sizes have no upper bound when checking
-- Status: fixed (7afffdf): at most 2^27 elements in all, or items in a collection, checked when compiling (L0871), with the count and the sizes in the message
+- Status: reopened (owner, 2026-11-21): the element limit is arbitrary; derive it from the target's memory, and set it in the bakery
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5
 
@@ -1874,7 +1874,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 #### LN-206: Formal-methods lines set apart from code
-- Status: decision needed
+- Status: decided in principle (owner, 2026-11-21): proof lines (variants, and possibly requires and ensures) carry a line prefix different from `//`, and every compiler uses them; this is not a comment. Open: the prefix, and which proof lines take it
 - Source: owner, 2026-11-20; related LN-311
 - Rules: R13
 
@@ -1895,7 +1895,7 @@ consistent with Lane's views. Byte order (most or least significant byte
 first) and bit numbering must be explicit. To iterate a few times.
 
 #### LN-273: Bit packing: which syntax
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): option C, a bit encoding of an ordinary record; IDE autocomplete for the wordy constants is wanted
 - Source: [proposal](proposals/bit-packing.md) 3, 5.1; related LN-207, LN-301
 - Rules: R23, R80, R84, R122
 
@@ -2041,7 +2041,7 @@ array as rows and has no shape for an empty one; native code has every
 length. Fix: every engine carries each dimension's length.
 
 #### LN-372: A function over arrays is written for one set of dimension names
-- Status: decided in principle (owner, 2026-11-21): a function may be called with an array whose dimension names differ, but the mapping is written explicitly in the call; syntax open (LN-475)
+- Status: decided (owner, 2026-11-21): dimension names in a call use `x is row` (LN-475)
 - Source: LN-074 build
 - Rules: R16, R56, R75
 
@@ -2139,7 +2139,7 @@ Remaining: the parser decides on one token and checks that the first
 key is a bare name.
 
 #### LN-394: Lists have three rules for a trailing comma
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): option (a), no trailing comma in parameters and arguments
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R26, R42, R80; related LN-326
 
@@ -2237,7 +2237,7 @@ merge the modules' tables.
 npm-style coexistence, but never silent. When two libraries need different versions of a third, the compiler stops and tells the developer to find versions with compatible dependencies. In a pinch the developer opens one library and changes its dependency version. A second copy of a library goes under a different folder name and is imported `as` a different name, so its types are visibly different from the first copy's. The docs must walk developers through this.
 
 #### LN-471: `count` is not built in; the docs recommend it for a unitless value
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): `count` ships as the language's one built-in unitless unit, so built-ins like `.size()` and `find` have a unit; docs also recommend the name for plain values (read as a return to R96 as first written)
 - Source: owner, 2026-11-21
 - Rules: R96; related LN-317
 
@@ -2264,14 +2264,14 @@ Today a module is one `.lane` and `.liner` pair, and `use lib` names something p
 A real nesting level (parentheses, blocks) beyond the limit means split the expression into named intermediates. A chain of one associative operator (`a + b + c + …`) is flat, so it should not count as nesting; generated code with a long sum is the case that could need it. Fix the parser to count only real nesting.
 
 #### LN-475: Syntax for mapping dimension names in a call
-- Status: decision needed
+- Status: decided (owner, 2026-11-21): the `is` form
 - Source: owner, 2026-11-21
 - Rules: R56; related LN-372
 
 Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`). Any order would allow a transpose, which is a view with swapped steps, never a copy.
 
 #### LN-476: Regular expressions
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-21): POSIX basic and extended syntax; matching never backtracks by default; back-references are the one feature that needs backtracking, so using one is a compile error that points to an explicit, step-bounded backtracking function (to design)
 - Source: owner, 2026-11-21
 - Rules: related LN-180
 
