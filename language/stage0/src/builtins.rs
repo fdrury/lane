@@ -46,12 +46,6 @@ pub const TYPED_RESULTS: &[(&str, &str)] = &[
 
 pub const ALL: &[Builtin] = &[
     Builtin {
-        name: "print",
-        is_procedure: true,
-        arity: 1,
-        summary: "print(value): print a number, character, or text, then a newline",
-    },
-    Builtin {
         name: "read_file",
         is_procedure: false,
         arity: 1,
@@ -154,7 +148,8 @@ pub const ALL: &[Builtin] = &[
         arity: 1,
         summary: "write_output(value): write bytes (`byte` or `bits8`), text (every \
                   character, padding too), a character, or a number to standard output, with \
-                  no newline",
+                  no newline; a text literal with holes is written as formatted: \
+                  `write_output(\"{x}\\n\")`",
     },
     Builtin {
         name: "write_error",

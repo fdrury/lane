@@ -449,6 +449,11 @@ impl Analysis {
                     self.read(a, st);
                 }
             }
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values(parts) {
+                    self.read(h, st);
+                }
+            }
             ExprKind::Length { base, .. } => self.read(base, st),
             ExprKind::Unary { operand, .. } => self.read(operand, st),
             ExprKind::Binary { lhs, rhs, .. } => {

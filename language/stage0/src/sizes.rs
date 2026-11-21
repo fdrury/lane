@@ -20,6 +20,7 @@ use crate::check::fold_constant;
 use crate::diag::Diagnostic;
 use crate::names;
 use crate::span::Span;
+use crate::walk::{self, VisitMut};
 
 /// One dimension of a size known when compiling.
 #[derive(Debug, Clone)]
@@ -45,6 +46,18 @@ enum Shape {
 struct Val {
     shape: Shape,
     int: Option<i128>,
+    /// For a whole number: the length of its longest decimal form, from
+    /// its value (a constant) or its declared range (LN-253).
+    digits: Option<usize>,
+}
+
+/// The longest decimal form of a whole number with no range known: a
+/// 64-bit one, `-9223372036854775808` (whole numbers are 64-bit natively).
+const WIDEST_DIGITS: usize = 20;
+
+/// The length of `n` in decimal, with its sign.
+fn decimal_len(n: i128) -> usize {
+    n.to_string().len()
 }
 
 /// Write the size of every constant declared without one whose value has
@@ -59,6 +72,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
             }
             Item::TextType(t) => {
                 p.text_types.insert(t.name.norm.clone());
+                p.text_sizes.insert(t.name.norm.clone(), t.size.clone());
             }
             _ => {}
         }
@@ -66,6 +80,10 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     for item in &program.items {
         if let Item::Record(r) = item {
             for f in &r.fields {
+                p.field_ranges
+                    .entry(f.name.norm.clone())
+                    .or_default()
+                    .push(f.range.clone());
                 let shape = p.declared(&f.dims);
                 let entry = p.fields.entry(f.name.norm.clone()).or_insert(shape.clone());
                 if !same(entry, &shape) {
@@ -103,6 +121,7 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
     // then each function's local constants.
     for item in &mut program.items {
         if let Item::Decl(d) = item {
+            p.fill_holes_init(d);
             p.size_decl(d);
             let v = p.decl_val(d);
             p.globals.insert(d.name.norm.clone(), v);
@@ -128,6 +147,18 @@ pub fn infer(program: &mut Program) -> Vec<Diagnostic> {
         }
     }
     p.diags
+}
+
+/// Sets `cap` on each literal with holes it visits.
+struct Filler<'a>(&'a Pass);
+
+impl VisitMut for Filler<'_> {
+    fn expr(&mut self, e: &mut Expr) {
+        walk::walk_expr(self, e);
+        if let ExprKind::Holes { parts, cap } = &mut e.kind {
+            *cap = self.0.holes_cap(parts);
+        }
+    }
 }
 
 fn same(a: &Shape, b: &Shape) -> bool {
@@ -169,6 +200,10 @@ struct Pass {
     choices: HashSet<String>,
     text_types: HashSet<String>,
     fields: HashMap<String, Shape>,
+    /// Each record field's declared ranges (one per record declaring it).
+    field_ranges: HashMap<String, Vec<Option<RangeSpec>>>,
+    /// Each named text type's size, as written (R95).
+    text_sizes: HashMap<String, Expr>,
     globals: HashMap<String, Val>,
     functions: HashMap<String, Function>,
     /// Each function's result, once worked out.
@@ -216,6 +251,133 @@ impl Pass {
         Shape::Sized(out)
     }
 
+    /// The longest decimal form a declared range allows (LN-253).
+    fn range_digits(&self, range: &Option<RangeSpec>) -> Option<usize> {
+        match range {
+            Some(RangeSpec::Bounds { low, high, .. }) => {
+                let (lo, hi) = (self.int_of(low)?, self.int_of(high)?);
+                Some(decimal_len(lo).max(decimal_len(hi)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The longest text a literal with holes gives (LN-253): its
+    /// characters, and each hole's longest form. `None` if a hole is text
+    /// whose length is known only when the program runs.
+    fn holes_cap(&self, parts: &[HolePart]) -> Option<usize> {
+        let mut total = 0;
+        for p in parts {
+            total += match p {
+                HolePart::Text(t) => t.len(),
+                HolePart::Value(h) => self.hole_len(h)?,
+            };
+        }
+        Some(total)
+    }
+
+    /// The longest form of one hole's value: a whole number's from its
+    /// value or range (else 20 characters, the widest 64-bit number), a
+    /// character's 1, and text's its capacity.
+    fn hole_len(&self, h: &Expr) -> Option<usize> {
+        let (norm, val) = match &h.kind {
+            ExprKind::Name(n) => (n.norm.clone(), self.lookup(&n.norm).cloned()),
+            ExprKind::Field { field, .. } => {
+                let digits = self.field_ranges.get(&field.norm).and_then(|rs| {
+                    rs.iter()
+                        .map(|r| self.range_digits(r))
+                        .collect::<Option<Vec<usize>>>()
+                        .and_then(|ds| ds.into_iter().max())
+                });
+                let shape = self
+                    .fields
+                    .get(&field.norm)
+                    .cloned()
+                    .unwrap_or(Shape::Scalar);
+                (
+                    field.norm.clone(),
+                    Some(Val {
+                        shape,
+                        int: None,
+                        digits,
+                    }),
+                )
+            }
+            _ => return Some(1),
+        };
+        let unit = names::unit(&norm).unwrap_or("");
+        let base = unit.strip_suffix("_n").unwrap_or(unit);
+        if let Some(size) = self.text_sizes.get(base) {
+            let dims_none = val
+                .as_ref()
+                .is_none_or(|v| matches!(v.shape, Shape::Scalar));
+            if dims_none {
+                return self.int_of(size).map(|n| n.max(1) as usize);
+            }
+        }
+        if base == "text" || base == "character" {
+            return match val.map(|v| v.shape) {
+                Some(Shape::Sized(d)) => match d.first() {
+                    Some(Dim::N(n)) => Some(*n as usize),
+                    _ => None,
+                },
+                Some(Shape::Unsized(..)) => None,
+                _ if base == "character" => Some(1),
+                _ => None,
+            };
+        }
+        if unit.ends_with("_i") || unit.ends_with("_ni") {
+            return Some(val.and_then(|v| v.digits).unwrap_or(WIDEST_DIGITS));
+        }
+        // Anything else is an error the checker reports (L0860).
+        Some(1)
+    }
+
+    /// Work out the length of every literal with holes in a declaration's
+    /// starting value.
+    fn fill_holes_init(&self, d: &mut Decl) {
+        if let Some(init) = &mut d.init {
+            walk::walk_init(&mut Filler(self), init);
+        }
+    }
+
+    /// Work out the length of every literal with holes that a statement
+    /// holds itself (its nested blocks are walked with their own scopes).
+    fn fill_holes(&self, s: &mut Stmt) {
+        let mut f = Filler(self);
+        match &mut s.kind {
+            StmtKind::Decl(_) => {}
+            StmtKind::Assign { target, value } => {
+                f.expr(target);
+                f.expr(value);
+            }
+            StmtKind::AssignList { target, init } => {
+                f.expr(target);
+                walk::walk_init(&mut f, init);
+            }
+            StmtKind::Call(e) | StmtKind::Discard(e) => f.expr(e),
+            StmtKind::Return { value, cond } => {
+                for e in value.iter_mut().chain(cond.iter_mut()) {
+                    f.expr(e);
+                }
+            }
+            StmtKind::Leave { cond, .. } | StmtKind::Restart { cond, .. } => {
+                if let Some(c) = cond {
+                    f.expr(c);
+                }
+            }
+            StmtKind::Context { each, arms, .. } => {
+                if let Some(fe) = each {
+                    f.expr(&mut fe.array);
+                }
+                for arm in arms {
+                    f.expr(&mut arm.cond);
+                }
+            }
+            StmtKind::On { value, .. } => f.expr(value),
+        }
+    }
+
     fn params_scope(&self, f: &Function) -> HashMap<String, Val> {
         let mut scope = HashMap::new();
         for prm in &f.params {
@@ -233,7 +395,15 @@ impl Pass {
                     prm.dims.len(),
                 )
             };
-            scope.insert(prm.name.norm.clone(), Val { shape, int: None });
+            let digits = self.range_digits(&prm.range);
+            scope.insert(
+                prm.name.norm.clone(),
+                Val {
+                    shape,
+                    int: None,
+                    digits,
+                },
+            );
         }
         scope
     }
@@ -247,6 +417,7 @@ impl Pass {
         Val {
             shape: self.declared(&d.dims),
             int,
+            digits: int.map(decimal_len).or_else(|| self.range_digits(&d.range)),
         }
     }
 
@@ -346,6 +517,13 @@ impl Pass {
         };
         match &e.kind {
             ExprKind::Str(s) if text => Shape::Sized(vec![Dim::N(s.len().max(1) as i128)]),
+            ExprKind::Holes { parts, .. } => match self.holes_cap(parts) {
+                Some(n) => Shape::Sized(vec![Dim::N(n.max(1) as i128)]),
+                None => Shape::Unsized(
+                    "a hole holds text whose length is known only when the program runs".into(),
+                    1,
+                ),
+            },
             ExprKind::Name(n) => self
                 .lookup(&n.norm)
                 .map_or(Shape::Scalar, |v| v.shape.clone()),
@@ -466,8 +644,10 @@ impl Pass {
     fn returns(&mut self, b: &mut Block, text: bool, found: &mut Vec<Shape>) {
         self.scopes.push(HashMap::new());
         for s in &mut b.stmts {
+            self.fill_holes(s);
             match &mut s.kind {
                 StmtKind::Decl(d) => {
+                    self.fill_holes_init(d);
                     self.size_decl(d);
                     let v = self.decl_val(d);
                     self.scopes
@@ -499,11 +679,16 @@ impl Pass {
                                 Shape::Unsized(w, n) if n > 1 => Shape::Unsized(w, n - 1),
                                 _ => Shape::Scalar,
                             };
+                            let digits = match &fe.array.kind {
+                                ExprKind::Name(n) => self.lookup(&n.norm).and_then(|v| v.digits),
+                                _ => None,
+                            };
                             self.scopes.last_mut().expect("scope").insert(
                                 fe.item.norm.clone(),
                                 Val {
                                     shape: item,
                                     int: None,
+                                    digits,
                                 },
                             );
                         }

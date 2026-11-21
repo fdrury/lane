@@ -63,37 +63,39 @@ function parsed_of__parsed(code__count_i range -1_000_000_000 to 1_000_000_000) 
 procedure show(item__parsed) {
     start context_show on item__parsed {
         NUMBER__PARSED {
-            print(item__parsed.value__count_i);
+            write_output(\"{item__parsed.value__count_i}\\n\");
             leave context_show;
         }
         WORD__PARSED {
-            print(item__parsed.word__tag);
-            print(item__parsed.word__tag.length);
+            write_output(\"{item__parsed.word__tag}\\n\");
+            write_output(item__parsed.word__tag.length);
+            write_output(\"\\n\");
             leave context_show;
         }
         SPOT__PARSED {
-            print(item__parsed.spot__point.x__count_i + item__parsed.spot__point.y__count_i);
+            write_output(item__parsed.spot__point.x__count_i + item__parsed.spot__point.y__count_i);
+            write_output(\"\\n\");
             leave context_show;
         }
         LENGTH__PARSED {
-            print(item__parsed.length__centimetres_i);
+            write_output(\"{item__parsed.length__centimetres_i}\\n\");
             leave context_show;
         }
         MAYBE__PARSED {
             start context_best on item__parsed.best__count_ni {
                 null {
-                    print(\"no best\");
+                    write_output(\"no best\\n\");
                     leave context_best;
                 }
                 not null {
-                    print(item__parsed.best__count_ni);
+                    write_output(\"{item__parsed.best__count_ni}\\n\");
                     leave context_best;
                 }
             } end context_best
             leave context_show;
         }
         NOTHING__PARSED {
-            print(\"nothing\");
+            write_output(\"nothing\\n\");
             leave context_show;
         }
     } end context_show
@@ -119,7 +121,7 @@ procedure main(void) {
     line__line.result__parsed := WORD__PARSED(\"xyz\");
     start context_line on line__line.result__parsed {
         WORD__PARSED, NUMBER__PARSED {
-            print(line__line.number__count_i);
+            write_output(\"{line__line.number__count_i}\\n\");
             leave context_line;
         }
         SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
@@ -133,8 +135,9 @@ procedure main(void) {
             restart context_retry;
         }
         WORD__PARSED {
-            print(retries__parsed.word__tag);
-            print(context_retry.restarts());
+            write_output(\"{retries__parsed.word__tag}\\n\");
+            write_output(context_retry.restarts());
+            write_output(\"\\n\");
             leave context_retry;
         }
         SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
@@ -235,17 +238,19 @@ fn outcomes_are_built_with_their_payload() {
 #[test]
 fn payloads_are_readable_only_in_their_branch() {
     assert_eq!(
-        codes(&main_with("    print(p__parsed.value__count_i);\n")),
+        codes(&main_with(
+            "    write_output(\"{p__parsed.value__count_i}\\n\");\n"
+        )),
         ["L0831"]
     );
     // The wrong branch, and a shared branch.
     let wrong = "    start context_p on p__parsed {
         NUMBER__PARSED, WORD__PARSED {
-            print(p__parsed.value__count_i);
+            write_output(\"{p__parsed.value__count_i}\\n\");
             leave context_p;
         }
         SPOT__PARSED {
-            print(p__parsed.value__count_i);
+            write_output(\"{p__parsed.value__count_i}\\n\");
             leave context_p;
         }
         LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
@@ -258,7 +263,7 @@ fn payloads_are_readable_only_in_their_branch() {
     let killed = "    start context_p on p__parsed {
         NUMBER__PARSED {
             p__parsed := NOTHING__PARSED;
-            print(p__parsed.value__count_i);
+            write_output(\"{p__parsed.value__count_i}\\n\");
             leave context_p;
         }
         WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
@@ -271,7 +276,7 @@ fn payloads_are_readable_only_in_their_branch() {
     let write = "    start context_p on p__parsed {
         NUMBER__PARSED {
             p__parsed.value__count_i := 1;
-            print(p__parsed.missing__count_i);
+            write_output(p__parsed.missing__count_i);
             leave context_p;
         }
         WORD__PARSED, SPOT__PARSED, LENGTH__PARSED, MAYBE__PARSED, NOTHING__PARSED {
@@ -304,7 +309,10 @@ fn outcomes_are_handled_only_with_on() {
     assert_eq!(codes(&main_with(compare)), ["L0832"]);
     let null = "    start context_p if p__parsed is null {\n        leave context_p;\n    } end context_p\n";
     assert_eq!(codes(&main_with(null)), ["L0832"]);
-    assert_eq!(codes(&main_with("    print(p__parsed);\n")), ["L0832"]);
+    assert_eq!(
+        codes(&main_with("    write_output(p__parsed);\n")),
+        ["L0832"]
+    );
     // A record holding an outcome isn't compared either.
     let record = "    variable a__line := Line {
         number__count_i := 1,

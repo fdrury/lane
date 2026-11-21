@@ -148,6 +148,44 @@ pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
 /// Does a parameter named `norm` with `dims` dimensions take text
 /// (`name__text[]`, `name__character[]`), so that a single character passed
 /// to it is a text of one (R21)?
+/// A text literal with holes, formatted (LN-253): `texts` are its parts in
+/// order, `None` for each hole, filled from `values` in order. A whole
+/// number shows in decimal (`-` only if negative), a character as it is,
+/// and text without its padding (R21). With `cap` (used as a value) the
+/// result is text of that many characters, padded with spaces; without
+/// (written by `write_output`) it is exactly as long as it is.
+pub fn holes_text(texts: &[Option<&str>], values: Vec<Value>, cap: Option<usize>) -> Value {
+    let mut out: Vec<u8> = Vec::new();
+    let mut values = values.into_iter();
+    for t in texts {
+        match t {
+            Some(t) => out.extend_from_slice(t.as_bytes()),
+            None => match values.next() {
+                Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
+                Some(Value::Char(c)) => out.push(c),
+                Some(Value::Array(items)) => {
+                    let start = out.len();
+                    out.extend(items.iter().map(|v| match v {
+                        Value::Char(c) => *c,
+                        _ => b' ',
+                    }));
+                    while out.len() > start && out.last() == Some(&b' ') {
+                        out.pop();
+                    }
+                }
+                Some(other) => out.extend_from_slice(other.display().as_bytes()),
+                None => {}
+            },
+        }
+    }
+    if let Some(n) = cap {
+        if out.len() < n {
+            out.resize(n, b' ');
+        }
+    }
+    Value::array(out.into_iter().map(Value::Char).collect())
+}
+
 pub fn is_text_param(norm: &str, dims: usize) -> bool {
     dims == 1 && matches!(names::unit(norm), Some("text" | "character"))
 }

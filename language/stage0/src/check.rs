@@ -19,7 +19,7 @@
 //! statement of the branch that may assign to that variable (anywhere
 //! inside it, including a nested context or `x.f();`), or, for a
 //! module-level variable, that may call one of the program's procedures
-//! (built-ins such as `print` write no variables); it ends before that
+//! (built-ins such as `write_output` write no variables); it ends before that
 //! statement, so none of its reads are covered, except the right side of a
 //! plain assignment to the variable (`x := f(x);`, `x.f();`), which is
 //! evaluated before the store. Everything else is rejected.
@@ -753,6 +753,8 @@ impl Checker {
                 Ty::plain(0)
             }
             ExprKind::Str(s) => Ty::plain(if s.len() == 1 { 0 } else { 1 }),
+            // Never a character, even with one hole (LN-253).
+            ExprKind::Holes { .. } => Ty::plain(1),
             ExprKind::Null => Ty {
                 kind: Kind::Null,
                 nullable: true,
@@ -2629,6 +2631,7 @@ impl Checker {
         match (init, sizes.first()) {
             (Init::Expr(e), None) => {
                 self.expr(e);
+                self.holes_in_single(e, what);
                 self.check_store(want, e, what, true);
             }
             // A string literal initializes a one-dimensional character array.
@@ -2648,6 +2651,19 @@ impl Checker {
                         format!("the text is {} characters but the array holds {n}", s.len()),
                     );
                 }
+            }
+            // So does a literal with holes, if its longest text fits (LN-253).
+            (
+                Init::Expr(
+                    e @ Expr {
+                        kind: ExprKind::Holes { cap, .. },
+                        ..
+                    },
+                ),
+                Some(&n),
+            ) if sizes.len() == 1 => {
+                self.holes(e, false);
+                self.holes_fit(*cap, n, e.span, what);
             }
             // An array may be initialized from a call, another array, or a
             // view; the sizes must match (checked at run time in stage 0),
@@ -2967,6 +2983,131 @@ impl Checker {
                 format!("{} may be null; check it before using it", self.show(e)),
                 help,
             );
+        }
+    }
+
+    /// A text literal with holes (LN-253). Each hole names a value with a
+    /// plain form (a whole number, a character, or text) that is known
+    /// present (R82); anything else needs a format, which will come from
+    /// the bakery (LN-237). Used as a value (`written` is false: not the
+    /// argument of `write_output` or `write_error`), its longest text must
+    /// be known when compiling, since that is its length.
+    fn holes(&mut self, e: &Expr, written: bool) {
+        let ExprKind::Holes { parts, cap } = &e.kind else {
+            return;
+        };
+        for h in HolePart::values(parts) {
+            self.read(h);
+            let t = self.ty_of(h, true);
+            if t.kind == Kind::Null || t.nullable {
+                self.need_value(h);
+                continue;
+            }
+            if let Err((why, help)) = self.plain_form(&t) {
+                self.err_help(
+                    "L0860",
+                    h.span,
+                    format!("{} can't be shown in a hole: {why}", self.show(h)),
+                    help,
+                );
+            }
+        }
+        if !written && cap.is_none() {
+            self.err_help(
+                "L0861",
+                e.span,
+                "the longest text these holes can give isn't known when compiling",
+                "a hole holds text whose length is known only when the program runs (a parameter written `[]`), so the literal has no length of its own: write it straight to `write_output` or `write_error`, or give the text a fixed length",
+            );
+        }
+    }
+
+    /// A literal with holes is text, never a character (LN-253), so it is
+    /// not stored where a single value is held.
+    fn holes_in_single(&mut self, e: &Expr, what: &str) {
+        if matches!(e.kind, ExprKind::Holes { .. }) {
+            self.err_help(
+                "L0861",
+                e.span,
+                format!("a literal with holes is text, and `{what}` holds a single value"),
+                "store it in text (`name__text[N]`), even when it has one hole: it is never a character",
+            );
+        }
+    }
+
+    /// A literal with holes stored in text of `n` characters: its longest
+    /// text must fit, since text is never cut (R21, LN-253).
+    fn holes_fit(&mut self, cap: Option<usize>, n: usize, span: Span, what: &str) {
+        if let Some(cap) = cap.filter(|&c| c > n) {
+            self.err_help(
+                "L0861",
+                span,
+                format!("this text can be {cap} characters long, and `{what}` holds {n}"),
+                "the longest text counts each whole number's longest form, from its range (20 characters with no range), and each text's capacity: declare narrower ranges, or a longer text",
+            );
+        }
+    }
+
+    /// Whether a value of type `t` has a plain form in a hole (LN-253):
+    /// decimal for a whole number, as it is for a character or text.
+    fn plain_form(&self, t: &Ty) -> Result<(), (String, String)> {
+        const LATER: &str = "a format names how to show it, and formats will be declared in the bakery (LN-237), which is not built yet; until then, write what it means with literals (`on` for a choice, a context for a flag)";
+        let later = |why: String| Err((why, LATER.to_string()));
+        let unit = t.unit.as_deref().unwrap_or("");
+        let dims = t.dims.unwrap_or(0);
+        match &t.kind {
+            Kind::Record(_) => {
+                return later("a record has no default format; it will need a bakery format".into())
+            }
+            Kind::Outcome(_) => {
+                return Err((
+                    "an outcome is read only with `on`".into(),
+                    "show what each member means in its branch".into(),
+                ))
+            }
+            Kind::Choice(_) if dims == 0 => {
+                return later(
+                    "a choice has no default format yet; it will need a bakery format".into(),
+                )
+            }
+            Kind::Collection(..) => {
+                return Err((
+                    "a collection has no plain form".into(),
+                    "write its items one at a time, in a `for` context".into(),
+                ))
+            }
+            _ => {}
+        }
+        // A named text type's characters are its last dimension (R95).
+        let text = unit == "text" || unit == "character" || self.texts.contains_key(unit);
+        match dims {
+            0 if unit == "character" => Ok(()),
+            1 if text => Ok(()),
+            0 if names::number_unit(unit).is_some() => {
+                if unit.ends_with("_i") {
+                    Ok(())
+                } else {
+                    later(format!(
+                        "a `_{}` number has no default format: how many places, and how to round, will be a bakery format",
+                        unit.rsplit('_').next().unwrap_or("")
+                    ))
+                }
+            }
+            0 if unit == "byte" => later(
+                "a byte has no default format (it is raw data, not a number or a character); it will need a bakery format".into(),
+            ),
+            0 if unit == "flag" => later("a flag has no default format yet; it will need a bakery format".into()),
+            0 if unit.starts_with("bits") => later(
+                "a bit pattern has no default format (it needs a base: hex, binary, or octal); it will need a bakery format".into(),
+            ),
+            0 => Err((
+                "its name has no unit, so its kind isn't known".into(),
+                "a hole shows a whole number (`_i`), a character, or text, which the name's unit says".into(),
+            )),
+            _ => Err((
+                "an array has no plain form".into(),
+                "write its items one at a time, in a `for` context; a hole shows a whole number, a character, or text".into(),
+            )),
         }
     }
 
@@ -3389,6 +3530,20 @@ impl Checker {
                 // and a view copied into an array (R84).
                 self.read(value);
                 let want = self.target_ty(target);
+                if want.dims == Some(0) {
+                    self.holes_in_single(value, &target_text(target));
+                }
+                if let (ExprKind::Holes { cap, .. }, ExprKind::Name(n)) =
+                    (&value.kind, &target.kind)
+                {
+                    let size = self.lookup(&n.norm).and_then(|s| match s.sizes.as_slice() {
+                        [n] => Some(*n),
+                        _ => s.unit.as_ref().and_then(|u| self.texts.get(u).copied()),
+                    });
+                    if let Some(size) = size {
+                        self.holes_fit(*cap, size, value.span, &n.text);
+                    }
+                }
                 self.check_store(&want, value, &target_text(target), true);
                 self.view_dims(want.dims, value, &target_text(target));
                 if matches!(value.kind, ExprKind::View { .. }) && want.dims == Some(0) {
@@ -4793,6 +4948,16 @@ impl Checker {
                 );
                 return;
             }
+            if callee.norm == "print" {
+                // R120: one way to write to standard output.
+                self.err_help(
+                    "L0862",
+                    callee.span,
+                    "there is no `print`: output goes through `write_output`, which writes exactly what it is given",
+                    "write the value in a hole, with the line break: `write_output(\"{x}\\n\");`",
+                );
+                return;
+            }
             self.err(
                 "L0605",
                 callee.span,
@@ -4826,6 +4991,14 @@ impl Checker {
         }
         let builtin = builtins::find(&callee.norm);
         for (i, a) in args.iter().enumerate() {
+            // Text with holes is written exactly, as it is formatted, so it
+            // needs no length of its own there (LN-253).
+            if matches!(a.kind, ExprKind::Holes { .. })
+                && matches!(callee.norm.as_str(), "write_output" | "write_error")
+            {
+                self.holes(a, true);
+                continue;
+            }
             // Arguments are read where they are written, so views go here.
             self.read(a);
             if let Some(b) = builtin {
@@ -4837,7 +5010,7 @@ impl Checker {
                         "L0832",
                         a.span,
                         format!("built-in `{}` doesn't take a {desc}", b.name),
-                        "an outcome is read only with `on`: print what each member means in its branch",
+                        "an outcome is read only with `on`: write what each member means in its branch",
                     );
                     continue;
                 }
@@ -4845,7 +5018,7 @@ impl Checker {
                     t.kind,
                     Kind::Record(_) | Kind::Choice(_) | Kind::Collection(..)
                 );
-                if b.name != "print" && special {
+                if special {
                     let desc = self.describe(&t);
                     self.err_help(
                         "L0810",
@@ -5079,6 +5252,7 @@ impl Checker {
             | ExprKind::Decimal(_)
             | ExprKind::Str(_)
             | ExprKind::Null => {}
+            ExprKind::Holes { .. } => self.holes(e, false),
             ExprKind::Name(n)
                 if self.outcome_member(&n.norm).is_some_and(|(o, k)| {
                     self.outcomes
@@ -5831,6 +6005,9 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::Null
         | ExprKind::First
         | ExprKind::Restarts(_) => {}
+        ExprKind::Holes { parts, .. } => {
+            HolePart::values(parts).for_each(|h| names_in_expr(h, out))
+        }
         ExprKind::Name(n) => out.push(n),
         ExprKind::Index { base, indices } => {
             out.push(base);
@@ -6171,7 +6348,7 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
 
 /// May the statement assign to the variable `root` anywhere inside it (or,
 /// for a module-level variable, call a procedure that might)? Built-in
-/// procedures (`print`) write no variables.
+/// procedures (`write_output`) write no variables.
 fn stmt_assigns_root(s: &Stmt, root: &str, global: bool) -> bool {
     let in_block = |b: &Block| b.stmts.iter().any(|s| stmt_assigns_root(s, root, global));
     match &s.kind {
@@ -6334,6 +6511,7 @@ impl Lower {
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
             | ExprKind::Str(_)
+            | ExprKind::Holes { .. }
             | ExprKind::Name(_)
             | ExprKind::Null
             | ExprKind::First

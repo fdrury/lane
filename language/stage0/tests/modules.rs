@@ -88,7 +88,7 @@ requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 }
 
 procedure greet(void) {
-    print(DIGIT_LIMIT__COUNT_I);
+    write_output(\"{DIGIT_LIMIT__COUNT_I}\\n\");
     return;
 }
 
@@ -116,15 +116,16 @@ procedure show(line__text[]) {
     constant LINE__PARSED_POINT := point_of__parsed_point(line__text);
     start context_show on LINE__PARSED_POINT {
         POINT__PARSED_POINT {
-            print(LINE__PARSED_POINT.point__point.x__count_i + LINE__PARSED_POINT.point__point.y__count_i);
+            write_output(LINE__PARSED_POINT.point__point.x__count_i + LINE__PARSED_POINT.point__point.y__count_i);
+            write_output(\"\\n\");
             leave context_show;
         }
         EMPTY__PARSED_POINT {
-            print(\"empty\");
+            write_output(\"empty\\n\");
             leave context_show;
         }
         BAD__PARSED_POINT {
-            print(LINE__PARSED_POINT.column__count_i);
+            write_output(\"{LINE__PARSED_POINT.column__count_i}\\n\");
             leave context_show;
         }
     } end context_show
@@ -134,13 +135,16 @@ procedure show(line__text[]) {
 procedure main(void) {
     variable limit__count_i[DIGIT_LIMIT__COUNT_I] range ? := { all 0 };
     greet();
-    print(digit_value__count_i(\"7\"));
-    print(helper__count_i(1));
-    print(limit__count_i.length);
+    write_output(digit_value__count_i(\"7\"));
+    write_output(\"\\n\");
+    write_output(helper__count_i(1));
+    write_output(\"\\n\");
+    write_output(limit__count_i.length);
+    write_output(\"\\n\");
     show(\"3,4\");
     show(\"\");
     show(\"34\");
-    print(digit_value__count_i(\" \"));
+    write_output(digit_value__count_i(\" \"));
     return;
 }
 ";
@@ -257,8 +261,8 @@ fn modules_must_exist_and_items_must_be_public() {
 
 #[test]
 fn unused_imports_and_clashes_are_errors() {
-    let unused = MAIN.replace("print(digit_value__count_i(\"7\"));", "");
-    let unused = unused.replace("print(digit_value__count_i(\" \"));", "");
+    let unused = MAIN.replace("write_output(digit_value__count_i(\"7\"));", "");
+    let unused = unused.replace("write_output(digit_value__count_i(\" \"));", "");
     let err = project("unused", &unused).check("app");
     assert!(
         err.contains("[L0845]") && err.contains("digit_value__count_i"),
@@ -291,7 +295,7 @@ fn import_cycles_are_named() {
     );
     let main = (
         "main.lane",
-        "use local a.one { one__count_i };\nprocedure main(void) {\n    print(one__count_i());\n    return;\n}\n",
+        "use local a.one { one__count_i };\nprocedure main(void) {\n    write_output(one__count_i());\n    write_output(\"\\n\");\n    return;\n}\n",
     );
     let p = Project::new("cycle", &[BAKERY, a, a_spec, b, b_spec, main]);
     let err = p.check("");
@@ -388,7 +392,7 @@ procedure main(void) {
         x__count_i := 1,
         y__count_i := HEIGHT__COUNT_I,
     };
-    print(p__point.y__count_i);
+    write_output(\"{p__point.y__count_i}\\n\");
     return;
 }
 ";
@@ -405,7 +409,7 @@ fn set_orders_cross_a_module_boundary() {
     let body = "procedure show_largest(values__count_i_set range 0 to 9 order (descending)) {
     constant LARGEST__COUNT_NI := values__count_i_set.first();
     return if LARGEST__COUNT_NI is null;
-    print(LARGEST__COUNT_NI);
+    write_output(\"{LARGEST__COUNT_NI}\\n\");
     return;
 }
 ";

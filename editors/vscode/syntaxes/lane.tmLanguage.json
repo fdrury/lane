@@ -37,6 +37,17 @@
           "endCaptures": { "0": { "name": "punctuation.definition.string.end.lane" } },
           "patterns": [
             { "name": "constant.character.escape.lane", "match": "\\\\[\\\\\"ntrabefv]" },
+            { "name": "constant.character.escape.lane", "match": "\\{\\{|\\}\\}" },
+            {
+              "name": "meta.interpolation.lane",
+              "match": "(\\{)([A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*)(\\})",
+              "captures": {
+                "1": { "name": "punctuation.section.interpolation.begin.lane" },
+                "2": { "name": "variable.other.interpolation.lane" },
+                "3": { "name": "punctuation.section.interpolation.end.lane" }
+              }
+            },
+            { "name": "invalid.illegal.hole.lane", "match": "[{}]" },
             { "name": "invalid.illegal.escape.lane", "match": "\\\\." }
           ]
         }

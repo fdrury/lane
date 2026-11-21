@@ -1,0 +1,252 @@
+//! Tests of text holes (LN-253) and of `print`'s removal (R120): what a
+//! hole may hold, what it shows, how long a literal with holes is, and the
+//! errors. Programs run on the VM and the tree-walker here (which must
+//! agree), and natively in `native/differential.rs`.
+
+use crate::diag::Diagnostic;
+use crate::tests::{main_with, run_in};
+use crate::Recipe;
+
+pub(crate) fn holes_types() -> Vec<Recipe> {
+    vec![Recipe {
+        file: "holes.recipe".into(),
+        source: HOLES_TYPES.into(),
+    }]
+}
+
+const HOLES_TYPES: &str = "type car_name is text[8];
+record Car {
+    speed__count_i range 0 to 300;
+    name__car_name;
+}
+choice Heading {
+    NORTH__HEADING,
+    SOUTH__HEADING,
+}
+";
+
+fn diags(src: &str) -> Vec<Diagnostic> {
+    crate::front_end_with(src, &holes_types()).1
+}
+
+fn codes(src: &str) -> Vec<&'static str> {
+    diags(src).iter().map(|d| d.code).collect()
+}
+
+/// Every kind a hole shows, written and used as a value.
+pub(crate) const HOLES_PROGRAM: &str = r#"constant LIMIT__COUNT_I := 40_000;
+constant FAR__COUNT_I := 1234;
+constant LOW__COUNT_I := -7;
+constant DEEP__COUNT_I := -9_223_372_036_854_775_807;
+constant CRUISE__COUNT_I := 120;
+constant FOUND__COUNT_I := 5;
+constant PAIR__COUNT_I := 2;
+constant GREETING__TEXT := "hi there";
+
+function shown__count_i(line__text[]) range 0 to 100 {
+    return line__text.size();
+}
+
+procedure tell(line__text[]) {
+    write_output("[{line__text}]\n");
+    return;
+}
+
+procedure main(void) {
+    variable distance__count_i range 0 to 40_000 := FAR__COUNT_I;
+    variable below__count_i range -50 to 50 := LOW__COUNT_I;
+    variable letter__character := "q";
+    variable name__text[10] := "Lane";
+    variable maybe__count_ni range 0 to 9 := null;
+    variable car__car := Car {
+        speed__count_i := CRUISE__COUNT_I,
+        name__car_name := "zip",
+    };
+    variable grid__text[3][4] := {
+        "abx",
+        "cdy",
+        "efz",
+    };
+    constant LINE__TEXT := "Flew {distance__count_i} km";
+    variable status__text[20] := "{name__text}!";
+    write_output("Flew {distance__count_i} km\n");
+    write_output("{below__count_i}|{letter__character}|{name__text}|{GREETING__TEXT}|{{braces}}\n");
+    write_output("{DEEP__COUNT_I} {LIMIT__COUNT_I}\n");
+    write_output("{car__car.speed__count_i} {car__car.name__car_name}.\n");
+    write_output(LINE__TEXT.length);
+    write_output("\n");
+    write_output("[{LINE__TEXT}]\n");
+    write_output("[{status__text}]\n");
+    status__text := "<{below__count_i}>";
+    write_output("[{status__text}]\n");
+    tell("a{letter__character}b");
+    write_output(shown__count_i("a{letter__character}b"));
+    write_output("\n");
+    start context_maybe on maybe__count_ni {
+        null {
+            write_output("none\n");
+            leave context_maybe;
+        }
+        not null {
+            write_output("{maybe__count_ni}\n");
+            leave context_maybe;
+        }
+    } end context_maybe
+    maybe__count_ni := FOUND__COUNT_I;
+    start context_found if maybe__count_ni is not null {
+        write_output("found {maybe__count_ni}\n");
+        leave context_found;
+    } end context_found
+    start context_rows for row__text in grid__text[first + 1 for PAIR__COUNT_I][first for PAIR__COUNT_I] {
+        write_output("({row__text})");
+        restart context_rows;
+    } end context_rows
+    write_output("\n");
+    return;
+}
+"#;
+
+pub(crate) const HOLES_OUTPUT: &str = "Flew 1234 km
+-7|q|Lane|hi there|{braces}
+-9223372036854775807 40000
+120 zip.
+13
+[Flew 1234 km]
+[Lane!]
+[<-7>]
+[aqb]
+3
+none
+found 5
+(cd)(ef)
+";
+
+#[test]
+fn holes_run_the_same_on_both_engines() {
+    assert!(
+        diags(HOLES_PROGRAM).is_empty(),
+        "{:#?}",
+        diags(HOLES_PROGRAM)
+    );
+    assert_eq!(
+        run_in(&holes_types(), HOLES_PROGRAM, "main", ".".into()),
+        Ok(HOLES_OUTPUT.to_string())
+    );
+}
+
+#[test]
+fn a_hole_holds_one_name() {
+    for bad in [
+        "    write_output(\"{1}\");\n",
+        "    write_output(\"{a__count_i + 1}\");\n",
+        "    write_output(\"{}\");\n",
+        "    write_output(\"{a__count_i\");\n",
+        "    write_output(\"}\");\n",
+        "    write_output(\"{f__count_i()}\");\n",
+        "    write_output(\"{ a__count_i }\");\n",
+    ] {
+        assert!(codes(&main_with(bad)).contains(&"L0115"), "{bad}");
+    }
+    // A brace is written twice, and `{{` alone is a character.
+    assert!(codes(&main_with("    write_output(\"{{}}\\n\");\n")).is_empty());
+    assert!(codes(&main_with("    variable c__character := \"{{\";\n")).is_empty());
+}
+
+#[test]
+fn only_whole_numbers_characters_and_text_have_a_default() {
+    let cases = [
+        (
+            "    variable b__byte := to_byte(1);\n",
+            "b__byte",
+            "a byte has no default format",
+        ),
+        (
+            "    variable f__flag := true;\n",
+            "f__flag",
+            "a flag has no default format",
+        ),
+        (
+            "    variable h__heading := NORTH__HEADING;\n",
+            "h__heading",
+            "a choice has no default format",
+        ),
+        (
+            "    variable m__bits8 := 0x01;\n",
+            "m__bits8",
+            "a bit pattern has no default format",
+        ),
+        (
+            "    variable xs__count_i[2] range ? := { all 0 };\n",
+            "xs__count_i",
+            "an array has no plain form",
+        ),
+        (
+            "    variable q__count_i_queue[2] range ? := {};\n",
+            "q__count_i_queue",
+            "a collection has no plain form",
+        ),
+    ];
+    for (decl, name, why) in cases {
+        let d = diags(&main_with(&format!(
+            "{decl}    write_output(\"{{{name}}}\\n\");\n"
+        )));
+        assert_eq!(d.len(), 1, "{name}: {d:#?}");
+        assert_eq!(d[0].code, "L0860", "{name}");
+        assert!(d[0].message.contains(why), "{name}: {}", d[0].message);
+    }
+    let record = diags(&main_with(
+        "    variable c__car := Car {\n        speed__count_i := 1,\n        name__car_name := \"a\",\n    };\n    write_output(\"{c__car}\");\n",
+    ));
+    assert_eq!(record[0].code, "L0860");
+    assert!(record[0].message.contains("bakery format"), "{record:#?}");
+    let fixed = diags("procedure show(speed__count_q) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
+    assert!(
+        fixed
+            .iter()
+            .any(|d| d.code == "L0860" && d.message.contains("`_q` number")),
+        "{fixed:#?}"
+    );
+}
+
+#[test]
+fn a_nullable_hole_is_known_present() {
+    let d = diags(&main_with(
+        "    variable n__count_ni range 0 to 9 := null;\n    write_output(\"{n__count_ni}\");\n",
+    ));
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0815"]);
+}
+
+#[test]
+fn a_literal_with_holes_is_as_long_as_its_longest_text() {
+    // A whole number with no range is up to 20 characters.
+    let d = diags(&main_with(
+        "    variable n__count_i range ? := 1;\n    variable short__text[8] := \"n={n__count_i}\";\n",
+    ));
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0861"]);
+    assert!(d[0].message.contains("22 characters"), "{d:#?}");
+    // A declared range narrows it.
+    assert!(diags(&main_with(
+        "    variable n__count_i range 0 to 99 := 1;\n    variable short__text[4] := \"n={n__count_i}\";\n    write_output(\"{short__text}\\n\");\n",
+    ))
+    .is_empty());
+    // A text of a length known only when the program runs has no
+    // longest length, except where it is written.
+    let d = diags("procedure p(line__text[]) {\n    variable copy__text[8] := \"{line__text}\";\n    write_output(\"<{line__text}>\\n\");\n    return;\n}\n");
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0861"]);
+    // A literal with holes is never a character.
+    let d = diags(&main_with(
+        "    variable c__character := \"a\";\n    variable d__character := \"{c__character}\";\n",
+    ));
+    assert!(!d.is_empty(), "{d:#?}");
+}
+
+#[test]
+fn there_is_no_print() {
+    let d = diags(&main_with("    print(1);\n"));
+    assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0862"]);
+    assert!(d[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("write_output(\"{x}\\n\");"));
+}

@@ -289,6 +289,8 @@ pub enum Tok {
     Int(String),
     Decimal(String),
     Str(String),
+    /// A text literal with at least one hole (LN-253).
+    Holes(Vec<LexPart>),
     Assign, // :=
     EqEq,
     NotEq,
@@ -333,7 +335,7 @@ impl Tok {
             Tok::Ident(s) => format!("name `{s}`"),
             Tok::Keyword(k) => format!("keyword `{}`", format!("{k:?}").to_lowercase()),
             Tok::Int(s) | Tok::Decimal(s) => format!("number `{s}`"),
-            Tok::Str(_) => "string".to_string(),
+            Tok::Str(_) | Tok::Holes(_) => "string".to_string(),
             Tok::Assign => "`:=`".into(),
             Tok::EqEq => "`==`".into(),
             Tok::NotEq => "`!=`".into(),
@@ -377,6 +379,23 @@ impl Tok {
 pub struct Token {
     pub tok: Tok,
     pub span: Span,
+}
+
+/// A piece of a text literal with holes (LN-253): characters, or a hole's
+/// name or field path, each segment with its span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LexPart {
+    Text(String),
+    Hole(Vec<(String, Span)>),
+}
+
+/// Is `text` a hole's content: one name, or a field path (`car.speed__count_i`)?
+fn hole_segments(text: &str) -> bool {
+    text.split('.').all(|seg| {
+        let mut chars = seg.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 struct Cursor<'a> {
@@ -680,7 +699,15 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
         if b == b'"' {
             c.bump();
             let mut value = String::new();
+            let mut parts: Vec<LexPart> = Vec::new();
             let mut closed = false;
+            let at = |line: u32, col: u32, end_col: u32| Span {
+                line,
+                col,
+                end_line: line,
+                end_col,
+                file: 0,
+            };
             while let Some(b) = c.peek() {
                 if b == b'\n' {
                     break;
@@ -689,6 +716,89 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 if b == b'"' {
                     closed = true;
                     break;
+                }
+                // LN-253: `{name}` is a hole; `{{` and `}}` write a brace.
+                if b == b'{' && c.peek() == Some(b'{') {
+                    c.bump();
+                    value.push('{');
+                    continue;
+                }
+                if b == b'}' {
+                    if c.peek() == Some(b'}') {
+                        c.bump();
+                    } else {
+                        diags.push(
+                            Diagnostic::error(
+                                "L0115",
+                                at(c.line, c.col - 1, c.col),
+                                "a lone `}` in text",
+                            )
+                            .with_help(
+                                "a brace in text is written twice: `}}` for `}`, `{{` for `{`",
+                            ),
+                        );
+                    }
+                    value.push('}');
+                    continue;
+                }
+                if b == b'{' {
+                    let (open_line, open_col) = (c.line, c.col - 1);
+                    let start = c.pos;
+                    let mut ended = false;
+                    while let Some(h) = c.peek() {
+                        if h == b'}' {
+                            ended = true;
+                            break;
+                        }
+                        if h == b'"' || h == b'\n' {
+                            break;
+                        }
+                        c.bump();
+                    }
+                    let inner = &source[start..c.pos];
+                    let span = at(open_line, open_col, c.col + u32::from(ended));
+                    if !ended {
+                        diags.push(
+                            Diagnostic::error(
+                                "L0115",
+                                span,
+                                "a hole in text needs its closing `}`",
+                            )
+                            .with_help(
+                                "a hole is `{name}`; a brace in text is written twice, `{{`",
+                            ),
+                        );
+                        value.push('{');
+                        value.push_str(inner);
+                        continue;
+                    }
+                    c.bump();
+                    if !hole_segments(inner) {
+                        let message = if inner.is_empty() {
+                            "an empty hole `{}`".to_string()
+                        } else {
+                            format!("`{{{inner}}}` is not a name or a field path")
+                        };
+                        diags.push(Diagnostic::error("L0115", span, message).with_help(
+                            "a hole holds one name or field path, `{distance__kilometres_i}` or `{car.speed__count_i}`, and no expression: compute the value into a constant first. A brace is written twice, `{{`",
+                        ));
+                        continue;
+                    }
+                    if !value.is_empty() {
+                        parts.push(LexPart::Text(std::mem::take(&mut value)));
+                    }
+                    let mut col = open_col + 1;
+                    let segments = inner
+                        .split('.')
+                        .map(|seg| {
+                            let len = seg.len() as u32;
+                            let s = (seg.to_string(), at(open_line, col, col + len));
+                            col += len + 1;
+                            s
+                        })
+                        .collect();
+                    parts.push(LexPart::Hole(segments));
+                    continue;
                 }
                 if b == b'\\' {
                     let esc_line = c.line;
@@ -726,7 +836,14 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 }
                 value.push(b as char);
             }
-            let t = make(&c, Tok::Str(value));
+            let t = if parts.is_empty() {
+                make(&c, Tok::Str(value))
+            } else {
+                if !value.is_empty() {
+                    parts.push(LexPart::Text(value));
+                }
+                make(&c, Tok::Holes(parts))
+            };
             if !closed {
                 diags.push(Diagnostic::error("L0102", t.span, "unterminated string"));
             }

@@ -1250,6 +1250,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 }
             }
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values(parts) {
+                    self.scan(h, facts);
+                }
+            }
             ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
@@ -1920,6 +1925,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.dims_of(base).into_iter().skip(indices.len()).collect()
             }
             ExprKind::Str(s) => vec![Some(s.len() as i128)],
+            ExprKind::Holes { cap, .. } => vec![cap.map(|c| c as i128)],
             ExprKind::View { .. } => vec![None],
             _ => vec![None],
         }
@@ -2431,6 +2437,11 @@ impl<'p, 'g> Fa<'p, 'g> {
     fn each_name(&self, e: &Expr, f: &mut dyn FnMut(&Name)) {
         match &e.kind {
             ExprKind::Name(n) => f(n),
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values(parts) {
+                    self.each_name(h, f);
+                }
+            }
             ExprKind::Index { base, indices } => {
                 f(base);
                 for i in indices {
@@ -2514,6 +2525,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             ExprKind::Call { callee, .. } if callee.norm == "argument" => {
                 Iv::new(0, crate::process::CHUNK as i128)
             }
+            ExprKind::Holes { cap: Some(c), .. } => Iv::point(*c as i128),
             ExprKind::Name(_)
             | ExprKind::Index { .. }
             | ExprKind::Field { .. }

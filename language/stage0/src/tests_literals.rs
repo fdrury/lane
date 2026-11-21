@@ -34,8 +34,8 @@ pub(crate) const READING_PROGRAM: &str = "procedure main(void) {
     constant BOILING__CELSIUS_I := 100;
     variable hot__fahrenheit_i range ? := BOILING__CELSIUS_I.round_nearest_even();
     variable rise__kelvin_i range ? := BOILING__CELSIUS_I - BOILING__CELSIUS_I;
-    print(hot__fahrenheit_i);
-    print(rise__kelvin_i);
+    write_output(\"{hot__fahrenheit_i}\\n\");
+    write_output(\"{rise__kelvin_i}\\n\");
     return;
 }
 ";
@@ -129,13 +129,19 @@ procedure main(void) {
         total__count_i := total__count_i + 1;
         restart context_letters;
     } end context_letters
-    print(total__count_i);
-    print(LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1]);
-    print(to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32));
-    print(clamp__count_i(-1));
-    print(clamp__count_i(LETTERS__COUNT_I));
-    print(last_letter__character(word__text[first for 1]));
-    print(word__text[first + 1 for all]);
+    write_output(\"{total__count_i}\\n\");
+    write_output(LIMITS__COUNT_I[last] - LIMITS__COUNT_I[first + 1]);
+    write_output(\"\\n\");
+    write_output(to_count((mask__bits32 >> SHIFT__COUNT_I) and LOW_BYTE__BITS32));
+    write_output(\"\\n\");
+    write_output(clamp__count_i(-1));
+    write_output(\"\\n\");
+    write_output(clamp__count_i(LETTERS__COUNT_I));
+    write_output(\"\\n\");
+    write_output(last_letter__character(word__text[first for 1]));
+    write_output(\"\\n\");
+    write_output(word__text[first + 1 for word__text.size() - 1]);
+    write_output(\"\\n\");
     return;
 }
 ";
@@ -156,12 +162,12 @@ fn a_number_anywhere_else_is_l0851() {
     for (line, shown) in [
         ("    x__count_i := x__count_i + 26;\n", "26"),
         ("    x__count_i := -2;\n", "2"),
-        ("    print(word__text[first + 2]);\n", "2"),
-        ("    print(word__text[first + 1 for 3]);\n", "3"),
+        ("    write_output(word__text[first + 2]);\n", "2"),
+        ("    write_output(word__text[first + 1 for 3]);\n", "3"),
         ("    start context_x if context_x.restarts() < 10 {\n        restart context_x;\n    } end context_x\n", "10"),
         ("    b__bits32 := b__bits32 and 0xFF;\n", "0xFF"),
         ("    b__bits32 := b__bits32 << 8;\n", "8"),
-        ("    print(12_345);\n", "12_345"),
+        ("    write_output(12_345);\n", "12_345"),
     ] {
         let src = crate::tests::main_with(&format!("{decls}{line}"));
         let d = diags(&src);
@@ -182,7 +188,7 @@ fn a_number_anywhere_else_is_l0851() {
     assert_eq!(codes(f), vec!["L0851"; 4]);
     // A constant may hold numbers, even beside variables, and so may a
     // module-level constant's record literal and list.
-    let ok = "procedure main(void) {\n    variable x__count_i range 0 to 9 := 0;\n    constant NEXT__COUNT_I := x__count_i + 2;\n    print(NEXT__COUNT_I);\n    return;\n}\n";
+    let ok = "procedure main(void) {\n    variable x__count_i range 0 to 9 := 0;\n    constant NEXT__COUNT_I := x__count_i + 2;\n    write_output(\"{NEXT__COUNT_I}\\n\");\n    return;\n}\n";
     assert!(codes(ok).is_empty());
 }
 
@@ -233,13 +239,19 @@ procedure main(void) {
     constant ALSO__TEXT := GREETING__TEXT;
     constant PART__TEXT := GREETING__TEXT[first + 1 for PART__COUNT_I];
     constant ROW__TEXT := ROWS__TEXT[first + 1];
-    print(LOUD__TEXT[first + 1]);
-    print(LOUD__TEXT.length);
-    print(ALSO__TEXT[last]);
-    print(PART__TEXT);
-    print(PART__TEXT.length);
-    print(ROW__TEXT.length);
-    print(ROWS__TEXT[last][first]);
+    write_output(LOUD__TEXT[first + 1]);
+    write_output(\"\\n\");
+    write_output(LOUD__TEXT.length);
+    write_output(\"\\n\");
+    write_output(ALSO__TEXT[last]);
+    write_output(\"\\n\");
+    write_output(\"{PART__TEXT}\\n\");
+    write_output(PART__TEXT.length);
+    write_output(\"\\n\");
+    write_output(ROW__TEXT.length);
+    write_output(\"\\n\");
+    write_output(ROWS__TEXT[last][first]);
+    write_output(\"\\n\");
     return;
 }
 ";

@@ -39,7 +39,6 @@ enum Slot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Builtin {
-    Print,
     ReadFile,
     FileLength,
     CharacterCode,
@@ -57,7 +56,6 @@ enum Builtin {
 impl Builtin {
     fn from_name(name: &str) -> Option<Builtin> {
         Some(match name {
-            "print" => Builtin::Print,
             "read_file" => Builtin::ReadFile,
             "file_length" => Builtin::FileLength,
             "character_code" => Builtin::CharacterCode,
@@ -215,6 +213,9 @@ enum Op {
     ViewStore(Slot, u32, u32),
     /// Pop an array or collection; push the items a for-each visits.
     Items,
+    /// Pop the values of `holes[id]`'s holes (in order); push the text
+    /// they make (LN-253).
+    Holes(u32),
     /// Pop a number; push it converted by `conversions[id]` (R25).
     Convert(u32),
     /// Pop a value; push it back after checking it against the range
@@ -290,6 +291,9 @@ pub struct Ir {
     /// `--audit-checks`: the proof of each overflow check the ranges left
     /// out natively (`Op::Audit`).
     audits: Vec<String>,
+    /// Each text literal with holes: its parts (`None` for a hole) and
+    /// the length it is padded to as a value (`None`: written exactly).
+    holes: Vec<(Vec<Option<String>>, Option<usize>)>,
     globals: u32,
     /// Code that initializes the globals; ends with `Return`.
     init_entry: u32,
@@ -371,6 +375,7 @@ fn compile_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<pr
             conversions: Vec::new(),
             ranges: Vec::new(),
             audits: Vec::new(),
+            holes: Vec::new(),
             globals: 0,
             init_entry: 0,
         },
@@ -671,8 +676,10 @@ impl Compiler {
                     self.expr(first);
                     info.sizes = 1;
                     // Declared text is padded from any text (R21, R97).
-                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. })
-                        || (d.dims.len() == 1 && names::is_text_unit(&d.name.norm));
+                    info.pad_text = matches!(
+                        e.kind,
+                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
+                    ) || (d.dims.len() == 1 && names::is_text_unit(&d.name.norm));
                 }
                 self.expr(e);
             }
@@ -702,7 +709,10 @@ impl Compiler {
                 if let Some(first) = dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    info.pad_text = matches!(e.kind, ExprKind::Str(_) | ExprKind::View { .. });
+                    info.pad_text = matches!(
+                        e.kind,
+                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
+                    );
                 }
                 self.expr(e);
             }
@@ -832,7 +842,7 @@ impl Compiler {
                     self.expr(e);
                     let info = DeclInfo {
                         sizes: 1,
-                        pad_text: matches!(e.kind, ExprKind::Str(_)),
+                        pad_text: matches!(e.kind, ExprKind::Str(_) | ExprKind::Holes { .. }),
                         bits: None,
                         text: None,
                     };
@@ -1180,8 +1190,13 @@ impl Compiler {
         if let Some(r) = receiver {
             self.expr(r);
         }
+        let process = receiver.is_none() && process::NAMES.contains(&callee.norm.as_str());
         for a in args {
-            self.expr(a);
+            match &a.kind {
+                // Text with holes is written exactly (LN-253).
+                ExprKind::Holes { parts, .. } if process => self.holes(parts, None, a.span),
+                _ => self.expr(a),
+            }
         }
         let argc = args.len() + usize::from(receiver.is_some());
         if let (Some(b), None) = (Builtin::from_name(&callee.norm), receiver) {
@@ -1195,11 +1210,30 @@ impl Compiler {
         }
     }
 
+    /// Push a text literal with holes (LN-253): each hole's value, then
+    /// `Op::Holes` formats them, padded to `cap` if given.
+    fn holes(&mut self, parts: &[HolePart], cap: Option<usize>, span: Span) {
+        let mut texts = Vec::new();
+        for p in parts {
+            match p {
+                HolePart::Text(t) => texts.push(Some(t.clone())),
+                HolePart::Value(v) => {
+                    self.expr(v);
+                    texts.push(None);
+                }
+            }
+        }
+        self.ir.holes.push((texts, cap));
+        let id = (self.ir.holes.len() - 1) as u32;
+        self.emit(Op::Holes(id), span);
+    }
+
     fn expr(&mut self, e: &Expr) {
         if self.cov.is_some() && self.cov_value(e) {
             return;
         }
         match &e.kind {
+            ExprKind::Holes { parts, cap } => self.holes(parts, *cap, e.span),
             ExprKind::Convert {
                 value,
                 num,
@@ -1984,6 +2018,14 @@ impl<'a> Vm<'a> {
                     let items = collections::items_of(v, span)?;
                     self.stack.push(Value::Array(items));
                 }
+                Op::Holes(id) => {
+                    let (texts, cap) = &self.ir.holes[*id as usize];
+                    let n = texts.iter().filter(|t| t.is_none()).count();
+                    let values = self.stack.split_off(self.stack.len() - n);
+                    let texts: Vec<Option<&str>> = texts.iter().map(|t| t.as_deref()).collect();
+                    let v = collections::holes_text(&texts, values, *cap);
+                    self.stack.push(v);
+                }
                 Op::Convert(id) => {
                     let (num, add, den, rounding, from, to) = &self.ir.conversions[*id as usize];
                     let v = self.pop();
@@ -2188,11 +2230,6 @@ impl<'a> Vm<'a> {
         }
         let mut next = || args.next().expect("checked argument count");
         match b {
-            Builtin::Print => {
-                let v = next();
-                let _ = writeln!(self.out, "{}", v.display());
-                Ok(None)
-            }
             Builtin::ReadFile | Builtin::FileLength => {
                 let path = next().display();
                 let full = self.base_dir.join(&path);

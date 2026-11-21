@@ -300,11 +300,11 @@ test, a missing requirement, or a bound that can never be reached
 ```
 start context_gear on gear__gear_state {
     UP__GEAR_STATE, TRANSIT__GEAR_STATE {
-        print(0);
+        write_output("0\n");
         leave context_gear;
     }
     DOWN__GEAR_STATE {
-        print(1);
+        write_output("1\n");
         leave context_gear;
     }
 } end context_gear
@@ -319,7 +319,7 @@ and a failed reading.
 **A nullable value:**
 ```
 return if best__count_ni is null;
-print(best__count_ni + 1);
+write_output(best__count_ni + 1);
 ```
 One decision, one condition: a test with null and one with a value.
 
@@ -343,7 +343,7 @@ constant LIGHTS_FOR__COUNT_I[Gear_State] := {
     TRANSIT__GEAR_STATE := 1,
     DOWN__GEAR_STATE := 3,
 };
-print(LIGHTS_FOR__COUNT_I[gear__gear_state]);
+write_output(LIGHTS_FOR__COUNT_I[gear__gear_state]);
 ```
 No decision: the lookup is one statement, and natively one load. An `on`
 with three branches would have needed three tests; the table needs one

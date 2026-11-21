@@ -97,53 +97,316 @@ procedure main(void) {
         } end context_x
         restart context_y;
     } end context_y
-    print(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]);
-    print(grid__count_i[all][first + LEFT__COUNT_I]);
-    print(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I]);
-    print(total__count_i(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
-    print(total__count_i(grid__count_i));
-    print(inner_total__count_i(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
-    print(inner_total__count_i(grid__count_i));
-    print(line_total__count_i(grid__count_i[all][first + LEFT__COUNT_I]));
-    print(line_total__count_i(grid__count_i[first + 1][first + 1 for ROWS__COUNT_I]));
+    write_output("{{");
+    start context_shown_83 for shown_83__count_i in grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I] {
+        start context_shown_86 if context_shown_83.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_86;
+        } end context_shown_86
+        write_output("{{");
+        start context_shown_84 for shown_84__count_i in shown_83__count_i {
+            start context_shown_85 if context_shown_84.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_85;
+            } end context_shown_85
+            write_output("{shown_84__count_i}");
+            restart context_shown_84;
+        } end context_shown_84
+        write_output("}}");
+        restart context_shown_83;
+    } end context_shown_83
+    write_output("}}");
+    write_output("\n");
+    write_output("{{");
+    start context_shown_88 for shown_88__count_i in grid__count_i[all][first + LEFT__COUNT_I] {
+        start context_shown_89 if context_shown_88.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_89;
+        } end context_shown_89
+        write_output("{shown_88__count_i}");
+        restart context_shown_88;
+    } end context_shown_88
+    write_output("}}");
+    write_output("\n");
+    write_output("{{");
+    start context_shown_91 for shown_91__count_i in grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I] {
+        start context_shown_94 if context_shown_91.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_94;
+        } end context_shown_94
+        write_output("{{");
+        start context_shown_92 for shown_92__count_i in shown_91__count_i {
+            start context_shown_93 if context_shown_92.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_93;
+            } end context_shown_93
+            write_output("{shown_92__count_i}");
+            restart context_shown_92;
+        } end context_shown_92
+        write_output("}}");
+        restart context_shown_91;
+    } end context_shown_91
+    write_output("}}");
+    write_output("\n");
+    write_output(total__count_i(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
+    write_output("\n");
+    write_output(total__count_i(grid__count_i));
+    write_output("\n");
+    write_output(inner_total__count_i(grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]));
+    write_output("\n");
+    write_output(inner_total__count_i(grid__count_i));
+    write_output("\n");
+    write_output(line_total__count_i(grid__count_i[all][first + LEFT__COUNT_I]));
+    write_output("\n");
+    write_output(line_total__count_i(grid__count_i[first + 1][first + 1 for ROWS__COUNT_I]));
+    write_output("\n");
     block__count_i := grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I];
-    print(block__count_i);
-    print(block__count_i == grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I]);
-    print(block__count_i == grid__count_i[first for ROWS__COUNT_I][first for COLUMNS__COUNT_I]);
+    write_output("{{");
+    start context_shown_102 for shown_102__count_i in block__count_i {
+        start context_shown_106 if context_shown_102.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_106;
+        } end context_shown_106
+        write_output("{{");
+        start context_shown_103 for shown_103__count_i in shown_102__count_i {
+            start context_shown_105 if context_shown_103.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_105;
+            } end context_shown_105
+            write_output("{shown_103__count_i}");
+            restart context_shown_103;
+        } end context_shown_103
+        write_output("}}");
+        restart context_shown_102;
+    } end context_shown_102
+    write_output("}}");
+    write_output("\n");
+    start context_shown_108 if block__count_i == grid__count_i[first + TOP__COUNT_I for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I] {
+        write_output("true\n");
+        leave context_shown_108;
+    } else {
+        write_output("false\n");
+        leave context_shown_108;
+    } end context_shown_108
+    start context_shown_109 if block__count_i == grid__count_i[first for ROWS__COUNT_I][first for COLUMNS__COUNT_I] {
+        write_output("true\n");
+        leave context_shown_109;
+    } else {
+        write_output("false\n");
+        leave context_shown_109;
+    } end context_shown_109
     grid__count_i[first for ROWS__COUNT_I][first + LEFT__COUNT_I for COLUMNS__COUNT_I] := { all SEVEN__COUNT_I };
-    print(grid__count_i);
+    write_output("{{");
+    start context_shown_39 for shown_39__count_i in grid__count_i {
+        start context_shown_43 if context_shown_39.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_43;
+        } end context_shown_43
+        write_output("{{");
+        start context_shown_40 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42 if context_shown_40.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_42;
+            } end context_shown_42
+            write_output("{shown_40__count_i}");
+            restart context_shown_40;
+        } end context_shown_40
+        write_output("}}");
+        restart context_shown_39;
+    } end context_shown_39
+    write_output("}}");
+    write_output("\n");
     grid__count_i[first + ROWS__COUNT_I for ROWS__COUNT_I][first for COLUMNS__COUNT_I] := block__count_i;
-    print(grid__count_i);
+    write_output("{{");
+    start context_shown_39 for shown_39__count_i in grid__count_i {
+        start context_shown_43 if context_shown_39.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_43;
+        } end context_shown_43
+        write_output("{{");
+        start context_shown_40 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42 if context_shown_40.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_42;
+            } end context_shown_42
+            write_output("{shown_40__count_i}");
+            restart context_shown_40;
+        } end context_shown_40
+        write_output("}}");
+        restart context_shown_39;
+    } end context_shown_39
+    write_output("}}");
+    write_output("\n");
     grid__count_i[all][last] := { all FIVE__COUNT_I };
-    print(grid__count_i);
+    write_output("{{");
+    start context_shown_39 for shown_39__count_i in grid__count_i {
+        start context_shown_43 if context_shown_39.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_43;
+        } end context_shown_43
+        write_output("{{");
+        start context_shown_40 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42 if context_shown_40.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_42;
+            } end context_shown_42
+            write_output("{shown_40__count_i}");
+            restart context_shown_40;
+        } end context_shown_40
+        write_output("}}");
+        restart context_shown_39;
+    } end context_shown_39
+    write_output("}}");
+    write_output("\n");
     grid__count_i[first + 1 for ROWS__COUNT_I][first + 1 for COLUMNS__COUNT_I] := grid__count_i[first for ROWS__COUNT_I][first for COLUMNS__COUNT_I];
-    print(grid__count_i);
+    write_output("{{");
+    start context_shown_39 for shown_39__count_i in grid__count_i {
+        start context_shown_43 if context_shown_39.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_43;
+        } end context_shown_43
+        write_output("{{");
+        start context_shown_40 for shown_40__count_i in shown_39__count_i {
+            start context_shown_42 if context_shown_40.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_42;
+            } end context_shown_42
+            write_output("{shown_40__count_i}");
+            restart context_shown_40;
+        } end context_shown_40
+        write_output("}}");
+        restart context_shown_39;
+    } end context_shown_39
+    write_output("}}");
+    write_output("\n");
     start context_rows for row__count_i in grid__count_i[first + 1 for ROWS__COUNT_I][first + LINES__COUNT_I for ROWS__COUNT_I] {
-        print(row__count_i);
+        write_output("{{");
+        start context_shown_134 for shown_134__count_i in row__count_i {
+            start context_shown_136 if context_shown_134.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_136;
+            } end context_shown_136
+            write_output("{shown_134__count_i}");
+            restart context_shown_134;
+        } end context_shown_134
+        write_output("}}");
+        write_output("\n");
         restart context_rows;
     } end context_rows
     column__count_i := grid__count_i[all][first + 1];
-    print(column__count_i);
+    write_output("{{");
+    start context_shown_138 for shown_138__count_i in column__count_i {
+        start context_shown_140 if context_shown_138.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_140;
+        } end context_shown_140
+        write_output("{shown_138__count_i}");
+        restart context_shown_138;
+    } end context_shown_138
+    write_output("}}");
+    write_output("\n");
     grid__count_i[all][first] := {
         1,
         TENS__COUNT_I,
         SEVEN__COUNT_I,
         FIVE__COUNT_I,
     };
-    print(grid__count_i[all][first]);
-    print(lines__text[all][first + 1]);
-    print(lines__text[all][first + 1] == "beh");
-    print(lines__text[first + 1 for ROWS__COUNT_I][first + 1 for ROWS__COUNT_I]);
-    print(lines__text[all][last]);
+    write_output("{{");
+    start context_shown_142 for shown_142__count_i in grid__count_i[all][first] {
+        start context_shown_143 if context_shown_142.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_143;
+        } end context_shown_143
+        write_output("{shown_142__count_i}");
+        restart context_shown_142;
+    } end context_shown_142
+    write_output("}}");
+    write_output("\n");
+    start context_column for column_letter__character in lines__text[all][first + 1] {
+        write_output(column_letter__character);
+        restart context_column;
+    } end context_column
+    write_output("\n");
+    start context_shown_146 if lines__text[all][first + 1] == "beh" {
+        write_output("true\n");
+        leave context_shown_146;
+    } else {
+        write_output("false\n");
+        leave context_shown_146;
+    } end context_shown_146
+    write_output("{{");
+    start context_shown_147 for shown_147__text in lines__text[first + 1 for ROWS__COUNT_I][first + 1 for ROWS__COUNT_I] {
+        start context_shown_148 if context_shown_147.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_148;
+        } end context_shown_148
+        write_output("{shown_147__text}");
+        restart context_shown_147;
+    } end context_shown_147
+    write_output("}}");
+    write_output("\n");
+    start context_last_column for symbol__character in lines__text[all][last] {
+        start context_letter if symbol__character != " " {
+            write_output(symbol__character);
+            leave context_letter;
+        } end context_letter
+        restart context_last_column;
+    } end context_last_column
+    write_output("\n");
     start context_letters for letter__character in lines__text[all][last - 1] {
-        print(letter__character);
+        write_output("{letter__character}\n");
         restart context_letters;
     } end context_letters
     cube__count_i[first + 1][all][first + ROWS__COUNT_I] := { all NINE__COUNT_I };
-    print(cube__count_i);
-    print(total__count_i(cube__count_i[all][first + 1][first + 1 for LINES__COUNT_I]));
-    print(cube__count_i[all][first + ROWS__COUNT_I][first + ROWS__COUNT_I]);
-    print(cube__count_i[first + 1][first for ROWS__COUNT_I][first + ROWS__COUNT_I for ROWS__COUNT_I] == cube__count_i[first][first for ROWS__COUNT_I][first + ROWS__COUNT_I for ROWS__COUNT_I]);
+    write_output("{{");
+    start context_shown_152 for shown_152__count_i in cube__count_i {
+        start context_shown_158 if context_shown_152.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_158;
+        } end context_shown_158
+        write_output("{{");
+        start context_shown_153 for shown_153__count_i in shown_152__count_i {
+            start context_shown_157 if context_shown_153.restarts() > 0 {
+                write_output(", ");
+                leave context_shown_157;
+            } end context_shown_157
+            write_output("{{");
+            start context_shown_154 for shown_154__count_i in shown_153__count_i {
+                start context_shown_156 if context_shown_154.restarts() > 0 {
+                    write_output(", ");
+                    leave context_shown_156;
+                } end context_shown_156
+                write_output("{shown_154__count_i}");
+                restart context_shown_154;
+            } end context_shown_154
+            write_output("}}");
+            restart context_shown_153;
+        } end context_shown_153
+        write_output("}}");
+        restart context_shown_152;
+    } end context_shown_152
+    write_output("}}");
+    write_output("\n");
+    write_output(total__count_i(cube__count_i[all][first + 1][first + 1 for LINES__COUNT_I]));
+    write_output("\n");
+    write_output("{{");
+    start context_shown_161 for shown_161__count_i in cube__count_i[all][first + ROWS__COUNT_I][first + ROWS__COUNT_I] {
+        start context_shown_162 if context_shown_161.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_162;
+        } end context_shown_162
+        write_output("{shown_161__count_i}");
+        restart context_shown_161;
+    } end context_shown_161
+    write_output("}}");
+    write_output("\n");
+    start context_shown_164 if cube__count_i[first + 1][first for ROWS__COUNT_I][first + ROWS__COUNT_I for ROWS__COUNT_I] == cube__count_i[first][first for ROWS__COUNT_I][first + ROWS__COUNT_I for ROWS__COUNT_I] {
+        write_output("true\n");
+        leave context_shown_164;
+    } else {
+        write_output("false\n");
+        leave context_shown_164;
+    } end context_shown_164
     return;
 }
 "#;
@@ -209,7 +472,7 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
     .iter()
     .map(|(view, names, message)| {
         let body = format!(
-            "    variable grid__count_i[4][6] range ? := {{ all 1 }};\n    print(grid__count_i{view});\n"
+            "    variable grid__count_i[4][6] range ? := {{ all 1 }};\n    start context_parts for part__count_i in grid__count_i{view} {{\n        restart context_parts;\n    }} end context_parts\n"
         );
         (format!("{}{names}", main_with(&body)), *message)
     })
@@ -229,7 +492,7 @@ pub(crate) const BLOCK_VIEW_WRONG_SHAPE: &str = "procedure main(void) {
 /// (on lines 8 and after), then printing the grid.
 pub(crate) fn view_store(body: &str) -> String {
     main_with(&format!(
-        "    constant PAIR__COUNT_I := 2;\n    constant HUGE__COUNT_I := 500;\n    constant SEVEN__COUNT_I := 7;\n    variable grid__count_i[2][3] range 0 to 100 := {{ all 1 }};\n    variable wide__count_i[2][2] range 0 to 1000 := {{ all 1 }};\n    variable n__count_i range 0 to 1000 := SEVEN__COUNT_I;\n{body}    print(grid__count_i);\n"
+        "    constant PAIR__COUNT_I := 2;\n    constant HUGE__COUNT_I := 500;\n    constant SEVEN__COUNT_I := 7;\n    variable grid__count_i[2][3] range 0 to 100 := {{ all 1 }};\n    variable wide__count_i[2][2] range 0 to 1000 := {{ all 1 }};\n    variable n__count_i range 0 to 1000 := SEVEN__COUNT_I;\n{body}    write_output(\"{{{{\");\n    start context_rows for row__count_i in grid__count_i {{\n        start context_row_comma if context_rows.restarts() > 0 {{\n            write_output(\", \");\n            leave context_row_comma;\n        }} end context_row_comma\n        write_output(\"{{{{\");\n        start context_values for value__count_i in row__count_i {{\n            start context_value_comma if context_values.restarts() > 0 {{\n                write_output(\", \");\n                leave context_value_comma;\n            }} end context_value_comma\n            write_output(\"{{value__count_i}}\");\n            restart context_values;\n        }} end context_values\n        write_output(\"}}}}\");\n        restart context_rows;\n    }} end context_rows\n    write_output(\"}}}}\\n\");\n"
     ))
 }
 
@@ -269,52 +532,52 @@ fn block_views_are_checked() {
     };
     // One bracket per dimension, at most.
     assert_eq!(
-        check("    print(grid__count_i[first for 1][first][first]);\n"),
+        check("    write_output(grid__count_i[first for 1][first][first]);\n"),
         vec!["L0609"]
     );
     // A row is an index; `[all]` last says nothing more.
     assert_eq!(
-        check("    print(grid__count_i[first + 1][all]);\n"),
+        check("    write_output(grid__count_i[first + 1][all]);\n"),
         vec!["L0823"]
     );
     assert_eq!(
-        check("    print(cube__count_i[first for 1][all]);\n"),
+        check("    write_output(cube__count_i[first for 1][all]);\n"),
         vec!["L0823"]
     );
     // `[all]` before another bracket is a whole dimension (LN-254).
     assert_eq!(
-        check("    print(cube__count_i[all][first + 1][first]);\n"),
+        check("    write_output(cube__count_i[all][first + 1][first]);\n"),
         Vec::<&str>::new()
     );
     assert_eq!(
-        check("    print(cube__count_i[first + 1][all][first + 1]);\n"),
+        check("    write_output(cube__count_i[first + 1][all][first + 1]);\n"),
         Vec::<&str>::new()
     );
     // `[first for all]` is written `[all]`, and the message says so;
     // `[first + 1 for all]`, to the end, stays.
     assert_eq!(
-        check("    print(cube__count_i[first for all][first + 1][first]);\n"),
+        check("    write_output(cube__count_i[first for all][first + 1][first]);\n"),
         vec!["L0823"]
     );
     let (_, diags) = crate::front_end(&main_with(
-        "    variable cube__count_i[2][2][2] range ? := { all 1 };\n    print(cube__count_i[first for all][first + 1][first]);\n",
+        "    variable cube__count_i[2][2][2] range ? := { all 1 };\n    write_output(cube__count_i[first for all][first + 1][first]);\n",
     ));
     assert_eq!(
         diags[0].message,
         "a whole dimension of a view is written `[all]`, not `[first for all]`"
     );
     assert_eq!(
-        check("    print(cube__count_i[first + 1 for all][first + 1][first]);\n"),
+        check("    write_output(cube__count_i[first + 1 for all][first + 1][first]);\n"),
         Vec::<&str>::new()
     );
     // `all` alone is a bracket of its own, not part of an index.
     assert_eq!(
-        check("    print(grid__count_i[all + 1][first]);\n").len(),
+        check("    write_output(grid__count_i[all + 1][first]);\n").len(),
         1
     );
     // Each bracket is anchored (R99) and counts positions.
     assert_eq!(
-        check("    variable at__count_i range 0 to 3 := 1;\n    print(grid__count_i[first for 1][at__count_i]);\n"),
+        check("    variable at__count_i range 0 to 3 := 1;\n    write_output(grid__count_i[first for 1][at__count_i]);\n"),
         vec!["L0827"]
     );
     // A block has as many dimensions as its ranges: a column is one.
@@ -324,7 +587,7 @@ fn block_views_are_checked() {
     );
     // An argument has its parameter's dimensions (L0411).
     assert_eq!(
-        codes("function f__count_i(x__count_i[] range 0 to 9) range 0 to 9 {\n    return 0;\n}\nprocedure main(void) {\n    variable grid__count_i[4][6] range ? := { all 1 };\n    print(f__count_i(grid__count_i[first for 1][first for 1]));\n    return;\n}\n"),
+        codes("function f__count_i(x__count_i[] range 0 to 9) range 0 to 9 {\n    return 0;\n}\nprocedure main(void) {\n    variable grid__count_i[4][6] range ? := { all 1 };\n    write_output(f__count_i(grid__count_i[first for 1][first for 1]));\n    write_output(\"\\n\");\n    return;\n}\n"),
         vec!["L0411"]
     );
     // Only a view of a variable's array is a place.
@@ -347,7 +610,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     }];
     let src = |param: &str| {
         format!(
-            "function first_of__{param}(x__{param}[] range 0 to 100) range 0 to 100 {{\n    return x__{param}[first];\n}}\nprocedure main(void) {{\n    variable grid__metres_i[2][3] range 0 to 100 := {{ all 1 }};\n    print(first_of__{param}(grid__metres_i[all][first + 1]));\n    return;\n}}\n"
+            "function first_of__{param}(x__{param}[] range 0 to 100) range 0 to 100 {{\n    return x__{param}[first];\n}}\nprocedure main(void) {{\n    variable grid__metres_i[2][3] range 0 to 100 := {{ all 1 }};\n    write_output(first_of__{param}(grid__metres_i[all][first + 1]));\n    return;\n}}\n"
         )
     };
     // A column of metres is metres.
@@ -356,7 +619,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     // A block holds its array's range: copied whole into a narrower one,
     // it is L0725.
     let narrow = main_with(
-        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[2][3] range 0 to 100 := { all 1 };\n    variable small__count_i[2][2] range 0 to 5 := grid__count_i[all][first for PAIR__COUNT_I];\n    print(small__count_i);\n",
+        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[2][3] range 0 to 100 := { all 1 };\n    variable small__count_i[2][2] range 0 to 5 := grid__count_i[all][first for PAIR__COUNT_I];\n    write_output(small__count_i);\n",
     );
     assert_eq!(codes(&narrow), vec!["L0725"]);
     // Stored into a view, a value meets the array's range: a fill value

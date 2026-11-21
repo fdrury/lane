@@ -100,8 +100,6 @@ pub struct Runtime {
     pub out_byte: Label,
     /// `out_i64(rcx = value)`: decimal.
     pub out_i64: Label,
-    /// `out_hex(rcx = value, rdx = minimum digits)`: `0x` and hex digits.
-    pub out_hex: Label,
     /// `out_text(rcx = pointer, rdx = length)`: text without its trailing
     /// spaces (padding is not data, R21).
     pub out_text: Label,
@@ -206,7 +204,6 @@ impl Runtime {
             out: a.new_label(),
             out_byte: a.new_label(),
             out_i64: a.new_label(),
-            out_hex: a.new_label(),
             out_text: a.new_label(),
             text_size: a.new_label(),
             fail: a.new_label(),
@@ -372,25 +369,6 @@ impl Runtime {
         a.alu_rr(Alu::Sub, W64, Rdx, Rax);
         a.call(rt.out);
         a.add_rsp_imm32(0x48);
-        a.ret();
-
-        // out_hex(rcx = value, rdx = minimum digits). Buffer
-        // [rsp+0x20, rsp+0x50): up to 16 digits after "0x".
-        a.bind(rt.out_hex);
-        a.sub_rsp_imm32(0x58);
-        a.mov_rr(W64, R8, Rdx);
-        a.lea(Rdx, Mem::Base(Rsp, 0x50));
-        a.call(rt.fmt_hex);
-        a.alu_ri(Alu::Sub, W64, Rax, 2);
-        a.mov_ri(W32, R11, b'0' as i32);
-        a.store8(Mem::Base(Rax, 0), R11);
-        a.mov_ri(W32, R11, b'x' as i32);
-        a.store8(Mem::Base(Rax, 1), R11);
-        a.mov_rr(W64, Rcx, Rax);
-        a.lea(Rdx, Mem::Base(Rsp, 0x50));
-        a.alu_rr(Alu::Sub, W64, Rdx, Rax);
-        a.call(rt.out);
-        a.add_rsp_imm32(0x58);
         a.ret();
 
         // text_size(rcx = pointer, rdx = length) -> rax. A leaf that keeps rcx.
@@ -678,7 +656,6 @@ impl Runtime {
             (self.fmt_i64, "fmt_i64"),
             (self.out_i64, "out_i64"),
             (self.fmt_hex, "fmt_hex"),
-            (self.out_hex, "out_hex"),
             (self.out_text, "out_text"),
             (self.text_size, "text_size"),
             (self.fail, "fail"),

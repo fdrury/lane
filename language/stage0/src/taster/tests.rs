@@ -267,17 +267,17 @@ function band__count_i(speed__count_i range 0 to 400) range 0 to 2 {
 }
 
 procedure slow(void) {
-    print(band__count_i(CRAWL__COUNT_I));
+    write_output(band__count_i(CRAWL__COUNT_I));
     return;
 }
 
 procedure middle(void) {
-    print(band__count_i(CRUISE__COUNT_I));
+    write_output(band__count_i(CRUISE__COUNT_I));
     return;
 }
 
 procedure fast(void) {
-    print(band__count_i(RACE__COUNT_I));
+    write_output(band__count_i(RACE__COUNT_I));
     return;
 }
 ";
@@ -330,7 +330,8 @@ procedure zero(void) {
         0,
         1,
     };
-    print(scan__count_i(values__count_i, false));
+    write_output(scan__count_i(values__count_i, false));
+    write_output(\"\\n\");
     return;
 }
 
@@ -338,7 +339,8 @@ procedure stays(void) {
     variable values__count_i[1] range 0 to 100 := {
         SAMPLE__COUNT_I,
     };
-    print(scan__count_i(values__count_i, false));
+    write_output(scan__count_i(values__count_i, false));
+    write_output(\"\\n\");
     return;
 }
 
@@ -346,7 +348,8 @@ procedure done(void) {
     variable values__count_i[1] range 0 to 100 := {
         SAMPLE__COUNT_I,
     };
-    print(scan__count_i(values__count_i, true));
+    write_output(scan__count_i(values__count_i, true));
+    write_output(\"\\n\");
     return;
 }
 ";
@@ -386,11 +389,11 @@ fn guard_and_for_each() {
 const GEAR: &str = "procedure show(gear__gear_state) {
     start context_gear on gear__gear_state {
         UP__GEAR_STATE, TRANSIT__GEAR_STATE {
-            print(0);
+            write_output(\"0\\n\");
             leave context_gear;
         }
         DOWN__GEAR_STATE {
-            print(1);
+            write_output(\"1\\n\");
             leave context_gear;
         }
     } end context_gear
@@ -477,7 +480,7 @@ procedure main(void) {
     variable gate__flag := f__flag(1, OTHER__COUNT_I) or f__flag(SAME__COUNT_I, SAME__COUNT_I);
     variable k__flag := same__flag(true, false);
     start context_x if gate__flag {
-        print(low__bits8);
+        write_output(to_count(low__bits8));
         leave context_x;
     } end context_x
     return;
@@ -513,9 +516,9 @@ fn inserted_checks_count_and_fail() {
     let src = "procedure main(void) {
     variable a__count_i[2] range 0 to 9 := { all 0 };
     variable k__count_i range 0 to 9 := 1;
-    print(a__count_i[first + k__count_i]);
+    write_output(a__count_i[first + k__count_i]);
     k__count_i++;
-    print(a__count_i[first + k__count_i]);
+    write_output(a__count_i[first + k__count_i]);
     return;
 }
 ";

@@ -47,7 +47,8 @@ fn codes(src: &str) -> Vec<&'static str> {
 /// by a choice), assigned after guards and in every arm; whole arrays
 /// refilled with a fill and with lists (a variable, a row, a record's
 /// array field, text); and the five new escapes.
-pub(crate) const NO_VALUE_AND_REFILL: &str = r#"constant SIZE__COUNT_I := 3;
+pub(crate) const NO_VALUE_AND_REFILL: &str = concat!(
+    r#"constant SIZE__COUNT_I := 3;
 constant TWO__COUNT_I := 2;
 constant FIVE__COUNT_I := 5;
 constant NINE__COUNT_I := 9;
@@ -144,21 +145,43 @@ procedure main(void) {
         LIGHT__SHADE := 1,
         DARK__SHADE := NINE__COUNT_I,
     };
-    print(total__count_i);
-    print(grid__count_i[first][first]);
-    print(grid__count_i[last][first + 1]);
-    print(plot__plot.cells__count_i[last]);
-    print(plot__plot.label__text);
-    print(shade__shade);
-    print(word__code);
-    print(maybe__count_ni is null);
-    print(line__text);
-    print(masks__bits8[last]);
-    print(by_shade__count_i[DARK__SHADE]);
-    print(sign__count_i(-NINE__COUNT_I));
-    print(sign__count_i(0));
+    write_output("{total__count_i}\n");
+    write_output(grid__count_i[first][first]);
+    write_output("\n");
+    write_output(grid__count_i[last][first + 1]);
+    write_output("\n");
+    write_output(plot__plot.cells__count_i[last]);
+    write_output("\n");
+    write_output("{plot__plot.label__text}\n");
+    start context_shown_29 on shade__shade {
+        LIGHT__SHADE {
+            write_output("LIGHT__SHADE");
+            leave context_shown_29;
+        }
+        DARK__SHADE {
+            write_output("DARK__SHADE");
+            leave context_shown_29;
+        }
+    } end context_shown_29
+    write_output("\n");
+    write_output("{word__code}\n");
+    start context_shown_34 if maybe__count_ni is null {
+        write_output("true\n");
+        leave context_shown_34;
+    } else {
+        write_output("false\n");
+        leave context_shown_34;
+    } end context_shown_34
+    write_output("{line__text}\n");
+    write_hex(to_bits64(to_count(masks__bits8[last])), DIGITS8__COUNT_I);
+    write_output(by_shade__count_i[DARK__SHADE]);
+    write_output("\n");
+    write_output(sign__count_i(-NINE__COUNT_I));
+    write_output("\n");
+    write_output(sign__count_i(0));
+    write_output("\n");
     line__text := { all "-" };
-    print(line__text);
+    write_output("{line__text}\n");
     line__text := {
         "a",
         "b",
@@ -169,15 +192,22 @@ procedure main(void) {
         "g",
         "h",
     };
-    print(line__text);
-    print(character_code(CONTROLS__TEXT[first]));
-    print(character_code(CONTROLS__TEXT[first + 1]));
-    print(character_code(CONTROLS__TEXT[first + TWO__COUNT_I]));
-    print(character_code(CONTROLS__TEXT[last - 1]));
-    print(character_code(CONTROLS__TEXT[last]));
+    write_output("{line__text}\n");
+    write_output(character_code(CONTROLS__TEXT[first]));
+    write_output("\n");
+    write_output(character_code(CONTROLS__TEXT[first + 1]));
+    write_output("\n");
+    write_output(character_code(CONTROLS__TEXT[first + TWO__COUNT_I]));
+    write_output("\n");
+    write_output(character_code(CONTROLS__TEXT[last - 1]));
+    write_output("\n");
+    write_output(character_code(CONTROLS__TEXT[last]));
+    write_output("\n");
     return;
 }
-"#;
+"#,
+    crate::tests::hex_helper!()
+);
 
 pub(crate) const NO_VALUE_AND_REFILL_OUTPUT: &str = "5
 0
@@ -431,17 +461,22 @@ fn refills_are_checked_as_declarations_are() {
 #[test]
 fn the_control_escapes_are_one_character_each() {
     let src = "procedure main(void) {
-    print(character_code(\"\\a\"));
-    print(character_code(\"\\b\"));
-    print(character_code(\"\\e\"));
-    print(character_code(\"\\f\"));
-    print(character_code(\"\\v\"));
+    write_output(character_code(\"\\a\"));
+    write_output(\"\\n\");
+    write_output(character_code(\"\\b\"));
+    write_output(\"\\n\");
+    write_output(character_code(\"\\e\"));
+    write_output(\"\\n\");
+    write_output(character_code(\"\\f\"));
+    write_output(\"\\n\");
+    write_output(character_code(\"\\v\"));
+    write_output(\"\\n\");
     return;
 }
 ";
     assert_eq!(run(src).unwrap(), "7\n8\n27\n12\n11\n");
     // `\x` is not an escape (the recommendation in LN-211).
-    let bad = "procedure main(void) {\n    print(\"\\x1b\");\n    return;\n}\n";
+    let bad = "procedure main(void) {\n    write_output(\"\\x1b\\n\");\n    return;\n}\n";
     assert_eq!(codes(bad), vec!["L0103"]);
     let help = crate::diag::explain("L0103").unwrap();
     assert!(help.contains("`\\e` (escape, 27)"), "{help}");

@@ -36,6 +36,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod coll;
+mod holes;
 mod io;
 mod views;
 
@@ -244,8 +245,6 @@ fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
 #[derive(Clone, Debug)]
 struct FieldInfo {
     norm: String,
-    /// As declared, for printing.
-    text: String,
     elem: Sc,
     /// Array sizes; empty for a single value.
     dims: Vec<u64>,
@@ -1046,7 +1045,6 @@ impl<'p> Cg<'p> {
             }
             fields.push(FieldInfo {
                 norm: f.name.norm.clone(),
-                text: f.name.text.clone(),
                 elem,
                 dims,
                 offset: start as u32,
@@ -1365,13 +1363,6 @@ impl<'p> Cg<'p> {
         let s = self.img.rdata(bytes, 1);
         self.strings.insert(bytes.to_vec(), s);
         s
-    }
-
-    fn out_static(&mut self, bytes: &[u8]) {
-        let s = self.string(bytes);
-        self.a.lea(Rcx, Mem::Symbol(s, 0));
-        self.a.mov_ri(W32, Rdx, bytes.len() as i32);
-        self.a.call(self.rt.out);
     }
 
     fn record(&mut self, d: &Diagnostic) -> Symbol {
@@ -1767,9 +1758,6 @@ impl<'p> Cg<'p> {
                 let ExprKind::Call { callee, args } = &e.kind else {
                     return Err(unsupported(e.span, "expected a call"));
                 };
-                if callee.norm == "print" {
-                    return self.print(&args[0]);
-                }
                 if io::is_statement(&callee.norm) {
                     return self.io_statement(callee, args, e.span);
                 }
@@ -2173,218 +2161,6 @@ impl<'p> Cg<'p> {
         self.copy_array(&r, &copy, e.span, StoreMode::Declare)?;
         self.untag(old);
         Ok(Each::Arr(copy))
-    }
-
-    fn print(&mut self, arg: &'p Expr) -> CR<()> {
-        match self.shape(arg)? {
-            Shape::Array => {
-                let r = self.arr(arg)?;
-                self.display_array(&r, arg.span)?;
-            }
-            Shape::Coll(_) => {
-                let c = self.coll(arg)?;
-                self.display_coll(&c, arg.span)?;
-            }
-            Shape::Obj(_) => {
-                let o = self.obj(arg)?;
-                self.display_obj(o.base, o.sc, arg.span)?;
-            }
-            Shape::Null => self.out_static(b"null"),
-            Shape::Scalar => {
-                let v = self.expr(arg)?;
-                self.display_scalar(v.sc);
-            }
-        }
-        self.a.mov_ri(W32, Rcx, b'\n' as i32);
-        self.a.call(self.rt.out_byte);
-        Ok(())
-    }
-
-    fn display_scalar(&mut self, sc: Sc) {
-        match sc {
-            Sc::Int => {
-                self.a.mov_rr(W64, Rcx, Rax);
-                self.a.call(self.rt.out_i64);
-            }
-            Sc::Char => {
-                self.a.mov_rr(W64, Rcx, Rax);
-                self.a.call(self.rt.out_byte);
-            }
-            Sc::Bool => {
-                let (no, done) = (self.a.new_label(), self.a.new_label());
-                self.a.test_rr(W32, Rax, Rax);
-                self.a.jcc(Cond::E, no);
-                self.out_static(b"true");
-                self.a.jmp(done);
-                self.a.bind(no);
-                self.out_static(b"false");
-                self.a.bind(done);
-            }
-            Sc::Bits(w) => {
-                self.a.mov_rr(W64, Rcx, Rax);
-                self.a.mov_ri(W32, Rdx, (w as i32 / 4).max(1));
-                self.a.call(self.rt.out_hex);
-            }
-            Sc::Choice(id) => {
-                // The member's name, as declared.
-                let names = self.choices[id as usize].clone();
-                let done = self.a.new_label();
-                for (k, name) in names.iter().enumerate() {
-                    let next = self.a.new_label();
-                    self.a.cmp_ri(W32, Rax, k as i32);
-                    self.a.jcc(Cond::Ne, next);
-                    self.out_static(name.as_bytes());
-                    self.a.jmp(done);
-                    self.a.bind(next);
-                }
-                self.a.bind(done);
-            }
-            Sc::Agg(..) => unreachable!("records and nullable values print from memory"),
-        }
-    }
-
-    /// Print a record (`Name { field := value, ... }`) or a nullable value
-    /// (`null`, or the value) as the VM displays it.
-    fn display_obj(&mut self, base: ABase, sc: Sc, span: Span) -> CR<()> {
-        let p = self.temp();
-        self.addr_of(Rax, base);
-        self.a.store(W64, p.mem(0), Rax);
-        let kind = self.agg_kind(sc).expect("a type kept in memory").clone();
-        match kind {
-            AggKind::Nullable(b) => {
-                let (null, done) = (self.a.new_label(), self.a.new_label());
-                self.a.load(W64, Rax, p.mem(0));
-                self.a.load_u8(Rax, Mem::Base(Rax, b.size() as i32));
-                self.a.test_rr(W32, Rax, Rax);
-                self.a.jcc(Cond::E, null);
-                self.display_at(p, 0, b, &[], span)?;
-                self.a.jmp(done);
-                self.a.bind(null);
-                self.out_static(b"null");
-                self.a.bind(done);
-            }
-            AggKind::Record { text, fields } => {
-                self.out_static(format!("{text} {{ ").as_bytes());
-                for (k, f) in fields.iter().enumerate() {
-                    let sep = if k == 0 { "" } else { ", " };
-                    self.out_static(format!("{sep}{} := ", f.text).as_bytes());
-                    self.display_at(p, f.offset, f.elem, &f.dims, span)?;
-                }
-                self.out_static(b" }");
-            }
-            AggKind::Text(n) => {
-                // Text, without its padding (R21).
-                self.a.load(W64, Rcx, p.mem(0));
-                self.imm(Rdx, n as i64);
-                self.a.call(self.rt.out_text);
-            }
-        }
-        Ok(())
-    }
-
-    /// Print the value `off` bytes after the address held in slot `p`.
-    fn display_at(&mut self, p: Loc, off: u32, elem: Sc, dims: &[u64], span: Span) -> CR<()> {
-        self.a.load(W64, Rax, p.mem(0));
-        if !dims.is_empty() || elem.is_agg() {
-            if off != 0 {
-                self.a.alu_ri(Alu::Add, W64, Rax, off as i32);
-            }
-            let q = self.rax_base();
-            if dims.is_empty() {
-                return self.display_obj(q, elem, span);
-            }
-            let r = ArrRef {
-                base: q,
-                elem,
-                dims: dims.iter().map(|&d| DimV::K(d)).collect(),
-                steps: None,
-            };
-            return self.display_array(&r, span);
-        }
-        self.load_elem(Rax, elem, Mem::Base(Rax, off as i32));
-        self.display_scalar(elem);
-        Ok(())
-    }
-
-    /// Print an array as the VM displays it: text (trimmed) for a row of
-    /// characters, `{a, b}` otherwise.
-    fn display_array(&mut self, r: &ArrRef, span: Span) -> CR<()> {
-        if self.nullable_base(r.elem) == Some(Sc::Char) {
-            // The VM prints these as text when no item is null.
-            return Err(unsupported(
-                span,
-                "printing an array of nullable characters is not supported natively yet",
-            ));
-        }
-        if r.dims.len() == 1 && r.elem == Sc::Char && r.steps.is_some() {
-            self.display_text_strided(r);
-            return Ok(());
-        }
-        if r.dims.len() == 1 && r.elem == Sc::Char {
-            match r.dims[0] {
-                DimV::K(0) => self.out_static(b"{}"),
-                DimV::K(n) => {
-                    self.addr_of(Rcx, r.base);
-                    self.imm(Rdx, n as i64);
-                    self.a.call(self.rt.out_text);
-                }
-                DimV::At(loc) => {
-                    let (text, done) = (self.a.new_label(), self.a.new_label());
-                    self.a.load(W64, Rdx, loc.mem(0));
-                    self.a.test_rr(W64, Rdx, Rdx);
-                    self.a.jcc(Cond::Ne, text);
-                    self.out_static(b"{}");
-                    self.a.jmp(done);
-                    self.a.bind(text);
-                    self.addr_of(Rcx, r.base);
-                    self.a.load(W64, Rdx, loc.mem(0));
-                    self.a.call(self.rt.out_text);
-                    self.a.bind(done);
-                }
-            }
-            return Ok(());
-        }
-        let (p, n, i) = (self.temp(), self.temp(), self.temp());
-        self.addr_of(Rax, r.base);
-        self.a.store(W64, p.mem(0), Rax);
-        self.dim(Rax, r.dims[0]);
-        self.a.store(W64, n.mem(0), Rax);
-        self.a.store_imm(W64, i.mem(0), 0);
-        self.out_static(b"{");
-        let (top, first, done) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
-        self.a.bind(top);
-        self.a.load(W64, Rax, i.mem(0));
-        self.a.load(W64, Rcx, n.mem(0));
-        self.a.cmp_rr(W64, Rax, Rcx);
-        self.a.jcc(Cond::Ge, done);
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, first);
-        self.out_static(b", ");
-        self.a.bind(first);
-        let rest = r.dims[1..].to_vec();
-        self.step(Rcx, r, 0);
-        self.a.load(W64, Rax, i.mem(0));
-        self.a.imul_rr(W64, Rax, Rcx);
-        self.a.alu_rm(Alu::Add, W64, Rax, p.mem(0));
-        if rest.is_empty() && r.elem.is_agg() {
-            let q = self.rax_base();
-            self.display_obj(q, r.elem, span)?;
-        } else if rest.is_empty() {
-            self.load_elem(Rax, r.elem, Mem::Base(Rax, 0));
-            self.display_scalar(r.elem);
-        } else {
-            let q = self.temp();
-            self.a.store(W64, q.mem(0), Rax);
-            let row = r.rows(1, ABase::Via(q));
-            self.display_array(&row, span)?;
-        }
-        self.a.load(W64, Rax, i.mem(0));
-        self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.store(W64, i.mem(0), Rax);
-        self.a.jmp(top);
-        self.a.bind(done);
-        self.out_static(b"}");
-        Ok(())
     }
 
     fn ret(&mut self, v: Option<&'p Expr>, span: Span) -> CR<()> {
@@ -3838,6 +3614,7 @@ impl<'p> Cg<'p> {
                     Shape::Scalar
                 }
             }
+            ExprKind::Holes { .. } => Shape::Array,
             ExprKind::Call { callee, .. }
                 if matches!(callee.norm.as_str(), "read_file" | "argument") =>
             {
@@ -3936,6 +3713,9 @@ impl<'p> Cg<'p> {
                 _ => Err(unsupported(e.span, "not an array")),
             },
             ExprKind::Str(s) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(s.len() as u64)])),
+            ExprKind::Holes { cap: Some(n), .. } => {
+                Ok(Ty::A(Sc::Char, vec![Dim::Fixed((*n).max(1) as u64)]))
+            }
             ExprKind::Call { callee, .. } if callee.norm == "argument" => {
                 Ok(Ty::A(Sc::Bits(8), vec![Dim::Dynamic]))
             }
@@ -4019,6 +3799,7 @@ impl<'p> Cg<'p> {
                     steps: None,
                 })
             }
+            ExprKind::Holes { parts, cap } => Ok(self.holes_value(parts, *cap, e.span)?.0),
             ExprKind::Call { callee, args } if callee.norm == "argument" => {
                 self.io_argument(args, e.span)
             }
@@ -5162,7 +4943,9 @@ impl<'p> Cg<'p> {
             }
             ExprKind::Unary { op, operand } => self.unary(*op, operand, e.span),
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
-            ExprKind::Str(_) => Err(unsupported(e.span, "text can't be used here")),
+            ExprKind::Str(_) | ExprKind::Holes { .. } => {
+                Err(unsupported(e.span, "text can't be used here"))
+            }
             ExprKind::View { .. } => Err(unsupported(e.span, "a view can't be used here")),
         }
     }
@@ -5783,7 +5566,7 @@ impl<'p> Cg<'p> {
             self.file_checks(p, n, span);
             return Ok(Val::of(Sc::Int));
         }
-        if matches!(name, "read_file" | "print") {
+        if name == "read_file" {
             return Err(unsupported(span, format!("`{name}` can't be used here")));
         }
         if let Some(v) = self.io_scalar(name) {
@@ -6024,6 +5807,7 @@ fn mentions(e: &Expr, norm: &str) -> bool {
     };
     match &e.kind {
         ExprKind::Name(n) => n.norm == norm,
+        ExprKind::Holes { parts, .. } => HolePart::values(parts).any(|h| mentions(h, norm)),
         ExprKind::Index { base, indices } => {
             base.norm == norm || indices.iter().any(|i| mentions(i, norm))
         }
@@ -6074,6 +5858,9 @@ fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         | ExprKind::Name(_)
         | ExprKind::Null
         | ExprKind::First => false,
+        ExprKind::Holes { parts, .. } => {
+            HolePart::values(parts).any(|h| expr_uses_restarts(h, ctx))
+        }
         ExprKind::Index { indices, .. } => any(indices),
         ExprKind::Call { args, .. } => any(args),
         ExprKind::Length { base, .. }

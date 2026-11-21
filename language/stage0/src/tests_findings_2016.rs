@@ -34,11 +34,11 @@ procedure show(t__text[]) {
     constant N__COUNT_NI := t__text.parse_integer();
     start context_n on N__COUNT_NI {
         null {
-            print(\"null\");
+            write_output(\"null\\n\");
             leave context_n;
         }
         not null {
-            print(N__COUNT_NI);
+            write_output(\"{N__COUNT_NI}\\n\");
             leave context_n;
         }
     } end context_n
@@ -63,11 +63,11 @@ procedure show(xs__count_ni[] range 0 to 9) {
     start context_each for x__count_ni in xs__count_ni {
         start context_x on x__count_ni {
             null {
-                print(\"null\");
+                write_output(\"null\\n\");
                 leave context_x;
             }
             not null {
-                print(x__count_ni);
+                write_output(\"{x__count_ni}\\n\");
                 leave context_x;
             }
         } end context_x
@@ -80,7 +80,13 @@ procedure main(void) {
     variable starts__count_ni[4] range 0 to 9 := LEG_STARTS__COUNT_NI;
     variable n__count_i range 0 to 4 := LEGS__COUNT_I;
     start context_legs for start__count_ni in starts__count_ni[first for n__count_i] {
-        print(start__count_ni is null);
+        start context_shown_12 if start__count_ni is null {
+            write_output(\"true\\n\");
+            leave context_shown_12;
+        } else {
+            write_output(\"false\\n\");
+            leave context_shown_12;
+        } end context_shown_12
         restart context_legs;
     } end context_legs
     show(starts__count_ni[first + 1 for SPAN__COUNT_I]);
@@ -94,8 +100,10 @@ pub(crate) const NULLABLE_VIEWS_OUT: &str = "false\ntrue\nfalse\nnull\n3\n4\n";
 /// An index into an empty array (here a view of none of an array's
 /// elements) says the array is empty, not that the index is outside 0..0.
 pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 to 9) {
-    print(xs__count_i.length);
-    print(xs__count_i[first]);
+    write_output(xs__count_i.length);
+    write_output(\"\\n\");
+    write_output(xs__count_i[first]);
+    write_output(\"\\n\");
     return;
 }
 
@@ -145,7 +153,7 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
     );
     // A nullable text is one value: its view needs a check first.
     let text =
-        main_with("    constant SPAN__COUNT_I := 2;\n    variable t__text_n[5] := null;\n    print(t__text_n[first for SPAN__COUNT_I]);\n");
+        main_with("    constant SPAN__COUNT_I := 2;\n    variable t__text_n[5] := null;\n    write_output(t__text_n[first for SPAN__COUNT_I]);\n");
     let d = diags(&text);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -190,7 +198,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
 fn anchors_are_written_once() {
     let src = |index: &str| {
         main_with(&format!(
-            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 to 9 := {{ all 0 }};\n    variable w__count_i range 1 to 3 := WIDTH__COUNT_I;\n    print(x__count_i[{index}]);\n"
+            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 to 9 := {{ all 0 }};\n    variable w__count_i range 1 to 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
         ))
     };
     // Finding 46: L0827's help keeps the one `first` and groups the count.
@@ -242,7 +250,7 @@ fn anchors_are_written_once() {
         .contains("counts from `last` and then from `last` again"));
     // A position inside another index is that index's own.
     let nested = main_with(
-        "    variable x__count_i[5] range 0 to 4 := { all 0 };\n    print(x__count_i[first + x__count_i[first]]);\n",
+        "    variable x__count_i[5] range 0 to 4 := { all 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
     );
     assert!(diags(&nested).is_empty(), "{:#?}", diags(&nested));
     assert_eq!(run(&nested).unwrap(), "0\n");
@@ -255,7 +263,7 @@ fn a_nullable_value_is_compared_after_a_test() {
     // only when the value is present (R106).
     let body = |line: &str| {
         main_with(&format!(
-            "    constant TARGET__COUNT_I := 3;\n    variable x__count_ni range 0 to 9 := TARGET__COUNT_I;\n    print({line});\n"
+            "    constant TARGET__COUNT_I := 3;\n    variable x__count_ni range 0 to 9 := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
         ))
     };
     let d = diags(&body("x__count_ni == TARGET__COUNT_I"));
@@ -274,7 +282,7 @@ fn a_nullable_value_is_compared_after_a_test() {
     ));
     // An array (or a view) that may hold null isn't compared whole either.
     let arrays = main_with(
-        "    variable a__count_ni[2] range 0 to 9 := { all null };\n    variable b__count_ni[2] range 0 to 9 := { all 1 };\n    print(a__count_ni[first for 1] == b__count_ni[first for 1]);\n",
+        "    variable a__count_ni[2] range 0 to 9 := { all null };\n    variable b__count_ni[2] range 0 to 9 := { all 1 };\n    write_output(a__count_ni[first for 1] == b__count_ni[first for 1]);\n",
     );
     let d = diags(&arrays);
     assert_eq!(d.len(), 2, "{d:#?}");

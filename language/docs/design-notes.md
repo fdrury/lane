@@ -159,7 +159,7 @@ meaning.
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 | R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). | Decided; implemented |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
-| R72 | Input/output and utilities such as `print` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet (LN-125) |
+| R72 | Input/output and utilities such as `write_output` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet (LN-125) |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
@@ -207,7 +207,7 @@ meaning.
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
-| R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a newline is written as `"\n"`. | Decided; being built |
+| R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
 
@@ -514,7 +514,7 @@ queue item.
   right after the whole value that is stored
   (`(a__feet_i + b__feet_i).round_toward_positive()`); written where
   nothing converts, where the conversion is exact, or where the value
-  isn't stored (`print(x.round_toward_negative())`,
+  isn't stored (`write_output(x.round_toward_negative())`,
   `x.round_toward_negative() + 1`), it has nothing to round (L0715). The
   rounding names are built-in methods, not keywords, and no procedure may
   take them; the names before the five methods (`round_down`,
@@ -1247,7 +1247,7 @@ ensures ground_speed__knots_q >= true_airspeed__knots_q;
 }
 
 procedure report(void) {
-    print(VNE_AIRSPEED__KNOTS_Q);
+    write_output("never exceed the limit\n");
     return;
 }
 
@@ -1442,7 +1442,7 @@ One family, each a generalization of the last:
      } end context_reading
      ```
    - An outcome can't be compared with `==` or `!=` (nor can a record
-     holding one), tested with `is null`, made nullable, printed, kept in
+     holding one), tested with `is null`, made nullable, written, kept in
      a collection, or discarded: a function's outcome result must be used
      (L0612; `null :=` doesn't apply), and a built outcome must be stored,
      returned, or passed on (L0832). Functions return outcomes, records
@@ -1502,8 +1502,8 @@ One family, each a generalization of the last:
    end of its block, until the first statement that may assign to that
    variable: an assignment, a method statement `x.f();`, or a nested context with an
    assignment anywhere inside it (for a module-level variable, also a
-   call to one of the program's procedures; built-ins such as `print`
-   write no variables). The proof ends before that statement and stays ended
+   call to one of the program's procedures; built-ins such as
+   `write_output` write no variables). The proof ends before that statement and stays ended
    to the end of the branch, so none of that statement's reads are
    covered (a nested context may run again after its assignment), except
    the right side of `x := f(x);` and the receiver and arguments of
@@ -1762,7 +1762,7 @@ constant LABEL__TEXT := "volts";
   (7.2). So can whole rows of a multi-dimensional array: `grid[first + i] := row;`
   needs the row's length (text is padded, R21; longer stops with L1011),
   and `grid[first + i]` is read where an array is read (a `name[]` parameter,
-  `print`, a for-each, the right of `:=`, `==`, a text method, or a
+  `write_output`, a for-each, the right of `:=`, `==`, a text method, or a
   view's base). The index is checked as any index is (L1001).
 - **Open:** array initializers from function calls, and re-filling an
   array in one statement.
@@ -1817,6 +1817,50 @@ constant LABEL__TEXT := "volts";
   capacity (R99).
 - A named text type (`type wire_name is text[2];`, R95, section 4.3)
   fixes a text's length once, in the recipe, for keys and fields.
+- **Holes (LN-253, implemented in stage 0 and natively):** any text
+  literal may hold holes, a name in braces whose value is shown there:
+  `write_output("Flew {distance__kilometres_i} km\n");`.
+  - A hole holds exactly one name (a variable, constant, or parameter)
+    or a field path (`{car.speed__count_i}`): no expression and no call
+    (L0115), so every hole names something a reader can find, and no
+    effect hides in a literal. A value that needs computing is a
+    constant first.
+  - With no format, a hole shows a whole number (`_i`, any unit) in
+    decimal, with `-` only if it is negative and no grouping; a
+    character as it is; and text as it is, without its padding (trailing
+    spaces are not data). These are the only defaults (LN-253). A byte,
+    a `_q`, `_r`, or `_f` number, a bit pattern, a flag, a choice, and a
+    record need a format, which will be declared in the bakery (LN-237,
+    whose syntax is being redesigned, LN-249); until then each is L0860,
+    which says so. Flags and choices could have had a default (`true`,
+    the member's name), but a flag's `true` rarely says what it means to
+    a reader of the output, and a choice member's name is a source
+    identifier (`NORTH__HEADING`), so both wait for a format the program
+    names, as bytes do. An array, a collection, or an outcome has no
+    plain form at all: write its items, or `on` its members.
+  - A nullable value is shown only where it is known present (R82,
+    L0815).
+  - `{{` and `}}` write a brace. A literal with holes is never a
+    character, even with one hole.
+  - **Its length is known when compiling.** Written by `write_output` or
+    `write_error`, it is written part by part and needs none. Used as a
+    value (stored, passed, compared), it is text of its longest length:
+    its characters, each whole number's longest decimal form from its
+    range or constant value (20, the widest 64-bit number, with no
+    range), 1 for a character, and each text's capacity, padded with
+    spaces. With `distance__kilometres_i range 0 to 40_000`,
+    `constant LINE__TEXT := "Flew {distance__kilometres_i} km";` is text
+    of 13 (R109). Stored where its longest text doesn't fit, or with a
+    hole whose length is known only when the program runs (a `name[]`
+    parameter), it is L0861. The guarded form of the proposal (store it
+    only after checking `.size()`) is not built (LN-290).
+  - Compared: Swift's `"\(x)"` and Kotlin's `"$x"` and `"${x + 1}"` mark
+    holes inside every literal and take any expression; Python's
+    `f"{x}"` takes any expression, but only in an `f` literal; Rust's
+    `format!("{x}")` takes only a plain name (not even a field), only in
+    the formatting macros. Lane takes the braces and the `{{` escape of
+    Rust, Python, and C#, holes in every literal as Swift and Kotlin do,
+    and Rust's rule that a hole names a value, widened to a field path.
 
 ### 10.4 Views (R84, implemented in stage 0 and natively)
 
@@ -1856,7 +1900,7 @@ dimension, rather than NumPy's views that outlive the expression.
 
 - **Read where it is written:** as an argument (a parameter with as many
   dimensions, `block__count_i[][]` for a block, `name[]` for a column, a
-  text method, `print`), as the array of a for-each, on the right of `:=`
+  text method, `write_output`), as the array of a for-each, on the right of `:=`
   to copy into an array of its shape (text is padded, R21), and in `==`
   / `!=` (equal lengths). Another number of dimensions is L0823 (L0411
   for an argument). It can't be stored as a value, returned, or made
@@ -1971,7 +2015,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   (every field ascending in declaration order, or `order (ascending)`) is
   an error, and so is an `order` on a map or a queue. The order applies
   wherever the set is ordered: `first()`, `last()`, `without_first()`,
-  `without_last()`, `contains`, `index_of`, printing, and iteration; a
+  `without_last()`, `contains`, `index_of`, and iteration; a
   set read with `first()` is a priority queue in that order (AoC 2016
   day 4: most common letter first, ties alphabetical). It is part of
   the set's type: a set is assigned, copied, passed, or returned only
@@ -2014,7 +2058,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   place in the tree-walker, the VM, and natively: nothing can see `x`
   between the read and the store, so the result is the same as storing
   a changed copy, without the copy. Elsewhere (`variable r[8] :=
-  q.add(x);`, `print(q.without_first())`) the method gives a changed copy
+  q.add(x);`, `total__count_i(q.without_first())`) the method gives a changed copy
   with the receiver's capacity.
 - **Iteration.** `start context_x for item__point in seen__point_set
   {…}` visits the items in sorted order; a queue gives its items oldest
@@ -2471,7 +2515,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   every call prove overflow, division, and bounds checks absent
   natively (5.2a); `--audit-checks` audits them on the VM. Widths don't
   follow ranges yet (R86).
-- **Built-ins:** `print`, `read_file`, `file_length`, `character_code`,
+- **Text holes** (LN-253, 10.3): `"Flew {distance__kilometres_i} km"`
+  on every engine and natively; there is no `print` (R120, L0862).
+- **Built-ins:** `read_file`, `file_length`, `character_code`,
   `character_from_code`, `minimum`, `maximum`, `absolute_value`,
   `to_bits8/16/32/64`, `to_byte`, `to_count` (of a bit pattern or a
   byte, or of a whole number in any unit, deliberately stripping its
@@ -2693,12 +2739,16 @@ covers them).
   anywhere can read them; they never change while the program runs, so
   functions may call them. `lane run file.lane --start main -- args...`
   passes them to the VM and the tree-walker.
-- **Output (provisional, LN-166, LN-244):** `write_output(value)` and
-  `write_error(value)` write bytes (a `byte` or `bits8` array, view, or
-  value), text (every character, padding too: unlike `print`, they write
-  exactly what they are given), a character, or a whole number in
-  decimal, with no newline. Standard output is buffered with `print`'s
-  output; standard error is not. If standard output is closed (the reader
+- **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
+  and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
+  or value), text (every character, padding too: they write exactly what
+  they are given), a character, or a whole number in decimal, with no
+  line break. A text literal with holes is written as it is formatted,
+  part by part, so it needs no length of its own there:
+  `write_output("{count__count_i} lines\n");`. There is no `print`
+  (R120): it added a line break and trimmed padding, which a hole and
+  `\n` now say where they are written. Standard output is buffered;
+  standard error is not. If standard output is closed (the reader
   of a pipe stopped), `lane run` stops with L1022; a Linux executable
   ends at once from `SIGPIPE`'s default action, as GNU tools do (exit
   status 1 if the signal is ignored).

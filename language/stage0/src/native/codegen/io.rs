@@ -23,7 +23,7 @@ pub(super) fn is_statement(norm: &str) -> bool {
 
 impl<'p> Cg<'p> {
     /// The routines are emitted only for programs that call them.
-    fn io_routine(&mut self, pick: fn(&IoRuntime) -> Label) -> Label {
+    pub(super) fn io_routine(&mut self, pick: fn(&IoRuntime) -> Label) -> Label {
         self.io.used = true;
         pick(&self.io)
     }
@@ -76,6 +76,9 @@ impl<'p> Cg<'p> {
     /// `write_output(value)` or `write_error(value)`: bytes or text (every
     /// item, as it is), a character or a byte, or a number in decimal.
     fn io_write(&mut self, error: bool, arg: &'p Expr) -> CR<()> {
+        if let ExprKind::Holes { parts, .. } = &arg.kind {
+            return self.holes_write(error, parts);
+        }
         if self.shape(arg)? == Shape::Array {
             let (p, n) = self.bytes_arg(arg)?;
             self.a.load(W64, Rcx, p.mem(0));
@@ -128,7 +131,15 @@ impl<'p> Cg<'p> {
     /// Bytes or text as (slot holding its address, slot holding its
     /// length): every item of a one-dimensional `bits8` or character array
     /// or view (padding too), or a single character or byte.
-    fn bytes_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
+    pub(super) fn bytes_arg(&mut self, e: &'p Expr) -> CR<(Loc, Loc)> {
+        if let ExprKind::Holes { parts, cap } = &e.kind {
+            // Taken exactly, as the parts filled it (LN-253).
+            let (r, used) = self.holes_value(parts, *cap, e.span)?;
+            let p = self.temp();
+            self.addr_of(Rcx, r.base);
+            self.a.store(W64, p.mem(0), Rcx);
+            return Ok((p, used));
+        }
         let (p, n) = (self.temp(), self.temp());
         if self.shape(e)? == Shape::Array {
             let r = self.arr(e)?;

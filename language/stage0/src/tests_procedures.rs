@@ -36,7 +36,7 @@ constant HALF__METRES_I := 2;
 
 // A distance read from the outside world (printed, as an effect).
 procedure measured__centimetres_i(n__count_i range 0 to 9) range 0 to 900 {
-    print(n__count_i);
+    write_output(\"{n__count_i}\\n\");
     return n__count_i * HALF__METRES_I;
 }
 
@@ -46,7 +46,7 @@ procedure doubled__centimetres_i(n__count_i range 0 to 9) range 0 to 900 {
 }
 
 procedure counted__tally(tally__tally, n__count_i range 0 to 1000) {
-    print(\"count\");
+    write_output(\"count\\n\");
     return Tally {
         seen__count_i := minimum(tally__tally.seen__count_i + 1, LIMIT__COUNT_I),
         last__count_i := n__count_i,
@@ -55,7 +55,7 @@ procedure counted__tally(tally__tally, n__count_i range 0 to 1000) {
 
 procedure take__taken(n__count_i range 0 to 3) {
     variable items__count_i[3] range 0 to 1000 := { all 0 };
-    print(\"take\");
+    write_output(\"take\\n\");
     return EMPTY__TAKEN if n__count_i == 0;
     items__count_i[first] := SEVEN__COUNT_I;
     return TAKEN__TAKEN(items__count_i, n__count_i);
@@ -63,14 +63,14 @@ procedure take__taken(n__count_i range 0 to 3) {
 
 procedure squares__count_i(n__count_i range 0 to 9) range 0 to 81 {
     variable out__count_i[3] range 0 to 81 := { all 0 };
-    print(\"squares\");
+    write_output(\"squares\\n\");
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
 }
 
 procedure found__count_ni(n__count_i range 0 to 9) range 0 to 9 {
-    print(\"find\");
+    write_output(\"find\\n\");
     return null if n__count_i == 0;
     return n__count_i;
 }
@@ -85,28 +85,42 @@ procedure main(void) {
     variable got__taken := take__taken(0);
     variable table__count_i[3] range 0 to 81 := squares__count_i(THREE__COUNT_I);
     variable spot__count_ni range 0 to 9 := found__count_ni(0);
-    print(length__metres_i);
+    write_output(\"{length__metres_i}\\n\");
     tally__tally := tally__tally.counted__tally(SEVEN__COUNT_I);
     tally__tally := counted__tally(tally__tally, THREE__COUNT_I);
-    print(tally__tally.seen__count_i);
-    print(tally__tally.last__count_i);
+    write_output(\"{tally__tally.seen__count_i}\\n\");
+    write_output(\"{tally__tally.last__count_i}\\n\");
     null := doubled__centimetres_i(1);
     got__taken := take__taken(1);
     start context_taken on got__taken {
         TAKEN__TAKEN {
-            print(got__taken.items__count_i[first]);
-            print(got__taken.taken__count_i);
+            write_output(got__taken.items__count_i[first]);
+            write_output(\"\\n\");
+            write_output(\"{got__taken.taken__count_i}\\n\");
             leave context_taken;
         }
         EMPTY__TAKEN {
-            print(\"empty\");
+            write_output(\"empty\\n\");
             leave context_taken;
         }
     } end context_taken
-    print(table__count_i[first]);
-    print(spot__count_ni is null);
+    write_output(table__count_i[first]);
+    write_output(\"\\n\");
+    start context_shown_28 if spot__count_ni is null {
+        write_output(\"true\\n\");
+        leave context_shown_28;
+    } else {
+        write_output(\"false\\n\");
+        leave context_shown_28;
+    } end context_shown_28
     spot__count_ni := found__count_ni(THREE__COUNT_I);
-    print(spot__count_ni is null);
+    start context_shown_28 if spot__count_ni is null {
+        write_output(\"true\\n\");
+        leave context_shown_28;
+    } else {
+        write_output(\"false\\n\");
+        leave context_shown_28;
+    } end context_shown_28
     return;
 }
 ";
@@ -139,7 +153,7 @@ fn a_procedure_result_is_a_whole_value() {
     let with = |body: &str| {
         format!(
             "procedure next__count_i(void) range 0 to 9 {{
-    print(1);
+    write_output(\"1\\n\");
     return 1;
 }}
 
@@ -164,7 +178,7 @@ procedure main(void) {{
         "    n__count_i := next__count_i() + 1;\n",
         "    start context_x if next__count_i() > 0 {\n        leave context_x;\n    } end context_x\n",
         "    n__count_i := twice__count_i(next__count_i());\n",
-        "    print(next__count_i());\n",
+        "    write_output(next__count_i());\n",
         "    return if next__count_i() == 0;\n",
     ] {
         assert_eq!(codes(&with(body)), ["L0630"], "{body}");
@@ -177,12 +191,12 @@ procedure main(void) {{
     assert_eq!(codes(&with("    null := quiet();\n")), ["L0817"]);
     // The whole value of a declaration, an assignment, and a `return`.
     assert!(codes(&with(
-        "    n__count_i := next__count_i();\n    print(n__count_i);\n"
+        "    n__count_i := next__count_i();\n    write_output(\"{n__count_i}\\n\");\n"
     ))
     .is_empty());
     // A function stays pure: it can't call a procedure (L0622).
     let pure = "procedure next__count_i(void) range 0 to 9 {
-    print(1);
+    write_output(\"1\\n\");
     return 1;
 }
 
@@ -201,7 +215,7 @@ fn procedure_results_keep_units_and_ranges() {
     let units = "unit metres;
 procedure main(void) {
     variable n__count_i range 0 to 9 := far__metres_i();
-    print(n__count_i);
+    write_output(\"{n__count_i}\\n\");
     return;
 }
 
@@ -212,7 +226,7 @@ procedure far__metres_i(void) range 0 to 9 {
     assert!(codes(units).contains(&"L0713"), "{:?}", codes(units));
     let range = "procedure main(void) {
     variable n__count_i range 0 to 9 := small__count_i(argument_count());
-    print(n__count_i);
+    write_output(\"{n__count_i}\\n\");
     return;
 }
 
@@ -229,7 +243,7 @@ fn outcomes_give_several_values() {
     // A member with two payloads takes both, in order (L0830).
     let one = "procedure main(void) {
     variable t__taken := TAKEN__TAKEN(1);
-    print(t__taken == EMPTY__TAKEN);
+    write_output(t__taken == EMPTY__TAKEN);
     return;
 }
 ";
@@ -237,7 +251,7 @@ fn outcomes_give_several_values() {
     // Payloads are read only in their member's branch (L0831).
     let outside = "procedure main(void) {
     variable t__taken := EMPTY__TAKEN;
-    print(t__taken.taken__count_i);
+    write_output(\"{t__taken.taken__count_i}\\n\");
     return;
 }
 ";

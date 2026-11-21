@@ -66,7 +66,11 @@ syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
 
 syn match  laneEscapeError +\\.+ contained
 syn match  laneEscape      +\\[\\"ntrabefv]+ contained
-syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError oneline
+" A hole holds one name or field path (LN-253); `{{` and `}}` write a brace.
+syn match  laneHoleError   +[{}]+ contained
+syn match  laneEscape      +{{\|}}+ contained
+syn match  laneHole        +{[A-Za-z][A-Za-z0-9_]*\(\.[A-Za-z][A-Za-z0-9_]*\)*}+ contained
+syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError,laneHole,laneHoleError oneline
 
 " --- Operators -------------------------------------------------------------
 " A lone `%`, `=` or `!` is an error; the valid operators are defined after
@@ -107,6 +111,8 @@ hi def link laneNumberError         Error
 hi def link laneString              String
 hi def link laneEscape              SpecialChar
 hi def link laneEscapeError         Error
+hi def link laneHole                Identifier
+hi def link laneHoleError           Error
 hi def link laneOperatorSymbol      Operator
 hi def link laneOperatorError       Error
 hi def link laneTodo                Todo

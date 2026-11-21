@@ -47,17 +47,17 @@ fn each_diagnostic_is_reported_once() {
     let cases = [
         (
             "check_error",
-            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    print(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
+            "constant DOUBLING__COUNT_I := 2;\nfunction twice__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return x__count_i * DOUBLING__COUNT_I;\n}\nconstant SIX__COUNT_I := twice__count_i(3);\nprocedure main(void) {\n    write_output(missing__count_i + SIX__COUNT_I);\n    return;\n}\n",
             "L0605",
         ),
         (
             "warning",
-            "procedure main(void) {\n    variable Total__count_i range ? := 1;\n    print(Total__count_i);\n    return;\n}\n",
+            "procedure main(void) {\n    variable Total__count_i range ? := 1;\n    write_output(\"{Total__count_i}\\n\");\n    return;\n}\n",
             "L0902",
         ),
         (
             "run_error",
-            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    print(a__count_i[first + k__count_i]);\n    return;\n}\n",
+            "constant SIZE__COUNT_I := 2;\nprocedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    variable k__count_i range ? := SIZE__COUNT_I;\n    write_output(a__count_i[first + k__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n",
             "L1001",
         ),
     ];
@@ -105,7 +105,7 @@ fn each_diagnostic_is_reported_once() {
 fn units_are_listed_and_checked() {
     let p = Program::new(
         "units",
-        "procedure main(void) {\n    variable d__metres_i range ? := 7;\n    print(to_count(d__metres_i));\n    variable far__metres_i range ? := d__metres_i * d__metres_i;\n    return;\n}\n",
+        "procedure main(void) {\n    variable d__metres_i range ? := 7;\n    write_output(to_count(d__metres_i));\n    variable far__metres_i range ? := d__metres_i * d__metres_i;\n    return;\n}\n",
     );
     std::fs::write(
         p.0.join("units.recipe"),
@@ -122,7 +122,7 @@ fn units_are_listed_and_checked() {
         "{listing}"
     );
     assert!(
-        listing.contains(":3:11  to_count(d__metres_i)  strips metres (to count)"),
+        listing.contains(":3:18  to_count(d__metres_i)  strips metres (to count)"),
         "{listing}"
     );
     let check = stderr_of(&["check", &p.file()]);
@@ -140,7 +140,7 @@ fn units_are_listed_and_checked() {
 fn certified_builds_refuse_unproven_checks() {
     let p = Program::new(
         "certified",
-        "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    print(n__count_i);\n    return;\n}\n",
+        "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
     );
     let check = stderr_of(&["check", &p.file(), "--certified", "--start", "main"]);
     assert!(

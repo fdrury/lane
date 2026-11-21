@@ -99,7 +99,8 @@ procedure main(void) {
         constant LENGTH__COUNT_I := line_length__count_i(input__text[first + start__count_i for all]);
         lines__count_i++;
         letters__count_i += LENGTH__COUNT_I;
-        print(input__text[first + start__count_i for LENGTH__COUNT_I]);
+        write_output(input__text[first + start__count_i for LENGTH__COUNT_I]);
+        write_output("\n");
         start__count_i += (LENGTH__COUNT_I + 1);
         start context_crlf if input__text[first + start__count_i] == "\n" {
             start__count_i++;
@@ -107,25 +108,91 @@ procedure main(void) {
         } end context_crlf
         restart context_lines;
     } end context_lines
-    print(lines__count_i);
-    print(letters__count_i);
-    print(character_code("\r"));
-    print(character_code("\t"));
-    print(character_code(input__text[first + RETURN_AT__COUNT_I]));
+    write_output("{lines__count_i}\n");
+    write_output("{letters__count_i}\n");
+    write_output(character_code("\r"));
+    write_output("\n");
+    write_output(character_code("\t"));
+    write_output("\n");
+    write_output(character_code(input__text[first + RETURN_AT__COUNT_I]));
+    write_output("\n");
     // Trailing spaces are padding, so they never match.
-    print(spaced__text.find(" ") is null);
-    print(spaced__text[first + B_AT__COUNT_I for all].find(" ") is null);
-    print(spaced__text[first + PADDING_AT__COUNT_I for all].find(" ") is null);
-    print(spaced__text[first + 1 for all].starts_with(" "));
-    print(spaced__text[first + PADDING_AT__COUNT_I for all].starts_with(" "));
-    print(spaced__text[first + B_AT__COUNT_I for all].find_last("b") is null);
-    print(input__text[first + SECOND_LINE_AT__COUNT_I for all].find("fgh") is null);
-    print(input__text[first + LAST_RETURN_AT__COUNT_I for all].find("\n") is null);
-    print(input__text[first + TEXT_END__COUNT_I for all].find("\n") is null);
-    print("12 apples"[first + 1 for all].parse_integer() is null);
-    print(sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I));
-    print(sum_or_none__count_i(null, PEARS__COUNT_I));
-    print(sum_or_none__count_i(APPLES__COUNT_I, null));
+    start context_shown_28 if spaced__text.find(" ") is null {
+        write_output("true\n");
+        leave context_shown_28;
+    } else {
+        write_output("false\n");
+        leave context_shown_28;
+    } end context_shown_28
+    start context_shown_29 if spaced__text[first + B_AT__COUNT_I for all].find(" ") is null {
+        write_output("true\n");
+        leave context_shown_29;
+    } else {
+        write_output("false\n");
+        leave context_shown_29;
+    } end context_shown_29
+    start context_shown_30 if spaced__text[first + PADDING_AT__COUNT_I for all].find(" ") is null {
+        write_output("true\n");
+        leave context_shown_30;
+    } else {
+        write_output("false\n");
+        leave context_shown_30;
+    } end context_shown_30
+    start context_shown_32 if spaced__text[first + 1 for all].starts_with(" ") {
+        write_output("true\n");
+        leave context_shown_32;
+    } else {
+        write_output("false\n");
+        leave context_shown_32;
+    } end context_shown_32
+    start context_shown_34 if spaced__text[first + PADDING_AT__COUNT_I for all].starts_with(" ") {
+        write_output("true\n");
+        leave context_shown_34;
+    } else {
+        write_output("false\n");
+        leave context_shown_34;
+    } end context_shown_34
+    start context_shown_35 if spaced__text[first + B_AT__COUNT_I for all].find_last("b") is null {
+        write_output("true\n");
+        leave context_shown_35;
+    } else {
+        write_output("false\n");
+        leave context_shown_35;
+    } end context_shown_35
+    start context_shown_36 if input__text[first + SECOND_LINE_AT__COUNT_I for all].find("fgh") is null {
+        write_output("true\n");
+        leave context_shown_36;
+    } else {
+        write_output("false\n");
+        leave context_shown_36;
+    } end context_shown_36
+    start context_shown_37 if input__text[first + LAST_RETURN_AT__COUNT_I for all].find("\n") is null {
+        write_output("true\n");
+        leave context_shown_37;
+    } else {
+        write_output("false\n");
+        leave context_shown_37;
+    } end context_shown_37
+    start context_shown_38 if input__text[first + TEXT_END__COUNT_I for all].find("\n") is null {
+        write_output("true\n");
+        leave context_shown_38;
+    } else {
+        write_output("false\n");
+        leave context_shown_38;
+    } end context_shown_38
+    start context_shown_39 if "12 apples"[first + 1 for all].parse_integer() is null {
+        write_output("true\n");
+        leave context_shown_39;
+    } else {
+        write_output("false\n");
+        leave context_shown_39;
+    } end context_shown_39
+    write_output(sum_or_none__count_i(APPLES__COUNT_I, PEARS__COUNT_I));
+    write_output("\n");
+    write_output(sum_or_none__count_i(null, PEARS__COUNT_I));
+    write_output("\n");
+    write_output(sum_or_none__count_i(APPLES__COUNT_I, null));
+    write_output("\n");
     return;
 }
 "#;
@@ -166,9 +233,9 @@ procedure ends(tallies__letter_count_set order (count__count_i descending, lette
     constant LAST__LETTER_COUNT_N := tallies__letter_count_set.last();
     constant AT__COUNT_NI := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
     return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_NI is null);
-    print(FIRST__LETTER_COUNT_N.letter__character);
-    print(LAST__LETTER_COUNT_N.letter__character);
-    print(AT__COUNT_NI);
+    write_output("{FIRST__LETTER_COUNT_N.letter__character}\n");
+    write_output("{LAST__LETTER_COUNT_N.letter__character}\n");
+    write_output("{AT__COUNT_NI}\n");
     return;
 }
 
@@ -189,41 +256,151 @@ procedure main(void) {
     common__letter_count_set := common__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "a"));
     plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(1, "z"));
     plain__letter_count_set := plain__letter_count_set.add(counted__letter_count(FREQUENT__COUNT_I, "b"));
-    print(common__letter_count_set);
-    print(plain__letter_count_set);
+    write_output("{{");
+    start context_shown_53 for shown_53__letter_count in common__letter_count_set {
+        start context_shown_54 if context_shown_53.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_54;
+        } end context_shown_54
+        write_output("Letter_Count {{ ");
+        write_output("count__count_i := ");
+        write_output("{shown_53__letter_count.count__count_i}");
+        write_output(", letter__character := ");
+        write_output("{shown_53__letter_count.letter__character}");
+        write_output(" }}");
+        restart context_shown_53;
+    } end context_shown_53
+    write_output("}}");
+    write_output("\n");
+    write_output("{{");
+    start context_shown_42 for shown_42__letter_count in plain__letter_count_set {
+        start context_shown_43 if context_shown_42.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_43;
+        } end context_shown_43
+        write_output("Letter_Count {{ ");
+        write_output("count__count_i := ");
+        write_output("{shown_42__letter_count.count__count_i}");
+        write_output(", letter__character := ");
+        write_output("{shown_42__letter_count.letter__character}");
+        write_output(" }}");
+        restart context_shown_42;
+    } end context_shown_42
+    write_output("}}");
+    write_output("\n");
     ends(common__letter_count_set);
-    print(common__letter_count_set.size());
-    print(common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "c")));
-    print(common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "d")));
-    print(top__letter_count_set(common__letter_count_set));
+    write_output(common__letter_count_set.size());
+    write_output("\n");
+    start context_shown_47 if common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "c")) {
+        write_output("true\n");
+        leave context_shown_47;
+    } else {
+        write_output("false\n");
+        leave context_shown_47;
+    } end context_shown_47
+    start context_shown_49 if common__letter_count_set.contains(counted__letter_count(OCCASIONAL__COUNT_I, "d")) {
+        write_output("true\n");
+        leave context_shown_49;
+    } else {
+        write_output("false\n");
+        leave context_shown_49;
+    } end context_shown_49
+    write_output("{{");
+    start context_shown_50 for shown_50__letter_count in top__letter_count_set(common__letter_count_set) {
+        start context_shown_51 if context_shown_50.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_51;
+        } end context_shown_51
+        write_output("Letter_Count {{ ");
+        write_output("count__count_i := ");
+        write_output("{shown_50__letter_count.count__count_i}");
+        write_output(", letter__character := ");
+        write_output("{shown_50__letter_count.letter__character}");
+        write_output(" }}");
+        restart context_shown_50;
+    } end context_shown_50
+    write_output("}}");
+    write_output("\n");
     copy__letter_count_set := common__letter_count_set;
     common__letter_count_set := common__letter_count_set.without_first();
-    print(common__letter_count_set);
-    print(copy__letter_count_set.size());
+    write_output("{{");
+    start context_shown_53 for shown_53__letter_count in common__letter_count_set {
+        start context_shown_54 if context_shown_53.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_54;
+        } end context_shown_54
+        write_output("Letter_Count {{ ");
+        write_output("count__count_i := ");
+        write_output("{shown_53__letter_count.count__count_i}");
+        write_output(", letter__character := ");
+        write_output("{shown_53__letter_count.letter__character}");
+        write_output(" }}");
+        restart context_shown_53;
+    } end context_shown_53
+    write_output("}}");
+    write_output("\n");
+    write_output(copy__letter_count_set.size());
+    write_output("\n");
     // A priority queue, most common first.
     start context_drain if copy__letter_count_set.size() > 0 {
         constant NEXT__LETTER_COUNT_N := copy__letter_count_set.first();
         copy__letter_count_set := copy__letter_count_set.without_first();
         leave context_drain if NEXT__LETTER_COUNT_N is null;
-        print(NEXT__LETTER_COUNT_N.letter__character);
+        write_output("{NEXT__LETTER_COUNT_N.letter__character}\n");
         kept__count_i++;
         restart context_drain;
     } end context_drain
-    print(kept__count_i);
+    write_output("{kept__count_i}\n");
     seen__count_i_set := seen__count_i_set.add(SEEN_MIDDLE__COUNT_I);
     seen__count_i_set := seen__count_i_set.add(SEEN_HIGH__COUNT_I);
-    print(seen__count_i_set);
+    write_output("{{");
+    start context_shown_63 for shown_63__count_i in seen__count_i_set {
+        start context_shown_64 if context_shown_63.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_64;
+        } end context_shown_64
+        write_output("{shown_63__count_i}");
+        restart context_shown_63;
+    } end context_shown_63
+    write_output("}}");
+    write_output("\n");
     start context_each for seen__count_i in seen__count_i_set {
-        print(seen__count_i);
+        write_output("{seen__count_i}\n");
         restart context_each;
     } end context_each
     seen__count_i_set := seen__count_i_set.without_last();
-    print(seen__count_i_set);
+    write_output("{{");
+    start context_shown_63 for shown_63__count_i in seen__count_i_set {
+        start context_shown_64 if context_shown_63.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_64;
+        } end context_shown_64
+        write_output("{shown_63__count_i}");
+        restart context_shown_63;
+    } end context_shown_63
+    write_output("}}");
+    write_output("\n");
     tags__tag_set := tags__tag_set.add("ab");
     tags__tag_set := tags__tag_set.add("abc");
     tags__tag_set := tags__tag_set.add("b");
-    print(tags__tag_set);
-    print(tags__tag_set.contains("ab"));
+    write_output("{{");
+    start context_shown_tags for shown_tag__tag in tags__tag_set {
+        start context_shown_tags_comma if context_shown_tags.restarts() > 0 {
+            write_output(", ");
+            leave context_shown_tags_comma;
+        } end context_shown_tags_comma
+        write_output("{shown_tag__tag}");
+        restart context_shown_tags;
+    } end context_shown_tags
+    write_output("}}");
+    write_output("\n");
+    start context_shown_70 if tags__tag_set.contains("ab") {
+        write_output("true\n");
+        leave context_shown_70;
+    } else {
+        write_output("false\n");
+        leave context_shown_70;
+    } end context_shown_70
     return;
 }
 "#;
@@ -293,9 +470,12 @@ fn a_view_is_a_window_not_a_copy() {
 #[test]
 fn escapes_in_text_and_characters() {
     // `\r` and `\t` are characters; other escapes are still L0103.
-    assert!(codes(&main_with("    print(character_code(\"\\r\"));\n")).is_empty());
-    assert!(codes(&main_with("    print(\"a\\tb\\r\");\n")).is_empty());
-    assert_eq!(codes(&main_with("    print(\"\\q\");\n")), vec!["L0103"]);
+    assert!(codes(&main_with("    write_output(character_code(\"\\r\"));\n")).is_empty());
+    assert!(codes(&main_with("    write_output(\"a\\tb\\r\\n\");\n")).is_empty());
+    assert_eq!(
+        codes(&main_with("    write_output(\"\\q\\n\");\n")),
+        vec!["L0103"]
+    );
     let help = crate::diag::explain("L0103").unwrap();
     assert!(help.contains("`\\r` (a carriage return, 13)"), "{help}");
 }
@@ -386,7 +566,7 @@ fn a_value_named_like_a_member_is_one_error() {
     let src = "procedure show(length__measured_length) {
     start context_show on length__measured_length {
         LENGTH__MEASURED_LENGTH {
-            print(length__measured_length.length__count_i);
+            write_output(\"{length__measured_length.length__count_i}\\n\");
             leave context_show;
         }
         MALFORMED__MEASURED_LENGTH {
@@ -407,7 +587,7 @@ fn a_value_named_like_a_member_is_one_error() {
     let local = main_with(
         "    constant LENGTH__MEASURED_LENGTH := MALFORMED__MEASURED_LENGTH;
     variable north__heading := SOUTH__HEADING;
-    print(north__heading == SOUTH__HEADING);
+    write_output(north__heading == SOUTH__HEADING);
 ",
     );
     let diags = crate::front_end_with(&local, &fixes_types()).1;
@@ -498,11 +678,11 @@ fn set_orders_are_checked() {
     let ordered = "order (count__count_i descending, letter__character ascending)";
     let types = codes(&format!(
         "procedure show(s__letter_count_set) {{
-    print(s__letter_count_set);
+    write_output(s__letter_count_set.size());
     return;
 }}
 procedure show_ordered(s__letter_count_set {ordered}) {{
-    print(s__letter_count_set);
+    write_output(s__letter_count_set.size());
     return;
 }}
 function same__letter_count_set(s__letter_count_set {ordered}) {{

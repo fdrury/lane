@@ -33,14 +33,16 @@ context_walk               context_ | walk
 | Constant or choice member | `INPUT_CAPACITY`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
 | Type name | `Wheel_State` | `entity.name.type.lane` | `laneType` |
 | Record variable | `Front` in `Front__Wheel_State` | `variable.other.record.lane` | `laneRecordDescription` |
-| Function name | `digit_value` in `digit_value__count_i(...)`, `print(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
+| Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
 | Context prefix and name | `context_` + `walk` | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
 
 Also coloured: keywords (by kind: declarations, control, word operators,
 contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
 reading scale among the declarations), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
-escapes (`\\ \" \n \t \r \a \b \e \f \v`; a bad escape such as `\q` shows as an error),
+escapes (`\\ \" \n \t \r \a \b \e \f \v`; a bad escape such as `\q` shows as an error)
+and holes (`{distance__kilometres_i}`, `{car.speed__count_i}`; `{{` and `}}` as
+escapes, and a lone brace as an error; VS Code and Vim only),
 numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`:
 `4_294_967_295`, `0xFFFF_FFFF`), and operators. Things the compiler
 rejects show as errors: a lone `=`, `!` or `%`, and numbers with letters

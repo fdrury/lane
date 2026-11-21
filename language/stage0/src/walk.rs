@@ -141,6 +141,11 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
         | ExprKind::Restarts(_)
         | ExprKind::Null
         | ExprKind::First => {}
+        ExprKind::Holes { parts, .. } => {
+            for h in HolePart::values_mut(parts) {
+                v.expr(h);
+            }
+        }
         ExprKind::Index { indices, .. } => {
             for i in indices {
                 v.expr(i);

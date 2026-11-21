@@ -28,6 +28,7 @@ installed (otherwise those runs are skipped, with a note).
 | `codegen/coll.rs` | Named text types, the text helpers, and collections |
 | `codegen/views.rs` | Views (R84): blocks, columns, and rows with steps of their own, and which parameters take steps |
 | `codegen/io.rs` | The process built-ins (provisional, design notes 13.10) |
+| `codegen/holes.rs` | Text holes (LN-253): written part by part, or built as text of the literal's longest length |
 | `runtime.rs` | Support routines that don't depend on the system: buffered output, number printing, text helpers, error reports, the entry point |
 | `windows.rs` | The Windows part of the runtime: writing, exiting, `read_file`, the entry point (kernel32) |
 | `linux.rs` | The Linux part of the runtime, the same routines with raw `syscall`s |
@@ -155,8 +156,8 @@ type (`__wire_name_n`) has a size, so it is compiled.
 ## Records, choices, and nullable values
 
 Choices are scalars like numbers: `on` over a choice is a compare chain
-on the position, `==` compares positions, and `print` maps the position
-to the member's name.
+on the position, and `==` compares positions. A choice has no default
+format in a hole (LN-253), so nothing maps a position to its name.
 
 Records and nullable values live in memory and are never held in a
 register:
@@ -237,12 +238,12 @@ register:
   as one value) and a presence byte; where it is known present it is
   used as its array of characters.
 - **Views** (R84) are made only where they are read (an argument, a
-  for-each, the right of `:=`, `==`, a text method, `print`) or written
+  for-each, the right of `:=`, `==`, a text method, `write_output`) or written
   (the place of `:=`): a pointer into the array and a length slot per
   dimension, like an array parameter's. A view whose only range is its
   first bracket keeps the array's layout; a block or a column has a
   step in bytes per dimension (`ArrRef::steps`), and is read, copied,
-  compared, filled, printed, and looped over element by element in
+  compared, filled, and looped over element by element in
   place (`codegen/views.rs`). Each bracket is checked when the view is
   made, with the VM's messages (L1001), unless a constant or the ranges
   (`lane ranges`) prove it inside. A view declared into a text array is
@@ -472,8 +473,9 @@ arrays).
   differ in length, `read_file` anywhere but as the whole value assigned
   to a character array, array, record, and nullable results with
   `ensures`, functions that return arrays of a size not known when
-  compiling, nullable text and bit patterns, printing an array of
-  nullable characters, record fields whose names don't say their
+  compiling, nullable text and bit patterns, writing a view with steps
+  of its own with `write_output` (LN-294), record fields whose names
+  don't say their
   type, a collection result returned from a parameter (its capacity
   isn't known), `ensures` on a function with a collection result, a
   for-each over a view of an array that its body changes when the
@@ -485,7 +487,7 @@ arrays).
   declaration does. The VM fits it only in a declaration or a record
   literal: it stores the value as it is when the old value is null, and
   otherwise pads it (longer text is L1011 on both, with different
-  messages). Both print the same; comparing it with text of another
+  messages). Both write the same; comparing it with text of another
   length differs.
 - When a program has more than one error, the native program may report a
   different one first in a few cases: the VM checks the entry procedure

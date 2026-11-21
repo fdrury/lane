@@ -66,7 +66,7 @@
 
 use crate::ast::*;
 use crate::diag::{renamed_rounding, Diagnostic};
-use crate::lexer::{Kw, Tok, Token};
+use crate::lexer::{Kw, LexPart, Tok, Token};
 use crate::span::Span;
 
 pub struct Parser<'a> {
@@ -2428,6 +2428,45 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Expr {
                     kind: ExprKind::Str(s),
+                    span: start,
+                })
+            }
+            Tok::Holes(pieces) => {
+                self.bump();
+                // Each hole is a name, or a field path over one (LN-253).
+                let parts = pieces
+                    .into_iter()
+                    .map(|piece| match piece {
+                        LexPart::Text(t) => HolePart::Text(t),
+                        LexPart::Hole(segments) => {
+                            let mut value: Option<Expr> = None;
+                            for (text, mut span) in segments {
+                                span.file = start.file;
+                                let name = Name {
+                                    norm: text.to_ascii_lowercase(),
+                                    text,
+                                    span,
+                                };
+                                value = Some(match value {
+                                    None => Expr {
+                                        kind: ExprKind::Name(name),
+                                        span,
+                                    },
+                                    Some(base) => Expr {
+                                        span: base.span.to(span),
+                                        kind: ExprKind::Field {
+                                            base: Box::new(base),
+                                            field: name,
+                                        },
+                                    },
+                                });
+                            }
+                            HolePart::Value(value.expect("a hole has a name"))
+                        }
+                    })
+                    .collect();
+                Ok(Expr {
+                    kind: ExprKind::Holes { parts, cap: None },
                     span: start,
                 })
             }

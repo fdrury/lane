@@ -43,13 +43,13 @@ procedure main(void) {
     variable takeoff__timestamp_seconds_i range ? := TEN_OCLOCK__TIMESTAMP_SECONDS_I;
     variable landing__timestamp_seconds_i range ? := takeoff__timestamp_seconds_i + FLIGHT_TIME__SECONDS_I;
     variable flight__seconds_i range ? := landing__timestamp_seconds_i - takeoff__timestamp_seconds_i;
-    print(rise__kelvin_i);
-    print(rise__rankine_i);
-    print(low__fahrenheit_i);
-    print(high__fahrenheit_i);
-    print(back__celsius_i);
-    print(morning__absolute_centikelvin_i);
-    print(evening__celsius_i);
-    print(flight__seconds_i);
+    write_output("{rise__kelvin_i}\n");
+    write_output("{rise__rankine_i}\n");
+    write_output("{low__fahrenheit_i}\n");
+    write_output("{high__fahrenheit_i}\n");
+    write_output("{back__celsius_i}\n");
+    write_output("{morning__absolute_centikelvin_i}\n");
+    write_output("{evening__celsius_i}\n");
+    write_output("{flight__seconds_i}\n");
     return;
 }

@@ -1296,6 +1296,22 @@ impl<'a> Interp<'a> {
         collections::read(m, v, &values, span)
     }
 
+    /// A text literal with holes (LN-253), padded to `cap` if given.
+    fn holes(&mut self, parts: &[HolePart], cap: Option<usize>) -> R<Value> {
+        let mut values = Vec::new();
+        for h in HolePart::values(parts) {
+            values.push(self.arg_value(h)?);
+        }
+        let texts: Vec<Option<&str>> = parts
+            .iter()
+            .map(|p| match p {
+                HolePart::Text(t) => Some(t.as_str()),
+                HolePart::Value(_) => None,
+            })
+            .collect();
+        Ok(collections::holes_text(&texts, values, cap))
+    }
+
     fn arg_value(&mut self, a: &Expr) -> R<Value> {
         if let ExprKind::Name(n) = &a.kind {
             if let Some(v) = self.get(&n.norm) {
@@ -1410,18 +1426,17 @@ impl<'a> Interp<'a> {
         if crate::process::NAMES.contains(&name) {
             let mut values = Vec::new();
             for a in args {
-                values.push(self.arg_value(a)?);
+                // Text with holes is written exactly (LN-253).
+                values.push(match &a.kind {
+                    ExprKind::Holes { parts, .. } => self.holes(parts, None)?,
+                    _ => self.arg_value(a)?,
+                });
             }
             let records = &self.records;
             let find = |n: &str| records.get(&n.to_ascii_lowercase()).cloned();
             return self.process.call(name, values, self.out, &find, span);
         }
         match name {
-            "print" => {
-                let v = self.arg_value(&args[0])?;
-                let _ = writeln!(self.out, "{}", v.display());
-                Ok(None)
-            }
             "read_file" | "file_length" => {
                 let path = self.arg_value(&args[0])?.display();
                 let full = self.base_dir.join(&path);
@@ -1846,6 +1861,7 @@ impl<'a> Interp<'a> {
                     Ok(Value::array(bytes))
                 }
             }
+            ExprKind::Holes { parts, cap } => self.holes(parts, *cap),
             ExprKind::Name(n) => self
                 .get(&n.norm)
                 .or_else(|| self.members.get(&n.norm))

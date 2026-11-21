@@ -369,6 +369,12 @@ impl Pass {
             ExprKind::Bits(_) => T::Bits(0),
             ExprKind::Str(s) if s.len() == 1 => T::Char,
             ExprKind::Str(_) | ExprKind::Decimal(_) | ExprKind::Null => T::Unknown,
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values(parts) {
+                    self.ty(h);
+                }
+                T::Unknown
+            }
             ExprKind::Name(n) => match self.lookup(&n.norm) {
                 Some(Var { t, dims: 0 }) => t,
                 _ => T::Unknown,
@@ -549,11 +555,11 @@ mod tests {
     #[test]
     fn certain_type_errors_are_check_errors() {
         for (body, line) in [
-            ("    print(\"a\" + 1);\n", 2),
-            ("    variable a__bits32 := 0x1;\n    print(a__bits32 + 0x1);\n", 3),
-            ("    variable f__flag := true;\n    print(-f__flag);\n", 3),
+            ("    write_output(\"a\" + 1);\n", 2),
+            ("    variable a__bits32 := 0x1;\n    write_output(a__bits32 + 0x1);\n", 3),
+            ("    variable f__flag := true;\n    write_output(-f__flag);\n", 3),
             ("    constant TOO_WIDE__BITS8 := 0x1ff;\n", 2),
-            ("    variable c__character := \"a\";\n    print(c__character < 1);\n", 3),
+            ("    variable c__character := \"a\";\n    write_output(c__character < 1);\n", 3),
             (
                 "    variable n__count_i range ? := 1;\n    start context_x if n__count_i {\n        leave context_x;\n    } end context_x\n",
                 3,
@@ -569,11 +575,11 @@ mod tests {
     fn uncertain_types_are_left_alone() {
         for body in [
             // A name without a unit may change type in stage 0.
-            "    variable x := 1;\n    x := \"a\";\n    print(x == \"a\");\n",
-            "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    print(a__bits8 +% 0x01);\n    print(a__bits8 == LOW_NIBBLE__BITS8);\n",
-            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    print((n__count_i < LIMIT__COUNT_I) and (n__count_i > 1));\n",
-            "    variable t__text[4] := \"ab\";\n    print(t__text[first] == \"a\");\n",
-            "    constant SAMPLE__COUNT_I := 7;\n    print(to_count(to_bits8(SAMPLE__COUNT_I)) + 1);\n",
+            "    variable x := 1;\n    x := \"a\";\n    write_output(x == \"a\");\n",
+            "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n    write_output(a__bits8 == LOW_NIBBLE__BITS8);\n",
+            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    write_output((n__count_i < LIMIT__COUNT_I) and (n__count_i > 1));\n",
+            "    variable t__text[4] := \"ab\";\n    write_output(t__text[first] == \"a\");\n",
+            "    constant SAMPLE__COUNT_I := 7;\n    write_output(to_count(to_bits8(SAMPLE__COUNT_I)) + 1);\n",
         ] {
             let src = main_with(body);
             let got = codes(&src);

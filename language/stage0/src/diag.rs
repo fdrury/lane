@@ -222,6 +222,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A lone `:` is not an operator. Assignment is written `:=`.",
     ),
     (
+        "L0115",
+        "A hole in text",
+        "A text literal may hold holes: a name in braces, whose value is shown there \
+      (LN-253): `write_output(\"Flew {distance__kilometres_i} km\\n\");`. A hole holds \
+      exactly one name (a variable, constant, or parameter) or a field path \
+      (`{car.speed__count_i}`), never an expression or a call, so every hole names \
+      something a reader can find: compute a value into a constant first. A brace \
+      itself is written twice: `{{` for `{` and `}}` for `}`.\n\
+      This error is a hole with no closing `}`, an empty hole `{}`, something other \
+      than a name inside one, or a lone `}`. Rust's `format!` holds names the same way; \
+      Python's f-strings and Swift's `\\(x)` hold any expression.",
+    ),
+    (
         "L0201",
         "Syntax error",
         "The parser expected something different at this point. The message names what was \
@@ -1097,7 +1110,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Method call",
         "`x.f(args)` means `f(x, args)` (R85): `f` is a user function or procedure whose first \
       parameter takes `x`, so its type must match (the same record or choice, or the same \
-      unit and array shape). Built-ins are called directly: `print(x)`.",
+      unit and array shape). Built-ins are called directly: `write_output(x)`.",
     ),
     (
         "L0809",
@@ -1643,6 +1656,54 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       compiler can prove inside the array, a divisor whose range excludes zero), or keep \
       developing without `--certified`. Overflow checks stay until results are proven to \
       fit from the operands' ranges (R86).",
+    ),
+    (
+        "L0860",
+        "No plain form for a hole",
+        "A hole shows its value with no format words only for the kinds whose plain form \
+      can't mislead (LN-253): a whole number (`_i`) in decimal, with `-` only if it is \
+      negative and no grouping; a character as it is; and text as it is, without its \
+      padding (R21). Every other kind needs a format, which says how to show it, and \
+      formats will be declared in the bakery (LN-237), which is not built yet:\n\
+      - a byte is raw data, neither a number nor a character;\n\
+      - a `_q`, `_r`, or `_f` number needs its places and rounding;\n\
+      - a bit pattern needs its base (hex, binary, or octal);\n\
+      - a flag, a choice, and a record have no default form yet;\n\
+      - an array or a collection is written item by item, and an outcome is read only \
+      with `on`.\n\
+      A nullable value is shown only where it is known present (R82, L0815).\n\
+      Until formats exist, write what the value means with literals: \
+      a branch per member in `start context_shown on heading__heading { ... } end \
+      context_shown`, writing `write_output(\"north\\n\");` in `NORTH__HEADING`'s.",
+    ),
+    (
+        "L0861",
+        "A literal with holes doesn't fit where it is stored",
+        "Used as a value (stored, passed, or compared), a literal with holes is text of its \
+      longest length, worked out when compiling (LN-253): its characters, each whole \
+      number's longest decimal form from its declared range or its constant value (20 \
+      characters, the widest 64-bit number, with no range), 1 for a character, and each \
+      text's capacity. `constant LINE__TEXT := \"Flew {distance__kilometres_i} km\";` with \
+      `range 0 to 40_000` is text of 13. The rest is padded with spaces (R21).\n\
+      This error is a literal whose longest text is longer than the text it is stored \
+      in (text is never cut), or one whose longest length isn't known, because a hole is \
+      text whose length comes from the caller (a parameter written `[]`), or one stored \
+      where a single value is held: it is text, never a character, even with one hole. \
+      Written \
+      straight to `write_output` or `write_error`, a literal with holes needs no length: \
+      each part is written as it is.\n\
+      Fix: declare narrower ranges or a longer text, or write it out directly.",
+    ),
+    (
+        "L0862",
+        "There is no `print`",
+        "Output goes through `write_output`, which writes exactly what it is given, and \
+      `write_error` for standard error (R120). `print` wrote a value and a line break and \
+      trimmed text's padding; holes do that now: `write_output(\"{x}\\n\");` writes `x` and \
+      a line break, a whole number in decimal and text without its padding. One way to \
+      write to standard output, and the line break is visible where it is written. A \
+      value that isn't a name (a call, an expression) is named first with a constant, \
+      since a hole holds only a name (L0115).",
     ),
     (
         "L0818",

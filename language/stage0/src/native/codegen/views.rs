@@ -601,61 +601,6 @@ impl<'p> Cg<'p> {
         })
     }
 
-    /// Print text with steps of its own (a column of characters) as the VM
-    /// does: `{}` when it has no characters, otherwise its characters up
-    /// to the last that isn't a space (R21).
-    pub(super) fn display_text_strided(&mut self, r: &ArrRef) {
-        let (n, last, p) = (self.temp(), self.temp(), self.temp());
-        let (empty, scan, found, out, done) = (
-            self.a.new_label(),
-            self.a.new_label(),
-            self.a.new_label(),
-            self.a.new_label(),
-            self.a.new_label(),
-        );
-        self.dim(Rax, r.dims[0]);
-        self.a.store(W64, n.mem(0), Rax);
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, empty);
-        // `last` = the number of characters up to the last non-space.
-        self.a.store(W64, last.mem(0), Rax);
-        self.a.bind(scan);
-        self.a.load(W64, Rax, last.mem(0));
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, found);
-        self.a.alu_ri(Alu::Sub, W64, Rax, 1);
-        self.step(Rcx, r, 0);
-        self.a.imul_rr(W64, Rax, Rcx);
-        self.addr_of(Rcx, r.base);
-        self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
-        self.a.load_u8(Rax, Mem::Base(Rax, 0));
-        self.a.cmp_ri(W32, Rax, b' ' as i32);
-        self.a.jcc(Cond::Ne, found);
-        self.a.load(W64, Rax, last.mem(0));
-        self.a.alu_ri(Alu::Sub, W64, Rax, 1);
-        self.a.store(W64, last.mem(0), Rax);
-        self.a.jmp(scan);
-        self.a.bind(found);
-        self.addr_of(Rax, r.base);
-        self.a.store(W64, p.mem(0), Rax);
-        self.a.bind(out);
-        self.a.load(W64, Rax, last.mem(0));
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, done);
-        self.a.alu_ri(Alu::Sub, W64, Rax, 1);
-        self.a.store(W64, last.mem(0), Rax);
-        self.a.load(W64, Rax, p.mem(0));
-        self.a.load_u8(Rcx, Mem::Base(Rax, 0));
-        self.a.call(self.rt.out_byte);
-        self.step(Rcx, r, 0);
-        self.a.alu_rm(Alu::Add, W64, Rcx, p.mem(0));
-        self.a.store(W64, p.mem(0), Rcx);
-        self.a.jmp(out);
-        self.a.bind(empty);
-        self.out_static(b"{}");
-        self.a.bind(done);
-    }
-
     /// `view := value;` (R84, R113): the value first, then the view (its
     /// brackets checked), then the store into the view's array, in place.
     /// A value read from the same variable may overlap the view, so it is

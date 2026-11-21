@@ -1350,49 +1350,6 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// Print a collection as the VM does: `{a, b}`, a map `{k := v}`.
-    pub(super) fn display_coll(&mut self, c: &CollRef, span: Span) -> CR<()> {
-        let p = self.coll_slot(c);
-        let k = self.temp();
-        self.a.store_imm(W64, k.mem(0), 0);
-        self.out_static(b"{");
-        let (top, first, done) = (self.a.new_label(), self.a.new_label(), self.a.new_label());
-        self.a.bind(top);
-        self.a.load(W64, Rcx, p.mem(0));
-        self.a.load(W64, Rax, k.mem(0));
-        self.a.alu_rm(Alu::Cmp, W64, Rax, Mem::Base(Rcx, COUNT));
-        self.a.jcc(Cond::Ge, done);
-        self.a.test_rr(W64, Rax, Rax);
-        self.a.jcc(Cond::E, first);
-        self.out_static(b", ");
-        self.a.bind(first);
-        self.slot_addr(c, p, k, false);
-        self.display_item(c.ty.item, span)?;
-        if c.ty.kind == CollKind::Map {
-            self.out_static(b" := ");
-            self.slot_addr(c, p, k, true);
-            self.display_item(c.ty.value, span)?;
-        }
-        self.a.load(W64, Rax, k.mem(0));
-        self.a.alu_ri(Alu::Add, W64, Rax, 1);
-        self.a.store(W64, k.mem(0), Rax);
-        self.a.jmp(top);
-        self.a.bind(done);
-        self.out_static(b"}");
-        Ok(())
-    }
-
-    /// Print the value of type `sc` at the address in rax.
-    fn display_item(&mut self, sc: Sc, span: Span) -> CR<()> {
-        if sc.is_agg() {
-            let q = self.rax_base();
-            return self.display_obj(q, sc, span);
-        }
-        self.load_elem(Rax, sc, Mem::Base(Rax, 0));
-        self.display_scalar(sc);
-        Ok(())
-    }
-
     /// The collection a for-each walks: the VM walks a copy of its items,
     /// so a copy is made when the body could change it.
     pub(super) fn foreach_coll_items(&mut self, e: &'p Expr, body: &'p Block) -> CR<CollRef> {

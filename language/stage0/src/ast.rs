@@ -101,6 +101,17 @@ pub enum ExprKind {
     Bool(bool),
     Decimal(String),
     Str(String),
+    /// A text literal with holes (LN-253): `"Flew {distance__kilometres_i}
+    /// km"`. Each hole holds one name or field path, never an expression.
+    /// `cap` is the longest text it can give, worked out when compiling
+    /// from each hole's range or capacity (`sizes.rs`): `None` when a hole
+    /// is text whose length is known only when the program runs. Used as a
+    /// value, it is text of `cap` characters, padded with spaces (R21);
+    /// written by `write_output` or `write_error`, it is written exactly.
+    Holes {
+        parts: Vec<HolePart>,
+        cap: Option<usize>,
+    },
     Name(Name),
     Index {
         base: Name,
@@ -348,6 +359,32 @@ impl Rounding {
                 }
             }
         }
+    }
+}
+
+/// One piece of a text literal with holes (LN-253).
+#[derive(Debug, Clone)]
+pub enum HolePart {
+    /// Characters written as they are (`{{` and `}}` already made braces).
+    Text(String),
+    /// `{name}` or `{record.field}`: a `Name`, or a `Field` path over one.
+    Value(Expr),
+}
+
+impl HolePart {
+    /// The holes of a literal's parts, in order.
+    pub fn values(parts: &[HolePart]) -> impl Iterator<Item = &Expr> {
+        parts.iter().filter_map(|p| match p {
+            HolePart::Value(e) => Some(e),
+            HolePart::Text(_) => None,
+        })
+    }
+
+    pub fn values_mut(parts: &mut [HolePart]) -> impl Iterator<Item = &mut Expr> {
+        parts.iter_mut().filter_map(|p| match p {
+            HolePart::Value(e) => Some(e),
+            HolePart::Text(_) => None,
+        })
     }
 }
 

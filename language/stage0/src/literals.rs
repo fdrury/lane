@@ -207,6 +207,7 @@ impl Checker {
             }
             ExprKind::Bool(_)
             | ExprKind::Str(_)
+            | ExprKind::Holes { .. }
             | ExprKind::Name(_)
             | ExprKind::Restarts(_)
             | ExprKind::Null

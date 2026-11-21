@@ -279,12 +279,24 @@ procedure main(void) {
         restart context_walk;
     } end context_walk
     start context_count if context_count.restarts() < COUNTED__COUNT_I {
-        print(context_count.restarts());
+        write_output(context_count.restarts());
+        write_output(\"\\n\");
         restart context_count;
     } end context_count
-    print(steps__count_i);
-    print(squares__count_i(LARGER_SIDE__COUNT_I)[last]);
-    print(squares__count_i(SMALLER_SIDE__COUNT_I)[first]);
+    write_output(\"{{\");
+    start context_steps for step__count_i in steps__count_i {
+        start context_comma if context_steps.restarts() > 0 {
+            write_output(\", {step__count_i}\");
+            restart context_steps;
+        } end context_comma
+        write_output(\"{step__count_i}\");
+        restart context_steps;
+    } end context_steps
+    write_output(\"}}\\n\");
+    write_output(squares__count_i(LARGER_SIDE__COUNT_I)[last]);
+    write_output(\"\\n\");
+    write_output(squares__count_i(SMALLER_SIDE__COUNT_I)[first]);
+    write_output(\"\\n\");
     return;
 }
 ";
@@ -296,7 +308,7 @@ const LINE_ON: u32 = 9;
 const LINE_WALK: u32 = 30;
 const LINE_STEP: u32 = 32;
 const LINE_COUNT: u32 = 36;
-const LINE_CALL_LAST: u32 = 41;
+const LINE_CALL_LAST: u32 = 51;
 
 /// Scan the listing of `DEAD_CODE` for each pattern R100 removes, so it
 /// doesn't come back.
@@ -444,12 +456,25 @@ function corner__count_i(block__flag[][]) range 0 to 100 {
 procedure main(void) {
     variable grid__flag[SIZE__COUNT_I][SIZE__COUNT_I] := { all true };
     start context_rows if context_rows.restarts() < STARTS__COUNT_I {
-        print(lit_in__count_i(grid__flag[first + context_rows.restarts() for NEAR__COUNT_I][first + 1 for NEAR__COUNT_I]));
+        write_output(lit_in__count_i(grid__flag[first + context_rows.restarts() for NEAR__COUNT_I][first + 1 for NEAR__COUNT_I]));
+        write_output(\"\\n\");
         restart context_rows;
     } end context_rows
-    print(grid__flag[all][first + COLUMN__COUNT_I]);
-    print(corner__count_i(grid__flag));
+    write_output(lit_on__count_i(grid__flag[all][first + COLUMN__COUNT_I]));
+    write_output(corner__count_i(grid__flag));
+    write_output(\"\\n\");
     return;
+}
+function lit_on__count_i(line__flag[]) range 0 to 100 {
+    variable lit__count_i range 0 to 100 := 0;
+    start context_lights for light__flag in line__flag {
+        start context_lit if light__flag {
+            lit__count_i++;
+            leave context_lit;
+        } end context_lit
+        restart context_lights;
+    } end context_lights
+    return lit__count_i;
 }
 ";
 

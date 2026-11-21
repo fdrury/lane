@@ -1103,7 +1103,7 @@ that joins text. Recommended: (a); `+` stays arithmetic, and holes join
 values.
 
 #### LN-235: Holes in text literals
-- Status: decision needed
+- Status: fixed (this change): option (a), with `{{` and `}}` for braces (the owner's brief, 2026-11-20); design notes 10.3
 - Source: [proposal](proposals/text-formatting-and-programs.md) 2.2; related LN-196
 - Rules: R13, R97
 
@@ -1203,7 +1203,7 @@ kept for messages that quote it; (b) each program writes its own.
 Recommended: (a).
 
 #### LN-244: Writing to standard output and standard error
-- Status: decided in part (owner, 2026-11-20): `print` is removed (it added a newline); output goes through `write_output`; being built
+- Status: decided in part (owner, 2026-11-20): `print` is removed (it added a newline); output goes through `write_output`. The `print` part is fixed (this change): `print` is L0862, which names `write_output("{x}\n");`; the number form stays for now (LN-292)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.1; related LN-166
 - Rules: R72
 
@@ -1452,7 +1452,7 @@ it when the program runs. Proposed: compare the element units of array
 arguments, results, and stores in the checker, as single values are.
 
 #### LN-262: A byte prints as a bit pattern
-- Status: open
+- Status: fixed (this change): there is no `print` (R120), and a byte in a hole is L0860 (no default format, LN-253); `write_output(b)` writes the byte itself
 - Source: LN-246 build
 - Rules: R21, R63
 
@@ -1476,13 +1476,49 @@ call, into one buffer sized from the command line (at most 32_767 UTF-16
 units, so 96 KiB of UTF-8).
 
 #### LN-253: Plain holes and default formats
-- Status: decided (owner, 2026-11-20); being built
+- Status: fixed (this change): holes in every text literal (L0115), with defaults for whole numbers, characters and text only; anything else is L0860, which says a bakery format will be needed; on every engine and natively (design notes 10.3)
 - Source: owner, 2026-11-20; related LN-235, LN-237
 - Rules: R21, R85
 
 A plain hole `{x}` with no format is allowed for whole numbers (decimal),
 characters and text. Bytes have no default format: a byte in a hole must
 name a bakery format. Other kinds get defaults only if the owner adds them.
+
+#### LN-290: Storing a literal with holes where its longest text may not fit
+- Status: open
+- Source: LN-253 build
+- Rules: R21, R109; proposal 2.6
+
+Used as a value, a literal with holes is text of its longest length.
+Stored where that doesn't fit, it is L0861, even when the text it gives
+would fit, since text is never cut. The proposal's guarded form (name it
+first, then store it only after checking `.size()`) needs the store to
+use the text's size, not its capacity, on every engine and natively.
+
+#### LN-292: `write_output` keeps its whole-number form
+- Status: decision needed
+- Source: R120 build; related LN-244
+- Rules: R13, R120
+
+LN-244's option (a) drops the number form, since a hole formats numbers.
+A hole holds only a name, so a `print` of a call or an expression became
+two statements, `write_output(total__count_i(...));` and
+`write_output("\n");` (about 55 in the Advent of Code programs and 230
+in the test programs). Options: (a) drop the number form, and name each
+such value with a constant first; (b) keep it as the way to write a
+computed number.
+
+#### LN-293: Flags, choices, bit patterns, records and collections are spelled out
+- Status: open (waits for LN-237, LN-249)
+- Source: R120 build
+- Rules: R63, R80, R120
+
+None has a default format in a hole (LN-253), so the programs that
+printed one now write it out: a context for a flag (`true`, `false`), an
+`on` for a choice (its member names), a loop of hex digits for a bit
+pattern (`write_hex` in the test programs, `write_word` in AoC 2015 day
+4), and loops for arrays and collections. Bakery formats will shorten
+them once their syntax is settled.
 
 #### LN-254: `[all]` for a whole dimension of a view
 - Status: fixed (R84, c120c6f): `[all]` is a whole dimension in any bracket of a view; `[first for all]` is refused with a message naming `[all]` (L0823), and `[start for all]` (to the end) stays; a last `[all]` is refused, as leaving it out says the same
@@ -2071,6 +2107,17 @@ view's now are where it is stored (L0823), but not a whole array's in a
 declaration or an assignment. Proposed: the same check for every array
 value, L0823's message without the view.
 
+#### LN-291: A hole's length comes from declared ranges only
+- Status: open
+- Source: LN-253 build
+- Rules: R22, R98, R109
+
+A literal's longest length is worked out before ranges are calculated
+(`sizes.rs` runs before `ranges.rs`), so a whole number with `range ?`,
+or none, counts 20 characters (the widest 64-bit number), and
+`variable status__text[8] := "{n}"` is refused for a counter declared
+`range ?` even if it never passes 99. Calculated ranges could narrow it.
+
 ---
 
 ## Engines and native
@@ -2247,6 +2294,17 @@ natively it is checked against its declared size. Options: flat arrays
 with steps in the engines too, or keep rows (the engines are the
 reference, not the fast path).
 
+#### LN-294: Writing a column is not compiled natively
+- Status: open
+- Source: R120 build; related LN-270
+- Rules: R84
+
+`write_output(lines__text[all][first + 1])` (a view with steps of its
+own) is L0701 natively; the tree-walker and the VM write it. `print`
+showed one natively through its own display routine, removed with it.
+A text hole of a column, or of a row of a block, is copied together
+first, so `write_output("{row__text}")` in a loop over a block works.
+
 ---
 
 ## Standard library
@@ -2256,7 +2314,7 @@ reference, not the fast path).
 - Source: notes R72 status, OQ 21, OQ (from the AoC 2015 samples); AoC 2015 finding 14; review 11-18 must-have 3
 - Rules: R72
 
-`print`, `read_file` and the text helpers are built-ins; R72 wants them
+`write_output`, `read_file` and the text helpers are built-ins; R72 wants them
 in modules a program imports. Reading lines, parsing numbers and
 choosing the input file from the command line aren't designed.
 

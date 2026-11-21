@@ -197,7 +197,7 @@ impl<'a> Process<'a> {
             }
             "write_error" => {
                 let bytes = bytes_of(&args[0], name, span)?;
-                // Errors are ignored, as for `print`: there is nowhere left
+                // Errors are ignored: there is nowhere left
                 // to report them.
                 let _ = self.error.write_all(&bytes);
                 Ok(None)
@@ -472,7 +472,8 @@ mod tests {
 }
 
 procedure main(void) {
-    print(first__count_i());
+    write_output(first__count_i());
+    write_output(\"\\n\");
     return;
 }
 ";
@@ -496,7 +497,7 @@ procedure main(void) {
         // A built-in procedure's result is the whole value of a statement
         // (R37), and the old status built-in names its replacement.
         let misused = "procedure main(void) {
-    print(read_chunk(standard_input()) == read_chunk(standard_input()));
+    write_output(read_chunk(standard_input()) == read_chunk(standard_input()));
     set_exit_status(1);
     return;
 }
@@ -510,10 +511,10 @@ procedure main(void) {
     variable b__byte := to_byte(\"a\");
     variable c__bits8 := 0x1;
     variable n__count_i range 0 to 255 := to_count(b__byte);
-    print(b__byte == to_byte(n__count_i));
-    print(b__byte + b__byte);
-    print(b__byte == c__bits8);
-    print(b__byte == \"a\");
+    write_output(b__byte == to_byte(n__count_i));
+    write_output(b__byte + b__byte);
+    write_output(b__byte == c__bits8);
+    write_output(b__byte == \"a\");
     c__bits8 := b__byte;
     b__byte := 1;
     return;

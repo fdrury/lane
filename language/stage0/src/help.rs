@@ -255,6 +255,13 @@ TWO RULES THAT SHAPE EVERY BLOCK
   list with one item per line.
   Text escapes are \\ \" \n \t \r \a \b \e \f \v (L0103).
 
+  Output is written exactly as given, and a hole shows a value in text:
+      write_output("Flew {distance__kilometres_i} km\n");
+  A hole holds one name or field path, never an expression (L0115). It
+  shows a whole number in decimal, a character, or text without its
+  padding; other kinds will need a format (L0860). `{{` and `}}` write
+  braces. There is no `print` (L0862).
+
   No hidden changes. A line changes only what it assigns: a change is
   always written `x := ...;`. Methods never change their receiver, so
   collections are updated by assignment too (L0809):
@@ -311,7 +318,7 @@ RESULTS THAT MAY HAVE FAILED: OUTCOMES
               leave context_line;
           }
       } end context_line
-  An outcome can't be compared, printed, tested with `is null`, or
+  An outcome can't be compared, written, tested with `is null`, or
   ignored: what happened is always handled.
 
 POSITIONS: ANCHORED INDICES
@@ -448,7 +455,7 @@ pub fn preheat() -> ExitCode {
 
     // 3. The virtual machine.
     let mut out = Vec::new();
-    let src = "procedure preheat(void) {\n    print(6 * 7);\n    return;\n}\n";
+    let src = "constant SIX__COUNT_I := 6;\nconstant SEVEN__COUNT_I := 7;\nprocedure preheat(void) {\n    constant ANSWER__COUNT_I := SIX__COUNT_I * SEVEN__COUNT_I;\n    write_output(\"{ANSWER__COUNT_I}\\n\");\n    return;\n}\n";
     match crate::run_source(src, "preheat", PathBuf::from("."), &mut out) {
         Ok(_) if out == b"42\n" => {
             ok("The Lane virtual machine runs programs (this is how `lane run` works today).")

@@ -582,6 +582,9 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::Null
         | ExprKind::First
         | ExprKind::Restarts(_) => {}
+        ExprKind::Holes { parts, .. } => {
+            HolePart::values_mut(parts).for_each(|h| apply_expr(h, at))
+        }
         ExprKind::Index { indices, .. } => indices.iter_mut().for_each(|i| apply_expr(i, at)),
         ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| apply_expr(a, at)),
         ExprKind::Element { base, indices } => {
@@ -2362,6 +2365,13 @@ impl UnitChecker {
         match &e.kind {
             ExprKind::Int(_) | ExprKind::Decimal(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
+            // A hole shows its value as it is: no unit to check (LN-253).
+            ExprKind::Holes { parts, .. } => {
+                for h in HolePart::values(parts) {
+                    self.expr(h);
+                }
+                U::Skip
+            }
             ExprKind::Name(n) => self.name_u(&n.norm),
             ExprKind::Index { base, indices } => {
                 if let Some((CollKind::Map, key, value)) = self.collection(&base.norm) {
@@ -3031,6 +3041,21 @@ pub fn show(e: &Expr) -> String {
         ExprKind::Bits(v) => crate::lexer::show_hex(*v),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Str(s) => format!("{s:?}"),
+        ExprKind::Holes { parts, .. } => {
+            let mut out = String::from("\"");
+            for p in parts {
+                match p {
+                    HolePart::Text(t) => {
+                        let quoted = format!("{t:?}");
+                        let inner = &quoted[1..quoted.len() - 1];
+                        out.push_str(&inner.replace('{', "{{").replace('}', "}}"));
+                    }
+                    HolePart::Value(v) => out.push_str(&format!("{{{}}}", show(v))),
+                }
+            }
+            out.push('"');
+            out
+        }
         ExprKind::Null => "null".into(),
         ExprKind::Name(n) => n.text.clone(),
         ExprKind::Index { base, indices: ix } => format!("{}{}", base.text, indices(ix)),

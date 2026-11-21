@@ -31,13 +31,14 @@ procedure main(void) {
     // A runway is never longer than it says.
     variable runway__metres_i range ? := RUNWAY__FEET_I.round_toward_negative();
     // 222.24 km.
-    print(leg__kilometres_i);
+    write_output("{leg__kilometres_i}\n");
     // 123.47 m/s.
-    print(cruise__metres_per_second_i);
+    write_output("{cruise__metres_per_second_i}\n");
     // The nautical miles convert exactly into the metres parameter; the
     // 30.1 minutes round up.
-    print(flight_time__minutes_i(LEG__NAUTICAL_MILES_I, cruise__metres_per_second_i));
+    write_output(flight_time__minutes_i(LEG__NAUTICAL_MILES_I, cruise__metres_per_second_i));
+    write_output("\n");
     // 2743.2 m.
-    print(runway__metres_i);
+    write_output("{runway__metres_i}\n");
     return;
 }

@@ -112,22 +112,34 @@ function warn__flag(speed__count_i range 0 to 400, flaps__flag, slats__flag) {
 }
 
 procedure t1(void) {
-    print(warn__flag(FAST__COUNT_I, true, false));
+    show(warn__flag(FAST__COUNT_I, true, false));
     return;
 }
 
 procedure t2(void) {
-    print(warn__flag(SLOW__COUNT_I, true, true));
+    show(warn__flag(SLOW__COUNT_I, true, true));
     return;
 }
 
 procedure t3(void) {
-    print(warn__flag(FAST__COUNT_I, false, false));
+    show(warn__flag(FAST__COUNT_I, false, false));
     return;
 }
 
 procedure t4(void) {
-    print(warn__flag(FAST__COUNT_I, false, true));
+    show(warn__flag(FAST__COUNT_I, false, true));
+    return;
+}
+
+// A flag has no default format in a hole (LN-253).
+procedure show(shown__flag) {
+    start context_show if shown__flag {
+        write_output(\"true\\n\");
+        leave context_show;
+    } else {
+        write_output(\"false\\n\");
+        leave context_show;
+    } end context_show
     return;
 }
 ";
@@ -200,14 +212,14 @@ fn coverage_accumulates_across_runs() {
     assert!(json.starts_with("{\"tool\":\"lane taste\""), "{json}");
     assert!(json.contains("\"runs\":4"), "{json}");
     assert!(
-        json.contains("\"summary\":{\"statements\":{\"covered\":9,\"total\":9},\"decisions\":{\"covered\":12,\"total\":12},\"mcdc\":{\"covered\":3,\"total\":3}}"),
+        json.contains("\"summary\":{\"statements\":{\"covered\":15,\"total\":15},\"decisions\":{\"covered\":16,\"total\":16},\"mcdc\":{\"covered\":4,\"total\":4}}"),
         "{json}"
     );
     // Report only, from saved runs, listing only the gaps.
     let (_, report, code) = lane(d, &["taste", "main.lane", "--load", "t1.taste", "--gaps"]);
     assert_eq!(code, 0);
     assert!(
-        report.contains("#####      print(warn__flag(SLOW__COUNT_I, true, true));"),
+        report.contains("#####      show(warn__flag(SLOW__COUNT_I, true, true));"),
         "{report}"
     );
     assert!(!report.contains("LIMIT__COUNT_I := 160"), "{report}");
@@ -232,7 +244,8 @@ fn a_failing_run_keeps_its_exit_code_and_counts_the_failed_check() {
 procedure main(void) {
     variable a__count_i[2] range 0 to 9 := { all 0 };
     variable k__count_i range 0 to 9 := PAST_END__COUNT_I;
-    print(a__count_i[first + k__count_i]);
+    write_output(a__count_i[first + k__count_i]);
+    write_output(\"\\n\");
     return;
 }
 ",
