@@ -173,6 +173,11 @@ pub fn command(args: &[String]) -> ExitCode {
         })
         .collect();
     let (ir, model) = crate::ir::lower_covered(&loaded.program);
+    // The probes are all Taster adds to the IR every engine shares.
+    debug_assert_eq!(
+        ir.without_probes(),
+        crate::ir::lower(&loaded.program).without_probes()
+    );
     let mut hits = Hits::new(&model);
     for f in &o.load {
         match load(f, &model, &files) {

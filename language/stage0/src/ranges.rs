@@ -4762,34 +4762,6 @@ pub fn apply(program: &mut Program, plan: &Plan) {
     crate::walk::walk_items(&mut w, &mut program.items);
 }
 
-/// Take out every audited range check (`--audit-checks`): native code is
-/// the same with or without the audit.
-pub fn strip_audits(program: &mut Program) {
-    struct Strip;
-    impl crate::walk::VisitMut for Strip {
-        fn expr(&mut self, e: &mut Expr) {
-            crate::walk::walk_expr(self, e);
-            if let ExprKind::RangeCheck {
-                value,
-                audit: Some(_),
-                ..
-            } = &mut e.kind
-            {
-                let inner = std::mem::replace(
-                    value.as_mut(),
-                    Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Null,
-                        span: e.span,
-                    },
-                );
-                *e = inner;
-            }
-        }
-    }
-    crate::walk::walk_items(&mut Strip, &mut program.items);
-}
-
 /// `lane ranges`: every whole number's range, declared or calculated (and
 /// where each `?` came from), the width it implies, and every run-time
 /// check, kept or omitted.
