@@ -1842,7 +1842,7 @@ Both implement every built-in separately; a `file_length` error points at differ
 VM fields are looked up by name on every access, and a header comment wrongly says native consumes the VM's IR; cascade suppression is a hard-coded list (`print('é')` reports a wrong argument-count error before the lexer error); compile errors, run-time errors and a program status of 1 all exit 1; dead code and 12 clippy warnings; Taster measures VM instructions, not native code; tests read files outside the crate and skip Linux silently without WSL. Files over 6,000 lines (`check.rs`, `native/codegen.rs`) and functions over 400 lines should be split.
 
 #### LN-359: Prepare the Rust compiler's structure for self-hosting
-- Status: decided in part (owner, 2026-11-20): retire the tree-walker for now; an independent reference interpreter may come later from the spec
+- Status: decided in part (owner, 2026-11-20): retire the tree-walker for now; an independent reference interpreter may come later from the spec. The tree-walker part is fixed (6ab97e1): `--engine tree` is gone, the shared value code is in `value.rs` and `operators.rs`, and every program the tests run on the VM also runs natively where native code supports it (`native/agree.rs`). Open: the arena, interned names, work stacks, and 64-bit bounds
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5, R16
 
