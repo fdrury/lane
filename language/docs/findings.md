@@ -1100,7 +1100,7 @@ different lengths are simply unequal, as in Ada and Rust. Recommended:
 (a).
 
 #### LN-234: Building and converting text
-- Status: decision needed: the owner likes none of `add`, `+` or `to_text`; new options offered (2026-11-25)
+- Status: decided (owner, 2026-11-25): text is built with holes, `line__text := "{line__text}{word__text} ";`, no new operator or method
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.8, 1.9
 - Rules: R85, R92, R113
 
@@ -1121,7 +1121,7 @@ Recommended: (a): every hole names something a reader can find, and no
 call hides in a literal.
 
 #### LN-236: Format words
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): format options are key:value pairs with a numeric base (`base:16`); holes name formats declared in the bakery; the hole syntax for naming a format is open
 - Source: [proposal](proposals/text-formatting-and-programs.md) 2.3, 2.4; related LN-196, LN-137
 - Rules: R25, R63, R103, R105, R108
 
@@ -1166,7 +1166,7 @@ L0836), and a start with no result exits 0. A run-time stop in a development bui
 101, as a Rust panic. Recommended: (a).
 
 #### LN-240: Where command-line arguments are declared
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): a `command` in a recipe, one record parameter; positional arguments are called `positional` (not "operand")
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.2, 4.3; related LN-198, LN-163
 - Rules: R37, R41, R79, R100
 
@@ -1177,7 +1177,7 @@ Recommended: (a): one place per option, one parameter, and every use of
 outside input visible as a field of the command.
 
 #### LN-241: GNU argument conventions in the runtime
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): unambiguous long-option prefixes accepted, as GNU does
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.6
 - Rules: R72
 
@@ -1188,7 +1188,7 @@ and `argparse` do; (b) exact names only, as `clap` and Go's `flag`.
 Recommended: (a), which the coreutils need.
 
 #### LN-242: Arguments of different shapes
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): one declaration with defaults, nullable fields, queues and choice options
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.7, 4.8
 - Rules: R57, R80, R82, R38
 
@@ -1250,7 +1250,7 @@ say "folder" throughout (`IS_A_FOLDER__FILE_ERROR`); (b) say "directory"
 throughout, as C, Rust, Python, Go, and Ada do. Recommended: (a).
 
 #### LN-248: New reserved words for formats and commands
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): no `as` and no format keywords; option names mean something only inside a format
 - Source: [proposal](proposals/text-formatting-and-programs.md) 6
 - Rules: R27, R93
 
@@ -1889,7 +1889,7 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
 #### LN-207: Bit packing for interface records
-- Status: decision needed (proposal drafted for the owner to iterate on)
+- Status: decided (owner, 2026-11-25): option C with LN-274 to LN-279
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
 - Proposal: [bit-packing.md](proposals/bit-packing.md); decisions LN-273 to LN-279
@@ -1914,7 +1914,7 @@ later for layouts that depend on values (IPv4 options). Recommended:
 (c), with views deferred.
 
 #### LN-274: How byte order and bit numbering are spelled and paired
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): byte order and bit numbering both stated on every layout; all four combinations allowed
 - Source: [proposal](proposals/bit-packing.md) 4.1, 4.2, 4.4; related LN-207
 - Rules: R27, R93, R96
 
@@ -1928,7 +1928,7 @@ keywords; (d) one word per pair. No project default and never the
 target's order. Recommended: (a).
 
 #### LN-275: DBC Motorola start bits and mixed-order frames
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): Lane's own positions; a DBC importer converts; `lane layout` shows DBC numbering; mixed-order frames refused until needed
 - Source: [proposal](proposals/bit-packing.md) 4.3, 4.4; related LN-207
 - Rules: R84, R99
 
@@ -1942,7 +1942,7 @@ allow a per-field order whose positions count in its own numbering.
 Recommended: (a), and refuse mixed frames until a real one needs them.
 
 #### LN-276: Raw values with no meaning when decoding
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): every raw pattern must decode (a value, a member, or `null`), checked when compiling
 - Source: [proposal](proposals/bit-packing.md) 3.3 (cover check); related LN-207, LN-018
 - Rules: R38, R82, R100
 
@@ -1954,7 +1954,7 @@ outcome naming the field that failed. Also: how a number's "not
 available" code (DBC's 0xFFF) is written on its line. Recommended: (a).
 
 #### LN-277: Signedness, scale and offset of packed fields
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): scale through the unit; `offset` only for a bias; two's complement named on a signed field
 - Source: [proposal](proposals/bit-packing.md) 3.1, 3.3; related LN-207, LN-070
 - Rules: R25, R27, R101, R103
 
@@ -1980,7 +1980,7 @@ separate form for must-be-zero bits that `decoded` checks. Also: SVD's
 "preserve when written" for registers. Recommended: (a).
 
 #### LN-279: The conversion built-ins, the frame's shape, and arrays
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use
 - Source: [proposal](proposals/bit-packing.md) 3.4, 3.5; related LN-207, LN-301, LN-035
 - Rules: R16, R56, R80, R122
 
