@@ -288,7 +288,7 @@ have emptied the file before `-a` was read, a real bug. Proposed:
 read (definite assignment, as in Ada, Java and Rust).
 
 #### LN-015: Effects: reading the outside world
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): functions stay pure; every outside-world built-in, reads included, is procedure-only
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19 and OQ (from the AoC 2015 samples); AoC 2015 finding 21; coreutils finding 2
 - Rules: R37, R53, R72; L0622
 
@@ -388,7 +388,7 @@ storage class, never folded, proved over its whole declared range, with
 A2L generated from recipes.
 
 #### LN-025: Floating-point rules
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): an opt-in float profile: binary32 and binary64, no infinity, comparisons only through `compare`
 - Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
 - Rules: R59, R60
 
@@ -419,7 +419,7 @@ its rounding after the value, never converts into a set item or map
 key, and is listed by `lane units`.
 
 #### LN-028: Angles and wrapping arithmetic
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a wrapping range type for angles and timers
 - Source: review 11-18 #14; safety scorecard 14; notes OQ 12
 - Rules: R18, R63
 
@@ -456,7 +456,7 @@ is no null default now. The 71 defaults in the AoC days became guards
 and outcomes, which exposed four silent bugs.
 
 #### LN-032: `add` on a full collection has no outcome
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): `add` needs a proof of room, as an index does; no outcome
 - Source: safety risk 1, next 1; certification D3
 - Rules: R38, R92
 
@@ -465,7 +465,7 @@ certified build with no run-time checks (D3) needs either an outcome
 (`full`) or a proof that the collection has room.
 
 #### LN-033: Sorted collections: keys, equal items, timing
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): exact keys only; a heap later; timing documented by capacity; docs advise how to key on values that carry error
 - Source: safety risk 7
 - Rules: R17, R24, R88, R92, R103
 
@@ -760,7 +760,7 @@ built, and its syntax, like that of array operations, isn't settled.
 - Rules: R4, R96
 
 #### LN-070: Domain types, quantity kinds and declared operations
-- Status: decision needed
+- Status: wontfix (owner, 2026-11-26): telling apart quantities that share a unit is the developer's job, through naming
 - Source: notes OQ 13b, R4 status, 13.7
 - Rules: R4
 
@@ -784,7 +784,7 @@ restricted, reported built-in that hands an address to a register.
 Tasks, channels and protected objects are proposed, not designed.
 
 #### LN-073: Conflicts between libraries' recipes
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): two recipes defining one unit differently are a compile error naming both, resolved as LN-470
 - Source: notes OQ 26
 - Rules: R26, R96
 
@@ -796,7 +796,7 @@ Tasks, channels and protected objects are proposed, not designed.
 Notes 10.1: declaration order only (one spelling, as Fortran; the names a check, as in xarray and Ada), no name on a one-dimensional array, and arguments matched by name and order. Remaining: LN-371 to LN-373.
 
 #### LN-075: Complexity limits
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): complexity limits by lint, thresholds set in the bakery later
 - Source: notes R41 status
 - Rules: R41
 
@@ -972,7 +972,7 @@ compiled against, with the bakery pinning each module's version so two
 programs can't see different definitions.
 
 #### LN-201: Effects: functions must not read the outside world
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): functions stay pure; every outside-world built-in, reads included, is procedure-only
 - Source: owner question about LN-015, 2026-11-20
 - Rules: R37, R53
 
