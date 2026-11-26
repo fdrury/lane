@@ -94,7 +94,7 @@ every constant, as now.
 Recommendation: (a). A reader can then tell "known when compiling" from
 the case alone, and it is one rule. Cost: a rewrite of every file.
 Medium risk.
-Answer: ____
+Answer: A. Do we need runtime constants or can we do without?
 
 **LN-004. A parameter or local with the same name as a module constant.**
 Names are case-insensitive, so `TOTAL__TEASPOONS_I` and
@@ -108,7 +108,7 @@ Options: (a) keep the error. (b) let parameters and locals shadow module
 constants.
 Recommendation: (a). Hiding a name is what MISRA forbids, and with LN-003
 (a) the case rule makes a clash rarer. The reference card lists it.
-Answer: ____
+Answer: A
 
 **LN-005 with LN-193. Where the "nullable" marker goes, and what it
 marks.**
@@ -124,7 +124,7 @@ items. Text, as its own type, may be nullable as a whole. (b) keep both
 spellings.
 Recommendation: (a). One suffix, one meaning. Medium risk: rewrites every
 nullable name.
-Answer: ____
+Answer: A
 
 **LN-317. The literal `1` takes whatever unit is around it.**
 `d__metres_i + 1` adds one metre. Change the unit to feet and the
@@ -141,7 +141,7 @@ carries a name (`1__count_i`). (b) only `0` takes any unit, and `1` takes
 only `count`, as the register proposed. (c) keep today's rule.
 Recommendation: (a). It is explicit, it is your lean, and it removes the
 Kennedy-class error. Cost: every `+ 1` and `- 1` changes. Medium risk.
-Answer: ____
+Answer: A
 
 **LN-011. `count` holds indices, positions, lengths, IDs and sentinels.**
 Options: (a) one `count` unit (as decided in LN-471), nullable results
@@ -150,7 +150,7 @@ instead of `-1` sentinels, and the sentinel lint you already decided
 Recommendation: (a). A second unit doubles the conversions between the two,
 and the lint covers the sentinel bug. Revisit after the showcase
 programs.
-Answer: ____
+Answer: B. Is "count" still the right word?
 
 **LN-310. Types come from names, which rules out abstraction.**
 You decided names carry type and unit (LN-002). The review asks to revisit
@@ -161,7 +161,7 @@ in recipes later as an addition (LN-370, LN-070). (b) reopen LN-002 now.
 Recommendation: (a). Named ranges can be added without breaking any
 program. Reopening now would delay everything else in this sheet. This is
 the one entry where a different answer reshapes the language.
-Answer: ____
+Answer: A. Unless you can make a strong case for changing this - I will give you one chance.
 
 ### Group 2. Operators, keywords, punctuation
 
@@ -178,7 +178,7 @@ Recommendation: (a) for the two renames, and (c) for the module dot.
 `::` changes every import use for little gain, and a module name never
 looks like a method. Decide together with text (LN-231), which fixes what
 `.size()` means. Medium risk: touches every file.
-Answer: ____
+Answer: A
 
 **LN-007. Keywords with more than one meaning.**
 `start`, `gives`, `all`, `each`, `for`, `null` and `not` each have more
@@ -188,7 +188,7 @@ Options: (a) fix three things now: drop `out`, write that `not` binds
 tighter than `and` and `or`, and give `all` one meaning (see LN-010). Leave
 the rest to your keyword review. (b) wait for the review.
 Recommendation: (a). The three are cheap and certain.
-Answer: ____
+Answer: No binding tightness - brackets required everywhere. After this could you prep the keyword review for me?
 
 **LN-010. Views: `all` means two things, and views have aliasing and
 timing questions.**
@@ -200,7 +200,7 @@ Options: (a) `for rest` for "to the end", and keep `{ all 0 }` for fills.
 Document aliasing; no strides yet. (b) keep.
 Recommendation: (a). One meaning per word (R27). Bit layouts use the same
 form (`bits[first + 15 for rest]`).
-Answer: ____
+Answer: Could we be closer to MATLAB? E.g. data[6..end]
 
 **LN-039. Parentheses around a comparison inside `and` and `or`.**
 ```
@@ -215,7 +215,7 @@ error (one way). (b) keep them.
 Recommendation: (a). It saves width against the 90-column limit
 (LN-374), and the rule is universal. Medium risk: it is a principle, so
 you may say no.
-Answer: ____
+Answer: B
 
 **LN-144. `xor`, `==` and `!=` on flags (certification D2).**
 `xor` on flags is refused today, though the notes allow it.
@@ -223,7 +223,7 @@ Options: (a) `xor` works on flags. `==` and `!=` between flags count as
 Boolean operators for coverage. A comparison with `true` or `false` is an
 error. (b) `xor` only. (c) as now.
 Recommendation: (a), the certification notes' own choice.
-Answer: ____
+Answer: I need a longer explanation.
 
 ### Group 3. Control flow and choices
 
@@ -240,13 +240,13 @@ Options: (a) as above: `compare` becomes a third head beside `if`,
 `for` and `on`. (b) fold it into `on`.
 Recommendation: (a), the register's own proposal. Three heads stay easy to
 teach.
-Answer: ____
+Answer: A
 
 **LN-009. The dispatch-header form (arms on the `start` line).**
 Your earlier alternative to arms inside the braces. Decide it or retire
 it.
 Recommendation: retire it. `on` with arms is one way, and it is built.
-Answer: ____
+Answer: I need a longer description (maybe example code).
 
 **LN-300. Order on choices for `minimum` and `maximum`.**
 Nine coreutils each declare the same `worse__...` helper to combine two
@@ -255,7 +255,7 @@ Options: (a) `minimum`, `maximum` and `<` on two members of one choice, by
 member order, listed best to worst on purpose. (b) keep choices
 unordered. (c) a library function per status.
 Recommendation: (a). Sets already sort choices (R88), so the order exists.
-Answer: ____
+Answer: I don't get it.
 
 **LN-012. A bound on restarting contexts.**
 A loop with no variant hung on bad input (2016 day 10). `.restarts()` can
@@ -273,14 +273,14 @@ Options: (a) every `restart` must decrease a declared variant, and
 same, for development builds only as a warning.
 Recommendation: (a). It matches certification D7. The proof-line spelling
 above is my guess; you settle it when the grammar change is built.
-Answer: ____
+Answer: B. I am not familiar with the term "variant". Can you expand or provide alternatives? I suppose if this is the term SPARK uses, we should consider it.
 
 **LN-065. Bounded recursion syntax.**
 Lane forbids recursion (R5), and recursive grammars become hand-written
 stack machines (LN-456).
 Recommendation: defer. If recursion is ever allowed, write its bound on a
 proof line (`-- recursion at most 64;`) so it needs no new keyword.
-Answer: ____
+Answer: I thought we already agreed recurssion was allowed with an explicit limit?
 
 ### Group 4. Text and formatting
 
@@ -316,7 +316,7 @@ shaped it in discussion):
 Recommendation: (a) throughout. Medium risk: this rewrites text in every
 file and changes what `==` means on text. It is the biggest single change
 in the sheet.
-Answer: ____
+Answer: 230: A, 231: Irrelevant after 230? 232: A. with --proven would we want to use outcomes in that case? 233: A, 234: I don't love any of these. 205: Agreed. 189: Agreed.
 
 **LN-170. UTF-8 and multibyte text.**
 Text is 7-bit ASCII; tools see bytes. It blocks `wc -m` and `cut -c`.
@@ -324,7 +324,7 @@ Options: (a) keep ASCII text and bytes now; decide characters after the new
 text type exists. (b) make text UTF-8 now.
 Recommendation: (a). The text type changes first; UTF-8 adds a second
 meaning to "length" and should wait for it. Bytes already hold UTF-8 data.
-Answer: ____
+Answer: A but that's decided now so we should start designing.
 
 **LN-196, 236, 248. Formatting text, its words, and the new reserved
 words.**
@@ -344,7 +344,7 @@ Options:
   command keywords. Recommend (a). `as` is read correctly by Rust and
   Python readers. Say (b) if you dislike the Rust cast meaning. Medium
   risk: reserved words cannot be used as type names later.
-Answer: ____
+Answer: Maybe no word, just key value pairs e.g. grouped:true width:5. Formatter should force an order (and help correct it).
 
 **LN-292. Should `write_output` keep its whole-number form?**
 ```
@@ -357,7 +357,7 @@ computed numbers.
 Recommendation: (a). One way to write a number. It is mechanical: about 55
 sites in Advent of Code and 230 in the test programs. Medium risk only
 because of the count.
-Answer: ____
+Answer: A
 
 ### Group 5. Program start, arguments, files, bakery
 
@@ -383,7 +383,7 @@ Options and recommendations:
   GNU's words. (b) each program writes its own. Recommend (a).
 - LN-163: retire `argument_count()` and `argument(k)` once commands exist,
   except for programs that read words raw (a text queue operand).
-Answer: ____
+Answer: What other options for "operand"? How is it different from option? 240:A, 241:A, 242: I don't understand. 243: I don't understand. 163: I don't understand.
 
 **LN-166. Writing to standard output and standard error, and a failed
 write.**
@@ -394,7 +394,7 @@ every engine exits 1, quietly, as GNU tools do. (b) a native program
 exits 70 like a run-time stop.
 Recommendation: (a). It matches what users of `head` and `yes` expect, and
 the VM and native code then agree.
-Answer: ____
+Answer: A
 
 **LN-167, 168, 245. Files.**
 File numbers are plain whole numbers a program could forge. Paths are
@@ -404,7 +404,7 @@ one path base, the current folder. Keep mode 0666 less the umask for new
 files. (b) keep plain numbers.
 Recommendation: (a). The handle cannot be forged, and it matches Ada's
 `File_Type`.
-Answer: ____
+Answer: A
 
 **LN-169, 247. The current folder, and "folder" or "directory".**
 On Windows `current_folder()` is UTF-8 but `open_file` reads the ANSI code
@@ -416,7 +416,7 @@ Recommendation: (a) for the paths. For the word, I would choose (b):
 every language and every reader says "directory", and `IS_A_DIRECTORY` is
 what GNU prints. The register recommends "folder". Your call; it renames
 a few members.
-Answer: ____
+Answer: Your recommendation.
 
 **LN-333. One policy for malformed input.**
 12 files report "malformed line N", 17 return silently with exit 0.
@@ -424,7 +424,7 @@ Options: (a) one shared line reader, a failure status, and CRLF accepted
 (one trailing CR removed). (b) leave as it is.
 Recommendation: defer. Advent of Code and coreutils are paused (LN-472),
 so nothing is blocked. Decide when they restart.
-Answer: ____
+Answer: A. Could be a library?
 
 **LN-181, 184. Input larger than static memory.**
 `sort` holds 16 MiB; beyond it, a stop. R5 forbids a heap.
@@ -432,7 +432,7 @@ Options: (a) keep R5: every tool declares its limit, and an external
 merge sort is a library task later. (b) allow a growable buffer.
 Recommendation: (a), and defer the library. Growing memory defeats the
 static-memory claim.
-Answer: ____
+Answer: A
 
 **LN-249. The bakery syntax (open; waits for you).**
 You do not like it. It holds formats (LN-237), version pins (LN-200,
@@ -442,7 +442,7 @@ Options: (a) one redesign session now, before more is added. I draft a
 short proposal from what the decided items need. (b) later.
 Recommendation: (a). It blocks formats, array limits and the reference
 card.
-Answer: ____
+Answer: A
 
 ### Group 6. Bit packing and encodings
 
@@ -475,7 +475,7 @@ All follow the proposal; I recommend (a) on each.
   declared once in the bakery. Take (a) now.
 - LN-207: answered by LN-273 (option C).
 One note: LN-010's `for rest` replaces `for all` in these examples.
-Answer: ____
+Answer: Seems like the encoding should be one comma per line. 274: I don't get it. 275: I don't understand the implications. 276: Need more context. 277: What is DBC? 278: A with a special word or syntax for unused bits? 279: Might need to see an example of each. 207: If you say so.
 
 **LN-301. The syntax of an encoding, beyond exit codes.**
 ```
@@ -487,7 +487,7 @@ boundary, each with its own declared range; named values in recipes later.
 (b) move boundaries to the bakery or an interface now.
 Recommendation: (a). It is built, and bit packing uses the same shape. It
 depends on LN-249: if the bakery is redesigned, the word order may move.
-Answer: ____
+Answer: I need more context. Maybe code samples?
 
 ### Group 7. Data, memory, arithmetic
 
@@ -504,7 +504,7 @@ outcome (`full`). (c) keep the stop.
 Recommendation: (a). It is how ranges and indices work already, and it adds
 no outcome form. Medium risk: every `add` needs its guard in a proven
 build.
-Answer: ____
+Answer: A
 
 **LN-025. Floating-point rules.**
 You decided: no NaN, nearest-even, no fused multiply-add, no
@@ -515,14 +515,14 @@ absent as division by zero is), and `compare` only (R17). (b) allow
 infinity.
 Recommendation: (a). It finishes your decision, and a PID or Kalman
 showcase needs floats or fixed point (LN-108 is not built). Medium risk.
-Answer: ____
+Answer: A
 
 **LN-033. Sorted collections.**
 Options: (a) exact keys only (no error-carrying keys); a separate heap
 later; timing stated in the docs as a function of capacity. (b) allow
 error-carrying keys with `compare`.
 Recommendation: (a).
-Answer: ____
+Answer: Exact keys only. In the docs should we have a recommendation for folks that think they need keys with error?
 
 **LN-034. Array parameters of any length.**
 `f(data[])` proofs depend on the call sites.
@@ -530,7 +530,7 @@ Options: (a) a certified build requires a maximum length on a `requires`
 line. (b) none.
 Recommendation: (a), for `--proven` builds only. Development builds stay
 as they are.
-Answer: ____
+Answer: I may need more details here.
 
 **LN-058. A local shaped like an argument.**
 2016 day 8's screen is always 6 by 50; day 16 builds a 35-million
@@ -538,7 +538,7 @@ character array. Needs a way to declare a local as a copy of a parameter's
 shape, and to state an array result's size.
 Recommendation: defer. The showcase queue uses fixed sizes. Decide when
 Advent of Code resumes.
-Answer: ____
+Answer: I need more details.
 
 **LN-028. Wrapping arithmetic for angles and timers.**
 Wrapping bit patterns exist for hashes only.
@@ -546,12 +546,12 @@ Options: (a) a wrapping range type. (b) bit patterns for timers and a
 normalised range for angles, documented.
 Recommendation: defer, and use (b) in the meantime. It will be needed for
 real control code.
-Answer: ____
+Answer: A
 
 **LN-066. Bounded fractions (`_r`).**
 Recommendation: defer. Nobody needs it; fixed point (`_q`, LN-108) comes
 first.
-Answer: ____
+Answer: Please expand.
 
 ### Group 8. Recipes, libraries, limits
 
@@ -560,21 +560,21 @@ Options: (a) keep both words: module is one `.lane` and `.liner` pair;
 library is a published set of modules; a library's own name must not
 contain `lib` or `library`. (b) one word.
 Recommendation: (a). The two things differ, and `use lib` stays.
-Answer: ____
+Answer: I'd rather just have one if that's workable.
 
 **LN-073. Two libraries whose recipes conflict.**
 The register gives no options. My proposal: two recipes that define the
 same unit or conversion differently are a compile error that names both,
 resolved by pinning versions or renaming with `as`, as for LN-470.
 Recommendation: yes. It matches LN-470, which you decided.
-Answer: ____
+Answer: yes
 
 **LN-075. Complexity limits.**
 Options: (a) HIS-style limits on nesting, complexity and size, enforced by
 a lint, with thresholds set in the bakery. (b) none.
 Recommendation: (a), thresholds later. LN-474 already fixes how nesting
 counts.
-Answer: ____
+Answer: A
 
 **LN-067 with LN-069. Units with SI prefixes, and units of intermediate
 results.**
@@ -583,17 +583,17 @@ Recommendation: for prefixes, declare each prefixed unit in a recipe
 (`unit kilometres equals 1000 * metres;`, your LN-390 form), with no
 automatic prefixes, so each one is visible and reported. For LN-069:
 restate it, or close it.
-Answer: ____
+Answer: I don't understand.
 
 **LN-068. Syntax for array operations, variants and test doubles.**
 Recommendation: defer. Nothing in the showcase queue needs it.
-Answer: ____
+Answer: We could work on this in chat. My only concern with deferring is that the design could change how we do something else.
 
 **LN-070. Domain types, quantity kinds and declared operations.**
 Torque and energy share a dimension and cannot be told apart.
 Recommendation: defer, and design it together with named ranges (LN-310 (a),
 LN-370). It is an addition, so it breaks nothing.
-Answer: ____
+Answer: I don't think we need to design against this. This is on the developer.
 
 ### Group 9. Proof, effects, hardware
 
@@ -605,7 +605,7 @@ included. User effect functions callable only from procedures come later.
 (b) keep as is.
 Recommendation: (a). It is how the newer file built-ins already work
 (L0622). Medium risk: a few programs move a read into a procedure.
-Answer: ____
+Answer: Do we need to differentiate between functions and procedures? If yes then A.
 
 **LN-017 with LN-018. Escape hatches for proof, and validating outside
 values.**
@@ -622,31 +622,31 @@ high), now; per-variable predicates and `assume ... because "..."` after
 the prover exists. (b) all three now.
 Recommendation: (a). `assume` is a safety risk; it should wait until there
 is a prover to report it against. The syntax above is only a sketch.
-Answer: ____
+Answer: I like the general idea here but don't understand what you want me to choose between.
 
 **LN-016. Frame contracts (`global`, `depends`).**
 Recommendation: defer until the prover exists (LN-080). Needed for modular
 proofs.
-Answer: ____
+Answer: Need more info.
 
 **LN-024. A `calibration` storage class.**
 Recommendation: defer. It is an addition for automotive tuning (A2L).
-Answer: ____
+Answer: May as well build now?
 
 **LN-026. Frozen widths and atomic access.**
 Recommendation: defer. Add with the layout report.
-Answer: ____
+Answer: May as well build now?
 
 **LN-071. Hardware addresses without pointers (DMA).**
 Recommendation: defer.
-Answer: ____
+Answer: May as well build now?
 
 **LN-072. Concurrency and timing architecture.**
 Tasks, channels and protected objects are proposed, not designed.
 Recommendation: defer, but not past the first showcase. It is the largest
 language gap for real ECU code. It adds keywords, so settle the reserved
 words (LN-248) with it in mind.
-Answer: ____
+Answer: Get started on this.
 
 ### Group 10. Certification process
 
@@ -661,7 +661,7 @@ All six follow the certification notes. `CERT` approves them.
 | LN-150 | Contracts in certified builds | (a) proof obligations only, no code. |
 | LN-151 | Packaging the qualified tools | (b) a second small executable in the same download. |
 
-Answer: ____
+Answer: Tough to sign off on w/o multiple options.
 
 ---
 

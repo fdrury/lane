@@ -167,7 +167,7 @@ it; unit-first naming with an optional type word; or the collection kind
 in the declaration word.
 
 #### LN-003: One case rule
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): UPPER only for compile-time constants; run-time constants and record variables are lower case; types keep a capital first letter. Open: whether run-time constants are kept at all, and their keyword
 - Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
 - Rules: R28, R31, R79, R93
 
@@ -177,7 +177,7 @@ reads like a compile-time constant, while a for-each item is lower case.
 Proposed: UPPER for fixed values, everything else lower.
 
 #### LN-004: Case-insensitive names clash
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep the error; no shadowing
 - Source: AoC 2015 findings 18, 27, 35; AoC 2016 findings 45, 51, pain point 5, and its findings' introduction; notes OQ (from the AoC 2015 samples); procedure results (LN-252: `cat`'s `copied__exit_status_i` and its caller's variable)
 - Rules: R28, R73, R97; L0410, L0604, L0607
 
@@ -189,7 +189,7 @@ To decide: let parameters and locals shadow module constants, or keep
 the error.
 
 #### LN-005: Nullable markers and null mechanisms
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): one nullable marker, always last after the representation letter; on an array or collection it marks the items
 - Source: learnability (`_ni` and `_n`, three null mechanisms, simplification 3); safety risk 1
 - Rules: R82, R91, R94
 
@@ -199,7 +199,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): `.length` and `.size()` become `.capacity()` and `.used()`; the module separator to confirm (`::` or keep `.`)
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -209,7 +209,7 @@ parentheses. Proposed: `.capacity()` and `.used()`, and `::` for
 modules.
 
 #### LN-007: Keywords with more than one meaning
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): no binding order for `not` either: parentheses whenever `not` is combined with `and` or `or`. The rest goes to the keyword review
 - Source: review 11-18 other; learnability (words with several roles, stale notes)
 - Rules: R27, R93
 
@@ -218,7 +218,7 @@ than one role, against R27. `out` is still a lexer keyword. `not a and b`
 relies on an order nobody wrote.
 
 #### LN-008: `compare`'s syntax is open, and it isn't built
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): `compare` is a third head beside `if`, `for` and `on`
 - Source: notes R20 status, OQ 6, 13.7; learnability (two dispatch shapes, simplification 6)
 - Rules: R17, R20, R81
 
@@ -246,7 +246,7 @@ that depends on text content (against R21), and a column view would
 need a stride.
 
 #### LN-011: `count` is overloaded
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): add an `index` unit so positions and lengths cannot mix; nullable results replace sentinels. Open: whether `count` is the right word
 - Source: learnability ("`count` is overloaded", simplification 8)
 - Rules: R44, R99
 
@@ -255,7 +255,7 @@ need a stride.
 results instead of sentinels.
 
 #### LN-012: A bound on restarting contexts
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): every restart decreases a declared bound; an error in proven builds, a warning in development builds. Open: the word ("variant")
 - Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
 - Rules: R7, R77
 
@@ -517,7 +517,7 @@ qualified core) or a hand copy. R16 stands: the language provides
 fixed-capacity building blocks.
 
 #### LN-039: Parentheses around comparisons inside `and` and `or`
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep the parentheses around comparisons inside `and` and `or`
 - Source: review 11-18 other; notes OQ 8
 - Rules: R14
 
@@ -723,7 +723,7 @@ Division that can leave a remainder names its rounding, as a conversion
 does. To be built.
 
 #### LN-065: Bounded recursion syntax
-- Status: decision needed
+- Status: decided in principle (owner, 2026-11-25): recursion allowed with an explicit maximum depth on a proof line, so stack size stays known; syntax to settle
 - Source: notes OQ 0a, 0d
 - Rules: R5
 
@@ -883,7 +883,7 @@ When an input file is missing, the two engines report L1008 at different
 columns. The message is otherwise the same. This was already so before.
 
 #### LN-193: `_n` means different things by shape
-- Status: decision needed
+- Status: decided via LN-005 (owner, 2026-11-25)
 - Source: rounding build (bc08b3c)
 - Rules: R82
 
@@ -1566,7 +1566,7 @@ different things in different projects. `echo -e` reading backslashes in
 its *input* is the tool's own job, separate from Lane's literals.
 
 #### LN-310: Types from names rule out abstraction
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep names carrying type and unit (LN-002); named ranges and domain types come later as additions
 - Source: language-design review (literature), 2026-11-20
 - Rules: R1, R16, R70; related LN-002
 
@@ -1615,7 +1615,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 `x[ctx.restarts()]` (61) and `x[first + ctx.restarts()]` (23); `x++`, `x += 1` and `x := x + 1`; four ways to prove presence; `argument(k)` takes a bare position. Recommendation: an `index` unit per array and one spelling for the restart anchor.
 
 #### LN-317: The literal `1` and `++` depend on the unit's scale
-- Status: decision needed: the owner wants a literal in an expression to carry its kind (`1__count_i` was suggested), but feels `count` needn't be a unit, more like C's loop variable `i`; to settle how a unit-less whole number is named
+- Status: decided (owner, 2026-11-25): only `0` is unitless; every other literal in an expression carries its name, e.g. `1__count_i`
 - Source: language-design review (literature), 2026-11-20
 - Rules: R4, R108
 
