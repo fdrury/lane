@@ -777,11 +777,163 @@ DMA buffers need an address. Proposed: statically placed buffers, and one
 restricted, reported built-in that hands an address to a register.
 
 #### LN-072: Concurrency and timing architecture
-- Status: decision needed
-- Source: notes OQ 23, R53 status, 11.1
+- Status: open (owner, 2026-11-26: "get started on this"): the proposal is written; its decisions are LN-500 to LN-512
+- Source: notes OQ 23, R53 status, 11.1; decision sheet group 9
 - Rules: R53
+- Proposal: [concurrency-and-timing.md](proposals/concurrency-and-timing.md); decisions LN-500 to LN-512
 
-Tasks, channels and protected objects are proposed, not designed.
+Tasks, channels and protected objects were proposed, not designed. The
+proposal makes each task a step procedure called once per release,
+declared in the bakery, connected by shared values (one writer, logical
+execution time) and channels, with computed priorities, no blocking, and
+WCET and response times reported by `lane timing`.
+
+#### LN-500: How a task is written
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.2; related LN-072, LN-012
+- Rules: R37, R45, R53
+
+Options: (a) a step: one procedure that takes the task's state and gives
+the new state, called by the runtime once per release; (b) a
+never-ending loop with a wait for the next release at its head, as in
+Ravenscar. Recommended: (a): the state is in the signature, there is no
+never-ending loop to bound (LN-012), nothing in user code waits, WCET is
+one call, and tests call it directly. It changes R53's wording.
+
+#### LN-501: Where tasks are declared
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.3; related LN-249
+- Rules: R34, R45, R48
+
+Options: (a) in the bakery, with release, deadline, budget, wiring and
+core, and no task syntax in `.lane` code; (b) `task` blocks in `.lane`
+files, as Ada; (c) a separate system file. Recommended: (a): timing and
+wiring are integration choices, as in AUTOSAR and ARINC 653, and it adds
+no keyword to code. To fold into the bakery redesign (LN-249).
+
+#### LN-502: How tasks share data
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.4; related LN-072
+- Rules: R37, R53
+
+Options: (a) shared values (one writer, the latest value) and channels
+(a queue, one receiver), and no protected objects with operations; (b)
+(a) plus protected updates, `x_shared := x_shared.f(args);` run under a
+lock; (c) channels only, as Go. Recommended: (a): every lock lasts one
+copy, so blocking is tiny and deadlock impossible; several writers send
+to the owner instead. (b) can be added later.
+
+#### LN-503: When a shared value is seen
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.5
+- Rules: R53, R110
+
+Options: (a) at once, as Ravenscar; (b) logical execution time for
+shared values (read as at the job's release, published at its deadline),
+channels at once; (c) LET for channels too. Recommended: (b): results
+don't depend on execution times, so the VM, the host and the target
+agree, and a job's inputs never change under it. The cost is up to one
+deadline of latency.
+
+#### LN-504: A full channel
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.4, 4.4
+- Rules: R38, R100, R115
+
+Options: (a) `send` gives an outcome, `SENT__SEND_RESULT` or
+`FULL__SEND_RESULT`, handled by the sender; (b) drop the oldest item and
+count it; (c) prove room from the rates, and `send` gives nothing.
+Recommended: (a): a stopped receiver can always fill a channel, so the
+branch is live validation at a boundary (R100); `lane timing` still
+reports when the rates show room.
+
+#### LN-505: Scheduling
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
+- Rules: R5, R53
+
+Options: (a) fixed priorities, preemptive, only; (b) a static time table
+only; (c) fixed priorities now, a time table as a second policy later,
+with the same step code under both. One core first; then multicore with
+each task on a fixed core and no locks between cores. Recommended: (c).
+
+#### LN-506: Priorities
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.8
+- Rules: R34
+
+Options: (a) computed from deadlines (deadline-monotonic), ties in bakery
+order, interrupts above tasks, listed by `lane timing`; (b) written in
+the bakery; (c) written, with a warning where they differ from (a).
+Recommended: (a): the best fixed order when deadlines are at most
+periods, one less number to get wrong, and still printed for review.
+Ceilings are computed from the wiring in every option.
+
+#### LN-507: Interrupts
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.7; related LN-035, LN-071
+- Rules: R53, R62
+
+Options: (a) every handler is a step declared in the bakery with its
+vector, separation, deadline and budget, and the runtime masks the
+source until the separation passes; (b) (a) plus raw handlers outside
+the runtime (AUTOSAR category 1) that only touch registers. Recommended:
+(a): one kind of handler, always analysed.
+
+#### LN-508: A job that overruns its budget
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 4.4
+- Rules: R38, R53
+
+Options: (a) stop it, keep the task's old state, publish nothing, and
+send a fault to a health step declared in the bakery; (b) let it finish
+and report it late; (c) go to the safe state at once. Recommended: (a):
+other tasks keep their deadlines, every invariant still holds, and the
+health step can still choose (c).
+
+#### LN-509: What time a step reads
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 3.8
+- Rules: R96, R101
+
+Options: (a) only `release_time()`, the logical time of the release;
+(b) `release_time()` and `clock_time()`, the physical clock, with each
+step that reads the clock listed in the coupling report; (c) only the
+clock. The bakery names the time unit, a reading from the recipe.
+Recommended: (b).
+
+#### LN-510: Timing budgets in source
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 4.3
+- Rules: R93, R115; related LN-206
+
+Options: (a) budgets only in the bakery, per task, with every function's
+WCET reported by `lane timing`; (b) also a proof line on a function,
+`-- within LIMIT;`, which adds the reserved word `within`. Recommended:
+(a) now; (b) later, for libraries.
+
+#### LN-511: The runtime
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 7
+- Rules: R15, R52
+
+Options: (a) Lane's own kernel ("Oven"), generated from the bakery and
+written in Lane; (b) an existing RTOS or AUTOSAR OS, with Lane generating
+its configuration; (c) Lane's own kernel first, and AUTOSAR Classic as a
+later target (a step is a runnable). Recommended: (c).
+
+#### LN-512: New reserved words for concurrency
+- Status: decision needed
+- Source: [proposal](proposals/concurrency-and-timing.md) 9; related LN-314, LN-249
+- Rules: R27, R89, R93
+
+Options: (a) `channel` and `shared` in `.lane` source, only as the last
+word of a connection's name, like `queue`; bakery words (`task`,
+`interrupt`, `step`, `initial`, `every`, `separation`, `deadline`,
+`budget`, `vector`, `clock`, `core`) reserved only in the bakery; (b)
+other words (`latest` or `sampled`, `mailbox`); (c) no new source words,
+connections typed as built-in records with their kind only in the
+bakery. Recommended: (a).
 
 #### LN-073: Conflicts between libraries' recipes
 - Status: decided (owner, 2026-11-26): two recipes defining one unit differently are a compile error naming both, resolved as LN-470
