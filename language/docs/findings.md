@@ -46,7 +46,7 @@ numbering, and shows the register ID beside each finding.
 
 ## Summary
 
-Counts by area and status (the per-area rows are as of the register's creation; the total row is current):
+Counts by area and status (the per-area rows are as of the register's creation; the total row is current, with the two reopened entries counted as open):
 
 | Area | IDs | open | decision needed | decided | fixed | wontfix | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|------:|
@@ -59,7 +59,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **149** | **50** | **119** | **97** | **7** | **424** |
+| **Total** | | **147** | **43** | **129** | **110** | **7** | **436** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -2425,7 +2425,7 @@ declared with a maximum length where the start declares them (LN-240),
 checked once at entry as validation (R100).
 
 #### LN-361: A failed write to standard output differs between the VM and native code
-- Status: fixed (@361@): (a), as decided in LN-166: a failed write to standard output, at any write or at the last flush, stops the program with status 1 and writes nothing on every engine: `lane run` (L1022 is never shown), Windows executables (which ignored the failure before), and Linux ones with `SIGPIPE` ignored; with `SIGPIPE` at its default, Linux ends the program by the signal, as GNU tools; tested through a closed pipe on all three
+- Status: fixed (399cd16): (a), as decided in LN-166: a failed write to standard output, at any write or at the last flush, stops the program with status 1 and writes nothing on every engine: `lane run` (L1022 is never shown), Windows executables (which ignored the failure before), and Linux ones with `SIGPIPE` ignored; with `SIGPIPE` at its default, Linux ends the program by the signal, as GNU tools; tested through a closed pipe on all three
 - Source: LN-358 build (exit statuses)
 - Rules: R100
 
@@ -2462,7 +2462,7 @@ array as rows and has no shape for an empty one; native code has every
 length. Fix: every engine carries each dimension's length.
 
 #### LN-372: A function over arrays is written for one set of dimension names
-- Status: fixed (@475@) as decided (owner, 2026-11-21): dimension names in a call use `x is row` (LN-475), so one helper serves `[x, y]` and `[row, column]` arrays
+- Status: fixed (b65a091) as decided (owner, 2026-11-21): dimension names in a call use `x is row` (LN-475), so one helper serves `[x, y]` and `[row, column]` arrays
 - Source: LN-074 build
 - Rules: R16, R56, R75
 
@@ -2497,7 +2497,7 @@ characters (72 of their originals already were), such as
 exists they are left as written.
 
 #### LN-390: A unit conversion writes two expressions side by side
-- Status: fixed (@390@) as decided (owner, 2026-11-21): a conversion is written `unit feet equals 381/1250 * metres;`: the factor is an operand or a fraction of two (`Factor` in `grammar.md`), and `*` starts the units; the old form and `2 - metres` are refused where the `*` belongs; the grammar has no LL(1) conflict left, and `tests/grammar.rs` lists none; every recipe, test, and current document is rewritten
+- Status: fixed (05b448c) as decided (owner, 2026-11-21): a conversion is written `unit feet equals 381/1250 * metres;`: the factor is an operand or a fraction of two (`Factor` in `grammar.md`), and `*` starts the units; the old form and `2 - metres` are refused where the `*` belongs; the grammar has no LL(1) conflict left, and `tests/grammar.rs` lists none; every recipe, test, and current document is rewritten
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R25, R96; related LN-326, LN-370
 
@@ -2560,7 +2560,7 @@ Remaining: the parser decides on one token and checks that the first
 key is a bare name.
 
 #### LN-394: Lists have three rules for a trailing comma
-- Status: fixed (@394@): option (a), as decided (owner, 2026-11-21): a trailing comma before the `)` of parameters or arguments is L0216; `grammar.md` writes both lists `X { "," X }`, which needs no left-factoring
+- Status: fixed (c41d811, 4acfb6f): option (a), as decided (owner, 2026-11-21): a trailing comma before the `)` of parameters or arguments is L0216; `grammar.md` writes both lists `X { "," X }`, which needs no left-factoring
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R26, R42, R80; related LN-326
 
@@ -2590,7 +2590,7 @@ languages may still peek, since they only choose a message), so that
 stage 1 can use the table-driven parser LN-326 recommends.
 
 #### LN-380: Most certain type errors still wait for run time
-- Status: fixed (@380@) as decided (owner, 2026-11-21): it was not enforced (`variable x := 1;` checked); now a value's name with no unit is L0406 (variables, constants, parameters, for-each items, record fields, outcome payloads), so the example no longer checks. No project file had one; two old test programs (`native/testdata`) named their gate and action numbers `__count_i`
+- Status: fixed (b8e3d9c) as decided (owner, 2026-11-21): it was not enforced (`variable x := 1;` checked); now a value's name with no unit is L0406 (variables, constants, parameters, for-each items, record fields, outcome payloads), so the example no longer checks. No project file had one; two old test programs (`native/testdata`) named their gate and action numbers `__count_i`
 - Source: LN-320 build
 - Rules: R100; related LN-320
 
@@ -2651,7 +2651,7 @@ checks and starting values their node and type as they are made, and
 merge the modules' tables.
 
 #### LN-470: Two versions of one library: the compiler refuses, and a vendored copy resolves it
-- Status: decided; documented (@470@): the rule and the developer's three steps (compatible versions; change one dependency's version; vendor a second copy under another directory imported `as` another name) are in design notes 13.3 and `lane explain L0847`, and L0847 says package (LN-473). Not yet checkable: stage 0's bakery pins no package (LN-249), so `use lib` stops at L0847 before two versions can meet; the check comes with pinned packages
+- Status: decided; documented (ba69b55): the rule and the developer's three steps (compatible versions; change one dependency's version; vendor a second copy under another directory imported `as` another name) are in design notes 13.3 and `lane explain L0847`, and L0847 says package (LN-473). Not yet checkable: stage 0's bakery pins no package (LN-249), so `use lib` stops at L0847 before two versions can meet; the check comes with pinned packages
 - Source: owner, 2026-11-21
 - Rules: R26, R119; related LN-313
 
@@ -2680,14 +2680,14 @@ Today a module is one `.lane` and `.liner` pair, and `use lib` names something p
 Proposal: [bakery.md](proposals/bakery.md) 5. Recommended: the one word is **module** (what `use` imports, as today); a dependency is another **project** (a directory with its own bakery and version); "library" is dropped; `use lib` becomes `use pinned`, so the keyword count is unchanged.
 
 #### LN-474: Nesting depth counts nesting, not the length of a chain
-- Status: fixed (@474@): a chain of one operator is one level of nesting (L0120), read in a loop; a 1,000-term sum checks and runs on every engine. Stage 0 still holds a chain as a tree leaning left, so its operators, with those of the chains inside it, are bounded at 10,000 (L0121, `limits::MAX_CHAIN`), and the range checker proves a chain's checks in linear time
+- Status: fixed (4692dbe): a chain of one operator is one level of nesting (L0120), read in a loop; a 1,000-term sum checks and runs on every engine. Stage 0 still holds a chain as a tree leaning left, so its operators, with those of the chains inside it, are bounded at 10,000 (L0121, `limits::MAX_CHAIN`), and the range checker proves a chain's checks in linear time
 - Source: owner, 2026-11-21
 - Rules: R14
 
 A real nesting level (parentheses, blocks) beyond the limit means split the expression into named intermediates. A chain of one associative operator (`a + b + c + …`) is flat, so it should not count as nesting; generated code with a long sum is the case that could need it. Fix the parser to count only real nesting.
 
 #### LN-475: Syntax for mapping dimension names in a call
-- Status: fixed (@475@) as decided (owner, 2026-11-21), the `is` form: `total__count_i(grid__count_i[x is row, y is column])` maps every dimension of an argument to the parameter's names, once each, written in any order; an order other than the array's is a transpose (`Transposed`, IR `Transpose`), natively a view with its dimensions and steps swapped (the callee takes steps), on the VM a copy; a mapping only as an argument, and only with other mappings (L0639); `grammar.md` reads `is` and a name in `NullTest` and later mappings in `Bracket`, still LL(1); tested on the VM, Windows, and Linux
+- Status: fixed (b65a091, e5dbe09) as decided (owner, 2026-11-21), the `is` form: `total__count_i(grid__count_i[x is row, y is column])` maps every dimension of an argument to the parameter's names, once each, written in any order; an order other than the array's is a transpose (`Transposed`, IR `Transpose`), natively a view with its dimensions and steps swapped (the callee takes steps), on the VM a copy; a mapping only as an argument, and only with other mappings (L0639); `grammar.md` reads `is` and a name in `NullTest` and later mappings in `Bracket`, still LL(1); tested on the VM, Windows, and Linux; the same form in a view is LN-596
 - Source: owner, 2026-11-21
 - Rules: R56; related LN-372
 
@@ -3530,7 +3530,7 @@ Fix: decide result destinations in the lowering from the types alone
 (this changes some executables' bytes, so it waits for its own change).
 
 #### LN-443: Native code works out shapes and types again instead of reading the IR's
-- Status: fixed (@443@): `shape`, `array_ty` and `path_ty` read the IR's static type of the instruction: what it gives, an array's element, and every size the IR knows; where the type doesn't settle how native code holds a value (a nullable proven present, a named text kept whole, a collection's declared order) or the IR leaves a size to run time that native code folds (a view's constant length), the slot or the fold says. Every test build works each answer out the old way too (`derived_shape`, `derived_array_ty`, `derived_path_ty`) and stops if they differ; they agree on every test, including the Advent of Code days built natively. LN-382 stays open: native code still carries machine types while it emits
+- Status: fixed (c077958): `shape`, `array_ty` and `path_ty` read the IR's static type of the instruction: what it gives, an array's element, and every size the IR knows; where the type doesn't settle how native code holds a value (a nullable proven present, a named text kept whole, a collection's declared order) or the IR leaves a size to run time that native code folds (a view's constant length), the slot or the fold says. Every test build works each answer out the old way too (`derived_shape`, `derived_array_ty`, `derived_path_ty`) and stops if they differ; they agree on every test, including the Advent of Code days built natively. LN-382 stays open: native code still carries machine types while it emits
 - Source: LN-322 build
 - Rules: related LN-382
 
@@ -3850,7 +3850,7 @@ use repeats `[first for NAME.size__count_i]`. Suggested: a view of the
 used part.
 
 #### LN-166: Standard output and standard error (provisional)
-- Status: fixed (@361@) as decided (owner, 2026-11-25): a failed write is the outside world's failure: every engine exits 1 quietly, as GNU tools do (LN-361)
+- Status: fixed (399cd16) as decided (owner, 2026-11-25): a failed write is the outside world's failure: every engine exits 1 quietly, as GNU tools do (LN-361)
 - Source: notes 13.10
 
 `write_output` and `write_error` write exactly what they are given. A
@@ -4170,7 +4170,7 @@ CHECK__SUM_OPTION is "check", ... }`, which `common.options` could read
 to give the member itself.
 
 #### LN-410: The VM stops on a fill assigned to an empty view
-- Status: fixed (@ITEM2@): a fill stored into an empty view stores nothing on every engine (`value::filled_like`); a differential test runs it on the VM, Windows, and Linux, and the random programs count it no more
+- Status: fixed (21ab598): a fill stored into an empty view stores nothing on every engine (`value::filled_like`); a differential test runs it on the VM, Windows, and Linux, and the random programs count it no more
 - Source: coreutils third chunk (`od` on `lane run`)
 - Rules: R84, R113; related LN-119
 
@@ -4350,7 +4350,7 @@ a reduced program, the engines that disagree, and the behaviour
 expected. Source: "random programs, seed N".
 
 #### LN-430: With `last` in a later dimension, the VM checks an earlier position too soon, at the wrong place
-- Status: fixed (@ITEM2@): `last` in a later dimension, and a later dimension's `.length`, are a `DimLength` (`dims.rs`), read from the array's sizes on every engine (IR `LengthDim`), never from a row the earlier positions pick; the value is computed first and the bracket checked whole, as with `first`, on the VM, Windows, and Linux
+- Status: fixed (21ab598): `last` in a later dimension, and a later dimension's `.length`, are a `DimLength` (`dims.rs`), read from the array's sizes on every engine (IR `LengthDim`), never from a row the earlier positions pick; the value is computed first and the bracket checked whole, as with `first`, on the VM, Windows, and Linux
 - Source: random programs, 18 of 10,000, among them seeds 66, 136, 428 and 462
 - Rules: R56, R99; related LN-119
 
@@ -4378,7 +4378,7 @@ the same place mismatch. The oracle counts this entry rather than
 failing on it (`known_one` in `fuzz/mod.rs`).
 
 #### LN-431: A view's constant length past its array checks cleanly; natively its for-each won't build
-- Status: fixed (@ITEM2@): a view bracket the intervals put wholly outside a dimension of known size is L0726 when checking, as L0724 is for a store, so no engine meets it; the random programs repair one as they clamp a store
+- Status: fixed (21ab598): a view bracket the intervals put wholly outside a dimension of known size is L0726 when checking, as L0724 is for a store, so no engine meets it; the random programs repair one as they clamp a store
 - Source: random programs, seed 474
 - Rules: R84, R100; related LN-119
 
@@ -4419,7 +4419,7 @@ is the array, as the two-dimensional message, "every dimension is
 whole: this is the array itself", already says).
 
 #### LN-433: A grid parameter with no rows loses its columns
-- Status: fixed (@ITEM2@): a view of no rows keeps its later dimensions on the VM too (an empty array of rows holds the shape of one, `Arr::empty_like`), and a dimension's length is read from the sizes (`DimLength`, LN-430): `.col.length` is 2 and the column is empty on every engine
+- Status: fixed (21ab598): a view of no rows keeps its later dimensions on the VM too (an empty array of rows holds the shape of one, `Arr::empty_like`), and a dimension's length is read from the sizes (`DimLength`, LN-430): `.col.length` is 2 and the column is empty on every engine
 - Source: random programs, 5 of 10,000, among them seeds 1051 and 9691
 - Rules: R56, R58, R84; related LN-119, LN-410
 
@@ -4454,6 +4454,21 @@ reports differ too. Expected: a grid with no rows keeps its column
 count: `.col.length` is 2 and the column is empty, on every engine, as
 for a view of a local array. Because the stop is shared, the oracle sees
 only its place; a bug in shared code passes it (certification.md 5).
+
+#### LN-581: The random programs never map an argument's dimensions
+- Status: open
+- Source: batch 1 build (LN-475)
+- Rules: R56, R84; related LN-433, LN-475
+
+The generator writes no `grid[x is row, y is column]` argument, so
+transposes (`Transposed`, a view with swapped steps natively, a copy on
+the VM) are tested only by the hand-written programs in `tests_dims.rs`
+and `native::differential`. Building LN-475 met one disagreement those
+programs then caught: the VM's transposed copy of a view with no
+columns lost the shape LN-433 keeps, so the turned argument's later
+dimension had length 0 on the VM and 3 natively; the copy now keeps it
+(`value::transposed`, `TURNED_EMPTY_VIEW`). Suggested fix: generate
+mapped arguments, among them of empty views.
 
 ---
 

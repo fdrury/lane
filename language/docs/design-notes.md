@@ -2587,7 +2587,14 @@ Only reading the clock is built in. Timing budgets
   `LANE_FUZZ_START`) runs more. Every disagreement fails the run: none
   is counted as known (the last three, LN-410, LN-430, and LN-433, are
   fixed). The oracle isn't independent where the engines share code
-  (certification.md 5). @FUZZ-STATS@
+  (certification.md 5). On 2,000 seeds (about 184,000 lines, 83 seconds with 8 threads), every
+  program checks cleanly (686 stores or views repaired in 518 programs),
+  52% run to their end and the rest stop at a run-time check (L1020 402,
+  L1002 311, L1001 134, L1009 71, L1017 25, L1015 8), the audit finds no
+  soundness failure, and no engine disagrees: 1,956 programs run natively
+  on Windows and on Linux. 44 aren't built natively (L0701): a nullable
+  proven present (LN-408, 39), and a for-each over a view its body
+  changes (5).
 - **Test doubles** substitute alternative bodies at the `.liner`
   boundary through a test variant in the bakery. The kind is declared
   and enforced:
