@@ -571,6 +571,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The name after `end` must match the name after `start`.",
     ),
     (
+        "L0406",
+        "A value's name has no unit",
+        "Every value's name ends with `__` and its unit (R1, R96): a variable, a constant, a \
+      parameter, a for-each item, a record's field, an outcome's payload: `steps__count_i`, \
+      `done__flag`, `line__text`, `Front__Wheel_State`. The unit says the value's type, so \
+      every type is known from the names alone, and a store of the wrong kind \
+      (`x := \"a\"` into a number) is found when checking, never when the program runs \
+      (LN-380). Ada and Pascal declare a type beside every name (`X : Integer`), and Rust \
+      infers most; Lane puts it in the name, so it is seen at every use. Fix: name the type and unit, e.g. \
+      `index__count_i` for a whole number with no other unit.",
+    ),
+    (
         "L0405",
         "Function and procedure names",
         "A function's name carries the unit of its result, and stands for that result in \

@@ -5,7 +5,9 @@
 //! - the last word before `__` is the recipe type (e.g. `airspeed`);
 //! - earlier words are free description.
 //!
-//! Names without `__` have no unit (non-numeric types; still provisional).
+//! Every value's name has `__` and a unit (L0406, LN-380); only
+//! contexts, dimensions, types, and procedures that give nothing are
+//! named without one.
 
 use crate::diag::Diagnostic;
 use crate::span::Span;

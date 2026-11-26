@@ -2045,7 +2045,7 @@ About 119 active rules, about 161 diagnostic codes, 58 reserved words plus about
 Concurrency, real-time and calibration are only proposed; bit packing is deferred though interface records (CAN signals) need it; there are no representation clauses; the main safety claim depends on a prover not built yet, while R100 already removes defensive checks.
 
 #### LN-320: No fully typed tree: four places decide types
-- Status: fixed in part (ae6875a, c07f9e4): the typing rules are written (notes 4.8); after lowering, `typed.rs` records every expression's and declaration's static type in a table keyed by node, complete for every checked program (tested on every test program and every project program); the operators', storing's and built-ins' rules are pure functions (`types.rs`), tested against the VM's operators; `scalars.rs` applies them with no sample values, and `check.rs` has no `Kind::Plain`; the range checker, the VM and native code read the table. Open: certain type errors outside the units-and-literals policy still wait for run time (LN-380); native code still carries machine types while emitting (LN-382)
+- Status: fixed in part (ae6875a, c07f9e4): the typing rules are written (notes 4.8); after lowering, `typed.rs` records every expression's and declaration's static type in a table keyed by node, complete for every checked program (tested on every test program and every project program); the operators', storing's and built-ins' rules are pure functions (`types.rs`), tested against the VM's operators; `scalars.rs` applies them with no sample values, and `check.rs` has no `Kind::Plain`; the range checker, the VM and native code read the table. A name with no unit is L0406 (LN-380), so every value's type comes from its name or a literal. Open: native code still carries machine types while emitting (LN-382)
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-080, LN-187
 
@@ -2590,7 +2590,7 @@ languages may still peek, since they only choose a message), so that
 stage 1 can use the table-driven parser LN-326 recommends.
 
 #### LN-380: Most certain type errors still wait for run time
-- Status: decided (owner, 2026-11-21): a name with no unit is a compile error
+- Status: fixed (@380@) as decided (owner, 2026-11-21): it was not enforced (`variable x := 1;` checked); now a value's name with no unit is L0406 (variables, constants, parameters, for-each items, record fields, outcome payloads), so the example no longer checks. No project file had one; two old test programs (`native/testdata`) named their gate and action numbers `__count_i`
 - Source: LN-320 build
 - Rules: R100; related LN-320
 

@@ -1316,6 +1316,25 @@ procedure scan(void) {
         assert!(codes("/* nope */\n").contains(&"L0108"));
     }
 
+    /// LN-380: every value's name carries a unit (L0406), so a certain
+    /// type error, such as text stored in a number, is found when
+    /// checking: `x := "a"` can't be written without naming `x`'s type.
+    #[test]
+    fn a_value_name_with_no_unit_is_an_error() {
+        let src = "procedure show(n) {\n    write_output(n);\n    return;\n}\nprocedure main(void) {\n    variable x := 1;\n    constant Y := 2;\n    x := \"a\";\n    show(x);\n    return;\n}\n";
+        let d = super::front_end_with(src, &test_units()).1;
+        let found: Vec<(&str, u32)> = d.iter().map(|d| (d.code, d.span.line)).collect();
+        assert_eq!(found, vec![("L0406", 1), ("L0406", 6), ("L0406", 7)], "{d:#?}");
+        assert_eq!(
+            d[1].message,
+            "`x` has no unit: a value's name ends with `__` and its unit"
+        );
+        assert!(d[2].help.as_deref().unwrap().contains("`Y__COUNT_I`"));
+        // Contexts, dimensions, types, and procedures that give nothing
+        // are named without a unit.
+        assert!(codes(CONTEXTS_GUARDS_AND_CALLS).is_empty());
+    }
+
     /// LN-394: parameters and arguments have no trailing comma (L0216),
     /// as a `use` list has none.
     #[test]

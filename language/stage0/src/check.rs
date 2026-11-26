@@ -1015,6 +1015,25 @@ impl Checker {
                 ),
             );
         }
+        if shaped && !name.norm.contains("__") {
+            // LN-380: every value's name says its type and unit, so every
+            // type is known from the names alone and a certain type error
+            // is found when checking, never when running (R1, R96).
+            let lower = name.text.to_ascii_lowercase();
+            let example = if is_constant {
+                format!("{}__COUNT_I", name.text.to_ascii_uppercase())
+            } else {
+                format!("{lower}__count_i")
+            };
+            self.err_help(
+                "L0406",
+                name.span,
+                format!("`{}` has no unit: a value's name ends with `__` and its unit", name.text),
+                format!(
+                    "name its type and unit, e.g. `{example}` for a whole number, `{lower}__flag` for a condition, or `{lower}__text` for text (R1)"
+                ),
+            );
+        }
         let (kind, nullable, _) = self.name_ty(&name.norm);
         if nullable && matches!(kind, Kind::Outcome(_)) {
             self.err_help(

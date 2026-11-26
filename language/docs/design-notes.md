@@ -244,8 +244,14 @@ A value name is `description__unit`, plus endings:
   representation letter (R70).
 
 Shape rules (implemented, L0403): no leading or trailing `_`, no `___`,
-and at most one `__`. A function's name carries its result's unit (R66,
-L0405); a procedure's name has none. Context names start with
+and at most one `__`. Every value's name has a unit (LN-380, L0406): a
+variable, a constant, a parameter, a for-each item, a record's field,
+and an outcome's payload. So every type is known from the names alone,
+and a certain type error (`x := "a"` into a number) is found when
+checking, never when running; a name with no unit used to be a number
+or text by its value, so that store checked and stopped when run.
+A function's name carries its result's unit (R66,
+L0405); a procedure's name has none unless it gives a result. Context names start with
 `context_`, and nothing else may (L0401, L0402).
 
 **Open:** the exact grammar that identifies the type word (R1). The
