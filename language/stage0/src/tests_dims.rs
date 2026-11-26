@@ -418,12 +418,31 @@ procedure main(void) {
 
 pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
 
+/// A view with no columns passed turned: its empty dimension comes
+/// first, and the other keeps its length (3) on every engine (LN-433,
+/// LN-475).
+pub(crate) const TURNED_EMPTY_VIEW: &str = "constant TWO__COUNT_I := 2;
+function second__count_i(g__count_i[a:, b:] range 0 to 9) range 0 to 9 {
+    return g__count_i.b.length;
+}
+function turned__count_i(grid__count_i[row:, column:] range 0 to 9) range 0 to 9 {
+    return second__count_i(grid__count_i[row is b, column is a]);
+}
+procedure main(void) {
+    variable g__count_i[row: 3, column: 2] range 0 to 9 := { all 1 };
+    write_output(turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I for all]));
+    write_output(\"\\n\");
+    return;
+}
+";
+
 #[test]
 fn mapped_dimensions_run_the_same_on_every_engine() {
     assert_eq!(
         run(&[], MAPPED_DIMENSIONS),
         Ok(MAPPED_DIMENSIONS_OUTPUT.to_string())
     );
+    assert_eq!(run(&[], TURNED_EMPTY_VIEW), Ok("3\n".to_string()));
 }
 
 /// L0639 and its neighbours: a mapping stands only as an argument, maps

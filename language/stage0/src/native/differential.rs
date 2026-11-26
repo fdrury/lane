@@ -4591,6 +4591,13 @@ fn mapped_dimensions_match_the_vm() {
         &[],
         crate::tests_dims::MAPPED_DIMENSIONS_OUTPUT,
     );
+    ok(
+        "turned_empty_view",
+        crate::tests_dims::TURNED_EMPTY_VIEW,
+        "main",
+        &[],
+        "3\n",
+    );
 }
 
 /// Named dimensions (R56) and text over several lines (LN-343): every

@@ -590,6 +590,14 @@ pub(crate) fn transposed(v: &Value, order: &[u8]) -> Value {
             return element(v, &positions).clone();
         }
         let n = sizes[order[depth] as usize];
+        if n == 0 && depth + 1 < order.len() {
+            // No rows: keep the shape of one, as a view does (LN-433).
+            let rest: Vec<usize> = order[depth + 1..]
+                .iter()
+                .map(|&k| sizes[k as usize])
+                .collect();
+            return Value::Array(Arr::empty_like(filled(&Value::Int(0), &rest)));
+        }
         let mut items = Vec::with_capacity(n);
         for i in 0..n {
             at.push(i);
