@@ -1845,8 +1845,53 @@ impl<'p> Cg<'p> {
     }
 
     /// What an expression is (a single value, an array, a record or
-    /// nullable value in memory, or `null`), without evaluating it.
+    /// nullable value in memory, or `null`), without evaluating it: read
+    /// from the IR's static type of the instruction (LN-443). How a value
+    /// is held is native code's own choice in three places, which the
+    /// type alone doesn't settle, so there the slot or the callee says: a
+    /// nullable proven present is read as a single value, a named text
+    /// may be kept whole as one value, and a collection's type carries
+    /// the order its name declares. In a test build every answer is also
+    /// worked out the old way, from the slots and what was compiled
+    /// (`derived_shape`), and the two must agree.
     pub(super) fn shape(&mut self, e: X) -> CR<Shape> {
+        let held = self.derived_shape(e)?;
+        let span = self.sp(e);
+        let ty = self.ir.ty(e).clone();
+        let read = match &ty {
+            Type::Whole
+            | Type::Character
+            | Type::Flag
+            | Type::Bits(_)
+            | Type::Byte
+            | Type::Choice(_) => Shape::Scalar,
+            Type::Null => Shape::Null,
+            Type::Record(_) => match self.sc_of(&ty, span)? {
+                Some(sc) => Shape::Obj(sc),
+                None => held,
+            },
+            Type::Array(..) => match held {
+                Shape::Obj(s) if self.text_len(s).is_some() => held,
+                _ => Shape::Array,
+            },
+            Type::Nullable(_) | Type::Collection(_) | Type::Void | Type::Unknown => held,
+        };
+        if cfg!(test) {
+            assert!(
+                read == held,
+                "LN-443: the IR's type {ty:?} of `{}` (line {}) gives another shape than native code worked out",
+                ir::opcode(self.op(e)),
+                span.line
+            );
+        }
+        Ok(read)
+    }
+
+    /// `shape` as worked out before native code read the IR's types
+    /// (LN-443): from the slots' names and what was compiled. Kept for the
+    /// places the type doesn't settle, and checked against the IR's in a
+    /// test build.
+    fn derived_shape(&mut self, e: X) -> CR<Shape> {
         let of = |sc: Sc| {
             if sc.is_agg() {
                 Shape::Obj(sc)
@@ -1924,8 +1969,52 @@ impl<'p> Cg<'p> {
         })
     }
 
-    /// The static type of an array expression, without evaluating it.
+    /// The static type of an array expression, without evaluating it: its
+    /// element and every size the IR's type knows, read from the IR
+    /// (LN-443). A size the IR leaves to run time may still be known here,
+    /// where native code folds a view's constant length, so that one
+    /// comes from what was compiled. In a test build the old derivation
+    /// (`derived_array_ty`) must agree with every part the IR gives.
     pub(super) fn array_ty(&mut self, e: X) -> CR<Ty> {
+        let held = self.derived_array_ty(e);
+        let span = self.sp(e);
+        let Type::Array(elem, dims) = self.ir.ty(e).clone() else {
+            return held;
+        };
+        let held = held?;
+        let Ty::A(held_elem, held_dims) = &held else {
+            return Ok(held);
+        };
+        let Some(elem) = self.sc_of(&elem, span)? else {
+            // An array of named texts: each is held as a row.
+            return Ok(held);
+        };
+        if dims.len() != held_dims.len() {
+            // A named text parameter's last dimension is its own.
+            return Ok(held);
+        }
+        let read: Vec<Dim> = dims
+            .iter()
+            .zip(held_dims)
+            .map(|(d, h)| match d {
+                types::Dim::Fixed(n) => Dim::Fixed(*n),
+                types::Dim::Dynamic => *h,
+            })
+            .collect();
+        if cfg!(test) {
+            assert!(
+                elem == *held_elem && read == *held_dims,
+                "LN-443: the IR's array type of `{}` (line {}) has another element or size than native code worked out: {elem:?} {read:?} against {held_elem:?} {held_dims:?}",
+                ir::opcode(self.op(e)),
+                span.line
+            );
+        }
+        Ok(Ty::A(elem, read))
+    }
+
+    /// `array_ty` as worked out before native code read the IR's types
+    /// (LN-443): from the slots, the views' brackets, and the callees.
+    fn derived_array_ty(&mut self, e: X) -> CR<Ty> {
         if let Shape::Obj(s) = self.shape(e)? {
             if let Some(n) = self.text_len(s) {
                 return Ok(Ty::A(Sc::Char, vec![Dim::Fixed(n as u64)]));

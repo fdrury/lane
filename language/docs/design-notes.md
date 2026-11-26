@@ -3250,9 +3250,16 @@ trees by a baseline compiler).
 
 **What is not shared yet.** The VM fits a parameter on entry (a
 character as text of one, a named text's length, an exact size), where
-native code does it at the call (LN-440). Native code still keeps its own
-machine types for what it computes (LN-382) and lays out the frame and
-static memory itself, as it should.
+native code does it at the call (LN-440). Native code reads what an
+instruction gives (a single value, an array, a record, `null`), an
+array's element, and every size the IR knows from the IR's static type
+(LN-443); three choices of how a value is held are its own and come
+from the slot (a nullable proven present read as a single value, a
+named text kept whole, a collection's declared order), and a view's
+constant length it folds itself. A test build works each answer out the
+old way too, from the slots and what was compiled, and stops if the two
+differ. It still carries machine types while it emits (LN-382) and lays
+out the frame and static memory itself, as it should.
 
 Example (`lane ir day01.lane --start solve`, 2015 day 1):
 

@@ -2617,7 +2617,7 @@ expression's address. Fix: lower after resolving, or resolve the written
 program first and keep node numbers through the lowerings (with LN-373).
 
 #### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
-- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, but it still works out its own machine types from names and from what it compiled (LN-443)
+- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, and reads its shapes, array elements and sizes from those types (LN-443); it still carries machine types while it emits, and refuses the programs listed below
 - Source: LN-357 build
 - Rules: related LN-322, LN-357
 
@@ -3530,7 +3530,7 @@ Fix: decide result destinations in the lowering from the types alone
 (this changes some executables' bytes, so it waits for its own change).
 
 #### LN-443: Native code works out shapes and types again instead of reading the IR's
-- Status: open
+- Status: fixed (@443@): `shape`, `array_ty` and `path_ty` read the IR's static type of the instruction: what it gives, an array's element, and every size the IR knows; where the type doesn't settle how native code holds a value (a nullable proven present, a named text kept whole, a collection's declared order) or the IR leaves a size to run time that native code folds (a view's constant length), the slot or the fold says. Every test build works each answer out the old way too (`derived_shape`, `derived_array_ty`, `derived_path_ty`) and stops if they differ; they agree on every test, including the Advent of Code days built natively. LN-382 stays open: native code still carries machine types while it emits
 - Source: LN-322 build
 - Rules: related LN-382
 

@@ -21,6 +21,7 @@ pub(super) enum Reached {
 }
 
 /// The static type of what a path reaches, without evaluating it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PathTy {
     One(Sc),
     Arr(Sc, Vec<Dim>),
@@ -183,8 +184,60 @@ impl<'p> Cg<'p> {
         })
     }
 
-    /// The static type of what the path of `x` reaches.
+    /// The static type of what the path of `x` reaches: for a path read
+    /// as a value, from the IR's type of the instruction (LN-443), as
+    /// `shape` and `array_ty` read it; a path stored into gives no value,
+    /// so its place is worked out from the root and the steps. In a test
+    /// build the two must agree.
     pub(super) fn path_ty(&mut self, x: X) -> CR<PathTy> {
+        let held = self.derived_path_ty(x)?;
+        if !matches!(self.op(x), Op::LoadPath(..) | Op::PathTop(_)) {
+            return Ok(held);
+        }
+        let span = self.sp(x);
+        let ty = self.ir.ty(x).clone();
+        let read = match (&ty, &held) {
+            (Type::Array(elem, dims), PathTy::Arr(_, held_dims))
+                if dims.len() == held_dims.len() =>
+            {
+                match self.sc_of(elem, span)? {
+                    Some(e) => PathTy::Arr(
+                        e,
+                        dims.iter()
+                            .zip(held_dims)
+                            .map(|(d, h)| match d {
+                                types::Dim::Fixed(n) => Dim::Fixed(*n),
+                                types::Dim::Dynamic => *h,
+                            })
+                            .collect(),
+                    ),
+                    None => held.clone(),
+                }
+            }
+            (Type::Array(..), PathTy::Arr(..)) => held.clone(),
+            (Type::Array(..), _) => PathTy::None,
+            (Type::Nullable(_) | Type::Collection(_) | Type::Void | Type::Unknown, _) => {
+                held.clone()
+            }
+            (t, _) => match self.sc_of(t, span)? {
+                Some(sc) => PathTy::One(sc),
+                None => held.clone(),
+            },
+        };
+        if cfg!(test) {
+            assert!(
+                read == held,
+                "LN-443: the IR's type {ty:?} of a path (line {}) gives another place than native code worked out",
+                span.line
+            );
+        }
+        Ok(read)
+    }
+
+    /// `path_ty` as worked out before native code read the IR's types
+    /// (LN-443), and for a path stored into: from the root's slot and each
+    /// step.
+    pub(super) fn derived_path_ty(&mut self, x: X) -> CR<PathTy> {
         let (root, p, _) = self.path_of(x);
         let steps: &'p [PStep] = &self.ir.paths[p as usize];
         let mut cur = match root {
