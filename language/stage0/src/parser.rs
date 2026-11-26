@@ -18,7 +18,7 @@ use crate::diag::{renamed_rounding, Diagnostic};
 use crate::lexer::{Kw, LexPart, Tok, Token};
 use crate::span::Span;
 
-use crate::limits::MAX_NESTING;
+use crate::limits::{MAX_CHAIN, MAX_NESTING};
 
 pub struct Parser<'a> {
     toks: &'a [Token],
@@ -32,17 +32,68 @@ pub struct Parser<'a> {
     /// length, `None` (`last` is a position, not a length). `first` is
     /// allowed where `last` is.
     last_of: Vec<Option<Expr>>,
-    /// The nesting level being parsed, the deepest the tree reached in
-    /// the part being measured, the limit (`MAX_NESTING`), and whether
-    /// L0120 was reported (once per file).
-    depth: usize,
-    peak: usize,
+    /// The level being parsed, the deepest the tree reached in the part
+    /// being measured, the nesting limit (`MAX_NESTING`), and whether
+    /// L0120 or L0121 was reported (once per file).
+    depth: Height,
+    peak: Height,
     max_nesting: usize,
     too_deep: bool,
     pub diags: Vec<Diagnostic>,
 }
 
 type PResult<T> = Result<T, ()>;
+
+/// How deep the parser is, or how high a tree it built rises, measured
+/// two ways: `nest` counts real nesting (L0120), where a chain of one
+/// operator is one level (LN-474); `tree` counts every operator of a
+/// chain too (L0121), since a chain is a tree leaning left and stage 0's
+/// passes recurse into it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Height {
+    nest: usize,
+    tree: usize,
+}
+
+impl Height {
+    fn max(self, other: Height) -> Height {
+        Height {
+            nest: self.nest.max(other.nest),
+            tree: self.tree.max(other.tree),
+        }
+    }
+}
+
+impl std::ops::Add for Height {
+    type Output = Height;
+    fn add(self, other: Height) -> Height {
+        Height {
+            nest: self.nest + other.nest,
+            tree: self.tree + other.tree,
+        }
+    }
+}
+
+/// One more level, both ways.
+impl std::ops::Add<usize> for Height {
+    type Output = Height;
+    fn add(self, n: usize) -> Height {
+        Height {
+            nest: self.nest + n,
+            tree: self.tree + n,
+        }
+    }
+}
+
+impl std::ops::Sub for Height {
+    type Output = Height;
+    fn sub(self, other: Height) -> Height {
+        Height {
+            nest: self.nest - other.nest,
+            tree: self.tree - other.tree,
+        }
+    }
+}
 
 impl<'a> Parser<'a> {
     pub fn new(toks: &'a [Token]) -> Self {
@@ -52,8 +103,8 @@ impl<'a> Parser<'a> {
             pos: 0,
             no_record: false,
             last_of: Vec::new(),
-            depth: 0,
-            peak: 0,
+            depth: Height::default(),
+            peak: Height::default(),
             max_nesting: MAX_NESTING,
             too_deep: false,
             diags: Vec::new(),
@@ -68,18 +119,18 @@ impl<'a> Parser<'a> {
         self
     }
 
-    /// The tree reaches `level` here: past the limit, L0120 (reported
-    /// once) and the construct is abandoned, before anything recurses
-    /// deeper.
-    fn reach(&mut self, level: usize) -> PResult<()> {
+    /// The tree reaches `level` here: past a limit, L0120 or L0121
+    /// (reported once) and the construct is abandoned, before anything
+    /// recurses deeper.
+    fn reach(&mut self, level: Height) -> PResult<()> {
         self.peak = self.peak.max(level);
-        if level <= self.max_nesting {
+        if level.nest <= self.max_nesting && level.tree <= MAX_CHAIN {
             return Ok(());
         }
         if !self.too_deep {
             self.too_deep = true;
             let span = self.span();
-            self.diags.push(
+            self.diags.push(if level.nest > self.max_nesting {
                 Diagnostic::error(
                     "L0120",
                     span,
@@ -89,27 +140,37 @@ impl<'a> Parser<'a> {
                     ),
                 )
                 .with_help(
-                    "each pair of parentheses or brackets, call, operator in a chain, list, and block is a level: give an inner part its own name (a local constant or variable), or move a block into a procedure",
-                ),
-            );
+                    "each pair of parentheses or brackets, call, list, and block is a level (a chain of one operator, `a + b + c`, is one): give an inner part its own name (a local constant or variable), or move a block into a procedure",
+                )
+            } else {
+                Diagnostic::error(
+                    "L0121",
+                    span,
+                    format!("this expression is more than {MAX_CHAIN} operators deep"),
+                )
+                .with_help(
+                    "a chain of one operator nests one level, but its operators still count here, with those of the chains inside it: split a long chain into named partial results (local constants)",
+                )
+            });
         }
         Err(())
     }
 
     /// Parse one level deeper with `f`.
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
-        self.depth += 1;
+        let outer = self.depth;
+        self.depth = outer + 1;
         let r = match self.reach(self.depth) {
             Ok(()) => f(self),
             Err(()) => Err(()),
         };
-        self.depth -= 1;
+        self.depth = outer;
         r
     }
 
-    /// Parse with `f`, giving its result and how many levels the tree it
-    /// built rises above the current level.
-    fn measured<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<(T, usize)> {
+    /// Parse with `f`, giving its result and how high the tree it built
+    /// rises above the current level.
+    fn measured<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<(T, Height)> {
         let saved = self.peak;
         self.peak = self.depth;
         let r = f(self);
@@ -1856,9 +1917,12 @@ impl<'a> Parser<'a> {
         self.nested(Self::chain)
     }
 
-    /// Operands joined by operators. A chain of n operands builds a tree
-    /// leaning left: the first operand sits n - 1 levels down, the k-th
-    /// (k >= 2) n - k + 1, which counts toward the nesting (L0120).
+    /// Operands joined by operators. A chain of one associative operator
+    /// is flat (LN-474): however long, it is one level of nesting, so its
+    /// nesting (L0120) is its deepest operand's. It is read in a loop. The
+    /// tree it builds leans left: of n operands, the first sits n - 1
+    /// levels down and the k-th (k >= 2) n - k + 1, which counts toward
+    /// L0121 (`MAX_CHAIN`), since stage 0's passes recurse into it.
     fn chain(&mut self) -> PResult<Expr> {
         let (first, height) = self.measured(Self::operand)?;
         let mut heights = vec![height];
@@ -1879,19 +1943,28 @@ impl<'a> Parser<'a> {
         while let Some(op) = self.binop() {
             let span = self.bump().span;
             ops.push((op, span));
-            // Stop a chain too long to nest before it grows further.
-            self.reach(self.depth + ops.len())?;
+            // Stop a chain too long before it grows further.
+            self.reach(
+                self.depth
+                    + Height {
+                        nest: 0,
+                        tree: ops.len(),
+                    },
+            )?;
             let (operand, height) = self.measured(Self::operand)?;
             heights.push(height);
             operands.push(operand);
         }
         let n = operands.len();
-        let height = heights
-            .iter()
-            .enumerate()
-            .map(|(k, h)| h + if k == 0 { n - 1 } else { n - k })
-            .max()
-            .unwrap_or(0);
+        let height = Height {
+            nest: heights.iter().map(|h| h.nest).max().unwrap_or(0),
+            tree: heights
+                .iter()
+                .enumerate()
+                .map(|(k, h)| h.tree + if k == 0 { n - 1 } else { n - k })
+                .max()
+                .unwrap_or(0),
+        };
         self.reach(self.depth + height)?;
         if let Some(last) = operands.last() {
             self.no_null_default(last)?;
@@ -2106,7 +2179,7 @@ impl<'a> Parser<'a> {
         loop {
             // Each step (`[i]`, `.f`, `.m()`) wraps what came before.
             if matches!(self.peek(), Tok::LBracket | Tok::Dot) {
-                height += 1;
+                height = height + 1;
                 self.reach(self.depth + height)?;
             }
             if self.at_named_bracket() {

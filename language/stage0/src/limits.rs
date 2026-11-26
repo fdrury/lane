@@ -3,8 +3,9 @@
 //! limit on the VM or natively.
 
 /// How deeply a program may nest (L0120): parentheses, brackets, calls,
-/// each step of an operator chain or of a postfix chain (`a.f.g`), list
-/// literals, and blocks each add a level. It bounds the recursion of every
+/// each step of a postfix chain (`a.f.g`), list literals, and blocks each
+/// add a level; a chain of one operator adds one, however long (LN-474,
+/// and `MAX_CHAIN`). It bounds the recursion of every
 /// pass over the syntax tree, here and in the self-hosted compiler, which
 /// has no recursion (R5) and so needs a static bound for its explicit work
 /// stacks.
@@ -21,6 +22,24 @@
 /// A project could raise it later from its bakery (the build file's
 /// syntax is being redesigned): `Parser::with_max_nesting` is the hook.
 pub const MAX_NESTING: usize = 256;
+
+/// How many operators deep an expression may be when each operator of a
+/// chain counts (L0121). A chain of one associative operator, `a + b + c
+/// + …`, is flat: it is one level of the nesting above (LN-474), so a
+/// generated sum of a thousand terms is accepted. Stage 0 still holds a
+/// chain as a tree leaning left, and its passes recurse into it, so its
+/// operators, with those of the chains inside its operands, are bounded
+/// here instead: 10,000, forty times the nesting, far below what the
+/// compiler's stack (main.rs) holds, and small enough that every pass
+/// stays fast (each is linear in a chain's length).
+///
+/// How others do it: C and C++ set no limit on an expression's length
+/// (C11 5.2.4.1 bounds only nesting), and compilers that recurse into a
+/// left-leaning tree (`javac`, CPython's compiler) can run out of stack,
+/// or stop with a `RecursionError`, on a long enough generated sum; Go's
+/// parser reads a chain in a loop. Lane reads a chain in a loop, as Go
+/// does, and gives the backstop a number and a message of its own.
+pub const MAX_CHAIN: usize = 10_000;
 
 /// The most dimensions an array may have (L0870), a named text type's
 /// characters included. The VM indexes through a fixed buffer of this

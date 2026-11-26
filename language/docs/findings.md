@@ -2236,7 +2236,7 @@ Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `comp
 `interp.rs:26`, `vm.rs:2293`, `native/codegen.rs:5537`. `(a*a*b) rem c` with `range ?` values near the 64-bit minimum passes `lane check`, panics the VM and tree-walker ("remainder with overflow"), and stops natively with L1009. `differential.rs:585` pins a divergence as expected. Fix: one 64-bit arithmetic module, checked against 64-bit bounds, used by every engine and constant folding.
 
 #### LN-351: Deep nesting overflows the compiler's own stack
-- Status: fixed (7afffdf): a nesting limit of 256 (`limits.rs`, L0120: parentheses, brackets, calls, each operator in a chain, postfix steps, lists, blocks), with a 256 MiB compiler thread as a backstop; 1,000 nested parentheses or a 1,000-term sum is one diagnostic
+- Status: fixed (7afffdf): a nesting limit of 256 (`limits.rs`, L0120: parentheses, brackets, calls, postfix steps, lists, blocks; a chain of one operator is one level, LN-474), with a bound of 10,000 operators deep counting each operator of a chain (L0121) and a 256 MiB compiler thread as backstops; 1,000 nested parentheses are one diagnostic
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5
 
@@ -2680,7 +2680,7 @@ Today a module is one `.lane` and `.liner` pair, and `use lib` names something p
 Proposal: [bakery.md](proposals/bakery.md) 5. Recommended: the one word is **module** (what `use` imports, as today); a dependency is another **project** (a directory with its own bakery and version); "library" is dropped; `use lib` becomes `use pinned`, so the keyword count is unchanged.
 
 #### LN-474: Nesting depth counts nesting, not the length of a chain
-- Status: decided
+- Status: fixed (@474@): a chain of one operator is one level of nesting (L0120), read in a loop; a 1,000-term sum checks and runs on every engine. Stage 0 still holds a chain as a tree leaning left, so its operators, with those of the chains inside it, are bounded at 10,000 (L0121, `limits::MAX_CHAIN`), and the range checker proves a chain's checks in linear time
 - Source: owner, 2026-11-21
 - Rules: R14
 

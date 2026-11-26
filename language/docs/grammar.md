@@ -776,7 +776,9 @@ are checked on the token positions, after or beside parsing:
 - a missing `;` at the end of a line is reported there (L0213);
 - the canonical form, K&R braces, 4 spaces, at most 90 characters per
   line, is the formatter's (R11, R117);
-- the parser stops at 256 levels of nesting (R5, L0120).
+- the parser stops at 256 levels of nesting (R5, L0120), where a chain of
+  one operator, `a + b + c`, is one level however long (LN-474), and at
+  10,000 operators deep counting each operator of a chain (L0121).
 
 **Read only to explain.** The parser also reads some forms outside the
 grammar so that the error can say what to write instead; each is an

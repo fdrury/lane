@@ -67,6 +67,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Severity};
@@ -857,6 +858,33 @@ impl Subject {
     }
 }
 
+impl Fact<'_> {
+    /// The same fact: the same subject and relation, and a bound that is
+    /// the same expression (by identity) or the same counter.
+    fn same(&self, other: &Fact) -> bool {
+        let bound = match (&self.bound, &other.bound) {
+            (Bound::Expr(a), Bound::Expr(b)) => std::ptr::eq(*a, *b),
+            (Bound::Shifted(a, k), Bound::Shifted(b, j)) => std::ptr::eq(*a, *b) && k == j,
+            (
+                Bound::Induction {
+                    ctx,
+                    var,
+                    rel,
+                    bound,
+                },
+                Bound::Induction {
+                    ctx: c,
+                    var: v,
+                    rel: r,
+                    bound: b,
+                },
+            ) => ctx == c && var == v && rel == r && std::ptr::eq(*bound, *b),
+            _ => false,
+        };
+        bound && self.subject == other.subject && self.rel == other.rel
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Bound<'p> {
     Expr(&'p Expr),
@@ -985,8 +1013,15 @@ struct Fa<'p, 'g> {
     /// Each view read (R84), with what is known where it is read.
     views: Vec<(&'p Expr, Vec<Fact<'p>>)>,
     /// Each arithmetic and index the native code checks (overflow,
-    /// division, bounds), with what is known where it is evaluated.
-    obligations: Vec<(&'p Expr, Vec<Fact<'p>>)>,
+    /// division, bounds), with what is known where it is evaluated:
+    /// shared by neighbouring checks that know the same, so the
+    /// arithmetic of a long chain is evaluated once (`memo`).
+    obligations: Vec<(&'p Expr, Rc<Vec<Fact<'p>>>)>,
+    /// While proving checks: the interval of each arithmetic expression
+    /// already evaluated, by the expression and its facts (by address),
+    /// so a chain `a + b + c + ...` of n operands takes n steps, not n²
+    /// (LN-474).
+    memo: RefCell<Option<HashMap<(usize, usize, usize), Option<Iv>>>>,
     /// Each call passing an array to a function of the program: the
     /// callee, the arguments, and what is known there.
     calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>)>,
@@ -1021,6 +1056,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             failures: Vec::new(),
             views: Vec::new(),
             obligations: Vec::new(),
+            memo: RefCell::new(None),
             calls: Vec::new(),
             proving: std::cell::Cell::new(false),
         }
@@ -1138,7 +1174,16 @@ impl<'p, 'g> Fa<'p, 'g> {
             _ => false,
         };
         if checked {
-            self.obligations.push((e, facts.to_vec()));
+            let shared = match self.obligations.last() {
+                Some((_, last))
+                    if last.len() == facts.len()
+                        && last.iter().zip(facts).all(|(a, b)| a.same(b)) =>
+                {
+                    Rc::clone(last)
+                }
+                _ => Rc::new(facts.to_vec()),
+            };
+            self.obligations.push((e, shared));
         }
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
@@ -2812,15 +2857,31 @@ impl<'p, 'g> Fa<'p, 'g> {
                 if !arithmetic {
                     return None;
                 }
-                let (a, b) = (self.eval(lhs, facts)?, self.eval(rhs, facts)?);
-                match op {
-                    BinOp::Add => Some(a.add(b)),
-                    BinOp::Sub => Some(a.sub(b)),
-                    BinOp::Mul => Some(a.mul(b)),
-                    BinOp::Div(rounding) => a.div(b, *rounding),
-                    BinOp::Rem => a.rem(b),
-                    _ => a.modulo(b),
+                let key = (
+                    e as *const Expr as usize,
+                    facts.as_ptr() as usize,
+                    facts.len(),
+                );
+                if let Some(memo) = self.memo.borrow().as_ref() {
+                    if let Some(iv) = memo.get(&key) {
+                        return *iv;
+                    }
                 }
+                let iv = (|| {
+                    let (a, b) = (self.eval(lhs, facts)?, self.eval(rhs, facts)?);
+                    match op {
+                        BinOp::Add => Some(a.add(b)),
+                        BinOp::Sub => Some(a.sub(b)),
+                        BinOp::Mul => Some(a.mul(b)),
+                        BinOp::Div(rounding) => a.div(b, *rounding),
+                        BinOp::Rem => a.rem(b),
+                        _ => a.modulo(b),
+                    }
+                })();
+                if let Some(memo) = self.memo.borrow_mut().as_mut() {
+                    memo.insert(key, iv);
+                }
+                iv
             }
             ExprKind::First => Some(Iv::point(0)),
             ExprKind::Last { length } => self.eval(length, facts).map(|l| l.add(Iv::point(-1))),
@@ -3497,6 +3558,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// intervals (R86, R100), or say why it can't be.
     fn decide_proofs(&self, report: &mut Report) {
         let i64_min = i128::from(semantics::MIN);
+        *self.memo.borrow_mut() = Some(HashMap::new());
         for (e, facts) in &self.obligations {
             let entry =
                 |what: Obligation, span: Span, text: String, verdict: Result<String, String>| {
@@ -3513,7 +3575,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         outer: None,
                     }
                 };
-            let text = show(e);
+            let text = shown(e);
             match &e.kind {
                 ExprKind::Binary { op, lhs, rhs } => {
                     let (a, b) = (self.eval(lhs, facts), self.eval(rhs, facts));
@@ -3619,6 +3681,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 _ => {}
             }
         }
+        *self.memo.borrow_mut() = None;
     }
 
     /// The bounds checks of `array[indices...]`, one for each index.
@@ -3945,6 +4008,31 @@ impl<'p, 'g> Fa<'p, 'g> {
             vars,
         }
     }
+}
+
+/// A checked expression as written, for a proof: a chain of more than
+/// four operands shows its last three (`… + x + y + z`), so the proofs of
+/// an n-operand chain take n steps to write, not n² (LN-474).
+fn shown(e: &Expr) -> String {
+    let ExprKind::Binary { op, .. } = &e.kind else {
+        return show(e);
+    };
+    // Down the chain's left side, at most four steps.
+    let mut last = Vec::new();
+    let mut at = e;
+    while let ExprKind::Binary { op: o, lhs, rhs } = &at.kind {
+        if o != op || last.len() == 4 {
+            break;
+        }
+        last.push(rhs.as_ref());
+        at = lhs;
+    }
+    if last.len() < 4 || !matches!(&at.kind, ExprKind::Binary { op: o, .. } if o == op) {
+        return show(e);
+    }
+    let sym = op.symbol();
+    let tail: Vec<String> = last[..3].iter().rev().map(|x| show(x)).collect();
+    format!("… {sym} {}", tail.join(&format!(" {sym} ")))
 }
 
 /// An interval, or its one value.

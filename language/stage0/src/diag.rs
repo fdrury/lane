@@ -380,15 +380,29 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0120",
         "Nested too deeply",
         "A program may nest at most 256 levels deep (LN-351): each pair of parentheses or \
-      brackets, each call's arguments, each operator in a chain (`a + b + c` nests two \
-      levels), each step of `a.f.g` or `x[i]`, each list literal, and each block of a \
-      context or function is a level. The limit bounds how deeply every pass of the \
-      compiler recurses, so no program can make it run out of stack, and gives the \
-      self-hosted compiler, which has no recursion (R5), a fixed size for its work \
-      stacks. C11 requires compilers to accept at least 63 levels of parentheses and 127 \
-      of blocks; C++ recommends 256; Clang stops at 256 brackets.\n\
-      Fix: give an inner part its own name (a local constant or variable), split a long \
-      chain into named partial results, or move a deeply nested block into a procedure.",
+      brackets, each call's arguments, each step of `a.f.g` or `x[i]`, each list literal, \
+      and each block of a context or function is a level. A chain of one operator, \
+      `a + b + c + ...`, is one level however long (LN-474); its operators are bounded on \
+      their own (L0121). The limit bounds how deeply every pass of the compiler recurses, \
+      so no program can make it run out of stack, and gives the self-hosted compiler, \
+      which has no recursion (R5), a fixed size for its work stacks. C11 requires \
+      compilers to accept at least 63 levels of parentheses and 127 of blocks; C++ \
+      recommends 256; Clang stops at 256 brackets.\n\
+      Fix: give an inner part its own name (a local constant or variable), or move a \
+      deeply nested block into a procedure.",
+    ),
+    (
+        "L0121",
+        "Expression too long",
+        "An expression may be at most 10,000 operators deep when every operator of a chain \
+      counts (LN-474). A chain of one operator, `a + b + c + ...`, is flat for nesting \
+      (L0120), so a generated sum of a thousand terms is accepted, but the compiler holds \
+      it as a tree leaning left, one level per operator, and its passes recurse into it; \
+      the operators of the chains inside its operands add to it. C sets no limit on an \
+      expression's length, and compilers that recurse into such a tree (javac, CPython) \
+      can run out of stack on a long enough one; Go reads a chain in a loop, as Lane does.\n\
+      Fix: split the chain into named partial results (local constants), each a chain of \
+      its own, and add them up.",
     ),
     (
         "L0116",

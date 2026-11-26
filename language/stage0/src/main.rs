@@ -452,8 +452,9 @@ fn usage() -> ExitCode {
 }
 
 /// The stack the compiler works on (LN-351). The nesting limit
-/// (`parser::MAX_NESTING`, L0120) bounds how deeply every pass recurses;
-/// this is the backstop, far above what that limit needs, as rustc runs
+/// (`limits::MAX_NESTING`, L0120) and the chain bound (`limits::MAX_CHAIN`,
+/// L0121) bound how deeply every pass recurses;
+/// this is the backstop, far above what those limits need, as rustc runs
 /// on a thread with a large stack rather than the main thread's (1 MiB on
 /// Windows, 8 MiB on Linux). Only touched pages are committed.
 const COMPILER_STACK: usize = 256 * 1024 * 1024;

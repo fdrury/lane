@@ -105,7 +105,7 @@ meaning.
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
-| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120), array dimensions (8, L0870), and elements (2^27, L0871) when checking (`limits.rs`, 13.7) |
+| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (2^27, L0871) when checking (`limits.rs`, 13.7) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -2819,10 +2819,14 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   and was retired (LN-359); an independent reference interpreter may be
   written later from the specification.
 - **Limits** (`limits.rs`, checked before anything runs): nesting 256
-  levels (L0120; each pair of parentheses or brackets, call, operator in
-  a chain, postfix step, list, and block; Clang's bracket depth and
-  C++'s recommended minimum, where C11 requires 63 parentheses and 127
-  blocks), 8 array dimensions (L0870), and 2^27 elements or collection
+  levels (L0120; each pair of parentheses or brackets, call, postfix
+  step, list, and block; Clang's bracket depth and C++'s recommended
+  minimum, where C11 requires 63 parentheses and 127 blocks); a chain of
+  one operator is one level however long (LN-474), read in a loop as
+  Go's parser does, and its operators, with those of the chains inside
+  it, are bounded at 10,000 (L0121), since stage 0 holds it as a tree
+  leaning left (C sets no length; javac and CPython can run out of stack
+  on a long generated sum); 8 array dimensions (L0870), and 2^27 elements or collection
   items (L0871). The compiler runs on a 256 MiB thread as a backstop,
   and its own arithmetic has overflow checks in release builds.
 - **Native back end, phase 1** (`lane build file.lane --start <procedure>

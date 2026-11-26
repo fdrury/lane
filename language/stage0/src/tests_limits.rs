@@ -43,9 +43,26 @@ fn deep_nesting_is_one_diagnostic_not_a_crash() {
             "{}",
             d[0].message
         );
-        // A long chain nests one level per operator.
+        // A chain of one operator is one level (LN-474), however long,
+        // but its operators are bounded on their own (L0121).
         let sum = vec!["x__count_i"; 1000].join(" + ");
-        assert_eq!(codes(&program_with(&sum)), vec!["L0120"]);
+        assert!(codes(&program_with(&sum)).is_empty());
+        let deep = format!("{}{sum}{}", "(".repeat(250), ")".repeat(250));
+        assert!(codes(&program_with(&deep)).is_empty());
+        let long = vec!["x__count_i"; 10_001].join(" + ");
+        let d = diags(&program_with(&long));
+        assert_eq!(d.len(), 1, "{d:#?}");
+        assert_eq!(d[0].code, "L0121");
+        assert_eq!(
+            d[0].message,
+            "this expression is more than 10000 operators deep"
+        );
+        // Chains inside chains count together: 20 chains of 600.
+        let mut nested = String::from("x__count_i");
+        for _ in 0..20 {
+            nested = format!("({nested}{})", " + x__count_i".repeat(599));
+        }
+        assert_eq!(codes(&program_with(&nested)), vec!["L0121"]);
         // Blocks nest too.
         let mut body = String::new();
         for k in 0..300 {
@@ -71,14 +88,20 @@ fn deep_nesting_is_one_diagnostic_not_a_crash() {
 fn nesting_within_the_limit_runs_on_both_engines() {
     let out = on_compiler_stack(|| {
         let parens = format!("{}x__count_i{}", "(".repeat(250), ")".repeat(250));
-        let sum = vec!["x__count_i"; 200].join(" + ");
+        // A 1,000-term chain is flat (LN-474), here inside 250 levels.
+        let sum = format!(
+            "{}{}{}",
+            "(".repeat(250),
+            vec!["x__count_i"; 1000].join(" + "),
+            ")".repeat(250)
+        );
         let src = program_with(&parens).replace(
             "    write_output(\"{y__count_i}\\n\");\n",
             &format!("    write_output(\"{{y__count_i}}\\n\");\n    write_output({sum});\n    write_output(\"\\n\");\n"),
         );
         crate::tests::run_in(&[], &src, "main", std::path::PathBuf::from("."))
     });
-    assert_eq!(out.unwrap(), "1\n200\n");
+    assert_eq!(out.unwrap(), "1\n1000\n");
 }
 
 #[test]
