@@ -844,7 +844,7 @@ declarations, ranges and sizes, plus `0` and `1` in expressions;
 character and text literals stay allowed.
 
 #### LN-189: Text as capacity plus stored length, instead of space padding
-- Status: decision needed
+- Status: decided via LN-230 (owner, 2026-11-25)
 - Source: owner question, 2026-11-20; related LN-113, LN-128
 - Rules: R21, R58
 
@@ -899,7 +899,7 @@ Tool output prints `× 100 + 27315` instead of the grouped form the
 language now requires in source.
 
 #### LN-195: Text as its own type with a stored length; character arrays as plain arrays
-- Status: decision needed (proposal from owner discussion, 2026-11-20)
+- Status: decided (owner, 2026-11-25): text is its own type with a capacity and a stored length; character arrays are plain arrays
 - Source: owner, 2026-11-20; related LN-113, LN-128, LN-189, LN-193
 - Rules: R5, R21, R58
 - Proposal: [text-formatting-and-programs.md](proposals/text-formatting-and-programs.md), section 1; decisions LN-230 to LN-234
@@ -1014,7 +1014,7 @@ loop. Element-wise arithmetic on whole arrays (`grid := grid + 1`) is a
 bigger question for the numerics library.
 
 #### LN-205: No collection, array, or text-as-a-whole null
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): text may be nullable as a whole; arrays and collections never are
 - Source: owner, 2026-11-20; resolves LN-193
 - Rules: R82
 
@@ -1056,7 +1056,7 @@ Ada's ordered maps don't; Rust allows `Option` keys. Recommendation: keys
 and set items are never nullable.
 
 #### LN-230: Text as its own type; character arrays as plain arrays
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): text is its own type with a capacity and a stored length; character arrays are plain arrays
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.2; related LN-195, LN-189, LN-113, LN-128
 - Rules: R21, R58
 
@@ -1067,7 +1067,7 @@ Recommended: (a), Ada's split with `heapless`'s layout: `.size()`
 becomes instant and trailing spaces become data.
 
 #### LN-231: How text is declared and indexed
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): follows LN-230 and LN-006: declared `[80]`, `.capacity()` and `.used()`, positions only inside the used part
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.3, 1.6, 1.10
 - Rules: R58, R99, R95
 
@@ -1078,7 +1078,7 @@ inside the used part (`last` is the last character in use, so the
 text type; (b) a `capacity N` clause. Recommended: (a).
 
 #### LN-232: Text too long for its destination
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): a compile error when the size is known, otherwise proven; checked at run time in development builds, refused by `--proven`
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.4, 2.6
 - Rules: R16, R22, R115
 
@@ -1089,7 +1089,7 @@ outcome (its payload would need a generic type); (c) truncate.
 Recommended: (a).
 
 #### LN-233: Comparing text and character arrays
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): text compares by used characters; character arrays only at equal lengths; text against characters through a window
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.5
 - Rules: R17, R84
 
@@ -1100,7 +1100,7 @@ different lengths are simply unequal, as in Ada and Rust. Recommended:
 (a).
 
 #### LN-234: Building and converting text
-- Status: decision needed
+- Status: decision needed: the owner likes none of `add`, `+` or `to_text`; new options offered (2026-11-25)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 1.8, 1.9
 - Rules: R85, R92, R113
 
@@ -1221,7 +1221,7 @@ characters, drop their number form (holes format numbers), and retire
 Recommended: (a): one way to write to standard output.
 
 #### LN-245: Files
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep outcomes; an opaque `File` handle; procedures only; paths relative to the current directory; new files 0666 less the umask
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.2; related LN-167, LN-168, LN-201
 - Rules: R37, R38
 
@@ -1241,7 +1241,7 @@ exactly, so implicitly, and compares with them; bytes to text is
 nullable; (b) keep `Byte_Chunk`. Recommended: (a).
 
 #### LN-247: The current folder, and "folder" or "directory"
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): UTF-8 for every path on every system; the word is "directory" (`current_directory()`)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 5.4; related LN-169
 - Rules: R30, R90
 
@@ -1261,7 +1261,7 @@ accept them, with `as` for holes; (b) another word than `as`, such as
 type, adding no command keywords. Recommended: (a).
 
 #### LN-249: Bakery syntax needs a redesign
-- Status: open
+- Status: decided (owner, 2026-11-25): one bakery redesign session now; I draft a short proposal from what decided items need
 - Source: owner, 2026-11-20
 - Rules: R48
 
@@ -1504,7 +1504,7 @@ first, then store it only after checking `.size()`) needs the store to
 use the text's size, not its capacity, on every engine and natively.
 
 #### LN-292: `write_output` keeps its whole-number form
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): `write_output` drops its whole-number form; name the value, then use a hole
 - Source: R120 build; related LN-244
 - Rules: R13, R120
 
@@ -1702,7 +1702,7 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 `2015/day07.lane:56`: `x XOR y -> a` printed 0. A 3-letter wire or a number over 65535 traps with a range error instead of being reported malformed. Fix: a nullable gate lookup, and length and range validation in `connection_of`.
 
 #### LN-333: Malformed input is handled three different ways
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): one shared line reader (missing final newline and CRLF accepted) and a failure status; it may live in a library
 - Source: Lane code review, 2026-11-20
 - Rules: R38, R122
 
@@ -3121,7 +3121,7 @@ use repeats `[first for NAME.size__count_i]`. Suggested: a view of the
 used part.
 
 #### LN-166: Standard output and standard error (provisional)
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): a failed write is the outside world's failure: every engine exits 1 quietly, as GNU tools do
 - Source: notes 13.10
 
 `write_output` and `write_error` write exactly what they are given. A
@@ -3129,7 +3129,7 @@ closed pipe stops `lane run` with L1022 and ends a Linux executable by
 `SIGPIPE`'s default action.
 
 #### LN-167: Reading files and standard input (provisional)
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep outcomes; an opaque `File` handle; procedures only; paths relative to the current directory; new files 0666 less the umask
 - Source: notes 13.10; coreutils blockers note
 - Rules: R38
 
@@ -3138,7 +3138,7 @@ is a plain whole number a program could forge, and paths are relative to
 the current folder, unlike `read_file`'s.
 
 #### LN-168: Writing files (provisional)
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep outcomes; an opaque `File` handle; procedures only; paths relative to the current directory; new files 0666 less the umask
 - Source: notes 13.10
 - Rules: R37, R38
 
@@ -3146,7 +3146,7 @@ the current folder, unlike `read_file`'s.
 file gets mode 0666 less the umask.
 
 #### LN-169: The current folder (provisional)
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): UTF-8 for every path on every system; the word is "directory" (`current_directory()`)
 - Source: notes 13.10
 
 `current_folder()` gives the path as bytes; on Windows it is converted
@@ -3154,7 +3154,7 @@ from UTF-16 to UTF-8, while `open_file` reads paths in the ANSI code
 page.
 
 #### LN-170: UTF-8 and multibyte text
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): start designing UTF-8 text now that the text type is decided
 - Source: coreutils blocker; notes 13.10
 - Rules: R21
 
@@ -3229,7 +3229,7 @@ Messages, collation and number formats; blocks `sort`, `comm`, `join`,
 Blocks `csplit`, `expr`, `nl -b p`, `tac -r`.
 
 #### LN-181: Sorting input larger than static memory
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep static memory (R5); each tool declares its limit; an external merge sort is a later library
 - Source: coreutils blocker
 - Rules: R5
 
@@ -3255,7 +3255,7 @@ point (LN-108) or floats (LN-025).
 `tac`, `dd skip=`, `split -n`.
 
 #### LN-184: Larger or growable static buffers
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): keep static memory (R5); each tool declares its limit; an external merge sort is a later library
 - Source: coreutils blocker
 - Rules: R5
 
