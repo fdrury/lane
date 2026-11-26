@@ -751,7 +751,7 @@ rounded to the nearest such fraction.
 Whether prefixed units need explicit renderings.
 
 #### LN-068: Syntax for array operations, variants and test doubles
-- Status: decided in part (owner, 2026-11-26): array operations to remove loops (design open, with the one-way question); variants live in the bakery; test doubles through `.liner` files, called "doubles" (mocks, stubs and fakes)
+- Status: decided in part (owner, 2026-11-26): array operations with a lint that suggests them over element-wise loops (option a; design being drafted); variants in the bakery; test doubles through `.liner` files, called "doubles"
 - Source: notes OQ 6, R43 status
 - Rules: R34, R43
 
@@ -3631,7 +3631,7 @@ no test can take. Needs LN-080, LN-032 and LN-018.
 Recommended: (a) the files as written. Stage 0 already follows it.
 
 #### LN-147: Coverage of shared branches, `compare` and choice tables (D5)
-- Status: decided (owner, 2026-11-26): every member listed on a shared branch must be exercised
+- Status: decided (owner, 2026-11-26): every member listed on a shared branch must be exercised; a project may opt into per-entry coverage of tables in the bakery
 - Source: certification D5, 7.7
 
 Recommended: (b) each member once at Level A. Taster counts it for `on`,
