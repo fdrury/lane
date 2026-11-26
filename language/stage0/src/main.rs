@@ -1316,6 +1316,24 @@ procedure scan(void) {
         assert!(codes("/* nope */\n").contains(&"L0108"));
     }
 
+    /// LN-394: parameters and arguments have no trailing comma (L0216),
+    /// as a `use` list has none.
+    #[test]
+    fn parameters_and_arguments_have_no_trailing_comma() {
+        let routine = |params: &str, args: &str| {
+            format!(
+                "function sum__count_i({params}) range 0 to 18 {{\n    return a__count_i + b__count_i;\n}}\nprocedure main(void) {{\n    write_output(sum__count_i({args}));\n    return;\n}}\n"
+            )
+        };
+        let ab = "a__count_i range 0 to 9, b__count_i range 0 to 9";
+        assert!(codes(&routine(ab, "1, 1")).is_empty());
+        assert_eq!(codes(&routine(&format!("{ab},"), "1, 1")), vec!["L0216"]);
+        assert_eq!(codes(&routine(ab, "1, 1,")), vec!["L0216"]);
+        let d = super::front_end_with(&routine(ab, "1, 1,"), &test_units()).1;
+        assert_eq!(d[0].message, "a list of arguments has no trailing comma");
+        assert_eq!((d[0].span.line, d[0].span.col), (5, 35));
+    }
+
     /// LN-358: a character that isn't Lane poisons its statement, so the
     /// lexer's error is the only one (no wrong argument count after it).
     #[test]

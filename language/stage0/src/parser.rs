@@ -1404,6 +1404,7 @@ impl<'a> Parser<'a> {
                 });
                 if self.eat(&Tok::Comma) {
                     if *self.peek() == Tok::RParen {
+                        self.no_trailing_comma("parameters");
                         self.bump();
                         break;
                     }
@@ -2866,7 +2867,9 @@ impl<'a> Parser<'a> {
             loop {
                 args.push(self.inner_expr()?);
                 if self.eat(&Tok::Comma) {
-                    if self.eat(&Tok::RParen) {
+                    if *self.peek() == Tok::RParen {
+                        self.no_trailing_comma("arguments");
+                        self.bump();
                         break;
                     }
                     continue;
@@ -2876,6 +2879,21 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(args)
+    }
+
+    /// L0216: parameters and arguments separate their items with commas
+    /// and end at `)`, as a `use` list does (LN-394): one spelling of each
+    /// call. Reported at the comma, which was just read; parsing goes on.
+    fn no_trailing_comma(&mut self, what: &str) {
+        let span = self.prev_span();
+        self.diags.push(
+            Diagnostic::error(
+                "L0216",
+                span,
+                format!("a list of {what} has no trailing comma"),
+            )
+            .with_help("remove the comma before `)`: `f(a, b)`"),
+        );
     }
 
     /// `Type { field := value, ... }` after the type name (R87).

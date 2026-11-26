@@ -1377,7 +1377,7 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "constant RIGHT_OF__HEADING[Heading] := {\n    NORTH__HEADING := EAST__HEADING,\n    EAST__HEADING := SOUTH__HEADING,\n};"),
         ("Program", "variable grid__flag[x: 10, y: 10] := { all false };"),
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
-        ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:],) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i,);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
+        ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
         ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
         ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag) requires x__flag;"),
         ("Bakery", ""),
@@ -1396,6 +1396,8 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "record R { a__flag; }", "records go in recipes"),
         ("Recipe", "choice C {\n    A__C,\n    B__C\n}", "a trailing comma on every member"),
         ("Program", "use local a.b { c__flag, };", "no trailing comma in a use list"),
+        ("Program", "procedure p(a__flag,) { return; }", "no trailing comma in parameters (LN-394)"),
+        ("Program", "procedure p(void) { f(a__flag,); }", "no trailing comma in arguments (LN-394)"),
     ];
     let mut problems = Vec::new();
     for (start, source) in accepted {

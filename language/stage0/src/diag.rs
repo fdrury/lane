@@ -378,6 +378,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the number of items in a container.",
     ),
     (
+        "L0216",
+        "Trailing comma in parameters or arguments",
+        "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
+      `f(a, b,)` (LN-394), as a `use` list's items are, so each call and each signature has \
+      one spelling. Members and items that stand one per line (choices, outcomes, record \
+      literals, list initializers) end each with a comma instead (L0602). Go, Rust, Python, \
+      and JavaScript allow the trailing comma in calls, for one-per-line argument lists; C, \
+      Java, and Ada forbid it. Lane keeps arguments on one line or breaks them where R117 \
+      says, so it takes the stricter rule. Fix: remove the comma before `)`.",
+    ),
+    (
         "L1015",
         "Negative shift amount",
         "Shift and rotation amounts are counts of bits, so they can't be negative. Every \

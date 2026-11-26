@@ -2560,7 +2560,7 @@ Remaining: the parser decides on one token and checks that the first
 key is a bare name.
 
 #### LN-394: Lists have three rules for a trailing comma
-- Status: decided (owner, 2026-11-21): option (a), no trailing comma in parameters and arguments
+- Status: fixed (@394@): option (a), as decided (owner, 2026-11-21): a trailing comma before the `)` of parameters or arguments is L0216; `grammar.md` writes both lists `X { "," X }`, which needs no left-factoring
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R26, R42, R80; related LN-326
 

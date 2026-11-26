@@ -394,9 +394,9 @@ RoutineHeader = ( "function" | "procedure" ) name "(" Parameters ")"
 (* `void` for none (an empty `()` is L0201), or a list. *)
 Parameters = "void" | ParameterList .
 
-(* Parameters separated by commas, with an optional trailing comma,
-   written so a comma's follower needs one token (LN-394). *)
-ParameterList = Parameter [ "," [ ParameterList ] ] .
+(* Parameters separated by commas, with no trailing comma (LN-394), as
+   in a `use` list. Checked: `procedure p(a__flag,)` is L0216. *)
+ParameterList = Parameter { "," Parameter } .
 
 (* A parameter, always by value: there are no `in`/`out` modes (R37,
    L0624). Checked: whole numbers declare a range (R22). *)
@@ -583,9 +583,9 @@ TextLiteral = text_literal { text_literal } .
 (* A call's arguments, perhaps none. *)
 Arguments = "(" [ ArgumentList ] ")" .
 
-(* Arguments separated by commas, with an optional trailing comma
-   (LN-394). *)
-ArgumentList = Expression [ "," [ ArgumentList ] ] .
+(* Arguments separated by commas, with no trailing comma (LN-394).
+   Checked: `f(a, b,)` is L0216. *)
+ArgumentList = Expression { "," Expression } .
 
 (* A record literal's fields, each with a comma (L0602). Checked: every
    field named exactly once (R87). *)
@@ -749,8 +749,6 @@ decides, without changing the language:
   `HeaderAtom`) repeat the expression productions without a record
   literal at the top level. The recursive-descent parser keeps a flag
   for this; a table-driven parser needs only the separate productions.
-- **Trailing commas in parameters and arguments (LN-394).** `{ "," X } [
-  "," ]` needs two tokens after a comma; `X [ "," [ List ] ]` needs one.
 - **`null :=` (LN-395).** Not a conflict: no other statement starts with
   `null`, so `Discard` is chosen on `null` alone. The recursive-descent
   parser still peeks two tokens here, and for `is reading` and `[all]`,
@@ -789,5 +787,6 @@ L0212); recipe declarations in a `.lane` file (L0802); `use` after the
 first declaration (L0840); `function void` (L0208); `in` and `out`
 before a parameter (L0624); a size in a parameter's bracket (L0413);
 several positional brackets on a declaration (L0633); `otherwise`
-(L0825); `is point of` (L0850); `on ... { else }` (L0811); and a lone
-`:` for `:=` (L0109).
+(L0825); `is point of` (L0850); `on ... { else }` (L0811); a lone
+`:` for `:=` (L0109); and a trailing comma before the `)` of parameters
+or arguments (L0216).
