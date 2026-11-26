@@ -45,13 +45,26 @@ impl Kernel32 {
         }
     }
 
-    /// `write(rcx = handle, rdx = pointer, r8 = length)`. Errors are
-    /// ignored, as `lane run` ignores them.
-    pub fn emit_write(&self, a: &mut Asm) {
+    /// `write(rcx = handle, rdx = pointer, r8 = length)`. If standard
+    /// output (the handle in `stdout`) can't be written, a closed pipe or
+    /// a full disk, the program exits with status 1 and writes nothing,
+    /// as `lane run` and a Linux executable do (LN-166, LN-361); a failed
+    /// write to standard error is ignored: there is nowhere left to say so.
+    pub fn emit_write(&self, a: &mut Asm, stdout: Symbol) {
+        let done = a.new_label();
         a.sub_rsp_imm32(0x38);
+        a.store(W64, Mem::Base(Rsp, 0x30), Rcx); // the handle
         a.lea(R9, Mem::Base(Rsp, 0x28)); // lpNumberOfBytesWritten
         a.store_imm(W64, Mem::Base(Rsp, 0x20), 0); // lpOverlapped
         a.call_mem(Mem::Symbol(self.write_file, 0));
+        a.test_rr(W32, Rax, Rax);
+        a.jcc(Cond::Ne, done);
+        a.load(W64, Rcx, Mem::Base(Rsp, 0x30));
+        a.alu_rm(Alu::Cmp, W64, Rcx, Mem::Symbol(stdout, 0));
+        a.jcc(Cond::Ne, done);
+        a.mov_ri(W32, Rcx, 1);
+        self.emit_exit(a);
+        a.bind(done);
         a.add_rsp_imm32(0x38);
         a.ret();
     }

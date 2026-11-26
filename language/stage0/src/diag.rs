@@ -67,6 +67,14 @@ impl Diagnostic {
         self.run_time = true;
         self
     }
+
+    /// A stop that is the outside world's failure, not the program's: a
+    /// failed write to standard output (L1022). It is shown as nothing,
+    /// and the program exits 1, on every engine, as GNU tools do (LN-166,
+    /// LN-361).
+    pub fn is_quiet(&self) -> bool {
+        self.code == "L1022"
+    }
 }
 
 /// L0718: a rounding method by its name from before the five methods
@@ -85,6 +93,9 @@ pub fn renamed_rounding(method: &crate::ast::Name) -> Diagnostic {
 
 /// Render one diagnostic for a terminal, with the offending source line.
 pub fn render_human(d: &Diagnostic, file: &str, source: &str) -> String {
+    if d.is_quiet() {
+        return String::new();
+    }
     let mut out = format!(
         "{}[{}]: {}\n  --> {}:{}:{}\n",
         d.severity.as_str(),
@@ -185,11 +196,16 @@ pub mod exit {
     pub const CANT_CREATE: u8 = 73;
     /// The compiler itself failed (a panic): as Rust's panics.
     pub const INTERNAL: u8 = 101;
+    /// Standard output couldn't be written (L1022): the outside world's
+    /// failure, so the program exits 1 quietly, as GNU tools do (LN-166).
+    pub const WRITE_FAILED: u8 = 1;
 
-    /// The status for a program that didn't finish: a run-time check
-    /// failed, or it didn't start.
+    /// The status for a program that didn't finish: standard output
+    /// failed, a run-time check failed, or it didn't start.
     pub fn of_failure(diags: &[super::Diagnostic]) -> u8 {
-        if diags.iter().any(|d| d.run_time) {
+        if diags.iter().any(|d| d.run_time && d.is_quiet()) {
+            WRITE_FAILED
+        } else if diags.iter().any(|d| d.run_time) {
             CHECK_FAILED
         } else {
             COMPILE
@@ -1140,9 +1156,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L1022",
         "Standard output can't be written (run time)",
         "`write_output` (provisional, design notes 13.10) failed: usually the reader of a pipe \
-      has stopped reading (`lane run yes.lane | head -3`). `lane run` stops the program here. \
-      A native Linux program ends at once from the `SIGPIPE` signal, as GNU tools do, or \
-      exits with status 1 if that signal is ignored.",
+      has stopped reading (`lane run yes.lane | head -3`), or the disk is full. It is the \
+      outside world's failure, not the program's, so every engine stops the program there \
+      and exits with status 1, writing nothing, as GNU tools do (LN-166, LN-361): `lane run`, \
+      a Windows executable, and a Linux one with `SIGPIPE` ignored. With `SIGPIPE` at its \
+      default action, a Linux executable writing to a closed pipe ends at once from the \
+      signal, as GNU's do. You never see this code: it is listed so the status 1 has a \
+      name. Python prints `BrokenPipeError` and exits 1 (or 120 at exit); Rust's `println!` \
+      panics; Go's runtime dies by `SIGPIPE` on standard output.",
     ),
     (
         "L1090",

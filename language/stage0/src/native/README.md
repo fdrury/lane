@@ -76,7 +76,7 @@ everywhere. What differs:
 | `read_file` paths | relative to the executable (`GetModuleFileNameA`) | relative to the executable (`/proc/self/exe`) |
 | L1008 reasons | Windows' texts ("The system cannot find the file specified.") | glibc's ("No such file or directory"), as `lane run` there |
 | Arguments | `CommandLineToArgvW`, then UTF-8 | `argv` from the initial stack, as bytes |
-| A closed output pipe | the write fails; output goes on (ignored) | `SIGPIPE` ends the program (its default action); if ignored, exit status 1 |
+| A failed write to standard output (a closed pipe, a full disk) | exit status 1, nothing written (LN-361) | `SIGPIPE` ends the program (its default action); if ignored, or for another failure, exit status 1, nothing written |
 
 The ELF layout: headers in the first page, then code (read and execute),
 read-only data (read), and data followed by zeroed data (read and write),

@@ -558,7 +558,14 @@ fn command() -> ExitCode {
                 &mut out,
                 process,
             );
+            // What is still buffered is written now: if it can't be, the
+            // program failed to write, whatever else happened (LN-361), as
+            // a native program's last flush fails.
+            let flushed = std::io::Write::flush(&mut out);
             drop(out);
+            if flushed.is_err() {
+                return ExitCode::from(diag::exit::WRITE_FAILED);
+            }
             let (diags, code) = match result {
                 Ok((w, status)) => (w, ExitCode::from(status)),
                 Err(e) => {

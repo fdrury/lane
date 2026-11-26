@@ -3124,10 +3124,17 @@ covers them).
   `write_output("{count__count_i} lines\n");`. There is no `print`
   (R120): it added a line break and trimmed padding, which a hole and
   `\n` now say where they are written. Standard output is buffered;
-  standard error is not. If standard output is closed (the reader
-  of a pipe stopped), `lane run` stops with L1022; a Linux executable
-  ends at once from `SIGPIPE`'s default action, as GNU tools do (exit
-  status 1 if the signal is ignored).
+  standard error is not. A failed write to standard output (the reader
+  of a pipe stopped, a full disk), at any write or at the last flush, is
+  the outside world's failure, not the program's (LN-166, LN-361): every
+  engine stops the program there and exits with status 1, writing
+  nothing, as GNU tools do: `lane run` (its code, L1022, is never
+  shown), a Windows executable, and a Linux one with `SIGPIPE` ignored.
+  With `SIGPIPE` at its default action a Linux executable ends at once
+  from the signal, as GNU's do. Compared: Python prints a
+  `BrokenPipeError` traceback, Rust's `println!` panics, and Go's
+  runtime dies by `SIGPIPE`. A failed write to standard error is
+  ignored: there is nowhere left to report it.
 - **Input and files (provisional, LN-167, LN-245):** `standard_input()`
   gives the file number of standard input; `open_file(path)` gives an
   `Open_Result` (`OPENED` with a file number, or `FAILED` with a

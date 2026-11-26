@@ -2425,7 +2425,7 @@ declared with a maximum length where the start declares them (LN-240),
 checked once at entry as validation (R100).
 
 #### LN-361: A failed write to standard output differs between the VM and native code
-- Status: open
+- Status: fixed (@361@): (a), as decided in LN-166: a failed write to standard output, at any write or at the last flush, stops the program with status 1 and writes nothing on every engine: `lane run` (L1022 is never shown), Windows executables (which ignored the failure before), and Linux ones with `SIGPIPE` ignored; with `SIGPIPE` at its default, Linux ends the program by the signal, as GNU tools; tested through a closed pipe on all three
 - Source: LN-358 build (exit statuses)
 - Rules: R100
 
@@ -3850,7 +3850,7 @@ use repeats `[first for NAME.size__count_i]`. Suggested: a view of the
 used part.
 
 #### LN-166: Standard output and standard error (provisional)
-- Status: decided (owner, 2026-11-25): a failed write is the outside world's failure: every engine exits 1 quietly, as GNU tools do
+- Status: fixed (@361@) as decided (owner, 2026-11-25): a failed write is the outside world's failure: every engine exits 1 quietly, as GNU tools do (LN-361)
 - Source: notes 13.10
 
 `write_output` and `write_error` write exactly what they are given. A

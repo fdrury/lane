@@ -292,3 +292,79 @@ fn ir_prints_the_lowered_program() {
         Some(65)
     );
 }
+
+/// Run `cmd` with its standard output a pipe whose reader has gone, and
+/// give its exit status and standard error.
+fn into_closed_pipe(cmd: &mut Command) -> (Option<i32>, String) {
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("start");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("wait");
+    (out.status.code(), String::from_utf8(out.stderr).unwrap())
+}
+
+/// Whether Linux executables can be run here (in WSL).
+fn wsl() -> bool {
+    Command::new("wsl.exe")
+        .args(["-e", "true"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// LN-361 (LN-166): a failed write to standard output is the outside
+/// world's failure: every engine stops there and exits 1, writing
+/// nothing, as GNU tools do. The program writes far more than a pipe
+/// holds, then would say it finished on standard error.
+#[test]
+fn a_failed_write_exits_1_quietly_on_every_engine() {
+    let p = Program::new(
+        "closed_pipe",
+        "constant TIMES__COUNT_I := 200_000;\nprocedure main(void) {\n    start context_write if context_write.restarts() < TIMES__COUNT_I {\n        write_output(\"a line of output\\n\");\n        restart context_write;\n    } end context_write\n    write_error(\"finished\\n\");\n    return;\n}\n",
+    );
+    let file = p.file();
+    let vm = into_closed_pipe(
+        Command::new(env!("CARGO_BIN_EXE_lane")).args(["run", &file, "--start", "main"]),
+    );
+    assert_eq!(vm, (Some(1), String::new()), "lane run");
+    let exe = p.0.join("closed_pipe.exe").display().to_string();
+    assert_eq!(
+        status_of(&["build", &file, "--start", "main", "-o", &exe]),
+        Some(0)
+    );
+    let native = into_closed_pipe(&mut Command::new(&exe));
+    assert_eq!(native, (Some(1), String::new()), "Windows");
+    if wsl() {
+        let elf = p.0.join("closed_pipe_linux").display().to_string();
+        assert_eq!(
+            status_of(&[
+                "build",
+                &file,
+                "--start",
+                "main",
+                "--target",
+                "linux-x86-64",
+                "-o",
+                &elf
+            ]),
+            Some(0)
+        );
+        let at = elf.replace('\\', "/");
+        let drive = at[..1].to_ascii_lowercase();
+        let path = format!("/mnt/{drive}{}", &at[2..]);
+        // `SIGPIPE` ignored: the write fails and the program exits 1,
+        // quietly; at its default action the signal ends it, as it ends
+        // GNU's tools.
+        let script = format!(
+            "chmod +x '{path}'; trap '' PIPE; '{path}' 2>/tmp/lane-closed-pipe.err | true; s=${{PIPESTATUS[0]}}; echo \"$s $(wc -c < /tmp/lane-closed-pipe.err)\"; trap - PIPE; '{path}' | true; echo ${{PIPESTATUS[0]}}"
+        );
+        let out = Command::new("wsl.exe")
+            .args(["-e", "bash", "-c", &script])
+            .output()
+            .expect("wsl");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text, "1 0\n141\n", "Linux");
+    }
+}
