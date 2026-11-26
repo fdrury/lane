@@ -751,12 +751,83 @@ rounded to the nearest such fraction.
 Whether prefixed units need explicit renderings.
 
 #### LN-068: Syntax for array operations, variants and test doubles
-- Status: decided in part (owner, 2026-11-26): array operations with a lint that suggests them over element-wise loops (option a; design being drafted); variants in the bakery; test doubles through `.liner` files, called "doubles"
+- Status: decided in part (owner, 2026-11-26): array operations with a lint that suggests them over element-wise loops (option a); the design is written and its decisions are LN-590 to LN-599; variants in the bakery; test doubles through `.liner` files, called "doubles"
 - Source: notes OQ 6, R43 status
 - Rules: R34, R43
+- Proposal: [array-operations.md](proposals/array-operations.md); decisions LN-590 to LN-599
 
 Substitution at the `.liner` boundary (variants, test doubles) isn't
 built, and its syntax, like that of array operations, isn't settled.
+
+#### LN-590: Operators on whole arrays
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 2; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) the existing operators work on arrays element by element, and the types decide; (b) a dotted form, `a .+ b`, as in Julia; (c) no operators, named functions only. Recommended: (a); a dotted form is a second spelling.
+
+#### LN-591: Broadcasting
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 2.3; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) a scalar may stand beside an array, and nothing else; (b) nothing, fill with `{ all := ... }` instead; (c) also a lower-dimension array, matched by name. Recommended: (a).
+
+#### LN-592: How reductions are written
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 3; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) helpers on the array: `.sum()`, `.minimum()`, `.maximum()`, `.count_of(v)`, `.all_of(v)`, `.any_of(v)`; (b) keywords such as `sum of a`. Recommended: (a): no keyword, and it follows `.find()`.
+
+#### LN-593: Reductions of an empty view
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 3.3; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) a nullable result, plain when the length is proven above 0; (b) a proof obligation that the length is above 0; (c) a named default. Recommended: (a).
+
+#### LN-594: Masks and conditional updates
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 4; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) none: conditional updates stay loops, and comparisons give flag arrays; (b) `where` masked assignment, one new keyword; (c) a three-array selection function. Recommended: (a), then revisit after counting masked loops in the Advent of Code programs.
+
+#### LN-595: Overlap of a target view and a source view
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 2.5; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) refuse it unless they are the same view or provably disjoint; (b) allow it, as if the source were copied first (a hidden temporary). Recommended: (a).
+
+#### LN-596: Renaming dimensions in a view: `x is row`
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 6.1; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) yes, rename only, same order; (b) no, write the loop; (c) yes, and allow reordering (a transpose). Recommended: (a).
+
+#### LN-597: The lint's level
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 8; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) a warning on by default in development and proven builds, never an error; (b) a note shown only with `lane check --lint`; (c) an error in `--proven` builds. Recommended: (a); it flags only loops whose array form is exact, so it has no silencing.
+
+#### LN-598: Does the lint flag reductions
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 8.3; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) yes, sum, minimum, maximum, count, all and any loops too; (b) element-wise loops only. Recommended: (a).
+
+#### LN-599: A function applied to each element
+- Status: decision needed
+- Source: [proposal](proposals/array-operations.md) 8.4; related LN-068
+- Rules: R14, R56, R84
+
+Options: (a) not now: the loop stays and the lint does not flag it; (b) allow `a := f(b)` for a pure function of one element, and flag loops that do it. Recommended: (a): it opens questions on units of results and on functions with outcomes.
 
 #### LN-069: Units of intermediate results
 - Status: wontfix (owner, 2026-11-26): intermediate results need no declared unit; the checker works them out
