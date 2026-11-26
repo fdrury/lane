@@ -1264,6 +1264,7 @@ type, adding no command keywords. Recommended: (a).
 - Status: decided (owner, 2026-11-25): one bakery redesign session now; I draft a short proposal from what decided items need
 - Source: owner, 2026-11-20
 - Rules: R48
+- Proposal: [bakery.md](proposals/bakery.md); decisions LN-520 to LN-528, and LN-473
 
 The owner doesn't like the current bakery syntax (formats, versions,
 the start). Revisit it as a whole before it grows further.
@@ -2261,6 +2262,8 @@ Paused to save effort: Advent of Code (2015 and 2016 done) and coreutils (48 too
 
 Today a module is one `.lane` and `.liner` pair, and `use lib` names something published and pinned by the bakery. Options: keep both words (module = one pair, library = a published set of modules), or use one word. Either way a library's own name must not contain `lib` or `library`, and the `use lib` keyword may need a new word.
 
+Proposal: [bakery.md](proposals/bakery.md) 5. Recommended: the one word is **module** (what `use` imports, as today); a dependency is another **project** (a directory with its own bakery and version); "library" is dropped; `use lib` becomes `use pinned`, so the keyword count is unchanged.
+
 #### LN-474: Nesting depth counts nesting, not the length of a chain
 - Status: decided
 - Source: owner, 2026-11-21
@@ -2328,6 +2331,119 @@ A function or procedure may return early only through guards
 
 `{TOTAL__DOLLARS_Q:money}`; a plain `{x}` uses the default for whole
 numbers, characters and text.
+
+#### LN-520: The bakery's syntax
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 3, 4; LN-249
+- Rules: R34, R48, R93; related LN-236, LN-248, LN-484
+
+Options, each shown as one complete bakery in the proposal: (a) Lane's
+record bodies, `format money { places__count_i := 2, }`, with typed keys
+and choice members as values; (b) plain lines like `go.mod`, `format
+money base:10 places:2 grouped:true`, with its own lexer; (c) blocks of
+`key: value`, `format money { base: 10, places: 2, grouped: true, }`:
+the decided format form (LN-236) for every block, read by Lane's lexer,
+one pair per line with a comma (L0602, L0603), and a key whose value has
+a unit naming it (`memory__mebibytes`). Recommended: (c). It is the
+owner's format form, one grammar, data only, and room to grow. Also:
+the formatter writes `base: 10`, as named dimensions do, where the
+owner wrote `base:10`.
+
+#### LN-521: Where a dependency's files live, and how they arrive
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 2, 6
+- Rules: R34, R119; related LN-140, LN-470
+
+Recommended: every dependency is a directory in the project,
+`dependencies/<name>/` unless `directory` says otherwise, filled by an
+explicit `lane fetch` and kept under version control; a build never uses
+the network. A second copy (LN-470) is a dependency with `copy_of`,
+which may be edited, so its hash is its own. Still open: where `lane
+fetch` gets a dependency (a URL in the bakery, a registry, or a local
+path). Compared: Zig names a URL and a hash; Go and Cargo use a
+registry; `go mod vendor` and `cargo vendor` copy into the project.
+
+#### LN-522: Content hashes in the bakery, not a lock file
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 1.6, 6
+- Rules: R34, R119; notes 13.3
+
+The bakery pins each dependency by version and content hash (13.3).
+Recommended: the hash sits in the bakery beside the version
+(`sha256: "..."`), written by `lane fetch` and checked by every build,
+SHA-256 over the dependency's files in a fixed order; no lock file.
+Cargo, Go, Alire and npm keep hashes in a second file; Zig keeps them in
+the manifest.
+
+#### LN-523: Pinning the Lane version
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 2, 6
+- Rules: R34; notes 13.2
+
+Bit-for-bit builds and the DO-178C configuration index need the exact
+compiler. Recommended: `project` names the exact Lane version (`lane:
+"0.3.0"`); another version warns in a development build and refuses a
+proven one. Compared: Go's `go` and `toolchain` lines, Cargo's
+`rust-version`, Zig's `minimum_zig_version` (all minimums).
+
+#### LN-524: Build profiles
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 2, 6
+- Rules: R34, R115; related LN-256
+
+Recommended: two profiles only, `development` (the default) and `proven`
+(selected by `--proven`). A profile sets the target and whether lints
+warn or fail, and never what a program means (no conditional
+compilation, R34). Compared: Cargo and Alire allow named profiles that
+change compiler switches.
+
+#### LN-525: Memory and array limits from the target
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 2, 6
+- Rules: R5; related LN-352, LN-353, LN-474
+
+Recommended: a target gives its static memory and stack
+(`memory__mebibytes`, `stack__kibibytes`), with defaults for each built-in
+target; every array must fit in that memory, which replaces the fixed
+2^27 elements (L0871); the whole program's data and its computed stack
+must fit too. The dimension limit is set in `limits` (`dimensions`, at
+most 8), and the engines size their index buffers from the most a
+program uses. `limits` also sets the parser's nesting limit (`nesting`,
+256 by default, raised only for generated code) through
+`Parser::with_max_nesting`.
+
+#### LN-526: Formats belong to the project that declares them
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 6
+- Rules: R43, R53; related LN-237, LN-313, LN-484
+
+A dependency's holes must not resolve against whichever bakery builds
+it (LN-313). Recommended: a project's formats apply only to its own
+modules, and a dependency's holes use its own bakery's formats. An
+importer can't use a dependency's formats for now.
+
+#### LN-527: Naming a program and its file
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 3, 6
+- Rules: R45, R122; related LN-243, LN-260
+
+Recommended: a program block is named by its root-relative path, which
+gives its file (`program tools.compare_routes` reads
+`tools/compare_routes.lane`), as `use local` does, so there is no
+`source` key; its `start` names the procedure; `--version` prints the
+project's version. A project of many programs (coreutils) then has one
+three-line block per program.
+
+#### LN-528: Complexity metrics and their defaults
+- Status: decision needed
+- Source: [proposal](proposals/bakery.md) 2, 6
+- Rules: R41; related LN-075, LN-474
+
+LN-075 decided a lint with thresholds in the bakery. Recommended: HIS's
+metrics and limits as the defaults (cyclomatic complexity 10, statements
+50, parameters 5, context depth 4), each changeable in the `lints` block,
+reported as warnings in a development build and errors in a proven one.
+The parser's nesting limit (LN-474) is separate.
 
 ## Compiler and checker
 
