@@ -823,7 +823,7 @@ Options: (a) a warning on by default in development and proven builds, never an 
 Options: (a) yes, sum, minimum, maximum, count, all and any loops too; (b) element-wise loops only. Recommended: (a).
 
 #### LN-599: A function applied to each element
-- Status: decision needed (owner, 2026-11-26): the owner wants a way to apply a function to every element; syntax open
+- Status: decided (owner, 2026-11-26): `x.each(f)` applies a named pure function to every element, giving a new array; no lambdas for now (proposed: extra arguments after the name are passed unchanged to every call)
 - Source: [proposal](proposals/array-operations.md) 8.4; related LN-068
 - Rules: R14, R56, R84
 
@@ -2828,7 +2828,7 @@ program uses. `limits` also sets the parser's nesting limit (`nesting`,
 `Parser::with_max_nesting`.
 
 #### LN-526: Formats belong to the project that declares them
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a project's formats apply only to its own packages; a dependency's holes use its own bakery
 - Source: [proposal](proposals/bakery.md) 6
 - Rules: R43, R53; related LN-237, LN-313, LN-484
 
@@ -3013,6 +3013,16 @@ for today's proofs; phase 2, relations, narrowing, `depends`,
 phase 4, quantifiers, floats, solver hints; (b) contracts first; (c)
 relations first, certificates later. Recommended: (a). Phases 1 to 3:
 about 60 to 95 agent hours and 150 to 235 million tokens.
+
+#### LN-582: The operators-per-expression limit is a bakery setting
+- Status: decided (owner, 2026-11-26)
+- Source: batch 1 (L0121), owner 2026-11-26
+- Rules: R5; related LN-474, LN-525
+
+L0121 caps one expression at 10,000 operators, a backstop for the
+compiler's own stack. Like the nesting limit, it is a default that the
+bakery's `limits` block may override (`operators: 20000,`), for
+generated code.
 
 ## Compiler and checker
 
