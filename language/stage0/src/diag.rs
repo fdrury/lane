@@ -1804,10 +1804,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0847",
-        "Libraries",
-        "`use lib aerolib.atmosphere { ... }` imports a library, which the bakery will pin by \
-      version and content hash (R26, 13.3). Pinned libraries are not supported yet; put shared \
-      code in the project and import it with `use local`.",
+        "Pinned packages",
+        "`use lib aerolib.atmosphere { ... }` imports a package that the bakery pins by version \
+      and content hash (R26, 13.3; the word is package, LN-473). Pinned packages are not \
+      supported yet; put shared code in the project and import it with `use local`.\n\
+      When they are, a program holds one version of each package (LN-470). If two packages \
+      need different versions of a third, the build stops and names both, and you resolve it \
+      yourself, in this order: find versions of the two whose dependencies agree; or, in a \
+      pinch, open one of them and change the version it asks for; or, last, vendor a second \
+      copy of the third package under another directory of the project and import that copy \
+      `as` another name, so its types are visibly not the first copy's and can't be mixed \
+      with them. npm installs both versions silently, side by side; Cargo links both and \
+      lets their types clash at compile time; Go modules and Maven pick one version for you. \
+      Lane picks none and hides nothing.",
     ),
     (
         "L0848",

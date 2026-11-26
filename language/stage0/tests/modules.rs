@@ -239,6 +239,23 @@ fn use_lines_are_written_one_way() {
     let lib = MAIN.replace("use local", "use lib");
     let err = project("lib", &lib).check("app");
     assert!(err.contains("[L0847]") && err.contains("pinned"), "{err}");
+    // The word is package (LN-473); `lane explain` walks through two
+    // versions of one package (LN-470).
+    assert!(err.contains("packages need a bakery"), "{err}");
+    let explained = std::process::Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["explain", "L0847"])
+        .output()
+        .expect("run lane");
+    let text = String::from_utf8(explained.stdout).unwrap();
+    for step in [
+        "one version of each package",
+        "find versions of the two whose dependencies agree",
+        "change the version it asks for",
+        "vendor a second copy",
+        "`as` another name",
+    ] {
+        assert!(text.contains(step), "{step}:\n{text}");
+    }
 }
 
 #[test]

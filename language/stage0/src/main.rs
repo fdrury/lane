@@ -1324,7 +1324,11 @@ procedure scan(void) {
         let src = "procedure show(n) {\n    write_output(n);\n    return;\n}\nprocedure main(void) {\n    variable x := 1;\n    constant Y := 2;\n    x := \"a\";\n    show(x);\n    return;\n}\n";
         let d = super::front_end_with(src, &test_units()).1;
         let found: Vec<(&str, u32)> = d.iter().map(|d| (d.code, d.span.line)).collect();
-        assert_eq!(found, vec![("L0406", 1), ("L0406", 6), ("L0406", 7)], "{d:#?}");
+        assert_eq!(
+            found,
+            vec![("L0406", 1), ("L0406", 6), ("L0406", 7)],
+            "{d:#?}"
+        );
         assert_eq!(
             d[1].message,
             "`x` has no unit: a value's name ends with `__` and its unit"

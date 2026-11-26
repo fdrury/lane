@@ -352,7 +352,7 @@ impl Loader {
                         "L0847",
                         u.span,
                         format!(
-                            "`use lib {}`: libraries need a bakery with pinned versions, which is not supported yet",
+                            "`use lib {}`: packages need a bakery with pinned versions, which is not supported yet",
                             u.module()
                         ),
                     )

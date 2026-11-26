@@ -2678,9 +2678,29 @@ use local flight.control.pid { update };
   (the body) and `pid.liner` (the spec) from the project root, the
   folder holding the bakery (13.2; none found is L0841, a missing file
   L0842).
-- The bakery pins every library by version and content hash. Stage 0
-  recognizes `use lib` and stops with L0847 until libraries can be
+- The bakery pins every package by version and content hash (the word
+  is package, LN-473; the keyword stays `use lib` for now). Stage 0
+  recognizes `use lib` and stops with L0847 until packages can be
   pinned.
+- **One version of each package (LN-470, decided).** A program holds one
+  version of a package. When two packages need different versions of a
+  third, the build stops and names both requirements; nothing is chosen
+  silently. The developer resolves it, in this order:
+  1. find versions of the two packages whose dependencies agree (often a
+     newer release of the one that asks for the older version);
+  2. in a pinch, open one of them and change the version it asks for,
+     and check that it still builds and passes its tests;
+  3. last, vendor a second copy of the third package under another
+     directory of the project and import that copy `as` another name, so
+     its types are visibly different from the first copy's and the two
+     can't be mixed.
+
+  Compared: npm installs both versions side by side without saying so;
+  Cargo links both and lets their types clash where they meet (`expected
+  struct X, found struct X`); Go modules and Maven pick one version for
+  the developer. Lane picks none and hides nothing. Stage 0 can't meet
+  this yet: the bakery pins no package (LN-249), so `use lib` stops at
+  L0847, whose `lane explain` gives these steps.
 - Every imported item is listed: no wildcards (L0840). Each listed item
   must be public, and is imported once (L0843).
 - No cycles (L0844 names the cycle, `a.b -> c.d -> a.b`). Unused imports

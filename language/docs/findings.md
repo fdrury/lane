@@ -2651,7 +2651,7 @@ checks and starting values their node and type as they are made, and
 merge the modules' tables.
 
 #### LN-470: Two versions of one library: the compiler refuses, and a vendored copy resolves it
-- Status: decided
+- Status: decided; documented (@470@): the rule and the developer's three steps (compatible versions; change one dependency's version; vendor a second copy under another directory imported `as` another name) are in design notes 13.3 and `lane explain L0847`, and L0847 says package (LN-473). Not yet checkable: stage 0's bakery pins no package (LN-249), so `use lib` stops at L0847 before two versions can meet; the check comes with pinned packages
 - Source: owner, 2026-11-21
 - Rules: R26, R119; related LN-313
 
