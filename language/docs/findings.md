@@ -954,7 +954,7 @@ with the default data set and report; (c) no start-up check.
 Recommended: (a).
 
 #### LN-573: A2L generation and the new words
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-26): the name ending is `_device` (not `_register`, which C gives another meaning); built-ins `read_device`/`write_device`; A2L generation still to decide
 - Source: [proposal](proposals/hardware-and-calibration.md) 7.5, 10; related LN-512, LN-278
 - Rules: R27, R93
 
