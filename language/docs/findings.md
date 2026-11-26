@@ -2462,7 +2462,7 @@ array as rows and has no shape for an empty one; native code has every
 length. Fix: every engine carries each dimension's length.
 
 #### LN-372: A function over arrays is written for one set of dimension names
-- Status: decided (owner, 2026-11-21): dimension names in a call use `x is row` (LN-475)
+- Status: fixed (@475@) as decided (owner, 2026-11-21): dimension names in a call use `x is row` (LN-475), so one helper serves `[x, y]` and `[row, column]` arrays
 - Source: LN-074 build
 - Rules: R16, R56, R75
 
@@ -2687,7 +2687,7 @@ Proposal: [bakery.md](proposals/bakery.md) 5. Recommended: the one word is **mod
 A real nesting level (parentheses, blocks) beyond the limit means split the expression into named intermediates. A chain of one associative operator (`a + b + c + …`) is flat, so it should not count as nesting; generated code with a long sum is the case that could need it. Fix the parser to count only real nesting.
 
 #### LN-475: Syntax for mapping dimension names in a call
-- Status: decided (owner, 2026-11-21): the `is` form
+- Status: fixed (@475@) as decided (owner, 2026-11-21), the `is` form: `total__count_i(grid__count_i[x is row, y is column])` maps every dimension of an argument to the parameter's names, once each, written in any order; an order other than the array's is a transpose (`Transposed`, IR `Transpose`), natively a view with its dimensions and steps swapped (the callee takes steps), on the VM a copy; a mapping only as an argument, and only with other mappings (L0639); `grammar.md` reads `is` and a name in `NullTest` and later mappings in `Bracket`, still LL(1); tested on the VM, Windows, and Linux
 - Source: owner, 2026-11-21
 - Rules: R56; related LN-372
 

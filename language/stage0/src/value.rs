@@ -553,6 +553,54 @@ pub(crate) fn dim_length(v: &Value, k: usize, span: Span) -> R<i64> {
     }
 }
 
+/// `v` with its dimensions reordered (LN-475): dimension `j` of the
+/// result is `v`'s dimension `order[j]`, so the element at `[i0, i1, ...]`
+/// is `v`'s at the positions put back in `v`'s order.
+pub(crate) fn transposed(v: &Value, order: &[u8]) -> Value {
+    let rank = order.len();
+    let mut sizes = Vec::with_capacity(rank);
+    let mut at = Some(v);
+    for _ in 0..rank {
+        match at {
+            Some(Value::Array(items)) => {
+                sizes.push(items.len());
+                at = items.shape_row();
+            }
+            _ => {
+                sizes.push(0);
+                at = None;
+            }
+        }
+    }
+    fn element<'v>(mut v: &'v Value, positions: &[usize]) -> &'v Value {
+        for &k in positions {
+            if let Value::Array(items) = v {
+                v = &items[k];
+            }
+        }
+        v
+    }
+    fn rows(v: &Value, order: &[u8], sizes: &[usize], at: &mut Vec<usize>) -> Value {
+        let depth = at.len();
+        if depth == order.len() {
+            let mut positions = vec![0; order.len()];
+            for (j, &k) in order.iter().enumerate() {
+                positions[k as usize] = at[j];
+            }
+            return element(v, &positions).clone();
+        }
+        let n = sizes[order[depth] as usize];
+        let mut items = Vec::with_capacity(n);
+        for i in 0..n {
+            at.push(i);
+            items.push(rows(v, order, sizes, at));
+            at.pop();
+        }
+        Value::array(items)
+    }
+    rows(v, order, &sizes, &mut Vec::with_capacity(rank))
+}
+
 pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i64], span: Span) -> R<&'v Value> {
     for &i in indices {
         match v {

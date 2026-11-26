@@ -781,6 +781,9 @@ impl Checker {
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.ty_of(value, proofs)
             }
+            // An array passed with its dimensions mapped (LN-475): the
+            // same elements and as many dimensions.
+            ExprKind::Transposed { base, .. } => self.ty_of(base, proofs),
             ExprKind::Int(_) => Ty::scalar(Type::Whole, 0),
             ExprKind::Bits(_) => Ty::scalar(Type::Bits(0), 0),
             ExprKind::Bool(_) => Ty::scalar(Type::Flag, 0),
@@ -5408,6 +5411,8 @@ impl Checker {
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)
             }
+            // Its array is passed whole, as an argument is.
+            ExprKind::Transposed { base, .. } => self.arg(base),
             ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
@@ -6197,9 +6202,9 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
             out.push(callee);
             args.iter().for_each(|a| names_in_expr(a, out));
         }
-        ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
-            names_in_expr(base, out)
-        }
+        ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. } => names_in_expr(base, out),
         ExprKind::Unary { operand, .. } => names_in_expr(operand, out),
         ExprKind::Binary { lhs, rhs, .. } => {
             names_in_expr(lhs, out);
@@ -6659,6 +6664,7 @@ impl Lower {
             }
             ExprKind::Length { base, .. }
             | ExprKind::DimLength { base, .. }
+            | ExprKind::Transposed { base, .. }
             | ExprKind::Last { length: base }
             | ExprKind::Field { base, .. }
             | ExprKind::Unary { operand: base, .. }

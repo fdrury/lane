@@ -156,7 +156,7 @@ meaning.
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists lives in locals of a task's never-ending top-level context. Tasks and interrupts share data only through channels or protected objects. External data uses the calibration and register storage classes. | Decided; mechanisms proposed (LN-072) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
-| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order. A one-dimensional array names none. See 10.1. | Decided (owner, 2026-11-20); implemented in stage 0, on every engine and natively (L0633-L0638) |
+| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639) |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented (LN-025) |
@@ -1977,7 +1977,21 @@ constant LABEL__TEXT := "volts";
     same dimensions in the same order (L0637), as does a whole array
     assigned to another, returned (a function's result takes the names
     of the array it returns), or stored in a record field: a `[y, x]`
-    array passed as `[x, y]` would be turned without a word. A view
+    array passed as `[x, y]` would be turned without a word.
+  - **Mapped in a call (LN-475).** An argument may take the parameter's
+    names for its own, every dimension once, in any order:
+    `total__count_i(grid__count_i[x is row, y is column])` passes a
+    `[x: 4, y: 3]` array to `grid__count_i[row:, column:]`, and
+    `[y is row, x is column]` passes it turned, a transpose: natively a
+    view with its steps swapped, nothing copied (the VM copies, which a
+    read-only parameter can't tell). A mapping stands only as an
+    argument written in the call, and only with other mappings (L0639):
+    an array isn't renamed by storing it, and a view is taken first and
+    then passed. One helper now serves `[x, y]` and `[row, column]`
+    arrays. Compared: Ada's named associations map a parameter's name to
+    an argument, not dimensions; NumPy's `transpose` and Fortran's
+    `TRANSPOSE` reorder by position (Fortran's copies); xarray renames
+    and transposes by name, as Lane does, but at run time. A view
     keeps the names of the dimensions it keeps (`grid[x: first for 2,
     y: all]` is `x` by `y`); a view of one dimension, a row or a column,
     has no names and passes to a `name[]` parameter. A module's `.liner`

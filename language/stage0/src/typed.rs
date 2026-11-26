@@ -375,7 +375,9 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
                 number_expr(a, next);
             }
         }
-        ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => number_expr(base, next),
+        ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. } => number_expr(base, next),
         ExprKind::Unary { operand, .. } => number_expr(operand, next),
         ExprKind::Binary { lhs, rhs, .. } => {
             number_expr(lhs, next);
@@ -457,6 +459,7 @@ pub fn each_expr(program: &Program, f: &mut dyn FnMut(&Expr)) {
             ExprKind::Call { args, .. } => args.iter().for_each(|a| expr(a, f)),
             ExprKind::Length { base, .. }
             | ExprKind::DimLength { base, .. }
+            | ExprKind::Transposed { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -1256,6 +1259,13 @@ impl<'p> Typer<'p> {
 
     fn expr_kind(&mut self, e: &'p Expr) -> Type {
         match &e.kind {
+            // Dimension k is the array's `order[k]` (LN-475).
+            ExprKind::Transposed { base, order, .. } => match self.expr(base) {
+                Type::Array(elem, dims) if dims.len() == order.len() => {
+                    Type::Array(elem, order.iter().map(|&k| dims[k]).collect())
+                }
+                t => t,
+            },
             ExprKind::Int(_) | ExprKind::Restarts(_) | ExprKind::First => {
                 if let ExprKind::Restarts(n) = &e.kind {
                     self.resolve_context(n);

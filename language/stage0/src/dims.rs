@@ -20,7 +20,10 @@
 //!   `DimLength`, read from the array's sizes without indexing a row
 //!   (LN-430, LN-433).
 //! - **Arguments** name the parameter's dimensions, in its order (L0637),
-//!   and so does a whole array assigned to another, or returned.
+//!   and so does a whole array assigned to another, or returned. An
+//!   argument may instead map its own to them in the call, in any order,
+//!   `grid[x is row, y is column]`: a `Transposed`, which turns the array
+//!   when the order differs (LN-475; L0639).
 //!
 //! This pass runs first, before every other check: it checks the names
 //! and rewrites each named index into the positional form the rest of the
@@ -121,6 +124,7 @@ pub fn show_part(p: &NamedPart) -> String {
         NamedKind::Range(s, None) => format!("{}: {} for all", p.name.text, show(s)),
         NamedKind::Range(s, Some(l)) => format!("{}: {} for {}", p.name.text, show(s), show(l)),
         NamedKind::All(_) => format!("{}: all", p.name.text),
+        NamedKind::Rename(to) => format!("{} is {}", p.name.text, to.text),
     }
 }
 
@@ -174,6 +178,9 @@ struct Resolver {
     functions: HashMap<String, Signature>,
     /// The result of the function being resolved, if it gives an array.
     result: Shape,
+    /// The expression being resolved is an argument of a call itself, not
+    /// part of one: where `x is row` may stand (LN-475).
+    as_argument: bool,
     diags: Vec<Diagnostic>,
 }
 
@@ -185,6 +192,7 @@ impl Resolver {
             records: HashMap::new(),
             functions: HashMap::new(),
             result: Shape::Unknown,
+            as_argument: false,
             diags: Vec::new(),
         };
         let imported = program.imported.iter().map(|i| &i.item);
@@ -386,6 +394,7 @@ impl Resolver {
             ExprKind::Element { base, indices } => self.shape_of(base).after(indices.len()),
             ExprKind::Call { callee, .. } => self.result_of(&callee.norm),
             ExprKind::MethodCall { method, .. } => self.result_of(&method.norm),
+            ExprKind::Transposed { names, .. } => Shape::of_names(names.clone()),
             ExprKind::View {
                 base,
                 length: _,
@@ -588,7 +597,7 @@ impl Resolver {
         };
         self.diags.push(
             Diagnostic::error("L0637", at, format!("{msg} (R56)")).with_help(
-                "the names say which dimension is which, so they must match: rename the dimensions of one of them, or copy the elements with a loop if the array is meant to be turned",
+                "the names say which dimension is which, so they must match: for an argument, map them in the call (`f(grid[x is row, y is column])`, LN-475), in any order, which turns the array when the order differs; elsewhere, rename the dimensions of one of them",
             ),
         );
     }
@@ -602,8 +611,10 @@ impl Resolver {
     }
 
     fn expr(&mut self, e: &mut Expr) {
+        let as_argument = std::mem::replace(&mut self.as_argument, false);
         match &mut e.kind {
             ExprKind::Named { .. } => {
+                let mut mapped = false;
                 if let ExprKind::Named { base, parts } = &mut e.kind {
                     self.expr(base);
                     for p in parts.iter_mut() {
@@ -611,9 +622,15 @@ impl Resolver {
                             self.expr(x);
                         }
                     }
+                    mapped = parts.iter().any(|p| matches!(p.kind, NamedKind::Rename(_)));
                 }
-                self.lower(e);
+                if mapped {
+                    self.mapping(e, as_argument);
+                } else {
+                    self.lower(e);
+                }
             }
+            ExprKind::Transposed { base, .. } => self.expr(base),
             ExprKind::DimLength { base, .. } => self.expr(base),
             ExprKind::Length { base, used } => {
                 // `grid.x.length`: the length of a named dimension.
@@ -733,7 +750,11 @@ impl Resolver {
                 }
             }
             ExprKind::Call { callee, args } => {
-                self.exprs(args);
+                for a in args.iter_mut() {
+                    self.as_argument = true;
+                    self.expr(a);
+                }
+                self.align(callee, args, 0);
                 let callee = callee.clone();
                 self.arguments(&callee, args.iter().collect());
             }
@@ -743,7 +764,11 @@ impl Resolver {
                 args,
             } => {
                 self.expr(receiver);
-                self.exprs(args);
+                for a in args.iter_mut() {
+                    self.as_argument = true;
+                    self.expr(a);
+                }
+                self.align(method, args, 1);
                 let method = method.clone();
                 let mut all: Vec<&Expr> = vec![receiver];
                 all.extend(args.iter());
@@ -792,6 +817,42 @@ impl Resolver {
             | ExprKind::Restarts(_)
             | ExprKind::Null
             | ExprKind::First => {}
+        }
+    }
+
+    /// Each mapped argument in its parameter's order (LN-475): the mappings
+    /// say which dimension is which, so they may be written in any order.
+    /// `skip` parameters come before `args` (a method's receiver).
+    fn align(&mut self, callee: &Name, args: &mut [Expr], skip: usize) {
+        let Some(sig) = self.functions.get(&callee.norm) else {
+            return;
+        };
+        let params: Vec<Shape> = sig
+            .params
+            .iter()
+            .skip(skip)
+            .map(|(_, s)| s.clone())
+            .collect();
+        for (arg, shape) in args.iter_mut().zip(params) {
+            let (
+                ExprKind::Transposed {
+                    order, names, from, ..
+                },
+                Shape::Named(want),
+            ) = (&mut arg.kind, shape)
+            else {
+                continue;
+            };
+            let perm: Vec<usize> = want
+                .iter()
+                .filter_map(|w| names.iter().position(|n| n.norm == w.norm))
+                .collect();
+            if perm.len() != want.len() || names.len() != want.len() {
+                continue;
+            }
+            *order = perm.iter().map(|&k| order[k]).collect();
+            *names = perm.iter().map(|&k| names[k].clone()).collect();
+            *from = perm.iter().map(|&k| from[k].clone()).collect();
         }
     }
 
@@ -865,6 +926,135 @@ impl Resolver {
             return;
         };
         e.kind = dim_length(array, k, dim.text.clone());
+    }
+
+    /// `grid__count_i[x is column, y is row]` (LN-475): an argument whose
+    /// dimensions take the parameter's names, every one, in any order;
+    /// written as `Transposed`, whose order says which dimension of the
+    /// array each of the value's is (a transpose when not `0, 1, ...`).
+    /// Anywhere but an argument, or beside a position or a range, it is
+    /// L0639.
+    fn mapping(&mut self, e: &mut Expr, as_argument: bool) {
+        let ExprKind::Named { base, parts } = std::mem::replace(&mut e.kind, ExprKind::Null) else {
+            unreachable!("called on a named index")
+        };
+        let base = *base;
+        let show = crate::units::show;
+        // After an error, the array with no names known, so no argument
+        // or store reports its names again.
+        let restore = |e: &mut Expr, base: Expr, _: Vec<NamedPart>| {
+            e.kind = ExprKind::Transposed {
+                base: Box::new(base),
+                order: Vec::new(),
+                names: Vec::new(),
+                from: Vec::new(),
+            }
+        };
+        if let Some(p) = parts
+            .iter()
+            .find(|p| !matches!(p.kind, NamedKind::Rename(_)))
+        {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0639",
+                    p.span,
+                    format!(
+                        "`{}` is a position or a range, beside dimensions mapped to other names (R56)",
+                        show_part(p)
+                    ),
+                )
+                .with_help("map every dimension with `is` (`grid[x is column, y is row]`), or take the view first and pass that"),
+            );
+            return restore(e, base, parts);
+        }
+        if !as_argument {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0639",
+                    e.span,
+                    format!(
+                        "`{}[{}]` maps dimensions to other names, which only an argument does (R56)",
+                        show(&base),
+                        parts.iter().map(show_part).collect::<Vec<_>>().join(", ")
+                    ),
+                )
+                .with_help("pass it straight to the call: `total__count_i(grid[x is row, y is column])`"),
+            );
+            return restore(e, base, parts);
+        }
+        let Shape::Named(names) = self.shape_of(&base) else {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0639",
+                    e.span,
+                    format!("`{}` has no named dimensions to map (R56)", show(&base)),
+                )
+                .with_help("only an array of two or more named dimensions maps them"),
+            );
+            return restore(e, base, parts);
+        };
+        let mut order = Vec::new();
+        let mut to: Vec<Name> = Vec::new();
+        let mut ok = true;
+        for p in &parts {
+            let NamedKind::Rename(target) = &p.kind else {
+                unreachable!("only mappings")
+            };
+            match names.iter().position(|n| n.norm == p.name.norm) {
+                Some(k) if order.contains(&k) => {
+                    self.diags.push(Diagnostic::error(
+                        "L0635",
+                        p.name.span,
+                        format!("the dimension `{}` is mapped twice (R56)", p.name.text),
+                    ));
+                    ok = false;
+                }
+                Some(k) => order.push(k),
+                None => {
+                    self.diags.push(unknown_dimension(&base, &p.name, &names));
+                    ok = false;
+                }
+            }
+            if to.iter().any(|t| t.norm == target.norm) {
+                self.diags.push(Diagnostic::error(
+                    "L0635",
+                    target.span,
+                    format!("two dimensions are mapped to `{}` (R56)", target.text),
+                ));
+                ok = false;
+            }
+            to.push(target.clone());
+        }
+        if ok && order.len() < names.len() {
+            let missing: Vec<&Name> = names
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| !order.contains(k))
+                .map(|(_, n)| n)
+                .collect();
+            self.diags.push(
+                Diagnostic::error(
+                    "L0633",
+                    e.span,
+                    format!(
+                        "`{}` maps some of its dimensions, so it maps every one: {} is missing (R56)",
+                        show(&base),
+                        listed(&missing.into_iter().cloned().collect::<Vec<_>>())
+                    ),
+                )
+                .with_help("map each dimension to the parameter's name for it, `x is row`"),
+            );
+            ok = false;
+        }
+        if !ok {
+            return restore(e, base, parts);
+        }
+        e.kind = ExprKind::Transposed {
+            base: Box::new(base),
+            order,
+            names: to,
+            from: parts.into_iter().map(|p| p.name).collect(),
+        };
     }
 
     /// A named index or view, checked against the array's names and
@@ -1194,6 +1384,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
             None,
         ),
         NamedKind::Index(_) => unreachable!("indices were taken above"),
+        NamedKind::Rename(_) => unreachable!("a mapping is no view (`mapping`)"),
     };
     label(k, &start);
     let mut rest = Vec::new();
@@ -1207,6 +1398,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
                     length: None,
                 }
             }
+            NamedKind::Rename(_) => unreachable!("a mapping is no view (`mapping`)"),
             NamedKind::Range(mut s, l) => {
                 fill_last(&mut s, &base, dim, name_of(dim));
                 ViewPart {

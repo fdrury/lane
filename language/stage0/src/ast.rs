@@ -160,6 +160,19 @@ pub enum ExprKind {
         /// The dimension's name as written (`y`), for messages.
         name: String,
     },
+    /// An array passed with its dimensions mapped to the parameter's
+    /// names (LN-475): `grid__count_i[x is column, y is row]`, written by
+    /// `dims.rs` from the named form. Dimension `k` of the value is
+    /// dimension `order[k]` of `base`, called `names[k]`; an order other
+    /// than `0, 1, ...` is a transpose, a view with its steps swapped,
+    /// never a copy natively.
+    Transposed {
+        base: Box<Expr>,
+        order: Vec<usize>,
+        names: Vec<Name>,
+        /// The array's own name of each, as written before `is`.
+        from: Vec<Name>,
+    },
     Unary {
         op: UnOp,
         operand: Box<Expr>,
@@ -477,6 +490,9 @@ pub enum NamedKind {
     Range(Expr, Option<Expr>),
     /// `x: all`: the whole dimension.
     All(Span),
+    /// `x is row`: the whole dimension, called `row` where the array is
+    /// passed (LN-475). Only in an argument, and only with other mappings.
+    Rename(Name),
 }
 
 impl NamedPart {
@@ -485,7 +501,7 @@ impl NamedPart {
         match &self.kind {
             NamedKind::Index(e) => vec![e],
             NamedKind::Range(s, l) => std::iter::once(s).chain(l.iter()).collect(),
-            NamedKind::All(_) => Vec::new(),
+            NamedKind::All(_) | NamedKind::Rename(_) => Vec::new(),
         }
     }
 
@@ -493,7 +509,7 @@ impl NamedPart {
         match &mut self.kind {
             NamedKind::Index(e) => vec![e],
             NamedKind::Range(s, l) => std::iter::once(s).chain(l.iter_mut()).collect(),
-            NamedKind::All(_) => Vec::new(),
+            NamedKind::All(_) | NamedKind::Rename(_) => Vec::new(),
         }
     }
 }

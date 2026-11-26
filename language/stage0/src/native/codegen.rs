@@ -1921,6 +1921,7 @@ impl<'p> Cg<'p> {
             Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
                 Shape::Array
             }
+            Op::Transpose(_) => Shape::Array,
             Op::LoadIndex(slot, n) => match self.var_of(slot).map(|v| &v.var) {
                 Some(Var::Array(r)) if (n as usize) < r.dims.len() => Shape::Array,
                 Some(Var::Array(r)) => of(r.elem),
@@ -2052,6 +2053,16 @@ impl<'p> Cg<'p> {
                     _ => Err(unsupported(self.sp(e), "a view needs an array")),
                 }
             }
+            Op::Transpose(id) => match self.array_ty(self.arg(e, 0))? {
+                Ty::A(elem, dims) => {
+                    let order = &self.ir.orders[id as usize];
+                    Ok(Ty::A(
+                        elem,
+                        order.iter().map(|&k| dims[k as usize]).collect(),
+                    ))
+                }
+                _ => Err(not()),
+            },
             Op::Load(slot) => match self.var(slot)?.var {
                 Var::Array(r) => Ok(r.ty()),
                 _ => Err(not()),
@@ -2114,6 +2125,19 @@ impl<'p> Cg<'p> {
         match *self.op(e) {
             Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..) => {
                 self.view_place(e)
+            }
+            // A transpose (LN-475): the same elements, with the
+            // dimensions and their steps in the new order; nothing copied.
+            Op::Transpose(id) => {
+                let r = self.arr(self.arg(e, 0))?;
+                let steps = self.steps_of(&r);
+                let order = self.ir.orders[id as usize].clone();
+                Ok(ArrRef {
+                    base: r.base,
+                    elem: r.elem,
+                    dims: order.iter().map(|&k| r.dims[k as usize]).collect(),
+                    steps: Some(order.iter().map(|&k| steps[k as usize]).collect()),
+                })
             }
             Op::Load(slot) => match self.var(slot)?.var {
                 Var::Array(r) => Ok(r),

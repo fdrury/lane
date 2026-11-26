@@ -4579,6 +4579,20 @@ procedure main(void) {
     );
 }
 
+/// Dimensions mapped in a call (LN-475), passed as they are and turned
+/// (a view with its steps swapped natively): the same on the VM, on
+/// Windows, and on Linux.
+#[test]
+fn mapped_dimensions_match_the_vm() {
+    ok(
+        "mapped_dimensions",
+        crate::tests_dims::MAPPED_DIMENSIONS,
+        "main",
+        &[],
+        crate::tests_dims::MAPPED_DIMENSIONS_OUTPUT,
+    );
+}
+
 /// Named dimensions (R56) and text over several lines (LN-343): every
 /// form, on the VM, natively on Windows, and on Linux; and a named
 /// position past its dimension stops the same way everywhere.

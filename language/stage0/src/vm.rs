@@ -306,6 +306,14 @@ impl<'a> Vm<'a> {
                     let len = length(&v, *used, span)?;
                     self.stack.push(Value::Int(len));
                 }
+                Op::Transpose(id) => {
+                    // A copy with the dimensions reordered: a parameter is
+                    // a read-only copy, so the VM may copy where native
+                    // code swaps the steps (LN-475).
+                    let v = self.pop();
+                    let order = &self.ir.orders[*id as usize];
+                    self.stack.push(value::transposed(&v, order));
+                }
                 Op::LengthDim(k) => {
                     let v = self.pop();
                     let len = value::dim_length(&v, *k as usize, span)?;

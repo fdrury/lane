@@ -77,6 +77,7 @@ pub(super) fn mentions(e: &Expr, norm: &str) -> bool {
         ExprKind::Field { base, .. }
         | ExprKind::Length { base, .. }
         | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. }
         | ExprKind::Last { length: base } => mentions(base, norm),
         ExprKind::Unary { operand, .. } => mentions(operand, norm),
         ExprKind::IsNull { value, .. }
@@ -123,6 +124,7 @@ pub(super) fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         ExprKind::Call { args, .. } => any(args),
         ExprKind::Length { base, .. }
         | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. }
         | ExprKind::Field { base, .. }
         | ExprKind::Last { length: base } => expr_uses_restarts(base, ctx),
         ExprKind::Unary { operand, .. } => expr_uses_restarts(operand, ctx),
@@ -342,6 +344,10 @@ impl VisitMut for Collect<'_> {
 fn maybe_strided(e: &Expr, vars: &HashSet<String>) -> bool {
     match &e.kind {
         ExprKind::View { base, rest, .. } => !rest.is_empty() || maybe_strided(base, vars),
+        // A transpose swaps the steps (LN-475).
+        ExprKind::Transposed { base, order, .. } => {
+            order.iter().enumerate().any(|(k, &d)| k != d) || maybe_strided(base, vars)
+        }
         ExprKind::Name(n) => vars.contains(&n.norm),
         ExprKind::Index { base, .. } => vars.contains(&base.norm),
         ExprKind::Element { base, .. } => maybe_strided(base, vars),

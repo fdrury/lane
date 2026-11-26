@@ -156,7 +156,9 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
                 v.expr(a);
             }
         }
-        ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => v.expr(base),
+        ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. } => v.expr(base),
         ExprKind::Unary { operand, .. } => v.expr(operand),
         ExprKind::Binary { lhs, rhs, .. } => {
             v.expr(lhs);

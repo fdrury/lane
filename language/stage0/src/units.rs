@@ -598,6 +598,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         }
         ExprKind::Length { base, .. }
         | ExprKind::DimLength { base, .. }
+        | ExprKind::Transposed { base, .. }
         | ExprKind::Last { length: base }
         | ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
@@ -2374,6 +2375,7 @@ impl UnitChecker {
     fn expr(&mut self, e: &Expr) -> U {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Transposed { base, .. } => self.expr(base),
             ExprKind::Int(_) | ExprKind::Decimal(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
             // A hole shows its value as it is: no unit to check (LN-253).
@@ -3083,6 +3085,17 @@ pub fn show(e: &Expr) -> String {
         } => format!("{}.{}({})", show(receiver), method.text, list(args)),
         ExprKind::Restarts(n) => format!("{}.restarts()", n.text),
         ExprKind::DimLength { base, name, .. } => format!("{}.{name}.length", show(base)),
+        ExprKind::Transposed {
+            base, names, from, ..
+        } => format!(
+            "{}[{}]",
+            show(base),
+            from.iter()
+                .zip(names)
+                .map(|(f, t)| format!("{} is {}", f.text, t.text))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         ExprKind::Length { base, used } => {
             format!("{}.{}", show(base), if *used { "size()" } else { "length" })
         }

@@ -1452,8 +1452,25 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the names say which is which, and a `[y, x]` array passed as `[x, y]` would be turned \
       without a word. A view keeps the names of the dimensions it keeps \
       (`grid__flag[x: first + 1 for 2, y: all]` is `x` by `y`); a view of one dimension \
-      (a row or a column) has no names, and passes to a `name[]` parameter. Rename the \
-      dimensions of one of them, or copy with a loop when the array is meant to be turned.",
+      (a row or a column) has no names, and passes to a `name[]` parameter. To pass an \
+      array to a parameter whose dimensions have other names, map them in the call \
+      (LN-475): `total__count_i(grid__flag[x is row, y is column])`, or \
+      `[y is row, x is column]` to pass it turned (L0639).",
+    ),
+    (
+        "L0639",
+        "Dimensions mapped in a call",
+        "An argument may take the parameter's names for its dimensions (LN-475): \
+      `total__count_i(grid__count_i[x is row, y is column])` passes `grid__count_i`, \
+      declared `[x: 4, y: 3]`, to `grid__count_i[row:, column:]`, with `x` as `row`. Every \
+      dimension is mapped once, the mappings are written in any order, and an order other \
+      than the array's turns it: `[y is row, x is column]` passes it transposed, a view with \
+      its steps swapped natively, never a copy. A mapping stands only as an argument, \
+      written in the call, and only with other mappings: not beside a position or a range \
+      (take the view and pass that), and not as a value of its own, since an array isn't \
+      renamed by storing it. Compared: Ada's named associations map a parameter's name to \
+      an argument; NumPy's `transpose` and Fortran's `TRANSPOSE` reorder by position, and \
+      Fortran's makes a copy; xarray's `rename` and `transpose` work by name, as Lane does.",
     ),
     (
         "L0638",

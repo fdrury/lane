@@ -1237,6 +1237,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             ExprKind::Length { base, .. }
             | ExprKind::DimLength { base, .. }
+            | ExprKind::Transposed { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -2477,6 +2478,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             ExprKind::Length { base, .. }
             | ExprKind::DimLength { base, .. }
+            | ExprKind::Transposed { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -2770,6 +2772,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                 .collect()
         };
         match &e.kind {
+            // Dimension k is the array's `order[k]` (LN-475).
+            ExprKind::Transposed { base, order, .. } => {
+                let inner = self.dim_ivs(base, facts);
+                order
+                    .iter()
+                    .map(|&k| inner.get(k).copied().unwrap_or(unknown))
+                    .collect()
+            }
             ExprKind::Name(n) => from_var(n, 0),
             ExprKind::Index { base, indices } => from_var(base, indices.len()),
             ExprKind::Element { base, indices } => {
@@ -2894,6 +2904,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             ExprKind::First => Some(Iv::point(0)),
             ExprKind::Last { length } => self.eval(length, facts).map(|l| l.add(Iv::point(-1))),
             ExprKind::View { base, .. } => self.eval(base, facts),
+            ExprKind::Transposed { base, .. } => self.eval(base, facts),
             ExprKind::Convert {
                 value,
                 num,

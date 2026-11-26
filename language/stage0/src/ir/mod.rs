@@ -133,6 +133,10 @@ pub enum Op {
     /// Pop an array value; push the length of its dimension `k` (1 or
     /// more), without indexing a row (LN-430, LN-433).
     LengthDim(u8),
+    /// Pop an array value; push it with its dimensions in the order of
+    /// `orders[k]` (LN-475): dimension `j` of the result is the array's
+    /// `orders[k][j]`. A transpose: a view with its steps swapped natively.
+    Transpose(u32),
     Binary(BinOp),
     Negate,
     Not,
@@ -435,6 +439,8 @@ pub struct Program {
     pub views: Vec<(u32, Span)>,
     /// The brackets of each view (R84), in order.
     pub shapes: Vec<Vec<CutKind>>,
+    /// The order of each `Transpose`'s dimensions (LN-475).
+    pub orders: Vec<Vec<u8>>,
     /// The labels of each `on` branch.
     pub label_sets: Vec<Vec<OnLabel>>,
     /// The kind of each collection made by `MakeCollection`.
@@ -521,7 +527,7 @@ impl Program {
             Op::LoadIndex(_, n) => (*n as usize, true),
             Op::StoreIndex(_, n) => (*n as usize + 1, false),
             Op::LengthOf(_, n, _) => (*n as usize, true),
-            Op::LengthTop(_) | Op::LengthDim(_) => (1, true),
+            Op::LengthTop(_) | Op::LengthDim(_) | Op::Transpose(_) => (1, true),
             Op::Binary(_) => (2, true),
             Op::LogicStart(..) => (0, false),
             Op::LogicEnd(_) => (2, true),
@@ -777,6 +783,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::LoadIndex(..) => "load_index",
         Op::StoreIndex(..) => "store_index",
         Op::LengthOf(_, _, false) | Op::LengthTop(false) | Op::LengthDim(_) => "length",
+        Op::Transpose(_) => "transpose",
         Op::LengthOf(_, _, true) | Op::LengthTop(true) => "size",
         Op::Binary(op) => binop_name(*op),
         Op::Negate => "neg",

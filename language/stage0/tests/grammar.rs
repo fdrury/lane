@@ -1371,6 +1371,7 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "use lib maths.trig { sine__turns_q };"),
         ("Program", "constant RIGHT_OF__HEADING[Heading] := {\n    NORTH__HEADING := EAST__HEADING,\n    EAST__HEADING := SOUTH__HEADING,\n};"),
         ("Program", "variable grid__flag[x: 10, y: 10] := { all false };"),
+        ("Program", "procedure p(void) { null := f__count_i(g__count_i[y is row, x is column]); return; }"),
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
         ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
         ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),

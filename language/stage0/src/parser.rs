@@ -2456,7 +2456,9 @@ impl<'a> Parser<'a> {
     fn at_named_bracket(&self) -> bool {
         *self.peek() == Tok::LBracket
             && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Keyword(_))
-            && *self.peek_at(2) == Tok::Colon
+            && (*self.peek_at(2) == Tok::Colon
+                || (*self.peek_at(2) == Tok::Keyword(Kw::Is)
+                    && matches!(self.peek_at(3), Tok::Ident(_))))
     }
 
     /// A dimension's name (R56): a plain word, such as `x` or `row`, never
@@ -2700,6 +2702,22 @@ impl<'a> Parser<'a> {
         let mut parts = Vec::new();
         loop {
             let name = self.dimension_name()?;
+            if self.eat_kw(Kw::Is) {
+                // `x is row` (LN-475): the dimension under the parameter's
+                // name; `dims.rs` checks where it may stand.
+                let to = self.dimension_name()?;
+                let span = name.span.to(to.span);
+                parts.push(NamedPart {
+                    name,
+                    kind: NamedKind::Rename(to),
+                    span,
+                });
+                if self.eat(&Tok::Comma) {
+                    continue;
+                }
+                self.expect(Tok::RBracket, "`,` or `]`")?;
+                break;
+            }
             self.expect(Tok::Colon, "`:` after the dimension's name")?;
             let kind = if self.at_kw(Kw::All)
                 && matches!(self.peek_at(1), Tok::Comma | Tok::RBracket)

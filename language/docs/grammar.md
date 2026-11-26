@@ -526,8 +526,10 @@ SingleOperator = "-" | "/" | "rem" | "mod" | "-%" | "==" | "!=" | "<" | "<="
    null`. Checked: `== null` is an error (R94). *)
 Operand = Unary [ NullTest ] .
 
-(* The null test's words. *)
-NullTest = "is" [ "not" ] "null" .
+(* The null test's words; or, read the same way, a dimension mapped to a
+   parameter's name in a bracket, `x is row` (LN-475). Checked: `is`
+   and a name only as a bracket's mapping (L0639). *)
+NullTest = "is" ( [ "not" ] "null" | name ) .
 
 (* An optional `-` or `not` applies to one primary: `- -x` takes
    parentheses. *)
@@ -601,15 +603,20 @@ Suffix = Bracket | "." Member .
    (R77, L0202). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .
 
-(* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84), or
-   every dimension named, `[x: first + 3, y: all]` (R56). The first
-   dimension's name is read as an expression (LN-392). Checked: an index
-   or view start is anchored (R99, L0827, L0826); the dimension names
-   are the array's, all of them, in order (L0633-L0637); a choice index
-   is a choice value (R102). *)
+(* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84),
+   every dimension named, `[x: first + 3, y: all]` (R56), or every
+   dimension mapped to a parameter's names, `[x is row, y is column]`
+   (LN-475). The first dimension's name, and a first mapping (whose `is`
+   and name `NullTest` reads), are read as an expression (LN-392).
+   Checked: an index or view start is anchored (R99, L0827, L0826); the
+   dimension names are the array's, all of them, in order (L0633-L0637);
+   a choice index is a choice value (R102); a mapping maps every
+   dimension once, stands only as a call's argument, and only with other
+   mappings (L0639). *)
 Bracket = "[" ( "all"
               | Expression ( ":" DimensionPart { "," name ":" DimensionPart }
-                           | [ "for" Length ] ) )
+                           | "for" Length
+                           | { "," name "is" name } ) )
           "]" .
 
 (* One named dimension's position, range, or `all`. Checked: `first for

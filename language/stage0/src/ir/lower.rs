@@ -107,6 +107,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             paths: Vec::new(),
             views: Vec::new(),
             shapes: Vec::new(),
+            orders: Vec::new(),
             label_sets: Vec::new(),
             specs: Vec::new(),
             conversions: Vec::new(),
@@ -421,6 +422,13 @@ impl Compiler<'_> {
                 arg(*n as usize).array(vec![crate::types::Dim::Dynamic; *n as usize])
             }
             Op::FillLike | Op::FitLike => arg(0),
+            Op::Transpose(id) => match arg(0) {
+                Type::Array(elem, dims) => {
+                    let order = &self.ir.orders[*id as usize];
+                    Type::Array(elem, order.iter().map(|&k| dims[k as usize]).collect())
+                }
+                t => t,
+            },
             Op::MakeRecord(r, _) => Type::Record(
                 self.ir.records[*r as usize]
                     .name
@@ -1718,6 +1726,18 @@ impl Compiler<'_> {
             },
             // No row is indexed: an empty earlier dimension still has the
             // later ones (LN-430, LN-433).
+            // An argument with its dimensions mapped (LN-475): reordered
+            // unless the order is the array's own.
+            ExprKind::Transposed { base, order, .. } => {
+                self.expr(base);
+                if order.iter().enumerate().any(|(k, &d)| k != d) {
+                    self.ir
+                        .orders
+                        .push(order.iter().map(|&d| d as u8).collect());
+                    let id = (self.ir.orders.len() - 1) as u32;
+                    self.emit(Op::Transpose(id), e.span);
+                }
+            }
             ExprKind::DimLength { base, dim, .. } => {
                 self.expr(base);
                 let dim = u8::try_from(*dim).expect("at most 8 dimensions (L0870)");

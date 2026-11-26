@@ -369,3 +369,101 @@ fn text_goes_over_several_lines() {
     assert_eq!(e[0].0, "L0117");
     assert_eq!(e[0].1, "two text literals on one line: write them as one");
 }
+
+/// Dimensions mapped in a call (LN-475): `grid[x is row, y is column]`
+/// passes the array under the parameter's names; another order passes it
+/// turned (a view with its steps swapped, natively). The same output on
+/// every engine.
+pub(crate) const MAPPED_DIMENSIONS: &str = "constant TWO__COUNT_I := 2;
+constant SIX__COUNT_I := 6;
+function total__count_i(grid__count_i[row:, column:] range 0 to 99) range 0 to 9999 {
+    variable sum__count_i range 0 to 9999 := 0;
+    start context_rows for line__count_i in grid__count_i {
+        start context_cells for cell__count_i in line__count_i {
+            sum__count_i := sum__count_i + cell__count_i;
+            restart context_cells;
+        } end context_cells
+        restart context_rows;
+    } end context_rows
+    return sum__count_i;
+}
+function corner__count_i(grid__count_i[row:, column:] range 0 to 99) range 0 to 99 {
+    return grid__count_i[row: first, column: last];
+}
+function rows__count_i(grid__count_i[row:, column:] range 0 to 99) range 0 to 99 {
+    return grid__count_i.row.length;
+}
+function second_row__count_i(grid__count_i[row:, column:] range 0 to 99) range 0 to 9999 {
+    return total__count_i(grid__count_i[row: first + 1 for 1, column: all]);
+}
+procedure main(void) {
+    variable g__count_i[x: 2, y: 3] range 0 to 99 := { all 1 };
+    g__count_i[x: first, y: last] := TWO__COUNT_I;
+    g__count_i[x: last, y: first] := SIX__COUNT_I;
+    write_output(total__count_i(g__count_i[x is row, y is column]));
+    write_output(\" \");
+    write_output(total__count_i(g__count_i[y is row, x is column]));
+    write_output(\" \");
+    write_output(corner__count_i(g__count_i[x is row, y is column]));
+    write_output(\" \");
+    write_output(corner__count_i(g__count_i[y is row, x is column]));
+    write_output(\" \");
+    write_output(rows__count_i(g__count_i[y is row, x is column]));
+    write_output(\" \");
+    write_output(second_row__count_i(g__count_i[y is row, x is column]));
+    write_output(\"\\n\");
+    return;
+}
+";
+
+pub(crate) const MAPPED_DIMENSIONS_OUTPUT: &str = "12 12 2 6 3 2\n";
+
+#[test]
+fn mapped_dimensions_run_the_same_on_every_engine() {
+    assert_eq!(
+        run(&[], MAPPED_DIMENSIONS),
+        Ok(MAPPED_DIMENSIONS_OUTPUT.to_string())
+    );
+}
+
+/// L0639 and its neighbours: a mapping stands only as an argument, maps
+/// every dimension once, to names used once, and nothing else.
+#[test]
+fn a_mapping_maps_every_dimension_as_an_argument() {
+    let program = |arg: &str| {
+        format!(
+            "function first__count_i(grid__count_i[row:, column:] range 0 to 9) range 0 to 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable n__count_i range 0 to 9 := 0;\n    n__count_i := first__count_i({arg});\n    return;\n}}\n"
+        )
+    };
+    assert!(codes(&program("grid__count_i[x is row, y is column]")).is_empty());
+    assert!(codes(&program("grid__count_i[y is row, x is column]")).is_empty());
+    // Mappings are written in any order: each says which is which.
+    assert!(codes(&program("grid__count_i[x is column, y is row]")).is_empty());
+    assert_eq!(codes(&program("grid__count_i[x is row]")), vec!["L0633"]);
+    assert_eq!(
+        codes(&program("grid__count_i[x is row, x is column]")),
+        vec!["L0635"]
+    );
+    assert_eq!(
+        codes(&program("grid__count_i[x is row, y is row]")),
+        vec!["L0635"]
+    );
+    assert_eq!(
+        codes(&program("grid__count_i[x is row, z is column]")),
+        vec!["L0634"]
+    );
+    assert_eq!(
+        codes(&program("grid__count_i[x is row, y: first]")),
+        vec!["L0639"]
+    );
+    // The names must still be the parameter's.
+    assert_eq!(
+        codes(&program("grid__count_i[x is a, y is b]")),
+        vec!["L0637"]
+    );
+    // Only an argument maps: an array isn't renamed by storing it.
+    let stored = main_with(&format!(
+        "{GRID}    variable copy__count_i[row: 4, column: 3] range 0 to 9 := grid__count_i[x is row, y is column];\n"
+    ));
+    assert_eq!(codes(&stored).first(), Some(&"L0639"));
+}
