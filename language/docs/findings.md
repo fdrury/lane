@@ -468,7 +468,7 @@ certified build with no run-time checks (D3) needs either an outcome
 (`full`) or a proof that the collection has room.
 
 #### LN-033: Sorted collections: keys, equal items, timing
-- Status: decided (owner, 2026-11-26): exact keys only; a heap later; timing documented by capacity; docs advise how to key on values that carry error
+- Status: decided (owner, 2026-11-26): exact keys only; a heap later; timing documented by capacity; docs advise bucketing or a sorted queue for values that carry error; no tolerance form on `compare` (developers write their own tolerance function)
 - Source: safety risk 7
 - Rules: R17, R24, R88, R92, R103
 
@@ -760,70 +760,70 @@ Substitution at the `.liner` boundary (variants, test doubles) isn't
 built, and its syntax, like that of array operations, isn't settled.
 
 #### LN-590: Operators on whole arrays
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 2; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) the existing operators work on arrays element by element, and the types decide; (b) a dotted form, `a .+ b`, as in Julia; (c) no operators, named functions only. Recommended: (a); a dotted form is a second spelling.
 
 #### LN-591: Broadcasting
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 2.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a scalar may stand beside an array, and nothing else; (b) nothing, fill with `{ all := ... }` instead; (c) also a lower-dimension array, matched by name. Recommended: (a).
 
 #### LN-592: How reductions are written
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) helpers on the array: `.sum()`, `.minimum()`, `.maximum()`, `.count_of(v)`, `.all_of(v)`, `.any_of(v)`; (b) keywords such as `sum of a`. Recommended: (a): no keyword, and it follows `.find()`.
 
 #### LN-593: Reductions of an empty view
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 3.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a nullable result, plain when the length is proven above 0; (b) a proof obligation that the length is above 0; (c) a named default. Recommended: (a).
 
 #### LN-594: Masks and conditional updates
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 4; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) none: conditional updates stay loops, and comparisons give flag arrays; (b) `where` masked assignment, one new keyword; (c) a three-array selection function. Recommended: (a), then revisit after counting masked loops in the Advent of Code programs.
 
 #### LN-595: Overlap of a target view and a source view
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 2.5; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) refuse it unless they are the same view or provably disjoint; (b) allow it, as if the source were copied first (a hidden temporary). Recommended: (a).
 
 #### LN-596: Renaming dimensions in a view: `x is row`
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 6.1; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) yes, rename only, same order; (b) no, write the loop; (c) yes, and allow reordering (a transpose). Recommended: (a).
 
 #### LN-597: The lint's level
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 8; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a warning on by default in development and proven builds, never an error; (b) a note shown only with `lane check --lint`; (c) an error in `--proven` builds. Recommended: (a); it flags only loops whose array form is exact, so it has no silencing.
 
 #### LN-598: Does the lint flag reductions
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): as recommended in the proposal
 - Source: [proposal](proposals/array-operations.md) 8.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) yes, sum, minimum, maximum, count, all and any loops too; (b) element-wise loops only. Recommended: (a).
 
 #### LN-599: A function applied to each element
-- Status: decision needed
+- Status: decision needed (owner, 2026-11-26): the owner wants a way to apply a function to every element; syntax open
 - Source: [proposal](proposals/array-operations.md) 8.4; related LN-068
 - Rules: R14, R56, R84
 
@@ -2765,7 +2765,7 @@ the formatter writes `base: 10`, as named dimensions do, where the
 owner wrote `base:10`.
 
 #### LN-521: Where a dependency's files live, and how they arrive
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): each dependency is copied into the project and kept under version control; `lane fetch` downloads from a URL written in the bakery; builds never use the network
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R119; related LN-140, LN-470
 
@@ -2779,7 +2779,7 @@ path). Compared: Zig names a URL and a hash; Go and Cargo use a
 registry; `go mod vendor` and `cargo vendor` copy into the project.
 
 #### LN-522: Content hashes in the bakery, not a lock file
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): SHA-256 hash beside each version in the bakery, checked by every build; no lock file
 - Source: [proposal](proposals/bakery.md) 1.6, 6
 - Rules: R34, R119; notes 13.3
 
@@ -2791,7 +2791,7 @@ Cargo, Go, Alire and npm keep hashes in a second file; Zig keeps them in
 the manifest.
 
 #### LN-523: Pinning the Lane version
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): the bakery names the exact Lane version; another version warns in development and is refused in a proven build
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34; notes 13.2
 
@@ -2802,7 +2802,7 @@ proven one. Compared: Go's `go` and `toolchain` lines, Cargo's
 `rust-version`, Zig's `minimum_zig_version` (all minimums).
 
 #### LN-524: Build profiles
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): two profiles only, development and proven; the target is chosen separately (`--target server`) from the bakery's `target` blocks
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R115; related LN-256
 
@@ -2813,7 +2813,7 @@ compilation, R34). Compared: Cargo and Alire allow named profiles that
 change compiler switches.
 
 #### LN-525: Memory and array limits from the target
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): memory and stack per target; every array must fit; dimension and nesting limits in a `limits` block
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R5; related LN-352, LN-353, LN-474
 
@@ -2838,7 +2838,7 @@ modules, and a dependency's holes use its own bakery's formats. An
 importer can't use a dependency's formats for now.
 
 #### LN-527: Naming a program and its file
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a program is named by its root-relative path, written with `::` (`program tools::compare_routes`)
 - Source: [proposal](proposals/bakery.md) 3, 6
 - Rules: R45, R122; related LN-243, LN-260
 
@@ -2850,7 +2850,7 @@ project's version. A project of many programs (coreutils) then has one
 three-line block per program.
 
 #### LN-528: Complexity metrics and their defaults
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): HIS defaults (cyclomatic 10, statements 50, parameters 5, context depth 4), changeable in `lints`; warnings in development, errors in proven
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R41; related LN-075, LN-474
 
