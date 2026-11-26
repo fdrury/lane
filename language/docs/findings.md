@@ -379,9 +379,10 @@ calling Lane is decided (R54) and planned; its details (OQ 24) and the
 build are still to come. Lane calling C is deferred.
 
 #### LN-024: Calibration parameters
-- Status: decided (owner, 2026-11-26): one hardware and calibration proposal (with LN-026 and LN-071)
+- Status: decided (owner, 2026-11-26): one hardware and calibration proposal (with LN-026 and LN-071); the proposal is written; its decisions are LN-560 to LN-573
 - Source: review 11-18 #9; safety scorecard 9; notes OQ 22, 11.2
 - Rules: R53
+- Proposal: [hardware-and-calibration.md](proposals/hardware-and-calibration.md) 7; decisions LN-569 to LN-573
 
 Parameters tuned while the vehicle runs (XCP, A2L) would break constant
 folding and proofs that use constant values. Proposed: a `calibration`
@@ -400,9 +401,10 @@ Proposed: an opt-in profile with binary32 and binary64, nearest-even, no
 contraction, no NaN or infinity, `compare` only. Not built.
 
 #### LN-026: Frozen widths and atomic access
-- Status: decision needed
+- Status: open (owner, 2026-11-26: one hardware and calibration proposal, with LN-024 and LN-071): the proposal is written; its decisions are LN-565 and LN-566
 - Source: review 11-18 #11; safety scorecard 11; notes OQ 14x
 - Rules: R22, R86
+- Proposal: [hardware-and-calibration.md](proposals/hardware-and-calibration.md) 5; decisions LN-565, LN-566
 
 A range change in a recipe can silently resize a value, breaking A2L
 types, layouts stored in the field, and debug information. A value that
@@ -488,6 +490,7 @@ its call sites. Proposed: require a maximum length in `requires`.
 - Status: open
 - Source: review 11-18 other; notes 11.3
 - Rules: R53, R62
+- Proposal: [hardware-and-calibration.md](proposals/hardware-and-calibration.md) 4; decisions LN-560 to LN-564 (unlock sequences and watchdogs left for later)
 
 Read-to-clear and write-1-to-clear fields, required access width,
 barriers, unlock sequences (ENDINIT), interrupt priorities and volatile
@@ -770,12 +773,200 @@ dimension), declared operations and domain types in recipes aren't
 designed or built.
 
 #### LN-071: Hardware addresses without pointers
-- Status: decision needed
+- Status: open (owner, 2026-11-26: one hardware and calibration proposal, with LN-024 and LN-026): the proposal is written; its decisions are LN-567 and LN-568
 - Source: notes OQ 19a, R62 status
 - Rules: R62
+- Proposal: [hardware-and-calibration.md](proposals/hardware-and-calibration.md) 6; decisions LN-567, LN-568
 
 DMA buffers need an address. Proposed: statically placed buffers, and one
-restricted, reported built-in that hands an address to a register.
+restricted, reported built-in that hands an address to a register. The
+proposal goes further: DMA streams are channels with a device at one
+end, and no Lane code holds an address; the runtime's drivers get them
+from tables the build generates.
+
+#### LN-560: Where devices and registers are declared
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 4.1; related LN-035, LN-520
+- Rules: R34, R48, R53
+
+Options: (a) a target file per chip in the bakery's `key: value` form
+(regions, registers with address, encoding, read and write records and
+reset value, DMA streams), generated from the vendor's SVD file by
+`lane import svd`, checked in and reviewed, and named by the bakery's
+`target` block; (b) in each project's bakery; (c) address clauses in
+source, as Ada. Recommended: (a): registers belong to the chip, one file
+serves every project on it, and no address appears in source.
+
+#### LN-561: How code reaches a register
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 4.2, 4.3; related LN-035, LN-512
+- Rules: R37, R53, R89
+
+Options: (a) a connection parameter ending `_register`, wired by name in
+the bakery, used only by the built-in procedures `read_register` and
+`write_register`, each exactly one access of the encoding's width, in
+source order, never merged, split or removed; (b) a whole peripheral as
+one parameter; (c) registers by name from any procedure. Recommended:
+(a) now, (b) later for large peripherals: the registers a step touches
+are in its signature.
+
+#### LN-562: Register fields with effects, and read-modify-write
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 4.4; related LN-278
+- Rules: R87, R100
+
+Options: (a) each register names a read record and a write record (one
+record when every field reads and writes alike); access modes follow
+from which record holds a field, a "write 1 to clear" bit is a different
+field in each, and every write names every field; (b) one record with
+built-in access marks on encoding lines, and the compiler writes 0 into
+"write 1 to clear" fields of a value that came from a read (as
+svd2rust's `modify`); (c) raw `bits32` reads and writes, decoded by hand.
+A `read_clears` mark in the target keeps debuggers and calibration tools
+from reading registers that change on a read. Recommended: (a): nothing
+hidden, no new word.
+
+#### LN-563: Who may use a register
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 4.5; related LN-502
+- Rules: R53
+
+Options: (a) exactly one step per register, except write-only
+registers the target marks `set_and_clear` (GPIO set and reset), which
+several steps may write; registers marked `owner: runtime` are refused
+to steps; (b) any steps, each read-modify-write under a ceiling lock;
+(c) one step, no exception. Recommended: (a): no locks, no blocking,
+the same rule as one writer per shared value.
+
+#### LN-564: Barriers for register writes
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 4.6
+- Rules: R110
+
+Options: (a) the compiler waits for outstanding writes at fixed points
+from the target's memory model (after the last register write of an
+interrupt step, before a DMA hand-over, at the end of start-up), shown
+in the listing, with no barrier built-in in user code; (b) a built-in
+`wait_for_writes()` written by the programmer; (c) a barrier after every
+register write. Recommended: (a).
+
+#### LN-565: Atomic access between tasks and interrupts
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 5.1, 5.2; related LN-026, LN-502, LN-503
+- Rules: R53
+
+Options: (a) no user atomics: each connection kind (shared value,
+channel, register, DMA slot, calibration) moves data so it never tears,
+the runtime alone uses the core's atomic widths, and a register wider
+than one access is refused (a 64-bit counter on a 32-bit core is two
+registers read high, low, high); (b) (a) plus built-in atomic counters;
+(c) an `atomic` mark on shared values, as Ada. Recommended: (a).
+
+#### LN-566: Frozen layouts for values that cross a boundary
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 5.3; related LN-026, LN-106
+- Rules: R22, R24, R86
+
+Options: (a) a checked-in `lane.layout`, written by `lane layout
+--freeze`, holding the address, offset, width, signedness, byte order
+and range of every value that crosses a boundary without an encoding
+(calibration values, DMA items, shared values between cores, later
+non-volatile data); a build that would change it stops; its hash is the
+layout identifier in data sets and the A2L `EPK`; (b) an encoding for
+every such value; (c) a `width` clause on declarations. Recommended: (a).
+
+#### LN-567: DMA as channels with a device at one end
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 6; related LN-071, LN-504, LN-507
+- Rules: R37, R62
+
+Options: (a) a DMA stream, declared in the target file, is the sender or
+receiver of a channel; a received slot is read in place by one job and
+then returns to the device; `send` copies into a free slot and hands it
+over; the runtime places slots in DMA-reachable memory, aligns and pads
+them to cache lines, and does the cache maintenance and barriers;
+streams are `rearmed` (never overwrite a held slot) or `circular`
+(protected by the deadline); (b) a buffer connection with
+`start_transfer` and a hand-back tracked by flow analysis (R62's first
+sketch); (c) a raw address written by the program. Recommended: (a); it
+changes R62's wording from "storage class" to "channel slots".
+
+#### LN-568: Hardware addresses in Lane code
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 6.7; related LN-071
+- Rules: R15, R62
+
+Options: (a) none: the build writes every address the runtime's drivers
+need into a generated package of `bits32` constants that only the
+runtime's packages may import, listed in the layout report; (b) a
+restricted `address_of(x)` in packages the bakery marks as target
+support; (c) `address_of` anywhere, reported. Recommended: (a): no
+language feature turns a name into an address.
+
+#### LN-569: How code reads a calibration value
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 7.1; related LN-024, LN-015, LN-502
+- Rules: R37, R53, R110
+
+Options: (a) a shared value whose writer is the calibration tool,
+declared by a `calibration` block in the bakery, read with `latest()`,
+named with `_shared`, and passed on to pure functions as an ordinary
+record; (b) a connection kind of its own, ending `_calibration`; (c) a
+`calibration` storage class readable anywhere, as C and AUTOSAR.
+Recommended: (a): no new source word; (c) breaks function purity.
+
+#### LN-570: How calibration tool writes are applied
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 7.2; related LN-024, LN-503
+- Rules: R100
+
+Options: (a) the runtime's XCP server stages a block's writes, checks
+every range and the block's `check` function, refuses a bad value with
+an XCP error, and applies a good one whole to a RAM page no running job
+holds, so a job sees the version current at its release; flash only
+when tool writes are off; (b) each write in place under a lock; (c) in
+place, unchecked. Also: XCP first, CCP only if a customer needs it.
+Recommended: (a).
+
+#### LN-571: What proofs assume about calibration values
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 7.3; related LN-017, LN-024
+- Rules: R100, R110
+
+A calibration value is never folded and is proved over its whole
+declared range, which becomes its A2L limits. Options: (a) proofs may
+also assume the block's `check` function, as a per-variable predicate
+(LN-017), since the runtime enforces it on every write and at start-up;
+(b) ranges only, with facts across fields checked by each reader.
+Recommended: (a).
+
+#### LN-572: A calibration data set that fails at start-up
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 7.4; related LN-024, LN-508
+- Rules: R100
+
+The runtime checks the flashed data set's layout identifier, CRC,
+ranges and `check` function at start-up, and `lane calibration check`
+does the same before loading (DO-178C parameter data, paraphrased in
+the proposal). Options for a failure: (a) the steps don't run, the
+system stays in its safe state and the health step reports it; (b) run
+with the default data set and report; (c) no start-up check.
+Recommended: (a).
+
+#### LN-573: A2L generation and the new words
+- Status: decision needed
+- Source: [proposal](proposals/hardware-and-calibration.md) 7.5, 10; related LN-512, LN-278
+- Rules: R27, R93
+
+Options: (a) `lane calibration a2l` writes the A2L from recipes, the
+bakery and `lane.layout` (values, curves, maps and blocks; limits from
+ranges; conversions from units; verbal tables from choices; axes from
+`axis` blocks; addresses from Lane's own placement; the layout
+identifier as `EPK`); one new source word, `register`, only as a name
+ending, which needs an R27 exception since C and C++ reserve it with
+another meaning; (b) a Lane description and an outside converter; and
+`device` instead of `register`. Recommended: (a), or `device` if R27
+stays strict.
 
 #### LN-072: Concurrency and timing architecture
 - Status: open (owner, 2026-11-26: "get started on this"): the proposal is written; its decisions are LN-500 to LN-512
