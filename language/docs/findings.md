@@ -303,6 +303,7 @@ and user effect functions callable only from procedures.
 - Status: decided (owner, 2026-11-26): start the prover, with `depends` contracts
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19
 - Rules: R53
+- Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
 
 Without frame contracts, a modular proof must assume that every
 procedure call changes all the state it can reach. Proposed: SPARK-style
@@ -2597,6 +2598,160 @@ metrics and limits as the defaults (cyclomatic complexity 10, statements
 reported as warnings in a development build and errors in a proven one.
 The parser's nesting limit (LN-474) is separate.
 
+#### LN-540: The prover's engine
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 3; related LN-016, LN-080
+- Rules: R15, R52, R110
+
+Stage 0 has no external dependencies, so an SMT solver can't be linked.
+Options: (a) relational domains (octagons, congruences) added to the
+interval analysis only; (b) (a) plus Lane's own decision procedure in
+Rust (linear whole-number arithmetic, pure calls, arrays); (c) (b) plus
+an external solver whose proofs a checker re-checks. Recommended: (b)
+now, with step limits so every machine gets the same answer; (c) later,
+only as a source of hints that count once Lane turns them into
+certificates.
+
+#### LN-541: Proof certificates and the independent checker
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 5; related LN-321, LN-151
+- Rules: R110, R115
+
+Options: (a) a certificate per obligation, re-checked by a separate
+small checker that rebuilds each condition from the IR and replays the
+proof; (b) the checker takes the prover's conditions as given and checks
+only the arithmetic; (c) no checker, qualify the prover. Recommended:
+(a): only the checker (about 4,000 to 5,000 lines, no search) needs
+qualifying, TQL-5, or TQL-4 if proof replaces tests.
+
+#### LN-542: What the prover may change in the code
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 3.6; related LN-019, LN-145
+- Rules: R100, R110, R115
+
+Options: (a) the relational domains join the fixed rules (a development
+build leaves out what they prove), the decision procedure only accepts
+or rejects, and a proven build emits no checks by rule; (b) only today's
+intervals are fixed rules; (c) a development build leaves out whatever
+the prover proves. Recommended: (a). (c) breaks R110. The cost: a proven
+build may differ from the development build in the checks only the
+decision procedure proved and in the proof lines a development build
+runs, which the listing shows.
+
+#### LN-543: How `depends` is written
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.6; related LN-016
+- Rules: R27, R93
+
+Options: (a) `-- depends x on (a, b);`; (b) `-- depends x from (a, b);`;
+(c) SPARK 2005's `-- derives x from (a, b);`. Recommended: (a), plain
+English in the owner's word, though `on` gets a second meaning (R27);
+`(void)` for no inputs, and a record result may be split by field.
+
+#### LN-544: Where `depends` is required
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.6
+- Rules: R43, R115
+
+Options: (a) nowhere, always derived and reported; (b) on a module's
+public functions and procedures, in proven builds; (c) everywhere, in
+proven builds. Recommended: (b). The flow of every function is derived
+anyway and printed in the coupling report.
+
+#### LN-545: No `global` contract
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 1.4, 4.6; related LN-016
+- Rules: R37, R53
+
+Parameters are read-only and there are no program-wide globals, so a
+signature is the whole frame, except for the module-level variables
+stage 0 still accepts. Options: (a) no `global`: module-level variables
+go; (b) a `-- global` line naming them. Recommended: (a).
+
+#### LN-546: Where predicates go, and their word
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 1.3, 4.7; related LN-017
+- Rules: R22, R88
+
+Options: (a) `-- invariant` after a declaration only; (b) also inside a
+record in its recipe, for relations between fields; (c) (b) and on
+units. The word: `invariant` for values and loops alike, or `always` for
+values. Recommended: (b) with `invariant`. A type covers many
+predicates already: a set is sorted by construction (R88), a range
+bounds, a choice enumerates.
+
+#### LN-547: How checked narrowing is written
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.8; related LN-017, LN-018
+- Rules: R38, R81, R100, R112
+
+Options: (a) `start context_x on narrow(raw into dest) { FITS__NARROWED
+... TOO_LOW__NARROWED, TOO_HIGH__NARROWED ... }`, the target being the
+destination's declared range and `-- invariant` (`INVALID__NARROWED`
+then too); (b) `on narrow(raw, 0 .. 120)` with the value in a payload;
+(c) store the outcome first, then `on`. Recommended: (a): the range is
+written once, where the value lives. `into` is a new word; `to` could
+serve if LN-010 retires it.
+
+#### LN-548: Which loops need `-- decreases`
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.3; related LN-012
+- Rules: R77
+
+Options: (a) every loop; (b) only loops not bounded by construction (a
+for-each and `if loop_x.restarts() < N` show their bound). Recommended:
+(b), with the listing showing every loop's derived bound.
+
+#### LN-549: Loop invariants
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.4
+- Rules: R7
+
+Options: (a) inferred, and `-- invariant` written only where the prover
+asks, with what it inferred shown; (b) always written; (c) never
+written. Recommended: (a). With no `assume`, (c) leaves running sums
+unprovable.
+
+#### LN-550: The recursion line
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.5; related LN-065
+- Rules: R5
+
+Options: (a) `-- recursion <= N;` with a `-- decreases` measure; (b)
+`-- recursion at most N;`; (c) no line, the measure's range alone.
+Recommended: (a): one new word, and the depth the stack report uses is
+written where a reader looks.
+
+#### LN-551: Quantifiers in proof lines
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.9
+- Rules: R69
+
+"Sorted" for an array needs a quantifier. Options: (a) `for all k in a
+.. b: c` in proof lines only, limited to the decidable array property
+fragment; (b) none. Recommended: (a), late (phase 4).
+
+#### LN-552: What a proven build must prove
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 4.10, 6; related LN-150
+- Rules: R115
+
+Options: (a) every run-time check and every proof line written; writing
+a contract is the opt-in; (b) proof levels per module set in the
+bakery, as SPARK's stone to platinum. Recommended: (a).
+
+#### LN-553: Order of the prover's work
+- Status: decision needed
+- Source: [proposal](proposals/prover.md) 6; related LN-080, LN-221
+- Rules: R115
+
+Options: (a) phase 1, proof lines, contracts at calls, and the checker
+for today's proofs; phase 2, relations, narrowing, `depends`,
+`decreases`; phase 3, the decision procedure, contracts, predicates;
+phase 4, quantifiers, floats, solver hints; (b) contracts first; (c)
+relations first, certificates later. Recommended: (a). Phases 1 to 3:
+about 60 to 95 agent hours and 150 to 235 million tokens.
+
 ## Compiler and checker
 
 
@@ -2645,6 +2800,7 @@ letter. Proposed: refuse a name with no type (R2).
 - Status: open
 - Source: notes 13.7, 12.1; review 11-18 #3; certification D3
 - Rules: R22, R100
+- Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
 
 Range, index, division and overflow obligations are checked at run time
 in stage 0. Until the prover discharges them, no AoC program is proved,
