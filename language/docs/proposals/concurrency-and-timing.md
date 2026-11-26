@@ -297,7 +297,7 @@ The recipe for the examples:
 ```
 // brake.recipe
 unit microseconds;
-unit milliseconds equals 1000 microseconds;
+unit milliseconds equals 1000 * microseconds;
 unit release_microseconds is reading of microseconds;
 unit millimetres;
 unit newtons;

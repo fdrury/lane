@@ -886,7 +886,7 @@ pub struct TextTypeDecl {
 
 /// `unit metres;` (a base unit, its own dimension),
 /// `unit metres_per_second is metres / seconds;` (a compound unit),
-/// `unit feet equals 381/1250 metres;` (a scaled unit, R25), or
+/// `unit feet equals 381/1250 * metres;` (a scaled unit, R25), or
 /// `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale,
 /// R101), declared in a recipe (R96).
 #[derive(Debug, Clone)]

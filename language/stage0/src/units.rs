@@ -6,7 +6,7 @@
 //! Every unit is declared in a recipe (Lane ships none): `unit metres;` is
 //! a base unit, its own dimension, `unit metres_per_second is metres /
 //! seconds;` a compound unit, a product and quotient of declared units,
-//! `unit feet equals 381/1250 metres;` a scaled unit (R25), and
+//! `unit feet equals 381/1250 * metres;` a scaled unit (R25), and
 //! `unit celsius is reading of kelvin offset 27_315/100;` a reading scale
 //! (R101). `count` is built in and dimensionless. Each unit is a dimension
 //! (each base unit's power) and an exact rational scale relative to the
@@ -1161,7 +1161,7 @@ impl UnitChecker {
                 "L0711",
                 e.span,
                 msg,
-                "a factor is an exact positive number before the units: `unit feet equals 381/1250 metres;`, `unit kilometres equals 1000 metres;`, or `unit feet equals 0.3048 metres;`".into(),
+                "a factor is an exact positive number before the units: `unit feet equals 381/1250 * metres;`, `unit kilometres equals 1000 * metres;`, or `unit feet equals 0.3048 * metres;`".into(),
             );
             None
         };

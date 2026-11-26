@@ -26,7 +26,7 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 }
 
 pub(crate) const RANGE_TYPES: &str = "unit metres;
-unit centimetres equals 1/100 metres;
+unit centimetres equals 1/100 * metres;
 record Car {
     speed__count_i range 0 to 300;
     gears__count_i[2] range 1 to 6;

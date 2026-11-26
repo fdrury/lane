@@ -845,7 +845,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bad unit declaration",
         "A recipe declares a unit once (names ignore case), as `unit metres;` (a base unit), \
       `unit metres_per_second is metres / seconds;` (a compound unit), or \
-      `unit feet equals 381/1250 metres;` (a scaled unit, R25), or \
+      `unit feet equals 381/1250 * metres;` (a scaled unit, R25), or \
       `unit celsius is reading of kelvin offset 27_315/100;` (a reading scale, R101). A compound unit \
       is a product and quotient of declared units (and `count`): `*` and `/`, with \
       parentheses wherever operators mix, since Lane has no precedence (R14): \
@@ -856,7 +856,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       type, or end like a representation letter or collection kind (`_i`, `_ni`, `_n`, \
       `_set`). A scaled unit's factor is an exact positive number (`1000`, `381/1250`, or \
       `0.3048`, read exactly) followed by the units it applies to, which may be compound \
-      (`unit knots equals 1852/3600 metres_per_second;`); a factor of 1 would be a second \
+      (`unit knots equals 1852/3600 * metres_per_second;`); a factor of 1 would be a second \
       spelling. A factor of zero or below, and an offset after `equals`, are errors: a \
       scale with an offset measures readings. A reading scale is a reading of its \
       difference unit, which is declared and is not a reading or `count`; its offset, \

@@ -7,7 +7,7 @@ use crate::tests::run_in;
 use crate::Recipe;
 
 pub(crate) const PROCEDURE_TYPES: &str = "unit metres;
-unit centimetres equals 1/100 metres;
+unit centimetres equals 1/100 * metres;
 record Tally {
     seen__count_i range 0 to 1000;
     last__count_i range 0 to 1000;

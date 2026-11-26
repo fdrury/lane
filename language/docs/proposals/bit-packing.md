@@ -246,9 +246,9 @@ significant):
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
-unit kilometres_per_hour equals 1000/3600 metres_per_second;
+unit kilometres_per_hour equals 1000/3600 * metres_per_second;
 // The speed signal's step: one count is 1/16 km/h (DBC factor 0.0625).
-unit sixteenth_kilometres_per_hour equals 1/16 kilometres_per_hour;
+unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
 
 choice Wheel_Direction {
     STANDSTILL__WHEEL_DIRECTION,
@@ -453,7 +453,7 @@ temperature with DBC factor 0.5 and offset -40) is a reading unit
 ```
 unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
-unit half_kelvin equals 1/2 kelvin;
+unit half_kelvin equals 1/2 * kelvin;
 // 0 on this scale is -40 °C, 233.15 K, in half kelvin.
 unit coolant_half_celsius is reading of half_kelvin offset 46_630/100;
 ```

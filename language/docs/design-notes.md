@@ -15,7 +15,7 @@ grammar: a file the compiler accepts is a sentence of it, and a sentence
 of it is accepted unless a semantic rule stated here rejects it. A
 change to the syntax changes `grammar.md` first. `tests/grammar.rs`
 enforces this: it reads the grammar from `grammar.md`, checks that it is
-well formed and LL(1) apart from its listed conflicts (LN-390), checks
+well formed and LL(1), with no conflicts (LN-390), checks
 its keywords and symbols against the lexer, and parses every Advent of
 Code and coreutils file with a table-driven parser built from it.
 
@@ -125,7 +125,7 @@ meaning.
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet (LN-140) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -285,7 +285,7 @@ A recipe declares:
 - **Units:** a base unit is its own dimension (`unit metres;`), a
   compound unit is a product and quotient of declared units
   (`unit metres_per_second is metres / seconds;`), a scaled unit has
-  an exact rational conversion factor (`unit feet equals 381/1250
+  an exact rational conversion factor (`unit feet equals 381/1250 *
   metres;`, R25), and a reading scale is declared with `reading` on a
   difference unit, with an exact offset (`unit celsius is reading of
   kelvin offset 27_315/100;`, R101). Later: a complete LaTeX rendering for display.
@@ -307,8 +307,8 @@ quantities, types, and operations are provisional):
 unit metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
-unit feet equals 381/1250 metres;
-unit knots equals 1852/3600 metres_per_second;
+unit feet equals 381/1250 * metres;
+unit knots equals 1852/3600 * metres_per_second;
 unit kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit timestamp_seconds is reading of seconds;
@@ -346,10 +346,13 @@ with the recipe's file name.
   compound unit from declared units and `count`, with `*`, `/`, and
   parentheses under R14 (no precedence: `metres / (seconds * seconds)`;
   `a * b / c` is L0301 and `a / b / c` L0302). `unit feet equals
-  381/1250 metres;` declares a scaled unit (R25, 4.5): an exact positive
+  381/1250 * metres;` declares a scaled unit (R25, 4.5): an exact positive
   factor (a whole number, `a/b`, or a decimal such as `0.3048`, read
-  exactly), then the units it applies to, which may be compound
-  (`unit knots equals 1852/3600 metres_per_second;`). `unit celsius is
+  exactly), then `*` and the units it applies to, which may be compound
+  (`unit knots equals 1852/3600 * metres_per_second;`). The `*` ends the
+  factor (LN-390): written side by side, `unit feet equals 2 - metres;`
+  read `2 - metres` as the factor, and the grammar had four LL(1)
+  conflicts; now it has none (`grammar.md` 6.1). `unit celsius is
   reading of kelvin offset 27_315/100;` declares a reading scale (R101):
   its readings are points on the scale of its difference unit, the unit
   after `of`, and the offset is where its 0 is, in that unit (an exact
@@ -366,7 +369,7 @@ with the recipe's file name.
   (names ignore case), a component that isn't a declared unit, a unit
   defined as one other unit (a second spelling, R74; also with a factor
   of 1), a dimensionless one (that is `count`), a cycle, a factor of zero
-  or below, an offset after `equals` (`equals 1 kelvin + 273`, whose
+  or below, an offset after `equals` (`equals 1 * kelvin + 273`, whose
   help shows the reading scale to write), a reading scale of `count`, of
   an undeclared unit, or of another reading, an offset that isn't an
   exact number, a reading used in another unit's definition, and a name
@@ -384,8 +387,8 @@ with the recipe's file name.
 - **A unit is a dimension and a scale:** each base unit's power, after
   expanding compound units, and an exact rational scale relative to the
   base units, so `metres / seconds` is `metres_per_second`, and
-  `kilometres / hours` (with `unit kilometres equals 1000 metres;` and
-  `unit hours equals 3600 seconds;`) is metres per second at 5/18. A
+  `kilometres / hours` (with `unit kilometres equals 1000 * metres;` and
+  `unit hours equals 3600 * seconds;`) is metres per second at 5/18. A
   compound unit built from scaled units gets its scale from them.
   `feet` and `metres` have the same dimension and different scales:
   they convert where a value is stored (4.5), and nowhere else. A
@@ -2896,7 +2899,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   the process built-ins (13.10), some still provisional.
 - **Units** (R96, R25, R101, sections 4.3 and 4.5): declared in recipes
   (`unit metres;`, `unit metres_per_second is metres / seconds;`,
-  `unit feet equals 381/1250 metres;`, `unit celsius is reading of kelvin
+  `unit feet equals 381/1250 * metres;`, `unit celsius is reading of kelvin
   offset 27_315/100;`) and checked as dimensions, scales, and readings
   versus differences when compiling (L0710-L0716); a value stored where
   a unit of the same dimension and another scale (or zero) is wanted

@@ -101,7 +101,7 @@ COMMANDS
       gives the start's status its exit codes), and units that the
       programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
-      `unit feet equals 381/1250 metres;` one that converts, and
+      `unit feet equals 381/1250 * metres;` one that converts, and
       `unit celsius is reading of kelvin offset 27_315/100;` a scale of
       readings (points such as temperatures or time stamps), whose
       differences are kelvin. A value's unit is in its name

@@ -26,7 +26,7 @@ fn recipe(source: &str) -> Vec<Recipe> {
     }]
 }
 
-pub(crate) const READINGS: &str = "unit kelvin;\nunit rankine equals 5/9 kelvin;\nunit celsius is reading of kelvin offset 27_315/100;\nunit fahrenheit is reading of rankine offset 45_967/100;\n";
+pub(crate) const READINGS: &str = "unit kelvin;\nunit rankine equals 5/9 * kelvin;\nunit celsius is reading of kelvin offset 27_315/100;\nunit fahrenheit is reading of rankine offset 45_967/100;\n";
 
 // ----- R101: `reading`, reserved everywhere ---------------------------
 

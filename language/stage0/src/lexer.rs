@@ -201,7 +201,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // Units, declared in recipes (R96): `unit metres;` or
     // `unit metres_per_second is metres / seconds;`.
     current("unit", KeywordKind::Declaration, Kw::Unit),
-    // A unit's conversion (R25): `unit feet equals 381/1250 metres;`.
+    // A unit's conversion (R25): `unit feet equals 381/1250 * metres;`.
     current("equals", KeywordKind::Declaration, Kw::Equals),
     // A reading scale (R101): `unit celsius is reading of kelvin offset
     // 27_315/100;`. Reserved everywhere, like every keyword (R93).

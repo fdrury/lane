@@ -454,14 +454,14 @@ procedure main(void) {
 pub(crate) const CONVERSIONS: &str = "// Scaled units (R25).
 unit metres;
 unit seconds;
-unit feet equals 381/1250 metres;
-unit kilometres equals 1000 metres;
-unit inches equals 0.0254 metres;
-unit half_metres equals 1/2 metres;
-unit hours equals 3600 seconds;
+unit feet equals 381/1250 * metres;
+unit kilometres equals 1000 * metres;
+unit inches equals 0.0254 * metres;
+unit half_metres equals 1/2 * metres;
+unit hours equals 3600 * seconds;
 unit metres_per_second is metres / seconds;
 unit kilometres_per_hour is kilometres / hours;
-unit knots equals 1852/3600 metres_per_second;
+unit knots equals 1852/3600 * metres_per_second;
 record Leg {
     length__metres_i range -1_000_000_000 to 1_000_000_000;
     time__seconds_i range -1_000_000_000 to 1_000_000_000;
@@ -639,18 +639,18 @@ fn bad_conversions_in_recipes() {
         diags_with(&r, "").iter().map(|d| d.code).collect()
     };
     for (recipe, says) in [
-        ("unit yards equals 0 metres;\n", "zero"),
-        ("unit yards equals -3 feet;\n", "negative"),
-        ("unit yards equals 3/0 feet;\n", "divides by zero"),
-        ("unit celsius equals 1 metres + 273;\n", "offset"),
-        ("unit celsius equals (5/9) + 32 metres;\n", "offset"),
+        ("unit yards equals 0 * metres;\n", "zero"),
+        ("unit yards equals -3 * feet;\n", "negative"),
+        ("unit yards equals 3/0 * feet;\n", "divides by zero"),
+        ("unit celsius equals 1 * metres + 273;\n", "offset"),
+        ("unit celsius equals ((5/9) + 32) * metres;\n", "offset"),
         ("unit yards equals 3;\n", "needs the units"),
-        ("unit yards equals 1 feet;\n", "another spelling"),
-        ("unit yards equals three feet;\n", "not an exact number"),
-        ("unit yards equals 3 furlongs;\n", "not a declared unit"),
-        ("unit ratio equals 1000 count;\n", "no dimension"),
+        ("unit yards equals 1 * feet;\n", "another spelling"),
+        ("unit yards equals three * feet;\n", "not an exact number"),
+        ("unit yards equals 3 * furlongs;\n", "not a declared unit"),
+        ("unit ratio equals 1000 * count;\n", "no dimension"),
         (
-            "unit yards equals 3 fathoms;\nunit fathoms equals 2 yards;\n",
+            "unit yards equals 3 * fathoms;\nunit fathoms equals 2 * yards;\n",
             "in terms of itself",
         ),
     ] {
@@ -664,8 +664,29 @@ fn bad_conversions_in_recipes() {
         assert!(d[0].message.contains(says), "{recipe}: {}", d[0].message);
         assert_eq!(d[0].file.as_deref(), Some("bad.recipe"));
     }
+    // LN-390: `*` joins the factor and the units, so a factor never runs
+    // into them.
+    for old in [
+        "unit yards equals 3 feet;\n",
+        "unit yards equals 2 - feet;\n",
+    ] {
+        let mut r = conversions();
+        r.push(Recipe {
+            file: "bad.recipe".into(),
+            source: old.into(),
+        });
+        let d = diags_with(&r, "");
+        assert_eq!(d.len(), 1, "{old}: {d:#?}");
+        assert!(
+            d[0].message.contains(
+                "`*` and the units (a conversion is `unit feet equals 381/1250 * metres;`)"
+            ),
+            "{old}: {}",
+            d[0].message
+        );
+    }
     // A factor's units may be compound, and scaled units compound.
-    let fine = "unit miles equals 5280 feet;\nunit miles_per_hour is miles / hours;\nunit furlongs equals 0.125 miles;\nunit speed_units equals 3 (kilometres / hours);\n";
+    let fine = "unit miles equals 5280 * feet;\nunit miles_per_hour is miles / hours;\nunit furlongs equals 0.125 * miles;\nunit speed_units equals 3 * (kilometres / hours);\n";
     assert!(codes(fine).is_empty(), "{:?}", codes(fine));
 }
 
@@ -884,14 +905,14 @@ fn codes_of(src: &str) -> Vec<&'static str> {
 /// whose 0 is half a minute in, for ties.
 pub(crate) const READINGS: &str = "// Readings and differences (R101).
 unit kelvin;
-unit rankine equals 5/9 kelvin;
-unit centikelvin equals 1/100 kelvin;
+unit rankine equals 5/9 * kelvin;
+unit centikelvin equals 1/100 * kelvin;
 unit celsius is reading of kelvin offset 27_315/100;
 unit fahrenheit is reading of rankine offset 45_967/100;
 unit absolute_kelvin is reading of kelvin;
 unit absolute_centikelvin is reading of centikelvin;
 unit seconds;
-unit minutes equals 60 seconds;
+unit minutes equals 60 * seconds;
 unit timestamp_seconds is reading of seconds;
 unit clock_minutes is reading of minutes offset 1/2;
 unit early_seconds is reading of seconds offset -5;
@@ -1066,11 +1087,11 @@ fn bad_reading_scales() {
             "not an exact number",
         ),
         (
-            "unit gauge equals 1 kelvin + 273;\n",
+            "unit gauge equals 1 * kelvin + 273;\n",
             "reading of kelvin offset",
         ),
         ("unit per_degree is count / celsius;\n", "is a reading"),
-        ("unit warm equals 2 celsius;\n", "is a reading"),
+        ("unit warm equals 2 * celsius;\n", "is a reading"),
     ] {
         let mut r = readings();
         r.push(Recipe {

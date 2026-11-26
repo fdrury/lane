@@ -7,7 +7,7 @@ rules; this file keeps the shape. When the two disagree, this file is
 right about syntax and the design notes are right about meaning. The
 parser must agree with this grammar, and `language/stage0/tests/grammar.rs`
 enforces that: it reads the grammar from this file, checks that it is
-well formed and LL(1) apart from the conflicts listed in section 6,
+well formed and LL(1) (section 6),
 checks its words and symbols against the lexer, and parses every Advent
 of Code and coreutils file with a table-driven parser built from it.
 
@@ -672,15 +672,21 @@ TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
 (* A unit (R96): `unit metres;`, a compound unit `unit
    metres_per_second is metres / seconds;`, a reading scale `unit
    celsius is reading of kelvin offset 27_315/100;` (R101), or a
-   conversion `unit feet equals 381/1250 metres;` (R25). The conversion
-   writes two expressions side by side, which is not LL(1) (LN-390).
+   conversion `unit feet equals 381/1250 * metres;` (R25, LN-390).
    Checked: a definition holds only units; a factor is an exact positive
-   number followed by units; `is point of` is L0850. *)
+   number and the units after `*` hold only units (L0711); `is point of`
+   is L0850. *)
 UnitDeclaration = "unit" name [ UnitDefinition ] ";" .
 
 (* What a unit is defined as. *)
 UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression )
-               | "equals" Expression [ Expression ] .
+               | "equals" Factor "*" Expression .
+
+(* A conversion's factor: an operand, or a fraction of two (`381/1250`,
+   `1000`, `0.3048`), so the `*` after it ends it and the units start:
+   `unit feet equals 2 - metres;` is refused where `-` stands, never read
+   as a factor `2 - metres` (LN-390). *)
+Factor = Operand [ "/" Operand ] .
 
 (* A module's spec (R43): its public constants, with their values, and
    the signatures of its public functions and procedures. Types go in
@@ -704,29 +710,22 @@ Bakery = .
 The test computes FIRST and FOLLOW sets over the syntax above (sections
 4 and 5), with each `[ ]`, `{ }`, and inner `( | )` turned into a helper
 production, and checks that every choice can be made from one token.
-The grammar is LL(1) except for the conflicts in 6.1, all caused by one
-production. A table-driven parser built from it takes the longer choice
-at a conflict, as the recursive-descent parser does.
+The grammar is LL(1): there are no conflicts.
 
 ### 6.1 Conflicts
 
-| Production | Choice | Token | Register |
-|------------|--------|-------|----------|
-| `Expression` | `[ Chain ]` | `-` | LN-390 |
-| `Atom` | `[ Arguments \| RecordBody ]` | `(` | LN-390 |
-| `Member` | `[ Arguments ]` | `(` | LN-390 |
-| `TextLiteral` | `{ text_literal }` | `text_literal` | LN-390 |
-
-All four come from `"equals" Expression [ Expression ]` in
-`UnitDefinition`: since a second expression may follow the first, every
-token that can start an expression can also follow one. So in `unit
-feet equals 2 - metres;` the `-` could continue the factor or start the
-units, and in `equals HALF (metres)` the `(` could call `HALF`. Both
-parsers read the longer form: `2 - metres` is the factor, and the
-checker says the units are missing. The fix needs a syntax change
-(LN-390): a symbol between the two, `unit feet equals 381/1250 * metres;`,
-makes the conversion one expression, which the checker already splits
-into a number and units.
+None. The four the grammar had (on `-` in `Expression`, `(` in `Atom`
+and `Member`, and a second `text_literal` in `TextLiteral`) all came
+from a conversion written as two expressions side by side, `unit feet
+equals 381/1250 metres;`, where every token that can start an
+expression could also follow one, so `unit feet equals 2 - metres;`
+read `2 - metres` as the factor. A conversion is now written `unit feet
+equals 381/1250 * metres;` (LN-390): the factor is an operand or a
+fraction of two (`Factor`), and the `*` after it starts the units. Ada
+and Pascal write each conversion as a function; F# writes it as a
+constant with units (`let feetPerMetre = 3.28084<ft/m>`), one
+expression; Lane keeps one expression, with the `*` a product of a
+number and units has everywhere else.
 
 ### 6.2 Left-factorings
 

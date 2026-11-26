@@ -4,7 +4,7 @@
 //! - checks that it is well formed: every name defined once and used, every
 //!   production reachable from a start symbol, and every one with a note;
 //! - computes FIRST and FOLLOW sets for the syntax and reports every LL(1)
-//!   conflict, which must be exactly the ones the document lists (6.1);
+//!   conflict, of which there must be none (6.1);
 //! - checks its keywords and symbols against the lexer's `KEYWORDS` table
 //!   and tokens, using the lexer's own source;
 //! - builds a table-driven LL(1) parser from it and parses every `.lane`,
@@ -72,14 +72,9 @@ const TOKEN_CLASSES: [&str; 5] = [
 const END: &str = "$end";
 
 /// The LL(1) conflicts the grammar is known to have (grammar.md 6.1), as
-/// (production, the choice written in EBNF, token). All four are LN-390:
-/// a unit conversion writes two expressions side by side.
-const KNOWN_CONFLICTS: [(&str, &str, &str); 4] = [
-    ("Atom", "[ Arguments | RecordBody ]", "("),
-    ("Expression", "[ Chain ]", "-"),
-    ("Member", "[ Arguments ]", "("),
-    ("TextLiteral", "{ text_literal }", "text_literal"),
-];
+/// (production, the choice written in EBNF, token): none since a unit
+/// conversion writes `*` between its factor and its units (LN-390).
+const KNOWN_CONFLICTS: [(&str, &str, &str); 0] = [];
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -1222,7 +1217,7 @@ impl Table {
 }
 
 #[test]
-fn grammar_is_ll1_but_for_the_known_conflicts() {
+fn grammar_is_ll1() {
     let g = Grammar::load();
     let bnf = Bnf::new(&g);
     let a = Analysis::new(&bnf, &SYNTAX_STARTS);
@@ -1246,7 +1241,7 @@ fn grammar_is_ll1_but_for_the_known_conflicts() {
         "the grammar's LL(1) conflicts changed: list each new one in grammar.md 6.1 and the register, or remove it"
     );
     println!(
-        "{} BNF rules, {} non-terminals, {} conflicts (all LN-390)",
+        "{} BNF rules, {} non-terminals, {} conflicts",
         bnf.rules.len(),
         bnf.by_lhs.len(),
         found.len()
@@ -1378,7 +1373,7 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "variable grid__flag[x: 10, y: 10] := { all false };"),
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
         ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
-        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
+        ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
         ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag) requires x__flag;"),
         ("Bakery", ""),
     ];
@@ -1398,6 +1393,8 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "use local a.b { c__flag, };", "no trailing comma in a use list"),
         ("Program", "procedure p(a__flag,) { return; }", "no trailing comma in parameters (LN-394)"),
         ("Program", "procedure p(void) { f(a__flag,); }", "no trailing comma in arguments (LN-394)"),
+        ("Recipe", "unit feet equals 381/1250 metres;", "a `*` between the factor and the units (LN-390)"),
+        ("Recipe", "unit feet equals 2 - metres;", "a factor is an operand or a fraction (LN-390)"),
     ];
     let mut problems = Vec::new();
     for (start, source) in accepted {

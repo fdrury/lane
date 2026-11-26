@@ -2086,7 +2086,7 @@ Csmith (PLDI 2011), EMI (PLDI 2014). The VM shares `Interp::binary` with native 
 Nanopass (Sarkar, Waddell & Dybvig 2004); symbol tables (Appel ch. 5). Several lowerings rewrite one AST type in place with no postcondition checks, six modules keep their own scope tables, and `ranges.rs` binds names by file, line and column. Recommendation: resolve names once to symbol IDs; give each stage its own type or a checker of its postconditions.
 
 #### LN-326: The grammar isn't normative or quite LL(1); stage 1 can't use recursive descent
-- Status: fixed in part: the normative EBNF is `grammar.md` (121 productions, 82 of them syntactic; 49 keywords and 29 symbols), and `tests/grammar.rs` checks it: well formed, LL(1) but for four conflicts from one production (LN-390), its terminals the lexer's, and all 103 project files parsed by a table-driven parser built from it (decided via LN-314, owner, 2026-11-20). Open: LN-390 to LN-395, and stage 1's parser
+- Status: fixed in part: the normative EBNF is `grammar.md` (122 productions, 83 of them syntactic; 49 keywords and 29 symbols), and `tests/grammar.rs` checks it: well formed, LL(1) with no conflicts (LN-390), its terminals the lexer's, and all 143 project and example files parsed by a table-driven parser built from it (decided via LN-314, owner, 2026-11-20). Open: LN-391 to LN-393, LN-395, and stage 1's parser
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: related LN-187
 
@@ -2497,7 +2497,7 @@ characters (72 of their originals already were), such as
 exists they are left as written.
 
 #### LN-390: A unit conversion writes two expressions side by side
-- Status: decided (owner, 2026-11-21): a conversion is written `unit feet equals 381/1250 * metres;`
+- Status: fixed (@390@) as decided (owner, 2026-11-21): a conversion is written `unit feet equals 381/1250 * metres;`: the factor is an operand or a fraction of two (`Factor` in `grammar.md`), and `*` starts the units; the old form and `2 - metres` are refused where the `*` belongs; the grammar has no LL(1) conflict left, and `tests/grammar.rs` lists none; every recipe, test, and current document is rewritten
 - Source: grammar check (LN-326), 2026-11-21
 - Rules: R25, R96; related LN-326, LN-370
 

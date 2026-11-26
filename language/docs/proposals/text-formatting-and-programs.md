@@ -651,7 +651,7 @@ in the block form that 4.3 sketches for renderings:
 
 ```
 unit metres;
-unit feet equals 381/1250 metres;
+unit feet equals 381/1250 * metres;
 unit feet {
     label "ft";
 }
@@ -666,7 +666,7 @@ and makes it visible there.
 **Decimal places for fixed point.** A `_q` value with a decimal scale
 shows its own places exactly. Fewer places can round, so the rounding is
 written: `{price__dollars_q as places 1 round_toward_zero}`. A unit
-conversion can make places exact: with `unit dollars equals 100 cents;`,
+conversion can make places exact: with `unit dollars equals 100 * cents;`,
 `{price__cents_i as dollars places 2}` is exact and needs no rounding,
 since a cent is 0.01 dollars.
 
@@ -757,7 +757,7 @@ trade-off. The options:
 ```
 // In a recipe.
 unit cents;
-unit dollars equals 100 cents;
+unit dollars equals 100 * cents;
 format money is dollars places 2 grouped ",";
 ```
 

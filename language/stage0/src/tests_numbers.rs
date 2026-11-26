@@ -409,7 +409,7 @@ fn digits_are_grouped_by_threes_and_fours() {
     let recipe = |factor: &str| {
         vec![Recipe {
             file: "u.recipe".into(),
-            source: format!("unit metres;\nunit tiny equals {factor} metres;\n"),
+            source: format!("unit metres;\nunit tiny equals {factor} * metres;\n"),
         }]
     };
     assert!(codes_with(&recipe("0.000_25"), "").is_empty());
