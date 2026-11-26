@@ -1200,7 +1200,7 @@ from the left (`seq`); (b) declared alternative shapes. Recommended:
 (a).
 
 #### LN-243: Help, version, and usage errors
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): help, version and usage errors generated from the `command` declaration, with a free-text notes block
 - Source: [proposal](proposals/text-formatting-and-programs.md) 4.5, 4.8; related LN-185
 - Rules: R100
 
@@ -1968,7 +1968,7 @@ writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
 #### LN-278: Reserved and fixed bits
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): unused bits are written `reserved` (0 when encoding, ignored when decoding); the word goes to the keyword review (`unused`, `unassigned`)
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100
 
@@ -2301,6 +2301,34 @@ Train or tune a small language model to solve algorithm tasks in Lane. It
 needs a corpus of correct programs, and the compiler, `lane taste` and the
 random program generator can check its output.
 
+#### LN-482: Keyed fills: `{ all := value }`, with `all` first for the rest
+- Status: decided (owner, 2026-11-26)
+- Source: owner, 2026-11-26
+- Rules: R42, R102
+
+Fills use the keyed form `{ all := false }`. `all` may be combined with
+specific keys, and then it comes first: `{ all := 0, NORTH__HEADING := 5 }`
+means every position is 0 except the ones named after it. Only that order
+is allowed (one way), and a key named twice is an error.
+
+#### LN-483: One return point, after guards
+- Status: decided (owner, 2026-11-26)
+- Source: owner, 2026-11-26
+- Rules: R97, R112
+
+A function or procedure may return early only through guards
+(`return … if …;`) before its main logic, and otherwise has one final
+`return`. No `return` from inside nested contexts. Compare JSF AV rule 113
+(single exit) and MISRA C:2012 Rule 15.5 (advisory).
+
+#### LN-484: A hole names a bakery format with a colon
+- Status: decided (owner, 2026-11-26)
+- Source: owner, 2026-11-26
+- Rules: R21; related LN-236, LN-237
+
+`{TOTAL__DOLLARS_Q:money}`; a plain `{x}` uses the default for whole
+numbers, characters and text.
+
 ## Compiler and checker
 
 
@@ -2321,7 +2349,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: decision needed: the encoding is already a map of member to value; generalise it beyond exit codes (e.g. protocol codes like 301, 401), each boundary with its own declared range (owner, 2026-11-20)
+- Status: decided (owner, 2026-11-26): keep `encoding <boundary> of <Type>`; its lines use `:=` like keyed literals (`SUCCESS__HEAD_STATUS := 0,`)
 - Source: LN-255 build
 - Rules: R80, R96, R122
 
@@ -3094,7 +3122,7 @@ owner to redesign, ideally as standard-library modules (R72), so each is
 `decision needed`.
 
 #### LN-163: Program arguments (provisional)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): `argument_count()` and `argument(k)` are removed once `command` exists; raw-word tools use a positional queue of remaining words
 - Source: notes 13.10; coreutils status, blockers note
 - Rules: R45, R72
 
