@@ -59,7 +59,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **146** | **30** | **102** | **97** | **6** | **383** |
+| **Total** | | **149** | **50** | **119** | **97** | **7** | **424** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
