@@ -167,7 +167,7 @@ it; unit-first naming with an optional type word; or the collection kind
 in the declaration word.
 
 #### LN-003: One case rule
-- Status: decided (owner, 2026-11-25): UPPER only for compile-time constants; run-time constants and record variables are lower case; types keep a capital first letter. Open: whether run-time constants are kept at all, and their keyword
+- Status: decided (owner, 2026-11-25): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case; types keep a capital first letter
 - Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
 - Rules: R28, R31, R79, R93
 
@@ -199,7 +199,7 @@ bare `_n`. `null` is a value, a branch label and a discard target. With
 Proposed: always a trailing `_n`, and one meaning for `null`.
 
 #### LN-006: `.` has many roles
-- Status: decided (owner, 2026-11-25): `.length` and `.size()` become `.capacity()` and `.used()`; the module separator to confirm (`::` or keep `.`)
+- Status: decided (owner, 2026-11-25): `.capacity()` and `.used()`, and `::` for module names (`other_module::f(x)`)
 - Source: learnability ("`.` has seven roles", hardest to remember, simplification 5)
 - Rules: R26, R58, R77, R85
 
@@ -228,7 +228,7 @@ doesn't have it. As sketched it lacks `start`, unlike `on`. Proposed:
 (`if`, `for`, `on`).
 
 #### LN-009: The dispatch-header alternative
-- Status: decision needed
+- Status: wontfix (owner, 2026-11-25): the dispatch-header form is retired; `on` with arms is the one way
 - Source: notes R47 status, OQ 7; review 11-18 #5
 - Rules: R46, R47, R55
 
@@ -236,7 +236,7 @@ The owner's dispatch-header form is still listed as an alternative to
 arms on the `start` line. Decide it, or retire it.
 
 #### LN-010: Views: second meanings, aliasing, timing
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): ranges are written `a .. b`, inclusive, as in Ada and MATLAB (`data[first + 6 .. last]`); `for n` and `for all` go; `all` keeps only its fill meaning and `[all]` its whole-dimension meaning
 - Source: learnability (simplification 7); safety risk 10
 - Rules: R21, R84
 
@@ -246,7 +246,7 @@ that depends on text content (against R21), and a column view would
 need a stride.
 
 #### LN-011: `count` is overloaded
-- Status: decided (owner, 2026-11-25): add an `index` unit so positions and lengths cannot mix; nullable results replace sentinels. Open: whether `count` is the right word
+- Status: decided (owner, 2026-11-25): add an `index` unit; `count` stays the word for "how many"; nullable results replace sentinels
 - Source: learnability ("`count` is overloaded", simplification 8)
 - Rules: R44, R99
 
@@ -255,7 +255,7 @@ need a stride.
 results instead of sentinels.
 
 #### LN-012: A bound on restarting contexts
-- Status: decided (owner, 2026-11-25): every restart decreases a declared bound; an error in proven builds, a warning in development builds. Open: the word ("variant")
+- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds
 - Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
 - Rules: R7, R77
 
@@ -2305,7 +2305,7 @@ random program generator can check its output.
 
 
 #### LN-300: Choices have no order for `minimum` and `maximum`
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): only a choice marked `ordered` gets `<`, `minimum` and `maximum`, by declaration order
 - Source: LN-255 build (`projects/coreutils/`)
 - Rules: R80, R88
 
@@ -2962,7 +2962,7 @@ Yes: left to right, stopping once the result is known; coverage is
 masking MC/DC.
 
 #### LN-144: `xor`, `==` and `!=` on flags (D2)
-- Status: decision needed
+- Status: decided (owner, 2026-11-25): `xor` works on flags; `==` and `!=` between flags are errors (use `xor` or `not (a xor b)`); comparing with `true` or `false` is an error
 - Source: certification D2, 3.6, section 7; AoC 2016 finding 37
 - Rules: R63, R106
 
