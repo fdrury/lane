@@ -1805,8 +1805,9 @@ impl<'p> Cg<'p> {
     /// size is always fixed). `last` of a call's result is then a
     /// constant, and the call is made once (R100).
     fn static_length(&mut self, length: X) -> CR<Option<u64>> {
-        let base = match *self.op(length) {
-            Op::LengthTop(false) => self.arg(length, 0),
+        let (base, k) = match *self.op(length) {
+            Op::LengthTop(false) => (self.arg(length, 0), 0),
+            Op::LengthDim(k) => (self.arg(length, 0), k as usize),
             Op::LengthOf(slot, n, false) => {
                 return Ok(match self.var_of(slot).map(|v| v.var.clone()) {
                     Some(Var::Array(r)) => match r.ty() {
@@ -1825,7 +1826,7 @@ impl<'p> Cg<'p> {
             return Ok(None);
         }
         Ok(match self.array_ty(base) {
-            Ok(Ty::A(_, dims)) => match dims.first() {
+            Ok(Ty::A(_, dims)) => match dims.get(k) {
                 Some(Dim::Fixed(n)) => Some(*n),
                 _ => None,
             },
@@ -3129,6 +3130,7 @@ impl<'p> Cg<'p> {
             }
             Op::MakeRecord(..) => Err(unsupported(span, "a record can't be used here")),
             Op::LengthOf(..) | Op::LengthTop(_) => self.length(e),
+            Op::LengthDim(k) => self.length_dim(e, k as usize),
             // R99: the first position.
             Op::First => {
                 self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
@@ -3162,6 +3164,24 @@ impl<'p> Cg<'p> {
                 format!("`{}` can't be compiled natively here", ir::opcode(other)),
             )),
         }
+    }
+
+    /// The length of dimension `k` of an array (an IR `LengthDim`), from
+    /// its sizes: no row is indexed, so an empty earlier dimension leaves
+    /// it known (LN-430, LN-433).
+    fn length_dim(&mut self, e: X, k: usize) -> CR<Val> {
+        let span = self.sp(e);
+        let base = self.arg(e, 0);
+        if !self.is_array(base)? {
+            self.expr(base)?;
+            return Err(trap("L1010", span, "`.length` needs an array"));
+        }
+        let r = self.arr(base)?;
+        let Some(&d) = r.dims.get(k) else {
+            return Err(trap("L1010", span, "`.length` needs an array"));
+        };
+        self.dim(Rax, d);
+        Ok(Val::of(Sc::Int))
     }
 
     /// `.length` or `.size()` (an IR `LengthOf` or `LengthTop`).

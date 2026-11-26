@@ -410,7 +410,7 @@ impl Compiler<'_> {
             Op::LoadIndex(s, n) => slot(s).indexed(*n as usize),
             Op::IsNull(_) | Op::EachTest(..) => Type::Flag,
             Op::First | Op::Last => Type::Whole,
-            Op::LengthOf(..) | Op::LengthTop(_) => Type::Whole,
+            Op::LengthOf(..) | Op::LengthTop(_) | Op::LengthDim(_) => Type::Whole,
             Op::Binary(BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) => {
                 Type::Flag
             }
@@ -1716,6 +1716,13 @@ impl Compiler<'_> {
                     self.emit(Op::LengthTop(*used), e.span);
                 }
             },
+            // No row is indexed: an empty earlier dimension still has the
+            // later ones (LN-430, LN-433).
+            ExprKind::DimLength { base, dim, .. } => {
+                self.expr(base);
+                let dim = u8::try_from(*dim).expect("at most 8 dimensions (L0870)");
+                self.emit(Op::LengthDim(dim), e.span);
+            }
             ExprKind::Call { callee, args } => self.call(callee, args, e.span),
             ExprKind::Restarts(ctx) => {
                 let counter = self

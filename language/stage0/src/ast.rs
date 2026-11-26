@@ -149,6 +149,17 @@ pub enum ExprKind {
         base: Box<Expr>,
         used: bool,
     },
+    /// The length of dimension `dim` (1 or more) of the array `base`:
+    /// `grid__flag.y.length`, and `last` in a later dimension
+    /// (`grid__flag[x: first + 3, y: last]`), written by `dims.rs`. Every
+    /// row of a dimension has the same length, so no row is indexed: it is
+    /// known even when an earlier dimension is empty (LN-430, LN-433).
+    DimLength {
+        base: Box<Expr>,
+        dim: usize,
+        /// The dimension's name as written (`y`), for messages.
+        name: String,
+    },
     Unary {
         op: UnOp,
         operand: Box<Expr>,

@@ -76,6 +76,7 @@ pub(super) fn mentions(e: &Expr, norm: &str) -> bool {
         }
         ExprKind::Field { base, .. }
         | ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
         | ExprKind::Last { length: base } => mentions(base, norm),
         ExprKind::Unary { operand, .. } => mentions(operand, norm),
         ExprKind::IsNull { value, .. }
@@ -121,6 +122,7 @@ pub(super) fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         ExprKind::Index { indices, .. } => any(indices),
         ExprKind::Call { args, .. } => any(args),
         ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
         | ExprKind::Field { base, .. }
         | ExprKind::Last { length: base } => expr_uses_restarts(base, ctx),
         ExprKind::Unary { operand, .. } => expr_uses_restarts(operand, ctx),

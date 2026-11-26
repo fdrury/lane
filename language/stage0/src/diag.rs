@@ -1009,6 +1009,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       or widen the range.",
     ),
     (
+        "L0726",
+        "View always past its array",
+        "A view's start, length, or index (R84) lies outside a dimension whose size is known \
+      whatever the program does, so making the view would always stop the program (L1001): \
+      `xs__count_i[first for LONG__COUNT_I]` of a 2-element array, with `LONG__COUNT_I` \
+      larger than 2 (LN-431). It is the view's form of L0724. GNAT compiles Ada's \
+      `X (1 .. 10)` of a 5-element array with a warning that `Constraint_Error` will be \
+      raised; Rust refuses `a[10]` of a 5-element array (the `unconditional_panic` lint) but \
+      lets `&a[0..10]` panic when it runs. Lane makes every such view an error. Take a view \
+      inside the array, or declare the array large enough.",
+    ),
+    (
         "L0725",
         "Array or collection stored whole outside its range",
         "An array or collection stored as a whole (assigned, passed, returned, or used as an \

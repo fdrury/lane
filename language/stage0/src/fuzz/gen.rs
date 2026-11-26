@@ -1407,13 +1407,24 @@ impl Gen {
                     }
                 }
                 _ => {
-                    let (a, _) = self.int_expr(0);
+                    let (a, ai) = self.int_expr(0);
                     let (b, bi) = self.int_expr(0);
                     // A length that may be 0 (LN-410) only when asked.
-                    let b = if nonempty && bi.0 <= 0 {
-                        E::raw("1")
+                    let (b, bi) = if nonempty && bi.0 <= 0 {
+                        (E::raw("1"), (1, 1))
                     } else {
-                        b
+                        (b, bi)
+                    };
+                    // A view that may fit: one certain to go past an
+                    // array of known size is a check error (L0726).
+                    let past = n.is_some_and(|n| {
+                        let n = n as i128;
+                        ai.1 < 0 || ai.0 > n || bi.1 < 0 || ai.0.saturating_add(bi.0) > n
+                    });
+                    let (a, b) = if past {
+                        (E::raw("0"), E::raw(if nonempty { "1" } else { "0" }))
+                    } else {
+                        (a, b)
                     };
                     Ix {
                         dim,

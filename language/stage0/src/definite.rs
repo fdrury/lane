@@ -455,7 +455,7 @@ impl Analysis {
                     self.read(h, st);
                 }
             }
-            ExprKind::Length { base, .. } => self.read(base, st),
+            ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => self.read(base, st),
             ExprKind::Unary { operand, .. } => self.read(operand, st),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.read(lhs, st);

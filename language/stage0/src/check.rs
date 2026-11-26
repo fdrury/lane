@@ -957,6 +957,7 @@ impl Checker {
             },
             ExprKind::Restarts(_)
             | ExprKind::Length { .. }
+            | ExprKind::DimLength { .. }
             | ExprKind::First
             | ExprKind::Last { .. } => Ty::scalar(Type::Whole, 0),
             ExprKind::IsNull { .. } => Ty::scalar(Type::Flag, 0),
@@ -5671,6 +5672,20 @@ impl Checker {
                     }
                 }
             },
+            // `grid.y.length`, or `last` in a later dimension: the names
+            // were checked by `dims.rs`.
+            ExprKind::DimLength { base, dim, .. } => match &base.kind {
+                ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
+                    None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                    Some(sym) if sym.dims != usize::MAX && *dim >= sym.dims => self.err(
+                        "L0609",
+                        n.span,
+                        format!("`{}` has {} dimension(s)", n.text, sym.dims),
+                    ),
+                    Some(_) => {}
+                },
+                _ => self.read(base),
+            },
             ExprKind::Unary { operand, op } => {
                 self.value(operand);
                 let t = self.ty_of(operand, true);
@@ -6163,7 +6178,9 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
             out.push(callee);
             args.iter().for_each(|a| names_in_expr(a, out));
         }
-        ExprKind::Length { base, .. } => names_in_expr(base, out),
+        ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
+            names_in_expr(base, out)
+        }
         ExprKind::Unary { operand, .. } => names_in_expr(operand, out),
         ExprKind::Binary { lhs, rhs, .. } => {
             names_in_expr(lhs, out);
@@ -6622,6 +6639,7 @@ impl Lower {
                 args.iter_mut().for_each(|a| self.expr(a));
             }
             ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
             | ExprKind::Last { length: base }
             | ExprKind::Field { base, .. }
             | ExprKind::Unary { operand: base, .. }

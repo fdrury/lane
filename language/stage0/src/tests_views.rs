@@ -467,8 +467,11 @@ pub(crate) fn block_views_out_of_bounds() -> Vec<(String, &'static str)> {
     ]
     .iter()
     .map(|(view, names, message)| {
+        // A start or length held in a variable: a constant one past the
+        // array is a check error (L0726).
+        let view = view.replace("LATE__COUNT_I", "at__count_i");
         let body = format!(
-            "    variable grid__count_i[x: 4, y: 6] range ? := {{ all 1 }};\n    start context_parts for part__count_i in grid__count_i{view} {{\n        restart context_parts;\n    }} end context_parts\n"
+            "    variable grid__count_i[x: 4, y: 6] range ? := {{ all 1 }};\n    variable at__count_i range 0 to 9 := LATE__COUNT_I;\n    start context_parts for part__count_i in grid__count_i{view} {{\n        restart context_parts;\n    }} end context_parts\n"
         );
         (format!("{}{names}", main_with(&body)), *message)
     })
@@ -505,7 +508,7 @@ fn block_view_bounds_are_checked_when_made() {
     for (src, message) in block_views_out_of_bounds() {
         assert_eq!(
             errors(&src),
-            vec![("L1001", message.to_string(), 3)],
+            vec![("L1001", message.to_string(), 4)],
             "{src}"
         );
     }
@@ -657,4 +660,110 @@ fn views_carry_their_arrays_units_and_ranges() {
         ),
         Err(vec!["L1020"])
     );
+}
+
+/// Views with no rows (LN-410, LN-433): a grid passed with no rows keeps
+/// its column count, and its columns are empty; a fill stored into an
+/// empty view stores nothing. The same on every engine.
+pub(crate) const EMPTY_VIEWS: &str = r#"constant THREE__COUNT_I := 3;
+function count__count_i(column__count_i[] range 0 to 9) range 0 to 9 {
+    return column__count_i.length;
+}
+function columns__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+    return grid__count_i.col.length;
+}
+function first_column__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+    return count__count_i(grid__count_i[row: all, col: first]);
+}
+function last_column__count_i(grid__count_i[row:, col:] range 0 to 9) range 0 to 9 {
+    return count__count_i(grid__count_i[row: all, col: last]);
+}
+procedure main(void) {
+    variable g__count_i[row: 3, col: 2] range 0 to 9 := { all 1 };
+    write_output(columns__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
+    write_output(first_column__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
+    write_output(last_column__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: all]));
+    write_output(count__count_i(g__count_i[row: first + THREE__COUNT_I for all, col: last]));
+    write_output("\n");
+    g__count_i[row: first for THREE__COUNT_I, col: first for 0] := { all 0 };
+    g__count_i[row: first + THREE__COUNT_I for all, col: all] := { all 0 };
+    write_output(g__count_i[row: first, col: first]);
+    write_output(g__count_i[row: last, col: last]);
+    write_output("\n");
+    return;
+}
+"#;
+
+pub(crate) const EMPTY_VIEWS_OUTPUT: &str = "2000\n11\n";
+
+/// `last` in a later dimension (LN-430) is that dimension's length less
+/// one, whatever the earlier positions are: the stored value is computed
+/// first and the bounds are checked at the whole bracket, as with
+/// `first`. `body` is the statement using the position.
+pub(crate) fn last_in_a_later_dimension(body: &str) -> String {
+    format!(
+        "constant FIVE__COUNT_I := 5;\nprocedure main(void) {{\n    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all 0 }};\n    variable at__count_i range 0 to 9 := FIVE__COUNT_I;\n    variable zero__count_i range 0 to 9 := 0;\n{body}    return;\n}}\n"
+    )
+}
+
+#[test]
+fn empty_views_keep_their_later_dimensions() {
+    assert_eq!(
+        run_in(&[], EMPTY_VIEWS, "main", ".".into()),
+        Ok(EMPTY_VIEWS_OUTPUT.to_string())
+    );
+}
+
+#[test]
+fn last_in_a_later_dimension_reads_no_row() {
+    let store = last_in_a_later_dimension(
+        "    g__count_i[row: first + at__count_i, col: last] := 1 rem zero__count_i;\n",
+    );
+    assert_eq!(
+        errors(&store),
+        vec![("L1002", "division by zero".to_string(), 6)]
+    );
+    let read = last_in_a_later_dimension(
+        "    write_output(g__count_i[row: first + at__count_i, col: last]);\n",
+    );
+    assert_eq!(
+        errors(&read),
+        vec![("L1001", "index 5 is outside 0..2".to_string(), 6)]
+    );
+    let fine = last_in_a_later_dimension(
+        "    write_output(g__count_i[row: last, col: last] + g__count_i.col.length);\n",
+    );
+    assert_eq!(run_in(&[], &fine, "main", ".".into()), Ok("2".to_string()));
+}
+
+/// A view certain to go past an array of known size is L0726 (LN-431),
+/// as a store certain to be outside its range is L0724.
+#[test]
+fn a_view_always_past_its_array_is_a_check_error() {
+    let src = "constant LONG__COUNT_I := 2_147_483_647;\nprocedure main(void) {\n    variable xs__count_i[2] range 0 to 9 := { all 1 };\n    start context_each for item__count_i in xs__count_i[first for LONG__COUNT_I] {\n        xs__count_i[first] := item__count_i;\n        restart context_each;\n    } end context_each\n    return;\n}\n";
+    let d = crate::front_end(src).1;
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert_eq!(d[0].code, "L0726");
+    assert_eq!(
+        d[0].message,
+        "the view `xs__count_i[first for LONG__COUNT_I]` always goes past `xs__count_i`: it starts at 0 and its length is 2147483647, but that dimension of `xs__count_i` has 2 element(s)"
+    );
+    let grid = |part: &str| {
+        format!(
+            "constant THREE__COUNT_I := 3;\n{}",
+            main_with(&format!(
+                "    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all 0 }};\n    write_output(g__count_i[{part}]);\n"
+            ))
+        )
+    };
+    assert_eq!(
+        codes(&grid("row: all, col: first + THREE__COUNT_I")),
+        vec!["L0726"]
+    );
+    assert_eq!(
+        codes(&grid("row: first + THREE__COUNT_I for 1, col: all")),
+        vec!["L0726"]
+    );
+    // At the end, a view of no elements fits.
+    assert!(codes(&grid("row: first + THREE__COUNT_I for 0, col: all")).is_empty());
 }

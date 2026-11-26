@@ -16,9 +16,8 @@
 //! ```
 //!
 //! Every program the checker rejects, and every disagreement, is reduced
-//! and saved with its seed in `target/lane-fuzz/seed-N/`. A known
-//! disagreement (a register entry, `known_one`) is reported but doesn't fail
-//! the run; anything else does.
+//! and saved with its seed in `target/lane-fuzz/seed-N/`, and fails the
+//! run: no disagreement is counted as known.
 //!
 //! The oracle isn't independent where the engines share code: constant
 //! folding, the ranges, and 64-bit arithmetic come from one definition
@@ -43,8 +42,8 @@ use oracle::{Engines, Mismatch, Outcome};
 struct Case {
     seed: u64,
     prog: Prog,
-    /// Stores clamped because the checker found them always outside
-    /// their range (`reduce::repair`).
+    /// Stores clamped, and views brought inside their arrays, because the
+    /// checker found them always outside (`reduce::repair`).
     repairs: usize,
     outcome: Outcome,
 }
@@ -57,7 +56,8 @@ fn prepare(seed: u64, engines: Engines) -> Case {
     for _ in 0..8 {
         let src = prog.render();
         let o = oracle::evaluate(&src, &prog.recipe, engines);
-        let only_ranges = !o.rejected.is_empty() && o.rejected.iter().all(|(c, _)| c == "L0724");
+        let only_ranges =
+            !o.rejected.is_empty() && o.rejected.iter().all(|(c, _)| c == "L0724" || c == "L0726");
         if only_ranges {
             let n = reduce::repair(&mut prog, &o.errors);
             if n > 0 {
@@ -99,8 +99,8 @@ struct Summary {
     /// Why native code didn't build a program (L0701), with names
     /// taken out, and the seeds.
     unsupported: BTreeMap<String, Vec<u64>>,
-    /// Disagreements: seed, the register entry if known, and what.
-    mismatches: Vec<(u64, Option<&'static str>, Vec<Mismatch>)>,
+    /// Disagreements: seed, and what.
+    mismatches: Vec<(u64, Vec<Mismatch>)>,
     lines: u64,
     elapsed: Duration,
 }
@@ -109,7 +109,7 @@ impl Summary {
     fn show(&self) -> String {
         let mut s = format!(
             "random programs: {} seeds in {:.1}s; {} ran ({} to the end), {} rejected; \
-             {} stores clamped in {} programs; {} Windows and {} Linux runs; {} lines generated\n",
+             {} stores or views repaired in {} programs; {} Windows and {} Linux runs; {} lines generated\n",
             self.seeds,
             self.elapsed.as_secs_f64(),
             self.ran,
@@ -132,13 +132,9 @@ impl Summary {
         for (seed, codes) in &self.rejected {
             s += &format!("rejected: seed {seed}: {codes}\n");
         }
-        for (seed, known, ms) in &self.mismatches {
+        for (seed, ms) in &self.mismatches {
             let engines: Vec<&str> = ms.iter().map(|m| m.engine.as_str()).collect();
-            s += &format!(
-                "mismatch: seed {seed} ({}): {}\n",
-                engines.join(", "),
-                known.unwrap_or("NEW")
-            );
+            s += &format!("mismatch: seed {seed} ({})\n", engines.join(", "));
         }
         s
     }
@@ -157,59 +153,6 @@ fn signature(o: &Outcome) -> Vec<String> {
     v.sort();
     v.dedup();
     v
-}
-
-/// Disagreements already in the register are counted, not failed: the
-/// entry of one, if known.
-fn known_one(m: &Mismatch, o: &Outcome) -> Option<&'static str> {
-    let native = m.engine == "windows" || m.engine == "linux";
-    if !native {
-        return None;
-    }
-    // LN-410: the VM stops on a fill assigned to an empty view; native
-    // code stores nothing and goes on.
-    if m.detail.contains("array is held") {
-        return Some("LN-410");
-    }
-    // LN-430: a position past its dimension, with `last` in a later
-    // dimension: the VM stops there before it computes the value stored,
-    // and reports it at the later dimension's name; native code computes
-    // the value first, and reports a bounds failure at the whole bracket.
-    let vm = o.vm.as_ref()?;
-    if vm.code().as_deref() != Some("L1001") {
-        return None;
-    }
-    // The VM's error: the line from where it points, and what it marks.
-    let at = || -> Option<(&str, usize)> {
-        let lines: Vec<&str> = vm.stderr.lines().collect();
-        let col: usize = lines.get(1)?.rsplit(':').next()?.trim().parse().ok()?;
-        let text = lines.get(3)?.split_once(" | ")?.1;
-        let width = lines.get(4)?.matches('^').count();
-        Some((text.get(col - 1..)?, width))
-    };
-    let (from, width) = at()?;
-    let shown = from.get(..width.min(from.len()))?;
-    if let Some((dim, rest)) = from.split_once(": ") {
-        let named = dim.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if named && rest.starts_with("last") {
-            return Some("LN-430");
-        }
-    }
-    // LN-433: a grid with no rows: `.col.length` stops on every engine
-    // (shown at different widths), and a column of it stops on the VM.
-    let empty = vm.stderr.contains("is outside an empty array");
-    (empty && (shown.ends_with(".length") || shown.contains(": all"))).then_some("LN-433")
-}
-
-/// The register entry of a program's disagreements, if every one is
-/// known.
-fn known(o: &Outcome) -> Option<&'static str> {
-    let ids = o
-        .mismatches
-        .iter()
-        .map(|m| known_one(m, o))
-        .collect::<Option<Vec<&'static str>>>()?;
-    ids.first().copied()
 }
 
 /// Reduce a failing case and save it, with its report.
@@ -365,14 +308,12 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
         sum.windows_runs += u64::from(o.windows.is_some());
         sum.linux_runs += u64::from(o.linux.is_some());
         if !o.mismatches.is_empty() {
-            sum.mismatches
-                .push((c.seed, known(o), o.mismatches.clone()));
+            sum.mismatches.push((c.seed, o.mismatches.clone()));
         }
     }
-    // Reduce and save every new failure (and each rejection).
+    // Reduce and save every disagreement and each rejection.
     for c in &cases {
-        let new_mismatch = !c.outcome.mismatches.is_empty() && known(&c.outcome).is_none();
-        if new_mismatch || !c.outcome.rejected.is_empty() {
+        if !c.outcome.mismatches.is_empty() || !c.outcome.rejected.is_empty() {
             let report = reduce_and_save(c, reduce_time);
             eprintln!("{report}");
         }
@@ -389,8 +330,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
 }
 
 /// 200 seeds on every engine (more with `LANE_FUZZ_SEEDS`): every
-/// program checks cleanly, and every engine agrees, apart from the
-/// register's known entries.
+/// program checks cleanly, and every engine agrees.
 #[test]
 fn random_programs_agree_on_every_engine() {
     let count = env_u64("LANE_FUZZ_SEEDS", 200);
@@ -406,13 +346,8 @@ fn random_programs_agree_on_every_engine() {
     let reduce_time = Duration::from_secs(env_u64("LANE_FUZZ_REDUCE_SECS", 300));
     let sum = run(start, count, engines, reduce_time);
     eprintln!("{}", sum.show());
-    let new: Vec<_> = sum
-        .mismatches
-        .iter()
-        .filter(|(_, k, _)| k.is_none())
-        .collect();
     assert!(
-        sum.rejected.is_empty() && new.is_empty(),
+        sum.rejected.is_empty() && sum.mismatches.is_empty(),
         "{}\n(see target/lane-fuzz/)",
         sum.show()
     );

@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::gen::{lit, Block, Ctx, Init, Prog, E, S};
+use super::gen::{lit, Block, Ctx, Init, Pos, Prog, E, S};
 
 /// Visit every block in order (a block before the blocks inside it)
 /// until `f` says to stop; gives whether it stopped.
@@ -301,18 +301,20 @@ pub fn reduce(prog: Prog, still: &mut dyn FnMut(&Prog) -> bool, time: Duration) 
     }
 }
 
-/// Clamp each store the checker found always outside its range (L0724):
-/// the checker's intervals are sharper than the generator's in places.
-/// `errors` are the check errors of `prog` as rendered; gives how many
-/// stores were clamped.
+/// Clamp each store the checker found always outside its range (L0724),
+/// and bring inside its array each view the checker found always past it
+/// (L0726): the checker's intervals are sharper than the generator's in
+/// places. `errors` are the check errors of `prog` as rendered; gives how
+/// many stores and views were repaired.
 pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
     let (text, ids) = prog.render_with_lines();
     let lines: Vec<&str> = text.lines().collect();
     // The statement, the expression as shown, which occurrence of that
-    // text in the statement it is, and the range.
-    let mut fixes: Vec<(u32, String, usize, i128, i128)> = Vec::new();
+    // text in the statement it is, and the range (`None`: a view).
+    let mut fixes: Vec<(u32, String, usize, Option<(i128, i128)>)> = Vec::new();
     for d in errors {
-        if d.code != "L0724" || d.file.is_some() || d.span.line != d.span.end_line {
+        let fixable = d.code == "L0724" || d.code == "L0726";
+        if !fixable || d.file.is_some() || d.span.line != d.span.end_line {
             continue;
         }
         let Some(line) = lines.get(d.span.line as usize - 1) else {
@@ -322,14 +324,19 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
         let Some(shown) = line.get(a..b) else {
             continue;
         };
-        let Some(range) = d.message.rsplit_once("and the range is ") else {
-            continue;
-        };
-        let Some((lo, hi)) = range.1.split_once(" to ") else {
-            continue;
-        };
-        let (Ok(lo), Ok(hi)) = (lo.trim().parse::<i128>(), hi.trim().parse::<i128>()) else {
-            continue;
+        let range = if d.code == "L0726" {
+            None
+        } else {
+            let Some(range) = d.message.rsplit_once("and the range is ") else {
+                continue;
+            };
+            let Some((lo, hi)) = range.1.split_once(" to ") else {
+                continue;
+            };
+            let (Ok(lo), Ok(hi)) = (lo.trim().parse::<i128>(), hi.trim().parse::<i128>()) else {
+                continue;
+            };
+            Some((lo, hi))
         };
         let at = d.span.line as usize - 1;
         let id = ids.get(at).copied().unwrap_or(0);
@@ -341,12 +348,11 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
             .map(|k| lines[k].matches(shown).count())
             .sum();
         before += line[..a].matches(shown).count();
-        fixes.push((id, shown.to_string(), before, lo, hi));
+        fixes.push((id, shown.to_string(), before, range));
     }
     let mut done = 0;
-    for (id, shown, nth, lo, hi) in fixes {
-        let lo_e = constant(prog, lo);
-        let hi_e = constant(prog, hi);
+    for (id, shown, nth, range) in fixes {
+        let bounds = range.map(|(lo, hi)| (constant(prog, lo), constant(prog, hi)));
         visit_prog(prog, &mut |b| {
             for s in b.decls.iter_mut().chain(b.stmts.iter_mut()) {
                 if stmt_id(s) != Some(id) {
@@ -354,7 +360,7 @@ pub fn repair(prog: &mut Prog, errors: &[crate::diag::Diagnostic]) -> usize {
                 }
                 let mut nth = nth;
                 for root in stmt_exprs(s) {
-                    if replace_shown(root, &shown, &mut nth, &lo_e, &hi_e) {
+                    if replace_shown(root, &shown, &mut nth, bounds.as_ref()) {
                         done += 1;
                         break;
                     }
@@ -379,26 +385,41 @@ fn stmt_id(s: &S) -> Option<u32> {
     }
 }
 
-/// Clamp the `nth` subexpression (in order) shown as `shown`.
-fn replace_shown(e: &mut E, shown: &str, nth: &mut usize, lo: &E, hi: &E) -> bool {
+/// Clamp the `nth` subexpression (in order) shown as `shown` between
+/// `bounds`; or, with no bounds, make that view take the first element
+/// of each dimension it indexes and one of each it keeps.
+fn replace_shown(e: &mut E, shown: &str, nth: &mut usize, bounds: Option<&(E, E)>) -> bool {
     if e.render() == shown && *nth > 0 {
         *nth -= 1;
         return false;
     }
     if e.render() == shown {
-        let inner = std::mem::replace(e, E::raw("0"));
-        *e = E::Call(
-            "minimum".into(),
-            vec![
-                E::Call("maximum".into(), vec![inner, lo.clone()]),
-                hi.clone(),
-            ],
-        );
+        match (bounds, &mut *e) {
+            (Some((lo, hi)), _) => {
+                let inner = std::mem::replace(e, E::raw("0"));
+                *e = E::Call(
+                    "minimum".into(),
+                    vec![
+                        E::Call("maximum".into(), vec![inner, lo.clone()]),
+                        hi.clone(),
+                    ],
+                );
+            }
+            (None, E::Index(_, parts)) => {
+                for p in parts.iter_mut().filter(|p| p.pos != Pos::All) {
+                    p.pos = Pos::First(None);
+                    if p.len.is_some() {
+                        p.len = Some(Box::new(E::raw("1")));
+                    }
+                }
+            }
+            (None, _) => return false,
+        }
         return true;
     }
     e.children_mut()
         .into_iter()
-        .any(|c| replace_shown(c, shown, nth, lo, hi))
+        .any(|c| replace_shown(c, shown, nth, bounds))
 }
 
 /// A module constant holding `v` (made if there is none).

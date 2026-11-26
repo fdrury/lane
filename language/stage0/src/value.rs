@@ -56,6 +56,13 @@ impl Value {
     /// to it copy the whole array. Anything else is itself.
     pub(crate) fn kept(self) -> Value {
         match self {
+            // An empty view keeps its rows' shape (LN-433).
+            Value::Array(a) if a.is_empty() => match a.shape_row() {
+                Some(row) if matches!(row, Value::Array(_)) => {
+                    Value::Array(Arr::empty_like(row.clone().kept()))
+                }
+                _ => Value::array(Vec::new()),
+            },
             Value::Array(a) if !a.is_whole() => Value::array(a.to_vec()),
             other => other,
         }
@@ -83,6 +90,24 @@ impl Arr {
         }
     }
 
+    /// An empty array of rows shaped like `row`: a view of no rows keeps
+    /// the length of its later dimensions (LN-433), as native code's
+    /// sizes do. The row is held but is never an item.
+    pub(crate) fn empty_like(row: Value) -> Arr {
+        Arr {
+            data: Rc::new(vec![row]),
+            start: 0,
+            len: 0,
+        }
+    }
+
+    /// A row with this array's shape, even when it has none of its own:
+    /// any item of the array it is a window of (every row of a dimension
+    /// has the same shape), or the row an empty view keeps.
+    pub(crate) fn shape_row(&self) -> Option<&Value> {
+        self.data.get(self.start).or_else(|| self.data.last())
+    }
+
     /// Is this the whole of its array, not a window of a larger one?
     pub(crate) fn is_whole(&self) -> bool {
         self.start == 0 && self.len == self.data.len()
@@ -102,6 +127,10 @@ impl Arr {
     /// The items, for changing: copied first if they are shared or a
     /// window (copy on write, as `Rc::make_mut`).
     pub(crate) fn make_mut(&mut self) -> &mut [Value] {
+        if self.len == 0 {
+            // Nothing to change; an empty view keeps its shape.
+            return &mut [];
+        }
         if !self.is_whole() {
             *self = Arr::new(self.to_vec());
         }
@@ -439,6 +468,8 @@ pub(crate) fn filled_like(template: &Value, fill: &Value, span: Span) -> R<Value
             let first = filled_like(&items[0], fill, span)?;
             Ok(Value::array(vec![first; items.len()]))
         }
+        // A fill of an empty view stores nothing, on every engine (LN-410).
+        Value::Array(_) => Ok(Value::array(Vec::new())),
         Value::Bits { width, .. } => size_bits(fill.clone(), *width, span),
         _ => Ok(fill.clone().kept()),
     }
@@ -499,6 +530,29 @@ pub(crate) fn filled(v: &Value, sizes: &[usize]) -> Value {
 }
 
 /// The element of `v` at `indices`, one per dimension.
+/// The length of dimension `k` of the array `v` (`grid.y.length`, and
+/// `last` in a later dimension): every row of a dimension has the same
+/// length, so it is read from any row, or from the shape an empty view
+/// keeps; no row is indexed, so none is checked (LN-430, LN-433).
+pub(crate) fn dim_length(v: &Value, k: usize, span: Span) -> R<i64> {
+    let mut at = v;
+    for _ in 0..k {
+        at = match at {
+            Value::Array(items) => match items.shape_row() {
+                Some(row) => row,
+                // An array with no rows ever: its later dimensions have
+                // no positions either.
+                None => return Ok(0),
+            },
+            _ => return Err(rt("L1010", span, "`.length` needs an array")),
+        };
+    }
+    match at {
+        Value::Array(items) => Ok(items.len() as i64),
+        _ => Err(rt("L1010", span, "`.length` needs an array")),
+    }
+}
+
 pub(crate) fn index_into<'v>(mut v: &'v Value, indices: &[i64], span: Span) -> R<&'v Value> {
     for &i in indices {
         match v {

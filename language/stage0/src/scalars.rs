@@ -398,7 +398,9 @@ impl Pass<'_> {
                 }
             }
             ExprKind::Restarts(_) | ExprKind::First => T::Number,
-            ExprKind::Length { base, .. } | ExprKind::Last { length: base } => {
+            ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
+            | ExprKind::Last { length: base } => {
                 self.ty(base);
                 T::Number
             }

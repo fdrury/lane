@@ -1677,9 +1677,35 @@ fn views_match_the_vm() {
             &src,
             &shared::more(),
             "L1001",
-            3,
+            4,
         );
     }
+}
+
+/// Views with no rows keep their later dimensions (LN-433), a fill of an
+/// empty view stores nothing (LN-410), and `last` in a later dimension
+/// reads no row (LN-430): the same output, error, and place on the VM,
+/// on Windows, and on Linux.
+#[test]
+fn empty_views_and_later_lasts_match_the_vm() {
+    use crate::tests_views as v;
+    ok(
+        "empty_views",
+        v::EMPTY_VIEWS,
+        "main",
+        &[],
+        v::EMPTY_VIEWS_OUTPUT,
+    );
+    let store = v::last_in_a_later_dimension(
+        "    g__count_i[row: first + at__count_i, col: last] := 1 rem zero__count_i;\n",
+    );
+    let o = fails("later_last_store", &store, &[], "L1002", 6);
+    assert!(o.stderr.contains("6:56"), "{}", o.stderr);
+    let read = v::last_in_a_later_dimension(
+        "    write_output(g__count_i[row: first + at__count_i, col: last]);\n",
+    );
+    let o = fails("later_last_read", &read, &[], "L1001", 6);
+    assert!(o.stderr.contains("6:18"), "{}", o.stderr);
 }
 
 /// Blocks, columns, and rows of more dimensions (R84, LN-250), read and
@@ -1696,7 +1722,7 @@ fn block_views_match_the_vm() {
         v::BLOCK_VIEWS_OUTPUT,
     );
     for (k, (src, _)) in v::block_views_out_of_bounds().into_iter().enumerate() {
-        fails(&format!("block_view_bounds{k}"), &src, &[], "L1001", 3);
+        fails(&format!("block_view_bounds{k}"), &src, &[], "L1001", 4);
     }
     fails(
         "block_view_shape",
@@ -2939,11 +2965,16 @@ fn last_and_return_guards_match_the_vm() {
         ));
         fails(&format!("last_bounds{k}"), &src, &[], "L1001", 4);
     }
-    let view = shared::main_with(
-        "    constant VIEW_LENGTH__COUNT_I := 3;
+    // The length is a variable: a constant one past the text is a check
+    // error (L0726).
+    let view = format!(
+        "{}constant VIEW_LENGTH__COUNT_I := 3;\n",
+        shared::main_with(
+            "    variable length__count_i range 0 to 9 := VIEW_LENGTH__COUNT_I;
     variable line__text[4] := \"abcd\";
-    write_output(line__text[last - 1 for VIEW_LENGTH__COUNT_I]);
+    write_output(line__text[last - 1 for length__count_i]);
 ",
+        )
     );
     fails("last_view_bounds", &view, &[], "L1001", 4);
 }

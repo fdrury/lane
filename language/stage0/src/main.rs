@@ -3746,32 +3746,39 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
         )
     }
 
-    /// Views outside their array (L1001 on line 3).
+    /// Views outside their array (L1001 on line 4).
     pub(crate) fn views_out_of_bounds() -> Vec<String> {
         // The view's start and length are named after `main`, which keeps
-        // the view on line 3.
+        // the view on line 4; its start or length is held in a variable
+        // whose range
+        // allows a view inside the array, since one certain to go past it
+        // is a check error (L0726).
         [
             (
-                "[first + LATE_START__COUNT_I for LONG_LENGTH__COUNT_I]",
+                "LATE_START__COUNT_I",
+                "[first + at__count_i for LONG_LENGTH__COUNT_I]",
                 "constant LATE_START__COUNT_I := 10;\nconstant LONG_LENGTH__COUNT_I := 7;\n",
             ),
             (
-                "[first + PAST_END__COUNT_I for all]",
+                "PAST_END__COUNT_I",
+                "[first + at__count_i for all]",
                 "constant PAST_END__COUNT_I := 17;\n",
             ),
             (
-                "[first - 1 for PAIR__COUNT_I]",
+                "-1",
+                "[first + at__count_i for PAIR__COUNT_I]",
                 "constant PAIR__COUNT_I := 2;\n",
             ),
             (
-                "[first + PAIR__COUNT_I for -1]",
+                "-1",
+                "[first + PAIR__COUNT_I for at__count_i]",
                 "constant PAIR__COUNT_I := 2;\n",
             ),
         ]
         .iter()
-        .map(|(view, names)| {
+        .map(|(at, view, names)| {
             let body = format!(
-                "    variable line__text[16] := \"turn on\";\n    write_output(line__text{view});\n"
+                "    variable line__text[16] := \"turn on\";\n    variable at__count_i range -20 to 20 := {at};\n    write_output(line__text{view});\n"
             );
             format!("{}{names}", main_with(&body))
         })
@@ -3962,7 +3969,9 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
         );
         // A row index out of range is reported at the row, the window at
         // the view, identically on both engines.
-        // The numbers are named after `main`, which keeps the view on line 3.
+        // The numbers are named after `main`, which keeps the view on line
+        // 4; the window's start is a variable, since a constant one past
+        // the row is a check error (L0726).
         let names = "constant ROWS__COUNT_I := 3;\nconstant LAST_COLUMN__COUNT_I := 4;\nconstant PAIR__COUNT_I := 2;\n";
         for (view, message) in [
             (
@@ -3970,7 +3979,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
                 "index 3 is outside 0..2",
             ),
             (
-                "[x: first + 1, y: first + LAST_COLUMN__COUNT_I for PAIR__COUNT_I]",
+                "[x: first + 1, y: first + at__count_i for PAIR__COUNT_I]",
                 "the view [4 for 2] goes past the end of an array of 5",
             ),
         ] {
@@ -3984,13 +3993,13 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
                 let src = format!(
                     "{}{names}",
                     main_with(&format!(
-                        "    variable grid__count_i[x: 3, y: 5] range ? := {{ all 0 }};\n{line}"
+                        "    variable grid__count_i[x: 3, y: 5] range ? := {{ all 0 }};\n    variable at__count_i range 0 to 9 := LAST_COLUMN__COUNT_I;\n{line}"
                     ))
                 );
                 let errors = run_errors(&types(), &src);
                 assert_eq!(
                     errors,
-                    vec![("L1001", message.to_string(), 3, column)],
+                    vec![("L1001", message.to_string(), 4, column)],
                     "{line}"
                 );
             }

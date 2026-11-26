@@ -222,7 +222,9 @@ impl Checker {
                     self.expr(a, None);
                 }
             }
-            ExprKind::Length { base, .. } => self.expr(base, None),
+            ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
+                self.expr(base, None)
+            }
             ExprKind::Unary { operand, .. } => self.expr(operand, near),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, Some(rhs));

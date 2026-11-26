@@ -3286,6 +3286,21 @@ or none, counts 20 characters (the widest 64-bit number), and
 `variable status__text[8] := "{n}"` is refused for a counter declared
 `range ?` even if it never passes 99. Calculated ranges could narrow it.
 
+#### LN-580: A constant index past a declared array checks cleanly, where a view past it is L0726
+- Status: open
+- Source: batch 1 build (LN-431)
+- Rules: R99, R100; related LN-431
+
+A view bracket the intervals put wholly outside a dimension of known
+size is now L0726 when checking, but a plain index is not: with
+`constant FIVE__COUNT_I := 5;`, `xs__count_i[first + FIVE__COUNT_I]` of
+a 2-element array checks cleanly and stops at run time (L1001), and so
+does the first position of a view that indexes it
+(`grid__count_i[x: first + ROWS__COUNT_I, y: first for PAIR__COUNT_I]`,
+which lowers to an index of a row). Suggested fix: the same error for
+an index certain to be outside its dimension, after the tests that
+use constant indices to reach the run-time check move to variables.
+
 ---
 
 ## Engines and native
@@ -4155,7 +4170,7 @@ CHECK__SUM_OPTION is "check", ... }`, which `common.options` could read
 to give the member itself.
 
 #### LN-410: The VM stops on a fill assigned to an empty view
-- Status: open
+- Status: fixed (@ITEM2@): a fill stored into an empty view stores nothing on every engine (`value::filled_like`); a differential test runs it on the VM, Windows, and Linux, and the random programs count it no more
 - Source: coreutils third chunk (`od` on `lane run`)
 - Rules: R84, R113; related LN-119
 
@@ -4335,7 +4350,7 @@ a reduced program, the engines that disagree, and the behaviour
 expected. Source: "random programs, seed N".
 
 #### LN-430: With `last` in a later dimension, the VM checks an earlier position too soon, at the wrong place
-- Status: open
+- Status: fixed (@ITEM2@): `last` in a later dimension, and a later dimension's `.length`, are a `DimLength` (`dims.rs`), read from the array's sizes on every engine (IR `LengthDim`), never from a row the earlier positions pick; the value is computed first and the bracket checked whole, as with `first`, on the VM, Windows, and Linux
 - Source: random programs, 18 of 10,000, among them seeds 66, 136, 428 and 462
 - Rules: R56, R99; related LN-119
 
@@ -4363,7 +4378,7 @@ the same place mismatch. The oracle counts this entry rather than
 failing on it (`known_one` in `fuzz/mod.rs`).
 
 #### LN-431: A view's constant length past its array checks cleanly; natively its for-each won't build
-- Status: open
+- Status: fixed (@ITEM2@): a view bracket the intervals put wholly outside a dimension of known size is L0726 when checking, as L0724 is for a store, so no engine meets it; the random programs repair one as they clamp a store
 - Source: random programs, seed 474
 - Rules: R84, R100; related LN-119
 
@@ -4404,7 +4419,7 @@ is the array, as the two-dimensional message, "every dimension is
 whole: this is the array itself", already says).
 
 #### LN-433: A grid parameter with no rows loses its columns
-- Status: open
+- Status: fixed (@ITEM2@): a view of no rows keeps its later dimensions on the VM too (an empty array of rows holds the shape of one, `Arr::empty_like`), and a dimension's length is read from the sizes (`DimLength`, LN-430): `.col.length` is 2 and the column is empty on every engine
 - Source: random programs, 5 of 10,000, among them seeds 1051 and 9691
 - Rules: R56, R58, R84; related LN-119, LN-410
 

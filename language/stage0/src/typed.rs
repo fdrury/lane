@@ -375,7 +375,7 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
                 number_expr(a, next);
             }
         }
-        ExprKind::Length { base, .. } => number_expr(base, next),
+        ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => number_expr(base, next),
         ExprKind::Unary { operand, .. } => number_expr(operand, next),
         ExprKind::Binary { lhs, rhs, .. } => {
             number_expr(lhs, next);
@@ -456,6 +456,7 @@ pub fn each_expr(program: &Program, f: &mut dyn FnMut(&Expr)) {
             ExprKind::Index { indices, .. } => indices.iter().for_each(|i| expr(i, f)),
             ExprKind::Call { args, .. } => args.iter().for_each(|a| expr(a, f)),
             ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -1303,7 +1304,7 @@ impl<'p> Typer<'p> {
                 let arg_types: Vec<Type> = args.iter().map(|a| self.expr(a)).collect();
                 self.call(callee, args, &arg_types)
             }
-            ExprKind::Length { base, .. } => {
+            ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
                 self.expr(base);
                 Type::Whole
             }

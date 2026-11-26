@@ -15,7 +15,10 @@
 //!   one order is accepted, so each element is written one way and the
 //!   brackets read as the declaration does; a different order is L0636,
 //!   whose fix-it gives the declared one.
-//! - **Lengths** name the dimension: `grid__flag.x.length`.
+//! - **Lengths** name the dimension: `grid__flag.x.length`. A later
+//!   dimension's length, and `last` in a later dimension, become a
+//!   `DimLength`, read from the array's sizes without indexing a row
+//!   (LN-430, LN-433).
 //! - **Arguments** name the parameter's dimensions, in its order (L0637),
 //!   and so does a whole array assigned to another, or returned.
 //!
@@ -611,6 +614,7 @@ impl Resolver {
                 }
                 self.lower(e);
             }
+            ExprKind::DimLength { base, .. } => self.expr(base),
             ExprKind::Length { base, used } => {
                 // `grid.x.length`: the length of a named dimension.
                 let mut visited = false;
@@ -860,10 +864,7 @@ impl Resolver {
             };
             return;
         };
-        e.kind = ExprKind::Length {
-            base: Box::new(rows(&array, k, array.span)),
-            used: false,
-        };
+        e.kind = dim_length(array, k, dim.text.clone());
     }
 
     /// A named index or view, checked against the array's names and
@@ -1068,20 +1069,23 @@ fn unknown_dimension(array: &Expr, dim: &Name, names: &[Name]) -> Diagnostic {
     .with_help(format!("its dimensions are {}", listed(names)))
 }
 
-/// A row of `array` with the first `k` dimensions at `first`, for the
-/// length of dimension `k` (every row of a dimension has the same length).
-fn rows(array: &Expr, k: usize, span: Span) -> Expr {
+/// The length of dimension `k` of `array`. Every row of a dimension has
+/// the same length, so no row is indexed: the length is known before any
+/// index is, and when an earlier dimension is empty (LN-430, LN-433).
+/// `name` is the dimension's, as written, for messages.
+fn dim_length(array: Expr, k: usize, name: String) -> ExprKind {
     if k == 0 {
-        return array.clone();
+        ExprKind::Length {
+            base: Box::new(array),
+            used: false,
+        }
+    } else {
+        ExprKind::DimLength {
+            base: Box::new(array),
+            dim: k,
+            name,
+        }
     }
-    let firsts = (0..k)
-        .map(|_| Expr {
-            id: crate::ast::NodeId::NONE,
-            kind: ExprKind::First,
-            span,
-        })
-        .collect();
-    indexed(array, firsts, span)
 }
 
 /// `array` indexed by `indices`: `Index` on a name, `Element` otherwise,
@@ -1106,7 +1110,9 @@ fn indexed(array: &Expr, indices: Vec<Expr>, span: Span) -> Expr {
 /// Gives each `last` of a named part (`Last` of the placeholder) the
 /// length of its dimension.
 struct FillLast<'a> {
-    length: &'a Expr,
+    array: &'a Expr,
+    dim: usize,
+    name: String,
 }
 
 impl VisitMut for FillLast<'_> {
@@ -1116,10 +1122,7 @@ impl VisitMut for FillLast<'_> {
                 **length = Expr {
                     id: crate::ast::NodeId::NONE,
                     span: length.span,
-                    kind: ExprKind::Length {
-                        base: Box::new(self.length.clone()),
-                        used: false,
-                    },
+                    kind: dim_length(self.array.clone(), self.dim, self.name.clone()),
                 };
                 return;
             }
@@ -1128,8 +1131,11 @@ impl VisitMut for FillLast<'_> {
     }
 }
 
-fn fill_last(e: &mut Expr, of: &Expr) {
-    FillLast { length: of }.expr(e);
+/// Give each `last` in `e`, a position in dimension `dim` of `array`, the
+/// length of that dimension: never a row picked by the earlier positions,
+/// which may be outside their own dimensions (LN-430).
+fn fill_last(e: &mut Expr, array: &Expr, dim: usize, name: String) {
+    FillLast { array, dim, name }.expr(e);
 }
 
 /// The positional form of a named index or view whose parts are in
@@ -1145,6 +1151,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
     while parts.len() > 1 && matches!(parts.last().map(|p| &p.kind), Some(NamedKind::All(_))) {
         parts.pop();
     }
+    let name_of = |k: usize| all_names.get(k).cloned().unwrap_or_default();
     let label = |k: usize, e: &Expr| {
         if !all_names.is_empty() {
             LABELS.with(|l| l.borrow_mut().insert(e.span, (k, all_names.clone())));
@@ -1160,8 +1167,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
         let NamedKind::Index(mut i) = p.kind else {
             unreachable!("an index")
         };
-        let of = rows_written(&base, &indices, span);
-        fill_last(&mut i, &of);
+        fill_last(&mut i, &base, k, name_of(k));
         label(k, &i);
         indices.push(i);
         k += 1;
@@ -1176,7 +1182,7 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
     };
     let (start, length) = match range.kind {
         NamedKind::Range(mut s, l) => {
-            fill_last(&mut s, &array);
+            fill_last(&mut s, &base, k, name_of(k));
             (s, l)
         }
         NamedKind::All(at) => (
@@ -1192,23 +1198,17 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
     label(k, &start);
     let mut rest = Vec::new();
     for (m, p) in iter.enumerate() {
-        let mut ix = indices.clone();
-        ix.extend((0..=m).map(|_| Expr {
-            id: crate::ast::NodeId::NONE,
-            kind: ExprKind::First,
-            span,
-        }));
-        let of = indexed(&base, ix, span);
+        let dim = k + 1 + m;
         let part = match p.kind {
             NamedKind::Index(mut i) => {
-                fill_last(&mut i, &of);
+                fill_last(&mut i, &base, dim, name_of(dim));
                 ViewPart {
                     start: i,
                     length: None,
                 }
             }
             NamedKind::Range(mut s, l) => {
-                fill_last(&mut s, &of);
+                fill_last(&mut s, &base, dim, name_of(dim));
                 ViewPart {
                     start: s,
                     length: Some(l),
@@ -1235,14 +1235,5 @@ fn build(base: Expr, parts: Vec<NamedPart>, names: Option<Vec<Name>>, span: Span
             length: length.map(Box::new),
             rest,
         },
-    }
-}
-
-/// What a position after `indices` is in: the array, or its row.
-fn rows_written(base: &Expr, indices: &[Expr], span: Span) -> Expr {
-    if indices.is_empty() {
-        base.clone()
-    } else {
-        indexed(base, indices.to_vec(), span)
     }
 }

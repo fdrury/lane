@@ -1236,6 +1236,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
             }
             ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -2475,6 +2476,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
             }
             ExprKind::Length { base, .. }
+            | ExprKind::DimLength { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Field { base, .. }
             | ExprKind::IsNull { value: base, .. }
@@ -2841,6 +2843,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let c = self.ctx_of(n)?;
                 self.restarts_iv(c, facts)
             }
+            ExprKind::DimLength { base, dim, .. } => Some(
+                self.dim_ivs(base, facts)
+                    .get(*dim)
+                    .copied()
+                    .unwrap_or(self.unknown_len()),
+            ),
             ExprKind::Length { base, used } => {
                 let len = self.length(base, facts);
                 Some(if *used { Iv::new(0, len.hi) } else { len })
@@ -3408,7 +3416,8 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// Which brackets of each view the ranges prove inside their
     /// dimensions (R100): a start in `0..=n` and a length up to what is
     /// left, or an index in `0..n`, for every value the intervals allow.
-    fn decide_views(&self, report: &mut Report) {
+    fn decide_views(&self, report: &mut Report) -> Vec<Diagnostic> {
+        let mut certain = Vec::new();
         for (e, facts) in &self.views {
             let ExprKind::View {
                 base,
@@ -3436,6 +3445,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                         .and_then(|a| self.sum_within(parts, a, limit, facts))
                 };
                 let si = self.eval(s, facts);
+                if let Some(d) = self.view_past(e, &name, dims.get(k), si, l, facts) {
+                    certain.push(d);
+                }
                 let (start_ok, length_ok) = match (si, l) {
                     (None, _) => {
                         whys.push(self.unknown_why(s, facts));
@@ -3529,6 +3541,53 @@ impl<'p, 'g> Fa<'p, 'g> {
                 report.view_whys.entry(e.span).or_insert(why);
             }
         }
+        certain
+    }
+
+    /// L0726: a view's bracket is outside a dimension whose size is known
+    /// whatever the program does, so the view always stops the program
+    /// (LN-431), as L0724 is for a store. `l` is the bracket's length:
+    /// `None` for an index, `Some(None)` to the end.
+    fn view_past(
+        &self,
+        e: &Expr,
+        name: &str,
+        dim: Option<&Iv>,
+        si: Option<Iv>,
+        l: Option<Option<&Expr>>,
+        facts: &[Fact],
+    ) -> Option<Diagnostic> {
+        let n = dim.filter(|d| d.lo == d.hi && d.hi < INF)?.lo;
+        let si = si.filter(|s| s.bounded())?;
+        let li = l.flatten().and_then(|l| self.eval(l, facts));
+        let what = match l {
+            None if si.lo >= n || si.hi < 0 => format!("its index is {}", show_iv(si)),
+            Some(_) if si.lo > n || si.hi < 0 => format!("its start is {}", show_iv(si)),
+            Some(Some(_)) => match li.filter(|li| li.bounded()) {
+                Some(li) if li.hi < 0 => format!("its length is {}", show_iv(li)),
+                Some(li) if si.lo + li.lo > n => format!(
+                    "it starts at {} and its length is {}",
+                    show_iv(si),
+                    show_iv(li)
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if self.quiet {
+            return None;
+        }
+        Some(
+            Diagnostic::error(
+                "L0726",
+                e.span,
+                format!(
+                    "the view `{}` always goes past `{name}`: {what}, but that dimension of `{name}` has {n} element(s)",
+                    show(e)
+                ),
+            )
+            .with_help("take a view inside the array, or declare the array large enough"),
+        )
     }
 
     /// Why a view's start or index isn't proved inside its dimension.
@@ -3537,7 +3596,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             return format!(
                 "the view's {part} `{}` may be {}, below 0",
                 show(s),
-                si.show()
+                show_iv(si)
             );
         }
         if n == 0 {
@@ -3856,7 +3915,8 @@ impl<'p, 'g> Fa<'p, 'g> {
     fn decide(&mut self, plan: &mut Plan, report: &mut Report) {
         self.proving.set(true);
         self.ub_cache.borrow_mut().clear();
-        self.decide_views(report);
+        let past = self.decide_views(report);
+        self.diags.extend(past);
         self.decide_proofs(report);
         self.proving.set(false);
         self.ub_cache.borrow_mut().clear();

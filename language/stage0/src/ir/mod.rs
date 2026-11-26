@@ -130,6 +130,9 @@ pub enum Op {
     LengthOf(Slot, u8, bool),
     /// Pop an array value; push `.length` or `.size()`.
     LengthTop(bool),
+    /// Pop an array value; push the length of its dimension `k` (1 or
+    /// more), without indexing a row (LN-430, LN-433).
+    LengthDim(u8),
     Binary(BinOp),
     Negate,
     Not,
@@ -518,7 +521,7 @@ impl Program {
             Op::LoadIndex(_, n) => (*n as usize, true),
             Op::StoreIndex(_, n) => (*n as usize + 1, false),
             Op::LengthOf(_, n, _) => (*n as usize, true),
-            Op::LengthTop(_) => (1, true),
+            Op::LengthTop(_) | Op::LengthDim(_) => (1, true),
             Op::Binary(_) => (2, true),
             Op::LogicStart(..) => (0, false),
             Op::LogicEnd(_) => (2, true),
@@ -773,7 +776,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::Declare(..) => "declare",
         Op::LoadIndex(..) => "load_index",
         Op::StoreIndex(..) => "store_index",
-        Op::LengthOf(_, _, false) | Op::LengthTop(false) => "length",
+        Op::LengthOf(_, _, false) | Op::LengthTop(false) | Op::LengthDim(_) => "length",
         Op::LengthOf(_, _, true) | Op::LengthTop(true) => "size",
         Op::Binary(op) => binop_name(*op),
         Op::Negate => "neg",

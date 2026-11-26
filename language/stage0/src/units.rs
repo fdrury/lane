@@ -597,6 +597,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
             args.iter_mut().for_each(|a| apply_expr(a, at));
         }
         ExprKind::Length { base, .. }
+        | ExprKind::DimLength { base, .. }
         | ExprKind::Last { length: base }
         | ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
@@ -2451,7 +2452,7 @@ impl UnitChecker {
                 }
             },
             ExprKind::Restarts(_) => count_u(),
-            ExprKind::Length { base, .. } => {
+            ExprKind::Length { base, .. } | ExprKind::DimLength { base, .. } => {
                 self.expr(base);
                 count_u()
             }
@@ -3081,6 +3082,7 @@ pub fn show(e: &Expr) -> String {
             args,
         } => format!("{}.{}({})", show(receiver), method.text, list(args)),
         ExprKind::Restarts(n) => format!("{}.restarts()", n.text),
+        ExprKind::DimLength { base, name, .. } => format!("{}.{name}.length", show(base)),
         ExprKind::Length { base, used } => {
             format!("{}.{}", show(base), if *used { "size()" } else { "length" })
         }

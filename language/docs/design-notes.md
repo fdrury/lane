@@ -1947,7 +1947,8 @@ constant LABEL__TEXT := "volts";
     L0633 with the named form. `grid__flag.length` doesn't say which
     dimension (L0633, which offers `.x.length` and `.y.length`);
     `grid__flag.x` alone is no value (L0634). `last` in a part is that
-    dimension's last position.
+    dimension's last position, its length less one, read from the
+    array's sizes and not from a row the earlier positions pick (LN-430).
   - **Declaration order only.** The dimensions are written in the order
     they are declared; another order is L0636, whose fix-it gives the
     declared one. The names catch a swapped pair either way; the one
@@ -2200,12 +2201,27 @@ dimension, rather than NumPy's views that outlive the expression.
   indices are counts (L0714).
 - **Bounds are checked when the view is made,** bracket by bracket: a
   range's `0 <= start <= n` and `start + length <= n`, an index's `0 <=
-  index < n`, otherwise L1001 with the VM's message. Natively, a check
+  index < n`, otherwise L1001 with the VM's message. A bracket the
+  intervals put wholly outside a dimension of known size (a constant
+  start past a declared array, a constant length too long for it, a
+  length always below 0) would always stop, so it is a check error,
+  L0726, as L0724 is for a store (LN-431). Natively, a check
   that a constant proves (a constant start, length, or index in a
   declared array) or that the ranges prove (`lane ranges`: every start
   and length the intervals allow fits the dimension) is left out (R100),
   and `lane build --listing` lists each one kept or left out, with the
   reason. 2015 day 18's 3 by 3 neighbourhoods keep none.
+- **An empty view keeps its shape.** A view of no rows still has its
+  later dimensions: passed as `grid__count_i[row:, col:]`, its
+  `grid__count_i.col.length` is the array's column count, and a column
+  of it is empty, not a stop (LN-433). A dimension's length, and `last`
+  in a later dimension, are read from the array's sizes, never from a
+  row the earlier positions pick, so they are known before any index
+  is checked: `g__count_i[row: first + at__count_i, col: last] := v;`
+  computes `v` first and checks the bracket as a whole, as with `first`
+  (LN-430). Storing a fill into an empty view stores nothing (LN-410).
+  Every engine agrees: natively the sizes are held apart from the
+  elements, and the VM's empty view of rows keeps the shape of one.
 - **Representation:** natively, a view is a pointer, a length per
   dimension, and a step in bytes per dimension, read and written in
   place: nothing is copied to make, pass, or loop over it. A view whose
@@ -2541,19 +2557,14 @@ Only reading the clock is built in. Timing budgets
   generator bug, fixed in the generator, or a checker false rejection,
   a finding. The checker's intervals are sharper than the generator's
   in places, so a store it finds always outside its range (L0724) is
-  clamped (`minimum(maximum(e, LO), HI)`) and counted, not reported.
+  clamped (`minimum(maximum(e, LO), HI)`), and a view it finds always
+  past its array (L0726) takes the first element of each dimension it
+  indexes and one of each it keeps; both are counted, not reported.
   `cargo test` runs 200 seeds; `LANE_FUZZ_SEEDS=10000` (and
-  `LANE_FUZZ_START`) runs more. Known disagreements are listed with
-  their register entries and counted, not failed. The oracle isn't
-  independent where the engines share code (certification.md 5). On
-  10,000 seeds (about 940,000 lines, 8 minutes with 8 threads), every
-  program checks cleanly (3,340 stores clamped in 2,567 programs), 52%
-  run to their end and the rest stop at a run-time check (L1020 2,101,
-  L1002 1,606, L1001 637, L1009 316, L1017 122, L1015 39, L1010 16), the
-  audit finds no soundness failure, and 39 programs disagree, all known:
-  LN-410 (16), LN-430 (18), and LN-433 (5). 216 programs aren't built
-  natively (L0701): a nullable proven present (LN-408, 175), a for-each
-  over a view its body changes (40), and LN-431 (1).
+  `LANE_FUZZ_START`) runs more. Every disagreement fails the run: none
+  is counted as known (the last three, LN-410, LN-430, and LN-433, are
+  fixed). The oracle isn't independent where the engines share code
+  (certification.md 5). @FUZZ-STATS@
 - **Test doubles** substitute alternative bodies at the `.liner`
   boundary through a test variant in the bakery. The kind is declared
   and enforced:

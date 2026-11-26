@@ -306,6 +306,11 @@ impl<'a> Vm<'a> {
                     let len = length(&v, *used, span)?;
                     self.stack.push(Value::Int(len));
                 }
+                Op::LengthDim(k) => {
+                    let v = self.pop();
+                    let len = value::dim_length(&v, *k as usize, span)?;
+                    self.stack.push(Value::Int(len));
+                }
                 Op::Binary(op) => {
                     let r = self.pop();
                     let l = self.pop();

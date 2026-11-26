@@ -636,11 +636,11 @@ pub enum Sel {
 /// Check a view's brackets against the dimensions of `base`, in order
 /// (L1001): each range inside its dimension, each index a position of
 /// it. Every row of a dimension has the same length, so a dimension's
-/// length is its first row's (or 0 when the dimension before it is
-/// empty).
+/// length is any row's, or the row an empty view keeps (LN-433).
 pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
     let mut sels = Vec::with_capacity(cuts.len());
-    // `None` once a dimension is empty: those after it have no positions.
+    // `None` when no row of the dimension before is known (an array that
+    // never had one): those after it have no positions.
     let mut at = Some(base);
     for &cut in cuts {
         let n = match at {
@@ -682,8 +682,10 @@ pub fn view_cuts(base: &Value, cuts: &[Cut], span: Span) -> R<Vec<Sel>> {
                 Sel::Range(start as usize, length as usize)
             }
         });
+        // The next dimension's length is any row's, even when this one
+        // is empty (LN-433).
         at = match at {
-            Some(Value::Array(items)) => items.first(),
+            Some(Value::Array(items)) => items.shape_row(),
             _ => None,
         };
     }
@@ -704,6 +706,12 @@ pub fn view_read(base: &Value, sels: &[Sel]) -> Value {
     match *sel {
         Sel::Index(i) => view_read(&items[i], rest),
         Sel::Range(s, l) if rest.is_empty() => Value::Array(items.window(s, l)),
+        // No rows: the view keeps the shape of one, so its later
+        // dimensions keep their lengths (LN-433).
+        Sel::Range(_, 0) => match items.shape_row() {
+            Some(row) => Value::Array(Arr::empty_like(view_read(row, rest))),
+            None => Value::array(Vec::new()),
+        },
         Sel::Range(s, l) => Value::array((s..s + l).map(|k| view_read(&items[k], rest)).collect()),
     }
 }
