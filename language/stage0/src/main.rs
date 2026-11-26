@@ -1195,7 +1195,7 @@ variable history__volts_i[64] range -1_000_000_000 to 1_000_000_000 := { all 0 }
 
 function add_wind__knots_i(
     true_airspeed__knots_i range -1_000_000_000 to 1_000_000_000,
-    wind_speed__knots_i range -1_000_000_000 to 1_000_000_000,
+    wind_speed__knots_i range -1_000_000_000 to 1_000_000_000
 ) range -1_000_000_000 to 1_000_000_000 {
     return true_airspeed__knots_i + wind_speed__knots_i;
 }
