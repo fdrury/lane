@@ -236,7 +236,7 @@ The owner's dispatch-header form is still listed as an alternative to
 arms on the `start` line. Decide it, or retire it.
 
 #### LN-010: Views: second meanings, aliasing, timing
-- Status: decided (owner, 2026-11-25): ranges are written `a .. b`, inclusive, as in Ada and MATLAB (`data[first + 6 .. last]`); `for n` and `for all` go; `all` keeps only its fill meaning and `[all]` its whole-dimension meaning
+- Status: decided (owner, 2026-11-26): ranges are written `a .. b` everywhere, in views and in declared ranges (`range 0 .. 120`)
 - Source: learnability (simplification 7); safety risk 10
 - Rules: R21, R84
 
@@ -300,7 +300,7 @@ Proposed: an effect class for reads of files, registers and the like,
 and user effect functions callable only from procedures.
 
 #### LN-016: Frame contracts (`global`, `depends`)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): start the prover, with `depends` contracts
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19
 - Rules: R53
 
@@ -309,7 +309,7 @@ procedure call changes all the state it can reach. Proposed: SPARK-style
 contracts, checked against the `.liner` specs.
 
 #### LN-017: Escape hatches for proof
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): checked narrowing with an outcome, and per-variable predicates; no `assume`
 - Source: review 11-18 #3; safety scorecard 3; notes OQ 16, OQ 17
 - Rules: R22, R98, R100
 
@@ -320,7 +320,7 @@ outcome (fits, too low, too high), per-variable predicates, and reviewed
 declaration (R22) cover part of it.
 
 #### LN-018: Validating outside values where they enter
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): checked narrowing with an outcome, and per-variable predicates; no `assume`
 - Source: notes OQ 18; certification D3; AoC 2015 finding 43
 - Rules: R100
 
@@ -378,7 +378,7 @@ calling Lane is decided (R54) and planned; its details (OQ 24) and the
 build are still to come. Lane calling C is deferred.
 
 #### LN-024: Calibration parameters
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): one hardware and calibration proposal (with LN-026 and LN-071)
 - Source: review 11-18 #9; safety scorecard 9; notes OQ 22, 11.2
 - Rules: R53
 
@@ -476,7 +476,7 @@ and stated timing. Items sort by declaration order (R92, R103), not by
 R24's reordered layout.
 
 #### LN-034: Array parameters of any length
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a proven build needs a stated maximum length on every any-length array parameter (`-- requires x.capacity() <= MAX;`)
 - Source: safety risk 9, next 2
 - Rules: R75
 
@@ -662,7 +662,7 @@ lines in the procedure instead.
 - Rules: R92
 
 #### LN-058: A local can't take its argument's shape
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a local may take an argument's shape (`[same as screen__flag]`), sized from the parameter's stated maximum (LN-034)
 - Source: AoC 2016 findings 20, 39; notes OQ 13a
 - Rules: R42, R75
 
@@ -731,7 +731,7 @@ A contract-style line such as `recursion at most 64;`, with a measure
 that decreases, settled together with `requires` and `ensures`.
 
 #### LN-066: Bounded fractions (`_r`)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): build bounded fractions (`_r`)
 - Source: notes OQ 1
 - Rules: R70
 
@@ -740,14 +740,14 @@ numerator and denominator stored, the denominator bounded, results
 rounded to the nearest such fraction.
 
 #### LN-067: Units with SI prefixes
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): no built-in units and no automatic prefixes; each unit is declared (`unit kilometres equals 1000 * metres;`)
 - Source: notes OQ 4
 - Rules: R74
 
 Whether prefixed units need explicit renderings.
 
 #### LN-068: Syntax for array operations, variants and test doubles
-- Status: decision needed
+- Status: decided in part (owner, 2026-11-26): array operations to remove loops (design open, with the one-way question); variants live in the bakery; test doubles through `.liner` files, called "doubles" (mocks, stubs and fakes)
 - Source: notes OQ 6, R43 status
 - Rules: R34, R43
 
@@ -755,7 +755,7 @@ Substitution at the `.liner` boundary (variants, test doubles) isn't
 built, and its syntax, like that of array operations, isn't settled.
 
 #### LN-069: Units of intermediate results
-- Status: decision needed
+- Status: wontfix (owner, 2026-11-26): intermediate results need no declared unit; the checker works them out
 - Source: notes OQ 13
 - Rules: R4, R96
 
@@ -2408,7 +2408,7 @@ Like C's `int i`, `count` is a name the docs suggest, not a type the language sh
 Paused to save effort: Advent of Code (2015 and 2016 done) and coreutils (48 tools). Queue, in no order: Tokeneer (the public SPARK case study), a PID controller, a Kalman filter, CAN frame decoding, a state machine, a ring buffer and CRC, a Computer Language Benchmarks Game subset (n-body, spectral-norm, mandelbrot, fannkuch-redux, fasta), Rosetta Code tasks, Project Euler.
 
 #### LN-473: Library and module wording
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): one word, "package" (as Ada: a `.liner` spec and a `.lane` body); "library" and "module" are dropped
 - Source: owner, 2026-11-21
 - Rules: R26, R43
 
@@ -2485,7 +2485,7 @@ A function or procedure may return early only through guards
 numbers, characters and text.
 
 #### LN-520: The bakery's syntax
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): bakery option C, blocks of `key: value` (space after the colon); tasks use the same form
 - Source: [proposal](proposals/bakery.md) 3, 4; LN-249
 - Rules: R34, R48, R93; related LN-236, LN-248, LN-484
 
@@ -3278,27 +3278,27 @@ in flight code, routed to a declared safe-state handler, with branches
 no test can take. Needs LN-080, LN-032 and LN-018.
 
 #### LN-146: The source for traceability once modules are merged (D4)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): requirements trace to both the files as written and the merged program
 - Source: certification D4
 
 Recommended: (a) the files as written. Stage 0 already follows it.
 
 #### LN-147: Coverage of shared branches, `compare` and choice tables (D5)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): every member listed on a shared branch must be exercised
 - Source: certification D5, 7.7
 
 Recommended: (b) each member once at Level A. Taster counts it for `on`,
 but not yet for choice-indexed tables or `compare`.
 
 #### LN-148: A flag computed with operators and used later (D6)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a stored condition counts where computed and again where it steers
 - Source: certification D6
 
 Recommended: (a) counted where it is written, and again where it steers
 control flow.
 
 #### LN-149: Restart counters (D7)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): a restart counter only where `.restarts()` is read
 - Source: certification D7
 - Rules: R77
 
@@ -3306,13 +3306,13 @@ Recommended: (b) a counter only where `.restarts()` is read. Native code
 follows it; the bound for never-ending contexts is LN-012.
 
 #### LN-150: Contracts in certified builds (D8)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): contracts are proof obligations only in proven builds, no code
 - Source: certification D8
 
 Recommended: (a) proof obligations only, no code.
 
 #### LN-151: Packaging the qualified tools (D9)
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): qualified tools ship as a second small executable in the same download (also lets a project substitute other qualified tools)
 - Source: certification D9, 7.7
 
 Recommended: (b) the qualified functions as a second small executable in
