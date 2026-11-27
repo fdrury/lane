@@ -173,7 +173,7 @@ fn render(out: &Output, ranges: &crate::ranges::Report, json: bool) -> String {
 
 #[test]
 fn listings_match_the_code_section_on_both_targets() {
-    let mut checked = 0;
+    let (mut checked, mut days) = (0, 0);
     for (name, src, recipes, entry) in programs() {
         for &target in ALL {
             let (out, ranges) = build(&src, &recipes, entry, target);
@@ -206,6 +206,7 @@ fn listings_match_the_code_section_on_both_targets() {
         if crate::test_projects::project_dir(&format!("advent-of-code/{year}")).is_none() {
             continue;
         }
+        days += 1;
         for &target in ALL {
             let (out, ranges) = build_day(year, day, entry, target);
             let json = render(&out, &ranges, true);
@@ -221,7 +222,7 @@ fn listings_match_the_code_section_on_both_targets() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 2 * (programs().len() + 3));
+    assert_eq!(checked, 2 * (programs().len() + days));
 }
 
 #[test]
