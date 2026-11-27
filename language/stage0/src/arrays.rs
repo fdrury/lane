@@ -34,8 +34,10 @@
 
 use crate::ast::*;
 
+mod lint;
 mod lower;
 mod shapes;
+pub use lint::lint;
 pub use lower::lower;
 pub use shapes::check;
 

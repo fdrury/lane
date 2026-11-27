@@ -1109,7 +1109,8 @@ impl Gen {
                     }
                 }
             }
-            71..=82 => self.element(d).unwrap_or_else(|| self.int_leaf()),
+            71..=74 => self.reduction().unwrap_or_else(|| self.int_leaf()),
+            75..=82 => self.element(d).unwrap_or_else(|| self.int_leaf()),
             83..=92 => self
                 .call_expr(d, |t| matches!(t, Ty::Int(_)))
                 .map(|(e, t)| match t {
@@ -1153,6 +1154,54 @@ impl Gen {
         }
         let v = *self.rng.pick(&[2i128, 3, 7, -2, 10, 2_147_483_648]);
         (self.k(v), (v, v))
+    }
+
+    /// A reduction of an array whose lengths are known and above 0
+    /// (LN-592): `xs.sum()`, `xs.count_of(k)`, `xs.maximum()`,
+    /// `xs.minimum()`, or the sum of an array operation, `(xs + k).sum()`.
+    fn reduction(&mut self) -> Option<(E, Iv)> {
+        let arrays: Vec<(String, u64, Iv)> = self
+            .vars()
+            .filter_map(|(_, _, v)| match &v.ty {
+                Ty::Arr(dims, r) if dims.iter().all(|d| d.is_some_and(|n| n > 0)) => {
+                    let n = dims.iter().map(|d| d.unwrap_or(1)).product();
+                    Some((v.name.clone(), n, *r))
+                }
+                _ => None,
+            })
+            .collect();
+        if arrays.is_empty() {
+            return None;
+        }
+        let (name, n, r) = self.rng.pick(&arrays).clone();
+        let n = n as i128;
+        // A for-each's item has no sizes the checker knows, so its minimum
+        // may be null (LN-593): only declared arrays give a plain one.
+        let declared = !name.starts_with("it");
+        let pick = match self.rng.below(6) {
+            3 | 4 if !declared => 0,
+            k => k,
+        };
+        let (text, range) = match pick {
+            0 | 1 => (format!("{name}.sum()"), (r.0 * n, r.1 * n)),
+            2 => {
+                let v = self.value_in(r);
+                let k = self.k(v).render();
+                (format!("{name}.count_of({k})"), (0, n))
+            }
+            3 => (format!("{name}.maximum()"), r),
+            4 => (format!("{name}.minimum()"), r),
+            _ => {
+                let v = self.rng.between(-3, 3);
+                let k = self.k(v).render();
+                let e = (r.0 + v, r.1 + v);
+                (format!("({name} + {k}).sum()"), (e.0 * n, e.1 * n))
+            }
+        };
+        if !fits(range) {
+            return None;
+        }
+        Some((E::raw(text), iv(range.0, range.1)))
     }
 
     /// An array element `xs[first + i]`, or `grid[row: ..., col: ...]`.
@@ -1921,6 +1970,16 @@ impl Gen {
             Ty::Arr(dims, r) => {
                 let r = *r;
                 let dims = dims.clone();
+                if self.rng.chance(15) {
+                    if let Some(value) = self.array_operation(&name, &dims, r) {
+                        self.stored(&name);
+                        return Some(S::Assign {
+                            id,
+                            place,
+                            value: Init::E(value),
+                        });
+                    }
+                }
                 match self.rng.below(10) {
                     0..=5 => {
                         let (el, _) = self.element_of(&name, &dims);
@@ -1954,6 +2013,56 @@ impl Gen {
         };
         self.stored(&name);
         Some(s)
+    }
+
+    /// An array operation (LN-590) for the whole array `name`: itself,
+    /// or another array of its shape, with a constant beside it, or the
+    /// two added, element by element; one whose every element is certain
+    /// to leave the range is never made (L0724).
+    fn array_operation(&mut self, name: &str, dims: &[Option<u64>], r: Iv) -> Option<E> {
+        let others: Vec<(String, Iv)> = self
+            .vars()
+            .filter_map(|(_, _, v)| match &v.ty {
+                Ty::Arr(d, er) if d.as_slice() == dims && dims.iter().all(Option::is_some) => {
+                    Some((v.name.clone(), *er))
+                }
+                _ => None,
+            })
+            .collect();
+        let (other, oi) = if others.is_empty() {
+            (name.to_string(), r)
+        } else {
+            self.rng.pick(&others).clone()
+        };
+        let (e, ei) = match self.rng.below(4) {
+            0 => {
+                let v = self.rng.between(-3, 3);
+                (
+                    E::Chain("+", vec![E::raw(other.clone()), self.k(v)]),
+                    (oi.0 + v, oi.1 + v),
+                )
+            }
+            1 => {
+                let v = self.rng.between(-3, 3);
+                (
+                    E::Bin("-", Box::new(E::raw(other.clone())), Box::new(self.k(v))),
+                    (oi.0 - v, oi.1 - v),
+                )
+            }
+            2 => (
+                E::Chain("+", vec![E::raw(name.to_string()), E::raw(other.clone())]),
+                (r.0 + oi.0, r.1 + oi.1),
+            ),
+            _ => (
+                E::Bin(
+                    "-",
+                    Box::new(E::raw(name.to_string())),
+                    Box::new(E::raw(other.clone())),
+                ),
+                (r.0 - oi.1, r.1 - oi.0),
+            ),
+        };
+        (fits(ei) && overlaps(ei, r)).then_some(e)
     }
 
     fn element_of(&mut self, name: &str, dims: &[Option<u64>]) -> (E, ()) {

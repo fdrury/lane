@@ -136,3 +136,42 @@ fn run_native(exe: &[u8], dir: &Path) -> Ran {
         exit: out.status.code().unwrap_or(-1),
     }
 }
+
+/// Programs whose every statement native code must compile: here the VM
+/// and native code can't agree by the native build stepping aside (L0701).
+#[cfg(test)]
+pub(crate) fn native_too(src: &str) -> String {
+    let (program, diags) = crate::front_end(src);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let files = vec![("main.lane".to_string(), src.to_string())];
+    if let Err(d) = super::codegen::build_files_for(&program, "main", files.clone(), Target::host())
+    {
+        panic!("native code doesn't compile it: {d:?}");
+    }
+    let render = |d: &Diagnostic| crate::render(d, "main.lane", src, &[]);
+    let (out, r) = vm_and_native(program, diags, files, "main", Path::new("."), &render);
+    assert!(r.is_ok(), "{r:?}");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// Array operations, reductions, `.each`, and renaming views (LN-590
+    /// to LN-599) become loops before the engines see them, so native code
+    /// runs every one, and agrees with the VM.
+    #[test]
+    fn array_operations_run_natively() {
+        use crate::tests_arrays as t;
+        for (src, out) in [
+            (t::ELEMENT_BY_ELEMENT, t::ELEMENT_BY_ELEMENT_OUTPUT),
+            (t::EACH_ELEMENT, t::EACH_ELEMENT_OUTPUT),
+            (t::RENAMED_VIEWS, t::RENAMED_VIEWS_OUTPUT),
+        ] {
+            assert_eq!(super::native_too(src), out);
+        }
+    }
+}

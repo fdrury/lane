@@ -109,12 +109,13 @@ procedure main(void) {
 }
 "#;
 
+/// What `ELEMENT_BY_ELEMENT` writes.
+pub(crate) const ELEMENT_BY_ELEMENT_OUTPUT: &str =
+    "3\n6\n1\n7\n1\n4\n10\n24\n12\n6\n2\n5\n9\n6\n-1\n3\ntrue\nfalse\n";
+
 #[test]
 fn operators_work_element_by_element() {
-    assert_eq!(
-        run(ELEMENT_BY_ELEMENT).unwrap(),
-        "3\n6\n1\n7\n1\n4\n10\n24\n12\n6\n2\n5\n9\n6\n-1\n3\ntrue\nfalse\n"
-    );
+    assert_eq!(run(ELEMENT_BY_ELEMENT).unwrap(), ELEMENT_BY_ELEMENT_OUTPUT);
 }
 
 /// `.minimum()` and `.maximum()` give null for an empty view unless its
@@ -315,6 +316,9 @@ fn kinds_of_elements() {
         ("    show(f__flag.sum());\n", "L0885"),
         ("    show(one__count_i.sum());\n", "L0885"),
         ("    show(a__count_i.count_of());\n", "L0618"),
+        // The elements' types meet the operators' rules (L0834).
+        ("    f__flag := f__flag + 1;\n", "L0834"),
+        ("    f__flag := f__flag and a__count_i;\n", "L0834"),
     ] {
         assert!(
             codes(&with(line)).contains(&want),
@@ -369,9 +373,12 @@ procedure main(void) {
 }
 "#;
 
+/// What `EACH_ELEMENT` writes.
+pub(crate) const EACH_ELEMENT_OUTPUT: &str = "5\n8\n19\n22\n5\n";
+
 #[test]
 fn each_applies_a_function() {
-    assert_eq!(run(EACH_ELEMENT).unwrap(), "5\n8\n19\n22\n5\n");
+    assert_eq!(run(EACH_ELEMENT).unwrap(), EACH_ELEMENT_OUTPUT);
     let with = |line: &str| {
         format!(
             "function twice__count_i(v__count_i range 0 to 10) range 0 to 20 {{\n    return v__count_i + v__count_i;\n}}\nprocedure note(v__count_i range 0 to 10) {{\n    return;\n}}\n{}",
@@ -439,9 +446,12 @@ procedure main(void) {
 }
 "#;
 
+/// What `RENAMED_VIEWS` writes.
+pub(crate) const RENAMED_VIEWS_OUTPUT: &str = "19\n4\n16\n3\n";
+
 #[test]
 fn views_rename_their_dimensions() {
-    assert_eq!(run(RENAMED_VIEWS).unwrap(), "19\n4\n16\n3\n");
+    assert_eq!(run(RENAMED_VIEWS).unwrap(), RENAMED_VIEWS_OUTPUT);
     let with = |line: &str| {
         program(&format!(
             "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := {{ all 0 }};\n    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := {{ all 0 }};\n{line}"
@@ -467,4 +477,78 @@ fn views_rename_their_dimensions() {
         )),
         vec!["L0635"]
     );
+}
+
+/// The warnings, with their help, for a program that checks.
+fn lints(src: &str) -> Vec<(&'static str, String)> {
+    let (_, d) = crate::front_end(src);
+    assert!(
+        d.iter().all(|d| d.severity != crate::diag::Severity::Error),
+        "{d:#?}"
+    );
+    d.iter()
+        .map(|d| (d.code, d.help.clone().unwrap_or_default()))
+        .collect()
+}
+
+/// LN-597, LN-598: a loop that is one array operation or one reduction is
+/// a warning whose help is the replacement; a loop with a condition, an
+/// early exit, a call, or a dependence between elements is not flagged.
+#[test]
+fn loops_that_are_array_operations_are_flagged() {
+    let with = |lines: &str| {
+        program(&format!(
+            "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all 1 }};\n    variable c__count_i[N__COUNT_I] range 0 to 20 := {{ all 0 }};\n    variable f__flag[N__COUNT_I] := {{ all true }};\n    variable total__count_i range ? := 0;\n    variable on__count_i range ? := 0;\n    variable best__count_i range ? := 0;\n{lines}    show(total__count_i + on__count_i + best__count_i);\n"
+        ))
+    };
+    let flagged = [
+        (
+            "    start context_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart context_add;\n    } end context_add\n",
+            "L0911",
+            "total__count_i := total__count_i + a__count_i.sum();",
+        ),
+        (
+            "    start context_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1;\n            leave context_lit;\n        } end context_lit\n        restart context_on;\n    } end context_on\n",
+            "L0911",
+            "on__count_i := on__count_i + f__flag.count_of(true);",
+        ),
+        (
+            "    start context_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more\n        restart context_top;\n    } end context_top\n",
+            "L0911",
+            "best__count_i := maximum(best__count_i, a__count_i.maximum())",
+        ),
+        (
+            "    start context_add if context_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + context_add.restarts()];\n        restart context_add;\n    } end context_add\n",
+            "L0911",
+            "total__count_i := total__count_i + a__count_i[first for N__COUNT_I].sum();",
+        ),
+        (
+            "    start context_copy if context_copy.restarts() < N__COUNT_I {\n        c__count_i[first + context_copy.restarts()] := a__count_i[first + context_copy.restarts()] + 1;\n        restart context_copy;\n    } end context_copy\n",
+            "L0910",
+            "c__count_i[first for N__COUNT_I] := a__count_i[first for N__COUNT_I] + 1;",
+        ),
+    ];
+    for (lines, code, help) in flagged {
+        let got = lints(&with(lines));
+        assert_eq!(got.len(), 1, "{lines}: {got:?}");
+        assert_eq!(got[0].0, code, "{lines}");
+        assert!(got[0].1.contains(help), "{lines}: {}", got[0].1);
+    }
+    let kept = [
+        // A condition on each element: a masked update stays a loop (LN-594).
+        "    start context_dim if context_dim.restarts() < N__COUNT_I {\n        start context_low if a__count_i[first + context_dim.restarts()] > 0 {\n            c__count_i[first + context_dim.restarts()] := 1;\n            leave context_low;\n        } end context_low\n        restart context_dim;\n    } end context_dim\n",
+        // A dependence between elements: a running total.
+        "    start context_run if context_run.restarts() < THREE__COUNT_I {\n        c__count_i[first + context_run.restarts() + 1] := c__count_i[first + context_run.restarts()] + 1;\n        restart context_run;\n    } end context_run\n",
+        // The counter used as a value.
+        "    start context_count if context_count.restarts() < N__COUNT_I {\n        c__count_i[first + context_count.restarts()] := context_count.restarts();\n        restart context_count;\n    } end context_count\n",
+        // An early exit: a search.
+        "    start context_find for x__count_i in a__count_i {\n        leave context_find if x__count_i > 1;\n        total__count_i := total__count_i + x__count_i;\n        restart context_find;\n    } end context_find\n",
+    ];
+    for lines in kept {
+        assert!(lints(&with(lines)).is_empty(), "{lines}");
+    }
+    // The array forms give the same results as the loops.
+    let looped = with(flagged[0].0);
+    let reduced = with("    total__count_i := total__count_i + a__count_i.sum();\n");
+    assert_eq!(run(&looped), run(&reduced));
 }

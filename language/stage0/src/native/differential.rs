@@ -4689,6 +4689,30 @@ fn mapped_dimensions_match_the_vm() {
     );
 }
 
+/// Array operations, reductions, `.each`, and renaming views (LN-590 to
+/// LN-599), on the VM, on Windows, and on Linux; and their run-time stops:
+/// lengths that differ (L1011) and an element out of its range (L1020),
+/// at the operation's line.
+#[test]
+fn array_operations_match_the_vm() {
+    use crate::tests_arrays as t;
+    for (name, src, out) in [
+        (
+            "element_by_element",
+            t::ELEMENT_BY_ELEMENT,
+            t::ELEMENT_BY_ELEMENT_OUTPUT,
+        ),
+        ("each_element", t::EACH_ELEMENT, t::EACH_ELEMENT_OUTPUT),
+        ("renamed_views", t::RENAMED_VIEWS, t::RENAMED_VIEWS_OUTPUT),
+    ] {
+        ok(name, src, "main", &[], out);
+    }
+    let shape = "constant FOUR__COUNT_I := 4;\nconstant THREE__COUNT_I := 3;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all 1 };\n    variable b__count_i[FOUR__COUNT_I] range 0 to 8 := { all 1 };\n    variable n__count_i range 0 to 4 := THREE__COUNT_I;\n    a__count_i := b__count_i[first for n__count_i] + 1;\n    return;\n}\n";
+    fails("array_shape", shape, &[], "L1011", 7);
+    let range = "constant FOUR__COUNT_I := 4;\nconstant NINE__COUNT_I := 9;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all 1 };\n    a__count_i[last] := NINE__COUNT_I;\n    a__count_i := a__count_i + 1;\n    return;\n}\n";
+    fails("array_range", range, &[], "L1020", 6);
+}
+
 /// Named dimensions (R56) and text over several lines (LN-343): every
 /// form, on the VM, natively on Windows, and on Linux; and a named
 /// position past its dimension stops the same way everywhere.

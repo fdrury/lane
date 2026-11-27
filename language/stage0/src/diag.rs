@@ -506,6 +506,38 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
     (
+        "L0910",
+        "A loop that is one array operation (warning)",
+        "A counted loop whose body stores each element of an array from the elements of \
+      arrays at the same position, single values, and the operators that work on arrays \
+      is one array operation (LN-590, LN-597): `start context_add if \
+      context_add.restarts() < N__COUNT_I { c__count_i[first + context_add.restarts()] := \
+      a__count_i[first + context_add.restarts()] + 1; restart context_add; } end \
+      context_add` is `c__count_i[first for N__COUNT_I] := a__count_i[first for \
+      N__COUNT_I] + 1;`. The array form has no counter, no bound to prove, and one \
+      statement to cover. A warning, never an error, on in every build; it flags only \
+      loops whose array form gives the same results (no early exit, no condition on an \
+      element, no element read at another position, the counter used only as a \
+      position), so there is nothing to silence. A loop with a condition, a call, an early \
+      exit, or a dependence between elements stays a loop. Loops counted by a variable \
+      (`i := i + 1;`) are not read yet (LN-683).\n\
+      Fix: write the replacement the help gives.",
+    ),
+    (
+        "L0911",
+        "A loop that is one reduction (warning)",
+        "A loop over an array whose body only adds each element to a total, counts the \
+      elements equal to a value, keeps the largest or the smallest, or folds flags with \
+      `and` or `or`, is one reduction (LN-592, LN-598): `start context_rows for row__flag \
+      in grid__flag { start context_cells for cell__flag in row__flag { ... } ... }` that \
+      counts the lit cells is `lit__count_i := lit__count_i + grid__flag.count_of(true);`. \
+      The reduction's range is worked out from the declarations, where the loop's total \
+      needs a bound for each pass (R98). A warning, never an error (LN-597); a loop that \
+      leaves early (a search) is not flagged, since stopping at the first match is the \
+      point. A minimum or maximum of an array whose length may be 0 is null (LN-593).\n\
+      Fix: write the replacement the help gives.",
+    ),
+    (
         "L0407",
         "One name per function",
         "Functions no longer have a separate result name: write `function name__unit_i(...)` \

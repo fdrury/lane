@@ -310,7 +310,12 @@ impl Pass<'_> {
         match &s.kind {
             StmtKind::Decl(d) => self.decl(d),
             StmtKind::Assign { target, value } => {
-                let want = self.ty(target);
+                // An array operation is stored element by element (LN-590).
+                let want = if self.array_op(value) {
+                    self.operand_ty(target)
+                } else {
+                    self.ty(target)
+                };
                 let t = self.ty(value);
                 self.store(want, t, value, false);
             }
@@ -383,6 +388,44 @@ impl Pass<'_> {
         }
     }
 
+    /// The type of `e`, or of each element when `e` is an array of single
+    /// values other than characters (text is compared whole): what an
+    /// array operation's operator works on (LN-590).
+    fn operand_ty(&mut self, e: &Expr) -> T {
+        let elem = |this: &Self, n: &Name, indexed: usize| match this.lookup(n) {
+            Some(Var { t, dims }) if dims > indexed && t != T::Char => Some(t),
+            _ => None,
+        };
+        let found = match &e.kind {
+            ExprKind::Name(n) => elem(self, n, 0),
+            ExprKind::Index { base, indices } => elem(self, base, indices.len()),
+            ExprKind::View { base, .. } | ExprKind::Transposed { base, .. } => match &base.kind {
+                ExprKind::Name(n) => elem(self, n, 0),
+                ExprKind::Index { base, indices } => elem(self, base, indices.len()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let t = self.ty(e);
+        found.unwrap_or(t)
+    }
+
+    /// Whether `e` is an operation on arrays (LN-590), as far as names say.
+    fn array_op(&self, e: &Expr) -> bool {
+        let array = |this: &Self, x: &Expr| match &x.kind {
+            ExprKind::Name(n) => this.lookup(n).is_some_and(|v| v.dims > 0 && v.t != T::Char),
+            ExprKind::View { .. } => true,
+            _ => this.array_op(x),
+        };
+        match &e.kind {
+            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
+                array(self, lhs) || array(self, rhs)
+            }
+            ExprKind::Unary { operand, .. } => array(self, operand),
+            _ => false,
+        }
+    }
+
     /// The type of `e` (checking inside it), or `Unknown`.
     fn ty(&mut self, e: &Expr) -> T {
         match &e.kind {
@@ -436,7 +479,7 @@ impl Pass<'_> {
             }
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => self.ty(value),
             ExprKind::Unary { op, operand } => {
-                let t = self.ty(operand);
+                let t = self.operand_ty(operand);
                 let r = match (op, t) {
                     (_, T::Unknown) => return T::Unknown,
                     (_, T::Byte) => {
@@ -461,13 +504,30 @@ impl Pass<'_> {
                 r
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                let l = self.ty(lhs);
+                // On arrays, element by element (LN-590): the elements'
+                // types meet the same rules.
+                let arrays = crate::arrays::elementwise(*op);
+                let l = if arrays {
+                    self.operand_ty(lhs)
+                } else {
+                    self.ty(lhs)
+                };
                 if matches!(op, BinOp::And | BinOp::Or) && l == T::Flag {
                     // Conditions, stopping early.
-                    self.cond(rhs);
+                    let r = self.operand_ty(rhs);
+                    if !matches!(r, T::Flag | T::Unknown) {
+                        self.err(
+                            rhs.span,
+                            format!("expected a condition, found a {}", r.kind()),
+                        );
+                    }
                     return T::Flag;
                 }
-                let r = self.ty(rhs);
+                let r = if arrays {
+                    self.operand_ty(rhs)
+                } else {
+                    self.ty(rhs)
+                };
                 if l == T::Byte || r == T::Byte {
                     let compare = matches!(op, BinOp::Eq | BinOp::Ne);
                     let other = if l == T::Byte { r } else { l };

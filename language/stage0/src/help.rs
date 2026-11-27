@@ -437,6 +437,22 @@ VIEWS: WINDOWS INTO ARRAYS
   first + 4 for 5] := { all 0 };`. It is never stored. Its bounds are checked when it is
   made (L1001), unless constants or ranges prove them (`lane ranges`).
 
+ARRAY OPERATIONS
+  The operators work on whole arrays and views, element by element,
+  with a single value beside an array and nothing else spread:
+      c__count_i := a__count_i + (b__count_i * TWO__COUNT_I);
+      hot__flag := temperature__count_i > LIMIT__COUNT_I;
+      grid__count_i := grid__count_i + other__count_i[row is x, col is y];
+  The arrays have one shape: the same dimension names, in order, and
+  lengths (L0882, L1011). `==` and `!=` still compare whole arrays. An
+  operation stands on the right of `:=`, as an operand, or before a
+  reduction (L0880):
+      a.sum()   a.minimum()   a.maximum()   (null for an empty array)
+      a.count_of(v)   a.all_of(v)   a.any_of(v)
+  `a.each(f, extra...)` applies the function `f` to every element. A
+  source may not view the target at another offset (L0883). A loop that
+  is one of these is a warning with the replacement (L0910, L0911).
+
 ARRAYS INDEXED BY A CHOICE
   A dimension may be a choice instead of a size, one element per member:
       constant RIGHT_OF__HEADING[Heading] := {

@@ -311,6 +311,8 @@ pub fn check_parsed_with(
         c.diags.splice(certain_at..certain_at, found);
         // LN-590: an array operation's lengths known when compiling.
         c.diags.extend(arrays::check(&program));
+        // LN-597, LN-598: a loop that is one array operation.
+        c.diags.extend(arrays::lint(&program));
     }
     // Ranges (R22, R98) are checked on the program as the engines will
     // see it; what reaches them is a range check around a stored value
@@ -1916,6 +1918,8 @@ procedure main(void) {
             include_str!("check.rs"),
             include_str!("check/array_ops.rs"),
             include_str!("arrays/lower.rs"),
+            include_str!("arrays/lint.rs"),
+            include_str!("arrays/shapes.rs"),
             include_str!("dims.rs"),
             include_str!("parser.rs"),
             include_str!("lexer.rs"),
