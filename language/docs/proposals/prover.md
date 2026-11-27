@@ -2,7 +2,8 @@
 
 Status: **decided** (owner, 2026-11-26; LN-540 to LN-553, each in the
 [findings register](../findings.md)); **phases 1 and 2 built** in stage 0
-(section 6; what phase 2 leaves is LN-800 to LN-809). It answers the owner's decisions of 2026-11-26: start the
+(section 6; what phase 2 leaves is LN-800 to LN-809). It answers the
+owner's decisions of 2026-11-26: start the
 prover, with flow contracts (LN-016); checked narrowing with an
 outcome, and per-variable predicates, with no `assume` (LN-017,
 LN-018). It is the plan for LN-080 (the prover) and LN-321
