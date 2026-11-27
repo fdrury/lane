@@ -62,7 +62,8 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
-| **Total** | | **191** | **56** | **92** | **155** | **7** | **501** |
+| Publication | 753-757 | 3 | 2 | 0 | 0 | 0 | 5 |
+| **Total** | | **194** | **58** | **92** | **155** | **7** | **506** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -5577,6 +5578,76 @@ per element (its result is indexed in the pass): correct, since `f` is
 pure, but slow. The proposal says an argument is stored first; the same
 rule for an operand (L0920 with "store it first"), or one call into the
 target before the pass, would fix it.
+
+---
+
+## Publication
+
+Found while preparing the split into four published repositories
+(`tools/publish.sh`, 2026-11-27).
+
+#### LN-753: Array operations fail IR validation (`pops 1 of 0`)
+- Status: open
+- Source: publication prep, `cargo test` on `main` at 3b3aaf1
+
+Four tests fail on `main`: `tests_arrays::operators_work_element_by_element`,
+`tests_arrays::shapes_must_match`, `native::agree::tests::array_operations_run_natively`
+and `native::differential::array_operations_match_the_vm`. Each stops at the
+IR check in `main.rs` (`ir.validate()`): an instruction pops a value the
+stack doesn't hold (`329: pops 1 of 0`, `29: pops 1 of 0`). `main` must be
+green before the `lane` repository is first published (CONTRIBUTING.md).
+
+#### LN-754: `limits_up_to_the_ceilings_hold` overflows the stack on Windows
+- Status: open
+- Source: publication prep, `cargo test` on `main` at 3b3aaf1 (Windows, debug build)
+
+`tests/bakery.rs`: `lane run` of 4090 nested parentheses and a
+99_990-term sum, the bakery's ceilings, overflows the compiler's own stack
+(`thread 'lane' has overflowed its stack`, exit 0xC00000FD) in the debug
+build on Windows, so the ceilings in `limits.rs` don't hold there.
+
+#### LN-755: The reference card still writes contracts without `-- `
+- Status: open
+- Source: publication prep, `cargo test` on `main` at 3b3aaf1
+
+`tests/reference_card.rs` fails: the card's fifth code block writes
+`requires ...;` and `ensures ...;` as plain lines, which prover phase 1
+made proof lines (`-- requires ...;`, L0217, LN-206).
+
+#### LN-756: The coreutils name GNU's source files and internal functions
+- Status: decision needed
+- Source: publication prep (the `lane-coreutils` README's provenance statement)
+
+The published coreutils README says the tools are independent
+reimplementations from GNU's documented behaviour, not derived from GNU's
+source (GPL-3.0; the repository is Apache-2.0). But comments and the
+README name GNU's sources and internals: `fmt.lane` ("GNU's fmt.c,
+followed exactly"), `tsort.lane` ("from its tsort.c"), `common/tabs.liner`
+(`expand-common.c`), `common/encodings.lane` (`decode_4`, `decode_8`), and
+the README (`strintcmp`, `last_component`, `quotef`). The owner should
+confirm how those tools were written before publishing. If GNU's source
+was read to write them, the statement is wrong and those tools need a
+clean-room rewrite from the manual and black-box comparison; if not, the
+comments should say "matches GNU's behaviour" without naming its files.
+
+#### LN-757: Advent of Code example inputs in the public `lane` repository
+- Status: decision needed
+- Source: publication prep (audit of the `lane` mirror)
+
+Advent of Code asks that puzzle text and inputs not be redistributed, and
+its solutions go to the private `lane-advent-of-code`. But the compiler's
+tests carry the 2015 puzzles' example inputs with the puzzles' published
+answers: `src/main.rs` (`aoc_days_6_7_and_9_use_records_collections_and_views`:
+days 6, 7, 9), `src/native/differential.rs` (`aoc_days_1_to_5`,
+`aoc_day_6`, `aoc_days_7_to_10`: days 1 to 3, 5 to 10), the format
+comments of `src/native/testdata/aoc2015_*.lane`, and `findings.md`
+(LN-330's day 4 key). `testdata/` also holds five AoC 2015 solutions.
+These are a few lines each, and the published answers make them an
+independent oracle, so they weren't replaced. Options: keep them (short
+examples, as many public AoC repositories do); replace them with invented
+inputs whose answers are worked out by hand; or move the tests that need
+them to `lane-advent-of-code`. History keeps them either way unless the
+mirror is filtered (`git filter-repo --replace-text`).
 
 ---
 
