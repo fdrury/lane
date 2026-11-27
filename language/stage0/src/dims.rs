@@ -805,10 +805,11 @@ impl Resolver {
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)
             }
-            // The parser made the length a `last` reads; it holds nothing
-            // written.
-            ExprKind::Last { .. }
-            | ExprKind::Int(_)
+            // The length a `last` reads is a copy of what is indexed, which
+            // may hold a named index of its own (`f(g[row: first, col:
+            // first])[last]`): it is lowered too (LN-653).
+            ExprKind::Last { length } => self.expr(length),
+            ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)

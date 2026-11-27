@@ -424,6 +424,29 @@ fn the_mixed_orders_run_each_field_against_its_bytes() {
 }
 
 #[test]
+fn a_named_index_inside_what_last_indexes_is_lowered() {
+    // `last` reads the length of a copy of what it indexes, here a call
+    // whose argument holds a named index: it is lowered too (LN-653; the
+    // random programs found it, seed 455).
+    let out = run("procedure main(void) {
+    constant TAG__BITS8 := 0x80;
+    variable grid__count_i[row: 2, col: 3] range 0 to 1023 := { all 0 };
+    grid__count_i[row: last, col: first + 1] := 1;
+    write_output(to_count(encoded(Mixed {
+        level__count_i := grid__count_i[row: last, col: first + 1],
+        tag__bits8 := TAG__BITS8,
+    }, msb_stream)[last]));
+    write_output(\"\\n\");
+    return;
+}
+")
+    .unwrap();
+    // The level 1's bit 0 is byte 1's bit 4 (16) in `msb_stream`; the
+    // tag's bit 7 is byte 1's bit 5, and its bit 0 byte 2's bit 4: 0.
+    assert_eq!(out, "0\n");
+}
+
+#[test]
 fn a_frame_of_another_length_stops_at_the_call() {
     let src = format!(
         "{SHOW}\nprocedure main(void) {{
