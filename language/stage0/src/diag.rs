@@ -506,7 +506,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       isn't anchored at all, which is L0827, with the same fix.)",
     ),
     (
-        "L0910",
+        "L0927",
         "A loop that is one array operation (warning)",
         "A counted loop whose body stores each element of an array from the elements of \
       arrays at the same position, single values, and the operators that work on arrays \
@@ -524,7 +524,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: write the replacement the help gives.",
     ),
     (
-        "L0911",
+        "L0928",
         "A loop that is one reduction (warning)",
         "A loop over an array whose body only adds each element to a total, counts the \
       elements equal to a value, keeps the largest or the smallest, or folds flags with \
@@ -2270,7 +2270,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`argument` has no outcome form yet: LN-360.)",
     ),
     (
-        "L0880",
+        "L0920",
         "Array operation out of place",
         "An operator works on whole arrays and views, one element at a time (LN-590): \
       `c__count_i := a__count_i + b__count_i;`. Its result is an array that is never \
@@ -2286,7 +2286,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `.minimum()`, `.maximum()`, `.count_of(v)`, `.all_of(v)`, or `.any_of(v)`.",
     ),
     (
-        "L0881",
+        "L0921",
         "Elements an operator can't work on",
         "Array operators work on elements that are numbers, flags, or bit patterns, the \
       values the operators work on one at a time (LN-590). Records and choices compare \
@@ -2298,7 +2298,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       array that holds none, checking each with `on`.",
     ),
     (
-        "L0882",
+        "L0922",
         "Arrays of different shapes",
         "The arrays of an array operation have one shape: the same number of dimensions, \
       with the same names in the same order (R56), and the same length in each (LN-590). \
@@ -2312,7 +2312,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       operation per row with views.",
     ),
     (
-        "L0883",
+        "L0923",
         "Array operation overlapping its target",
         "An array operation writes its target element by element. If a source is a view of \
       the same array at another offset, an element would be read after it was written, or \
@@ -2325,7 +2325,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       copy the source into another array first.",
     ),
     (
-        "L0884",
+        "L0924",
         "Single value read from the target",
         "An array operation reads each element as it writes it. A single value in it, or a \
       position in one of its brackets, that reads the array being written could see an \
@@ -2336,7 +2336,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the name.",
     ),
     (
-        "L0885",
+        "L0925",
         "Reduction of something else",
         "A reduction turns an array into one value (LN-592): `.sum()`, `.minimum()`, and \
       `.maximum()` of whole numbers, and `.count_of(v)`, `.all_of(v)`, and `.any_of(v)` of \
@@ -2348,7 +2348,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Fix: reduce an array or a view; to count other elements, use `.count_of(v)`.",
     ),
     (
-        "L0886",
+        "L0926",
         "`each` needs a function",
         "`x.each(f)` applies the function `f` to every element of `x`, giving an array of \
       the same shape (LN-599): `limited__volts_i := readings__volts_i.each(clamped__volts_i, \

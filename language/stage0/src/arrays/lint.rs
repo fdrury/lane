@@ -2,12 +2,12 @@
 //! (LN-597, LN-598): warnings, never errors, with the replacement written
 //! from the loop's own names.
 //!
-//! - **L0910**, element by element: a counted loop, `start c if
+//! - **L0927**, element by element: a counted loop, `start c if
 //!   c.restarts() < N { a[first + c.restarts()] := ...; restart c; }`, whose
 //!   one statement stores an element of an array from elements of arrays at
 //!   the same position, single values, and the operators that work on
 //!   arrays. It is `a[first for N] := ...;`, each array read as a view.
-//! - **L0911**, a reduction: a for-each over an array (or nested ones over
+//! - **L0928**, a reduction: a for-each over an array (or nested ones over
 //!   its rows), or a counted loop, whose one statement adds each element to
 //!   a total, counts the elements equal to a value, keeps the largest or
 //!   the smallest, or folds flags with `and` or `or`: `.sum()`,
@@ -203,7 +203,7 @@ impl Lint<'_> {
                     let line = format!("{} := {};", view(&arr), rewritten.expect("checked"));
                     self.diags.push(
                         Diagnostic::warning(
-                            "L0910",
+                            "L0927",
                             s.span,
                             format!(
                                 "`{}` does the same to every element: it is one array operation (LN-597)",
@@ -288,7 +288,7 @@ impl Lint<'_> {
         };
         self.diags.push(
             Diagnostic::warning(
-                "L0911",
+                "L0928",
                 s.span,
                 format!("this loop reduces `{array}` into `{a}`: it is one reduction (LN-598)"),
             )

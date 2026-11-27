@@ -211,7 +211,7 @@ fn reduction_ranges_come_from_declarations() {
 }
 
 /// The arrays of an operation have one shape (LN-590, LN-591): lengths
-/// known when compiling are compared then (L0882), others before the pass
+/// known when compiling are compared then (L0922), others before the pass
 /// (L1011); dimensions are named alike (L0637), and nothing else spreads.
 #[test]
 fn shapes_must_match() {
@@ -223,7 +223,7 @@ fn shapes_must_match() {
 ",
     );
     let m = messages(&fixed);
-    assert_eq!(m.iter().map(|m| m.0).collect::<Vec<_>>(), vec!["L0882"]);
+    assert_eq!(m.iter().map(|m| m.0).collect::<Vec<_>>(), vec!["L0922"]);
     assert!(m[0].1.contains("4 and 3"), "{m:?}");
     let late = program(
         "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
@@ -239,7 +239,7 @@ fn shapes_must_match() {
     g__count_i := g__count_i + a__count_i;
 ",
     );
-    assert_eq!(codes(&ranks), vec!["L0882"]);
+    assert_eq!(codes(&ranks), vec!["L0922"]);
     let names = program(
         "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := { all 0 };
     variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := { all 0 };
@@ -250,7 +250,7 @@ fn shapes_must_match() {
 }
 
 /// An array operation stands where it is computed into a place: the right
-/// of `:=`, an operand, or a reduction's array (L0880).
+/// of `:=`, an operand, or a reduction's array (L0920).
 #[test]
 fn array_operations_stand_in_places() {
     for line in [
@@ -264,16 +264,16 @@ fn array_operations_stand_in_places() {
                 "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all 1 }};\n{line}"
             ))
         );
-        assert!(codes(&src).contains(&"L0880"), "{line}: {:?}", codes(&src));
+        assert!(codes(&src).contains(&"L0920"), "{line}: {:?}", codes(&src));
     }
     // Not outside a procedure.
     let module = "constant A__COUNT_I[2] := {\n    1,\n    1,\n};\nconstant B__COUNT_I[2] := A__COUNT_I + 1;\n";
-    assert!(codes(module).contains(&"L0880"), "{:?}", codes(module));
+    assert!(codes(module).contains(&"L0920"), "{:?}", codes(module));
 }
 
 /// LN-595: a source that views the target at another offset is refused
-/// (L0883); the target itself, and views the constants keep apart, are
-/// not. A single value read from the target is refused (L0884).
+/// (L0923); the target itself, and views the constants keep apart, are
+/// not. A single value read from the target is refused (L0924).
 #[test]
 fn overlap_is_refused() {
     let with = |line: &str| {
@@ -286,10 +286,10 @@ fn overlap_is_refused() {
         ("    a__count_i[first for TWO__COUNT_I] := a__count_i[first for TWO__COUNT_I] - 1;\n", vec![]),
         ("    a__count_i[first for TWO__COUNT_I] := a__count_i[first + TWO__COUNT_I for TWO__COUNT_I] - 1;\n", vec![]),
         ("    g__count_i[x: first, y: all] := g__count_i[x: first + 1, y: all] + 1;\n", vec![]),
-        ("    a__count_i[first + 1 for THREE__COUNT_I] := a__count_i[first for THREE__COUNT_I] + 1;\n", vec!["L0883"]),
-        ("    a__count_i[first for THREE__COUNT_I] := a__count_i[first + 1 for THREE__COUNT_I] + 1;\n", vec!["L0883"]),
-        ("    g__count_i[x: first, y: all] := g__count_i[x: all, y: first] + 1;\n", vec!["L0883"]),
-        ("    a__count_i := a__count_i - a__count_i[first];\n", vec!["L0884"]),
+        ("    a__count_i[first + 1 for THREE__COUNT_I] := a__count_i[first for THREE__COUNT_I] + 1;\n", vec!["L0923"]),
+        ("    a__count_i[first for THREE__COUNT_I] := a__count_i[first + 1 for THREE__COUNT_I] + 1;\n", vec!["L0923"]),
+        ("    g__count_i[x: first, y: all] := g__count_i[x: all, y: first] + 1;\n", vec!["L0923"]),
+        ("    a__count_i := a__count_i - a__count_i[first];\n", vec!["L0924"]),
         ("    a__count_i := a__count_i - a__count_i.length;\n", vec![]),
     ] {
         assert_eq!(codes(&with(line)), want, "{line}");
@@ -303,7 +303,7 @@ fn overlap_is_refused() {
 }
 
 /// The elements an operator works on, and what a reduction reduces
-/// (L0881, L0885), and arity (L0618).
+/// (L0921, L0925), and arity (L0618).
 #[test]
 fn kinds_of_elements() {
     let with = |line: &str| {
@@ -312,9 +312,9 @@ fn kinds_of_elements() {
         ))
     };
     for (line, want) in [
-        ("    a__count_i := n__count_ni + 1;\n", "L0881"),
-        ("    show(f__flag.sum());\n", "L0885"),
-        ("    show(one__count_i.sum());\n", "L0885"),
+        ("    a__count_i := n__count_ni + 1;\n", "L0921"),
+        ("    show(f__flag.sum());\n", "L0925"),
+        ("    show(one__count_i.sum());\n", "L0925"),
         ("    show(a__count_i.count_of());\n", "L0618"),
         // The elements' types meet the operators' rules (L0834).
         ("    f__flag := f__flag + 1;\n", "L0834"),
@@ -388,24 +388,24 @@ fn each_applies_a_function() {
         )
     };
     for (line, want) in [
-        ("    c__count_i := a__count_i.each(note);\n", "L0886"),
+        ("    c__count_i := a__count_i.each(note);\n", "L0926"),
         (
             "    c__count_i := a__count_i.each(twice__count_i(1));\n",
-            "L0886",
+            "L0926",
         ),
         (
             "    c__count_i := a__count_i.each(twice__count_i, 1);\n",
-            "L0886",
+            "L0926",
         ),
         (
             "    c__count_i := a__count_i.each(absolute_value);\n",
-            "L0886",
+            "L0926",
         ),
         (
             "    c__count_i := a__count_i.each(missing__count_i);\n",
             "L0605",
         ),
-        ("    show(a__count_i.each(twice__count_i));\n", "L0880"),
+        ("    show(a__count_i.each(twice__count_i));\n", "L0920"),
     ] {
         assert!(
             codes(&with(line)).contains(&want),
@@ -504,27 +504,27 @@ fn loops_that_are_array_operations_are_flagged() {
     let flagged = [
         (
             "    start context_add for x__count_i in a__count_i {\n        total__count_i := total__count_i + x__count_i;\n        restart context_add;\n    } end context_add\n",
-            "L0911",
+            "L0928",
             "total__count_i := total__count_i + a__count_i.sum();",
         ),
         (
             "    start context_on for x__flag in f__flag {\n        start context_lit if x__flag {\n            on__count_i := on__count_i + 1;\n            leave context_lit;\n        } end context_lit\n        restart context_on;\n    } end context_on\n",
-            "L0911",
+            "L0928",
             "on__count_i := on__count_i + f__flag.count_of(true);",
         ),
         (
             "    start context_top for x__count_i in a__count_i {\n        start context_more if x__count_i > best__count_i {\n            best__count_i := x__count_i;\n            leave context_more;\n        } end context_more\n        restart context_top;\n    } end context_top\n",
-            "L0911",
+            "L0928",
             "best__count_i := maximum(best__count_i, a__count_i.maximum())",
         ),
         (
             "    start context_add if context_add.restarts() < N__COUNT_I {\n        total__count_i := total__count_i + a__count_i[first + context_add.restarts()];\n        restart context_add;\n    } end context_add\n",
-            "L0911",
+            "L0928",
             "total__count_i := total__count_i + a__count_i[first for N__COUNT_I].sum();",
         ),
         (
             "    start context_copy if context_copy.restarts() < N__COUNT_I {\n        c__count_i[first + context_copy.restarts()] := a__count_i[first + context_copy.restarts()] + 1;\n        restart context_copy;\n    } end context_copy\n",
-            "L0910",
+            "L0927",
             "c__count_i[first for N__COUNT_I] := a__count_i[first for N__COUNT_I] + 1;",
         ),
     ];

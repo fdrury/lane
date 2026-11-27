@@ -512,7 +512,7 @@ parser reports it as L0301, and `a - b - c` as L0302).
 The operators take arrays and views as operands as well as single
 values (LN-590): `c__count_i := a__count_i + 1;` is the same syntax as
 on numbers. Where an array operation may stand, the shapes of its
-arrays, and their elements are checked, not syntax (L0880-L0884).
+arrays, and their elements are checked, not syntax (L0920-L0924).
 
 The expressions after `range`, after `if` and `on` on a start line, and
 after `for ... in` are **header expressions**: the same as an expression
@@ -624,8 +624,8 @@ Suffix = Bracket | "." Member .
    keywords; `each` takes a function's name as its first argument.
    Checked: `.length` has no parentheses and `.size()` has them (R58,
    L0215); `.restarts()` belongs to a context (R77, L0202); a reduction
-   reduces an array (L0885); `each` names a function of the program
-   (L0886). *)
+   reduces an array (L0925); `each` names a function of the program
+   (L0926). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .
 
 (* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84),

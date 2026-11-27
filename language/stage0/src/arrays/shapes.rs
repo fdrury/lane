@@ -9,7 +9,7 @@ use crate::diag::Diagnostic;
 use crate::typed::{elements, Table};
 use crate::types::{Dim, Type};
 
-/// L0882 for each operation whose lengths differ when compiling.
+/// L0922 for each operation whose lengths differ when compiling.
 pub fn check(program: &Program) -> Vec<Diagnostic> {
     let t = &program.typed;
     let mut diags = Vec::new();
@@ -88,7 +88,7 @@ fn stored(t: &Table, want: &Type, value: &Expr, what: &str, diags: &mut Vec<Diag
     }
 }
 
-/// L0882 when two shapes have different lengths known when compiling.
+/// L0922 when two shapes have different lengths known when compiling.
 fn differ(a: &[Dim], b: &[Dim], at: &Expr, what: &str) -> Option<Diagnostic> {
     if a.len() != b.len() {
         return None;
@@ -105,7 +105,7 @@ fn differ(a: &[Dim], b: &[Dim], at: &Expr, what: &str) -> Option<Diagnostic> {
     };
     Some(
         Diagnostic::error(
-            "L0882",
+            "L0922",
             at.span,
             format!("{what} different lengths{dim}: {x} and {y}"),
         )

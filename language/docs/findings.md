@@ -754,7 +754,7 @@ rounded to the nearest such fraction.
 Whether prefixed units need explicit renderings.
 
 #### LN-068: Syntax for array operations, variants and test doubles
-- Status: decided in part (owner, 2026-11-26); array operations built (2997107, 6e19aea): array operations with a lint that suggests them over element-wise loops (option a); the design is written and its decisions are LN-590 to LN-599; variants in the bakery; test doubles through `.liner` files, called "doubles"
+- Status: decided in part (owner, 2026-11-26); array operations built (f47afdc, 78ec8bb): array operations with a lint that suggests them over element-wise loops (option a); the design is written and its decisions are LN-590 to LN-599; variants in the bakery; test doubles through `.liner` files, called "doubles"
 - Source: notes OQ 6, R43 status
 - Rules: R34, R43
 - Proposal: [array-operations.md](proposals/array-operations.md); decisions LN-590 to LN-599
@@ -763,70 +763,70 @@ Substitution at the `.liner` boundary (variants, test doubles) isn't
 built, and its syntax, like that of array operations, isn't settled.
 
 #### LN-590: Operators on whole arrays
-- Status: fixed (2997107): built as recommended: the operators other than `==` and `!=` (LN-680) work element by element on arrays and views, on every engine and natively (design notes 10.7)
+- Status: fixed (f47afdc): built as recommended: the operators other than `==` and `!=` (LN-680) work element by element on arrays and views, on every engine and natively (design notes 10.7)
 - Source: [proposal](proposals/array-operations.md) 2; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) the existing operators work on arrays element by element, and the types decide; (b) a dotted form, `a .+ b`, as in Julia; (c) no operators, named functions only. Recommended: (a); a dotted form is a second spelling.
 
 #### LN-591: Broadcasting
-- Status: fixed (2997107): built as recommended: a single value beside an array; lengths compared when compiling (L0882) or before the pass (L1011)
+- Status: fixed (f47afdc): built as recommended: a single value beside an array; lengths compared when compiling (L0922) or before the pass (L1011)
 - Source: [proposal](proposals/array-operations.md) 2.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a scalar may stand beside an array, and nothing else; (b) nothing, fill with `{ all := ... }` instead; (c) also a lower-dimension array, matched by name. Recommended: (a).
 
 #### LN-592: How reductions are written
-- Status: fixed (2997107): built as recommended: the six reductions, reserved helper names (K18), ranges from the declarations
+- Status: fixed (f47afdc): built as recommended: the six reductions, reserved helper names (K18), ranges from the declarations
 - Source: [proposal](proposals/array-operations.md) 3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) helpers on the array: `.sum()`, `.minimum()`, `.maximum()`, `.count_of(v)`, `.all_of(v)`, `.any_of(v)`; (b) keywords such as `sum of a`. Recommended: (a): no keyword, and it follows `.find()`.
 
 #### LN-593: Reductions of an empty view
-- Status: fixed (2997107): built as recommended: `.minimum()` and `.maximum()` are `_ni` unless every length is known above 0 when compiling
+- Status: fixed (f47afdc): built as recommended: `.minimum()` and `.maximum()` are `_ni` unless every length is known above 0 when compiling
 - Source: [proposal](proposals/array-operations.md) 3.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a nullable result, plain when the length is proven above 0; (b) a proof obligation that the length is above 0; (c) a named default. Recommended: (a).
 
 #### LN-594: Masks and conditional updates
-- Status: fixed (2997107): built as recommended: no masked form; a conditional update stays a loop, which the lint never flags
+- Status: fixed (f47afdc): built as recommended: no masked form; a conditional update stays a loop, which the lint never flags
 - Source: [proposal](proposals/array-operations.md) 4; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) none: conditional updates stay loops, and comparisons give flag arrays; (b) `where` masked assignment, one new keyword; (c) a three-array selection function. Recommended: (a), then revisit after counting masked loops in the Advent of Code programs.
 
 #### LN-595: Overlap of a target view and a source view
-- Status: fixed (2997107): built as recommended: L0883, and L0884 for a single value read from the target
+- Status: fixed (f47afdc): built as recommended: L0923, and L0924 for a single value read from the target
 - Source: [proposal](proposals/array-operations.md) 2.5; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) refuse it unless they are the same view or provably disjoint; (b) allow it, as if the source were copied first (a hidden temporary). Recommended: (a).
 
 #### LN-596: Renaming dimensions in a view: `x is row`
-- Status: fixed (2997107): built as recommended, with the array's own name first as in a call (LN-681): `other__count_i[row is x, col is y]`; a transpose stays an argument's (L0639); a ranged dimension can't be renamed yet (LN-682)
+- Status: fixed (f47afdc): built as recommended, with the array's own name first as in a call (LN-681): `other__count_i[row is x, col is y]`; a transpose stays an argument's (L0639); a ranged dimension can't be renamed yet (LN-682)
 - Source: [proposal](proposals/array-operations.md) 6.1; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) yes, rename only, same order; (b) no, write the loop; (c) yes, and allow reordering (a transpose). Recommended: (a).
 
 #### LN-597: The lint's level
-- Status: fixed (6e19aea): built as recommended: L0910 and L0911 are warnings in every build; counter-variable loops not read yet (LN-683)
+- Status: fixed (78ec8bb): built as recommended: L0927 and L0928 are warnings in every build; counter-variable loops not read yet (LN-683)
 - Source: [proposal](proposals/array-operations.md) 8; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) a warning on by default in development and proven builds, never an error; (b) a note shown only with `lane check --lint`; (c) an error in `--proven` builds. Recommended: (a); it flags only loops whose array form is exact, so it has no silencing.
 
 #### LN-598: Does the lint flag reductions
-- Status: fixed (6e19aea): built as recommended: L0911 for sums, counts, minimum, maximum, all and any
+- Status: fixed (78ec8bb): built as recommended: L0928 for sums, counts, minimum, maximum, all and any
 - Source: [proposal](proposals/array-operations.md) 8.3; related LN-068
 - Rules: R14, R56, R84
 
 Options: (a) yes, sum, minimum, maximum, count, all and any loops too; (b) element-wise loops only. Recommended: (a).
 
 #### LN-599: A function applied to each element
-- Status: fixed (2997107): built as decided: `x.each(f, extra...)`, a named pure function of the program, extra arguments passed unchanged to every call, no lambdas or procedures (L0886); built-ins not yet (LN-687)
+- Status: fixed (f47afdc): built as decided: `x.each(f, extra...)`, a named pure function of the program, extra arguments passed unchanged to every call, no lambdas or procedures (L0926); built-ins not yet (LN-687)
 - Source: [proposal](proposals/array-operations.md) 8.4; related LN-068
 - Rules: R14, R56, R84
 
@@ -5189,7 +5189,7 @@ still fails to compile until it is handled.
 Found while building LN-590 to LN-599 (track E, design notes 10.7).
 
 #### LN-680: `==` and `!=` on two arrays stay one flag for the whole
-- Status: fixed (2997107): built so; the owner may revisit
+- Status: fixed (f47afdc): built so; the owner may revisit
 - Source: building LN-590
 - Rules: R19, R21
 
@@ -5204,7 +5204,7 @@ Equal elements are counted or tested with `.count_of(v)`, `.all_of(v)`,
 `.any_of(v)`.
 
 #### LN-681: Which name comes first in `x is row`
-- Status: fixed (2997107): a view writes the array's own name first, as a call does (LN-475); the proposal's text is corrected
+- Status: fixed (f47afdc): a view writes the array's own name first, as a call does (LN-475); the proposal's text is corrected
 - Source: proposal 6.1; LN-475
 - Rules: R56, R27
 
@@ -5229,7 +5229,7 @@ the new name (`row is x: first + 1 for 2`), or a view of a renamed view.
 - Source: building LN-597, LN-598; Advent of Code
 - Rules: R7, R77
 
-L0910 and L0911 flag for-each reductions (nested over rows too) and
+L0927 and L0928 flag for-each reductions (nested over rows too) and
 loops counted by `c.restarts() < N`. Most Advent of Code loops count with
 a variable (`x__count_i := x__count_i + 1;` before `restart`), whose
 start and step need the declaration read with the loop, and 2-D counted
@@ -5238,7 +5238,7 @@ loops flagged there. A masked update (`if` on each element) is never
 flagged until LN-594 changes.
 
 #### LN-684: Text is not worked on element by element
-- Status: fixed (2997107): built so
+- Status: fixed (f47afdc): built so
 - Source: building LN-590
 - Rules: R21
 
@@ -5252,7 +5252,7 @@ An operator works on arrays of numbers, flags, bit patterns, and bytes.
 - Rules: R5, R109
 
 `constant B__COUNT_I[2] := A__COUNT_I + 1;` at the top of a file is
-L0880: the operation becomes a pass, and a pass runs inside a routine.
+L0920: the operation becomes a pass, and a pass runs inside a routine.
 Reductions work there (they become calls). Options: fold constant
 operations when compiling (as sizes are, L0615), or run the pass in the
 module's initializer.
@@ -5274,7 +5274,7 @@ length (LN-034), not built.
 - Source: building LN-599
 - Rules: R37
 
-`x.each(absolute_value)` is L0886: `each` applies a function of the
+`x.each(absolute_value)` is L0926: `each` applies a function of the
 program, whose parameters and unit the checks read. Built-ins have no
 declared parameters. Options: allow the pure built-ins of one number
 (`absolute_value`, `to_count`), or keep writing a one-line function.
@@ -5293,7 +5293,7 @@ operation. Mark the pass's statements as inserted in the IR, and record
 the bounds of its positions as proved by construction.
 
 #### LN-689: An operation reads its single values once, before the pass
-- Status: fixed (2997107): built so
+- Status: fixed (f47afdc): built so
 - Source: building LN-590
 - Rules: R5, R37
 
@@ -5302,7 +5302,7 @@ In `c__count_i := a__count_i - b__count_i.sum();` the single value
 is written, as Fortran evaluates the right side first; per element it
 would cost a pass per element. It is computed even when the target is
 empty, so a stop in it (a division by zero) stops the program then.
-A single value that reads the target's elements is refused (L0884).
+A single value that reads the target's elements is refused (L0924).
 
 #### LN-690: `.each` with a function that gives an array
 - Status: open
@@ -5311,7 +5311,7 @@ A single value that reads the target's elements is refused (L0884).
 
 `x.each(f)` where `f` returns an array isn't refused when checking: the
 checker doesn't know a function's result shape. The pass stores an
-array into an element and stops at run time. Refuse it (L0886) once
+array into an element and stops at run time. Refuse it (L0926) once
 function results carry their shape to the checker (as `sizes.rs` knows).
 
 #### LN-691: An operand that is a call is called for each element
@@ -5322,7 +5322,7 @@ function results carry their shape to the checker (as `sizes.rs` knows).
 `c__count_i := f__count_i(x) + 1;` where `f` gives an array calls `f` once
 per element (its result is indexed in the pass): correct, since `f` is
 pure, but slow. The proposal says an argument is stored first; the same
-rule for an operand (L0880 with "store it first"), or one call into the
+rule for an operand (L0920 with "store it first"), or one call into the
 target before the pass, would fix it.
 
 ---

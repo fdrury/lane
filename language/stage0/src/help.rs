@@ -444,14 +444,14 @@ ARRAY OPERATIONS
       hot__flag := temperature__count_i > LIMIT__COUNT_I;
       grid__count_i := grid__count_i + other__count_i[row is x, col is y];
   The arrays have one shape: the same dimension names, in order, and
-  lengths (L0882, L1011). `==` and `!=` still compare whole arrays. An
+  lengths (L0922, L1011). `==` and `!=` still compare whole arrays. An
   operation stands on the right of `:=`, as an operand, or before a
-  reduction (L0880):
+  reduction (L0920):
       a.sum()   a.minimum()   a.maximum()   (null for an empty array)
       a.count_of(v)   a.all_of(v)   a.any_of(v)
   `a.each(f, extra...)` applies the function `f` to every element. A
-  source may not view the target at another offset (L0883). A loop that
-  is one of these is a warning with the replacement (L0910, L0911).
+  source may not view the target at another offset (L0923). A loop that
+  is one of these is a warning with the replacement (L0927, L0928).
 
 ARRAYS INDEXED BY A CHOICE
   A dimension may be a choice instead of a size, one element per member:

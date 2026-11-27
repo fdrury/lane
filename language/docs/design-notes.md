@@ -2683,29 +2683,29 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
   flag for the whole (R19, LN-680), as Ada's `=` and Julia's `==` do,
   where Fortran and NumPy compare element by element; equal elements are
   counted or tested with the reductions. Elements are numbers, flags, or
-  bit patterns, present (L0881); text is read and compared whole
+  bit patterns, present (L0921); text is read and compared whole
   (LN-684). Element types meet the scalar rules (L0834).
 - **One shape (LN-591).** The arrays of an operation have the same
   dimension names in the same order (R56, L0637) and the same length in
-  each: lengths known when compiling are compared then (L0882), others
+  each: lengths known when compiling are compared then (L0922), others
   just before the pass (L1011). One single value may stand beside an
   array and stands for every element; nothing else spreads, as in
   Fortran and unlike NumPy.
 - **Where it stands.** An operation is never a value by itself: it is
   the right side of `:=` to an array, a row, a field, or a view, a local
   declaration's value, an operand of another, or a reduction's array
-  (L0880). Not an argument, a result, a condition, or a module
+  (L0920). Not an argument, a result, a condition, or a module
   constant's value (LN-685); store it first. A single value in it is read
   once, before the pass (LN-689), as Fortran reads its right side first.
 - **Overlap (LN-595).** A source that views the target's array at another
-  offset is refused (L0883): the result would depend on the order. The
+  offset is refused (L0923): the result would depend on the order. The
   target itself (`grid := grid + 1`, read and written in one step), and
   views the constants keep apart, are fine. A single value or a bracket
-  that reads the target's elements is refused too (L0884); its lengths
+  that reads the target's elements is refused too (L0924); its lengths
   may be read.
 - **Reductions (LN-592, LN-593).** `.sum()`, `.minimum()`, `.maximum()`
   of whole numbers; `.count_of(v)`, `.all_of(v)`, `.any_of(v)` of any
-  elements that compare (L0885). They take an array, a row, a field, a
+  elements that compare (L0925). They take an array, a row, a field, a
   view, or an operation, in order, first dimension slowest. The names
   are reserved helpers, as `find` is (K18, L0604). `.minimum()` and
   `.maximum()` are nullable (`_ni`) unless every length is known above 0
@@ -2713,7 +2713,7 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
   nothing is true.
 - **`.each(f, extra...)` (LN-599).** A function of the program, named,
   not called, pure (R37): its first parameter takes each element, its
-  others the extra arguments, passed unchanged to every call (L0886). It
+  others the extra arguments, passed unchanged to every call (L0926). It
   gives an array of `f`'s results, `f`'s unit and range, and stands where
   an operation stands. No lambdas; no procedures; no built-ins yet
   (LN-687). Compared: Rust's and Python's `map` take a closure; Julia's
@@ -2744,10 +2744,10 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
   them as source statements for now (LN-688).
 - **The lints (LN-597, LN-598).** A counted loop (`start c if
   c.restarts() < N`) whose one statement stores elements at the counter
-  from elements at the counter is L0910, with the array form in its
+  from elements at the counter is L0927, with the array form in its
   help; a for-each over an array (or nested over its rows) or a counted
   loop that only totals, counts, keeps the largest or smallest, or folds
-  flags is L0911. Warnings in every build, never errors, and only for
+  flags is L0928. Warnings in every build, never errors, and only for
   loops whose array form gives the same results. Loops counted by a
   variable (`i := i + 1;`) are not read yet (LN-683). In the Advent of
   Code programs, 2015 day 18 and 2016 day 8 are flagged.

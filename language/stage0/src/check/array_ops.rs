@@ -152,7 +152,7 @@ impl Checker {
     pub(super) fn array_operation(&mut self, e: &Expr) {
         if !self.allowed(e) {
             self.err_help(
-                "L0880",
+                "L0920",
                 e.span,
                 format!(
                     "`{}` works on whole arrays, and an array operation is never a value by itself",
@@ -171,7 +171,7 @@ impl Checker {
                 if let (Some(a), Some(b)) = (self.array_rank_of(lhs), self.array_rank_of(rhs)) {
                     if a != b {
                         self.err_help(
-                            "L0882",
+                            "L0922",
                             e.span,
                             format!(
                                 "the arrays of `{}` have different shapes: {a} and {b} dimension(s)",
@@ -210,7 +210,7 @@ impl Checker {
         ) {
             let desc = self.describe(&t);
             self.err_help(
-                "L0881",
+                "L0921",
                 side.span,
                 format!("an array operator works on numbers, flags, and bit patterns, and this is a {desc}"),
                 "records and choices only compare whole, with `==` and `!=`",
@@ -223,7 +223,7 @@ impl Checker {
     fn plain_elements(&mut self, e: &Expr, t: &Ty) {
         if t.nullable {
             self.err_help(
-                "L0881",
+                "L0921",
                 e.span,
                 format!(
                     "{} may hold null, so it can't be worked on element by element",
@@ -242,7 +242,7 @@ impl Checker {
                 ..t.clone()
             });
             self.err_help(
-                "L0881",
+                "L0921",
                 e.span,
                 format!("an array operator works on numbers, flags, and bit patterns, and {} holds a {desc}", self.show(e)),
                 "records and choices only compare whole, with `==` and `!=`; `.count_of(v)`, `.all_of(v)`, and `.any_of(v)` compare each element",
@@ -287,7 +287,7 @@ impl Checker {
             if t.kind != Kind::Unknown {
                 let desc = self.describe(&t);
                 self.err_help(
-                    "L0885",
+                    "L0925",
                     method.span,
                     format!(
                         "`{}` works on an array, and `{}` is a {desc}",
@@ -327,7 +327,7 @@ impl Checker {
         let t = self.ty_of(receiver, true);
         if t.nullable {
             self.err_help(
-                "L0881",
+                "L0921",
                 receiver.span,
                 format!(
                     "{} may hold null, so it can't be reduced",
@@ -343,7 +343,7 @@ impl Checker {
             if matches!(t.kind, Kind::Collection(..) | Kind::Outcome(_)) {
                 let desc = self.describe(&t);
                 self.err_help(
-                    "L0885",
+                    "L0925",
                     method.span,
                     format!(
                         "`{}` compares each element, and these elements are a {desc}",
@@ -369,7 +369,7 @@ impl Checker {
         ) {
             let desc = self.describe(&Ty { dims: Some(0), ..t });
             self.err_help(
-                "L0885",
+                "L0925",
                 method.span,
                 format!(
                     "`{}` works on whole numbers, and these elements are a {desc}",
@@ -388,7 +388,7 @@ impl Checker {
         self.array_source(receiver);
         let Some(first) = args.first() else {
             self.err_help(
-                "L0886",
+                "L0926",
                 e.span,
                 "`each` takes the name of the function to apply to every element",
                 "write `readings__volts_i.each(clamped__volts_i)`, or with more arguments, passed unchanged to every call, `readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I)`",
@@ -398,7 +398,7 @@ impl Checker {
         let rest = &args[1..];
         let ExprKind::Name(f) = &first.kind else {
             self.err_help(
-                "L0886",
+                "L0926",
                 first.span,
                 "`each` takes a function's name, not a value or a call",
                 "write the name alone, `x.each(clamped__volts_i)`: `each` calls it with every element",
@@ -432,7 +432,7 @@ impl Checker {
         };
         if let Some(msg) = problem {
             self.err_help(
-                "L0886",
+                "L0926",
                 f.span,
                 msg,
                 "declare a function of one element, with any more parameters after it: `function clamped__volts_i(v__volts_i range ..., limit__volts_i range ...) range ... { ... }`",
@@ -445,7 +445,7 @@ impl Checker {
             .push((f.norm.clone(), f.span));
         if sym.arity != args.len() {
             self.err_help(
-                "L0886",
+                "L0926",
                 e.span,
                 format!(
                     "`{}` takes {} argument(s), so `each` passes it each element and {} more, but {} were given",
@@ -463,7 +463,7 @@ impl Checker {
         };
         if pty.dims.is_some_and(|d| d > 0) {
             self.err_help(
-                "L0886",
+                "L0926",
                 f.span,
                 format!(
                     "the first parameter of `{}`, `{pname}`, is an array; `each` passes it one element",
@@ -527,7 +527,7 @@ impl Checker {
         match want.dims {
             Some(d) if d != rank && d != usize::MAX && want.kind != Kind::Unknown => {
                 self.err_help(
-                    "L0882",
+                    "L0922",
                     value.span,
                     format!("`{what}` has {d} dimension(s), and this array operation gives {rank}"),
                     "an array operation is stored into an array or a view of its own shape",
@@ -566,8 +566,8 @@ impl Checker {
     /// make the result depend on the order the elements are visited, which
     /// a reader can't see. A source is the target itself (the same view,
     /// element by element), or apart from it in some dimension, which the
-    /// constants show; any other is refused (L0883). A single value that
-    /// reads the target's array is refused too (L0884): read element by
+    /// constants show; any other is refused (L0923). A single value that
+    /// reads the target's array is refused too (L0924): read element by
     /// element, it would see elements already written.
     fn overlap(&mut self, target: &Expr, value: &Expr) {
         let Some(root) = root_name(target).cloned() else {
@@ -582,7 +582,7 @@ impl Checker {
         for s in singles {
             if reads_elements(s, &root.norm) {
                 self.err_help(
-                    "L0884",
+                    "L0924",
                     s.span,
                     format!(
                         "`{}` reads `{}`, which this array operation writes",
@@ -616,7 +616,7 @@ impl Checker {
     fn overlap_error(&mut self, target: &Expr, source: &Expr) {
         let show = crate::units::show;
         self.err_help(
-            "L0883",
+            "L0923",
             source.span,
             format!(
                 "`{}` reads the array `{}` writes, at another place, so the result would depend on the order of the elements",

@@ -5353,9 +5353,9 @@ c
             assert_eq!(run(&src).unwrap_err(), vec![code], "{src}");
         }
         // A row plus a number is an array operation, which is no argument
-        // (L0880, LN-590); a dimension the array lacks is L0634 (R56).
+        // (L0920, LN-590); a dimension the array lacks is L0634 (R56).
         let src = main_with("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    write_output(g__count_i[x: first + 1, y: all] + 1);\n    write_output(g__count_i[x: first + 1, y: first + 1, z: first]);\n    write_output(\"\\n\");\n");
-        assert_eq!(codes(&src), vec!["L0880", "L0634"]);
+        assert_eq!(codes(&src), vec!["L0920", "L0634"]);
     }
 
     #[test]

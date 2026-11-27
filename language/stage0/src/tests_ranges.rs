@@ -206,10 +206,10 @@ procedure main(void) {
 
 #[test]
 fn ranges_are_calculated_from_every_store() {
-    // The for-each that totals a row is one reduction (L0911, LN-598).
+    // The for-each that totals a row is one reduction (L0928, LN-598).
     assert_eq!(
         codes(CALCULATED),
-        vec!["L0911"],
+        vec!["L0928"],
         "{:?}",
         messages(CALCULATED)
     );
@@ -243,11 +243,11 @@ fn ranges_are_calculated_from_every_store() {
 #[test]
 fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
     let unbounded = "function total__count_i(values__count_i[] range 0 to 9) range 0 to 1000 {\n    variable sum__count_i range ? := 0;\n    start context_each for v__count_i in values__count_i {\n        sum__count_i := sum__count_i + v__count_i;\n        restart context_each;\n    } end context_each\n    return sum__count_i;\n}\n";
-    // The loop is a sum (L0911, LN-598), whose range is calculated.
+    // The loop is a sum (L0928, LN-598), whose range is calculated.
     let d: Vec<_> = crate::front_end_with(unbounded, &types())
         .1
         .into_iter()
-        .filter(|d| d.code != "L0911")
+        .filter(|d| d.code != "L0928")
         .collect();
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0723");

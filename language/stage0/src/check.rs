@@ -2938,7 +2938,7 @@ impl Checker {
             (Init::Expr(e), Some(_)) if self.array_op_rank(e).is_some() => {
                 if self.scopes.is_empty() {
                     self.err_help(
-                        "L0880",
+                        "L0920",
                         e.span,
                         format!("`{what}` is declared outside any procedure, and an array operation runs inside one"),
                         "declare it with a list or a fill, and assign the operation in a procedure; or reduce it to one value",
@@ -2949,7 +2949,7 @@ impl Checker {
                 let rank = self.array_op_rank(e).expect("checked");
                 if rank != sizes.len() {
                     self.err_help(
-                        "L0882",
+                        "L0922",
                         e.span,
                         format!(
                             "`{what}` has {} dimension(s), and this array operation gives {rank}",
