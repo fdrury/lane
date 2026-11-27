@@ -5144,21 +5144,23 @@ procedure exit with success by default. Suggested fix: once the bakery
 names each start (R45), drop the convention, so a start that can't fail
 is a plain `procedure name(void)`, which R122 already allows.
 
-#### LN-708: Native fannkuch-redux is 16 times faster than the VM, but slow
+#### LN-708: Native fannkuch-redux is 40 times faster than the VM, but 4 to 5 times slower than C and Rust
 - Status: open
-- Source: showcase pack 1 (`benchmarks-game`)
+- Source: showcase pack 1 (`benchmarks-game`); `projects/examples/COMPARISON.md`
 - Rules: R86, R100; notes 13.7
 
-fannkuch-redux for 10 elements (3.6 million permutations) takes 4.7 s
-natively and 77 s on the VM (release build). The listing keeps only 13
-checks (9 of them bounds checks in the inner loops), so the time is the
-code itself: about 1.3 µs per permutation, where the benchmark's C and
-Rust programs are generally reported at tens of nanoseconds (not
-measured here). The native back end compiles stack-machine templates
+fannkuch-redux for 10 elements (3.6 million permutations), release
+build, minimum of 5 runs: 0.83 s natively (Linux program; 0.90 s as a
+Windows .exe), 34 s on the VM, 0.19 s for the same algorithm in C
+(`gcc -O2`) and 0.17 s in Rust (`rustc -O`, bounds checks on). At 11
+elements: 11.0 s, 2.3 s and 2.0 s. That is about 230 ns per permutation
+against 50 ns. The listing keeps only 13 checks (9 of them bounds checks
+in the inner loops), and Rust keeps its bounds checks too, so the gap is
+the code itself. The native back end compiles stack-machine templates
 with values in memory. Suggested fix: keep loop counters and array
 bases in registers, which the benchmark loops (short, with small
-arrays) would show first; rerun this program at 10 and 12 elements as
-the measure.
+arrays) would show first; rerun `projects/examples/comparison/` at 10
+and 11 elements as the measure.
 
 #### LN-709: Reacting to a pair of choices needs nested `on`s
 - Status: open
@@ -5181,6 +5183,67 @@ member tuples and every tuple covered exactly once, with a member list
 allowed in each position and no wildcard (`(CARS_GREEN, CARS_AMBER,
 WALK, WALK_ENDING, ALL_RED) LAMP_FAULT { ... }`), so adding a member
 still fails to compile until it is handled.
+
+---
+
+## Showcase comparison
+
+Found while measuring the showcase programs against C, Rust and Ada
+(`projects/examples/COMPARISON.md`). LN-708 holds the fannkuch figures.
+
+#### LN-750: A bit-by-bit CRC-32 is 11 times slower than C and 30 times slower than Rust
+- Status: open
+- Source: showcase comparison (`ring-buffer-crc`, scratch `comparison/lane_crc10mb`)
+- Rules: R86; related LN-708
+
+CRC-32 of 10 MB, a byte at a time and a bit at a time as `crc.lane`
+does it: 0.97 s natively (Linux program), 19 s on the VM, 0.089 s in C
+(`gcc -O2`) and 0.030 s in Rust (`rustc -O`, which unrolls the 8 steps
+and includes about 20 ms of process start). That is about 12 ns for
+each of the 80 million bit steps, where C takes about 1.1 ns: a step is
+a compare, a shift and an xor, but each one also pays for the
+`context_bit` and `context_bits.restarts()` bookkeeping and the call
+per byte. Suggested fix: the same register allocation as LN-708, and
+treat a short counted `restarts()` loop with a constant limit as a
+known count, so the counter is kept in a register and the loop can be
+unrolled.
+
+#### LN-751: Lane solutions run 1.3 to 2.2 times longer than C and Rust, and much longer for the shortest tasks
+- Status: open
+- Source: showcase comparison (`rosetta-code`, `project-euler`)
+- Rules: R5, R97, R105, R108; related LN-043, LN-705, LN-707
+
+Non-blank, non-comment lines for the 10 Project Euler problems: Lane
+190, C 99, Rust 86. For the 12 Rosetta tasks: Lane 322, C 242, Rust 237,
+Ada 386 (the first entries on the site, which differ in what they do).
+The extra lines come from: a counted loop that takes `start`, a
+`restarts()` test, `restart` and `end` (4 lines where C's `for` takes
+1); declarations first in every block (R97, L0627), which forces a
+nested context before a late constant (needed in the CRC scratch
+program); `leave` in every branch of a `start ... if/else`; the
+explicit stack for Hanoi, with no recursion (R5): 44 lines against 10
+to 16; and ranges on every variable and parameter (which C and Rust
+leave out, and which are the point). Lane is shorter than C and Ada for
+binary search (22 against 49), because its `on null` and ranges take
+the place of an error return and a test. Suggested fix: not a change to
+the rules; a library of the idioms in the Rosetta tasks (`sum of`, a
+counted loop over a range) would give the most, and LN-707 removes 8
+lines of recipe from every program that cannot fail.
+
+#### LN-752: The VM is 180 times slower than C on fannkuch-redux
+- Status: open
+- Source: showcase comparison (`benchmarks-game`)
+- Rules: R86, R100; related LN-708
+
+`lane run` of fannkuch-redux for 10 elements takes 34 s (minimum of 5;
+every run 34 to 36 s), against 0.83 s natively and 0.19 s in C. At 11
+elements the VM would take about 8 minutes, so it was not run. The VM
+is the check engine and the oracle (R100), so correctness is what
+matters, but the first run of an Advent of Code day goes through it, and
+a day that takes a second in C takes minutes there. Suggested fix: run
+`lane run` through the native back end when the program uses nothing
+the VM alone offers (the differential tests already compare the two),
+or make the VM's dispatch cheaper; decide which after LN-708.
 
 ---
 
