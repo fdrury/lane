@@ -3257,6 +3257,11 @@ fn showcase_programs_print_their_expected_output() {
         "rosetta_code",
         "rosetta_code__rosetta_code_status",
     );
+    showcase(
+        "benchmarks-game",
+        "benchmarks_game",
+        "benchmarks_game__benchmarks_game_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
