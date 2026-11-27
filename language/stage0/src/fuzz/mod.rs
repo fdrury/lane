@@ -385,8 +385,16 @@ fn the_generator_writes_bit_encodings() {
             .filter(|p| p.render().contains(text) || p.recipe.contains(text))
             .count()
     };
-    assert!(with("decoded(encoded(") >= 5, "{}", with("decoded(encoded("));
-    assert!(with("to_count(encoded(") >= 5, "{}", with("to_count(encoded("));
+    assert!(
+        with("decoded(encoded(") >= 5,
+        "{}",
+        with("decoded(encoded(")
+    );
+    assert!(
+        with("to_count(encoded(") >= 2,
+        "{}",
+        with("to_count(encoded(")
+    );
     for pair in [
         "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST",
         "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_MOST",

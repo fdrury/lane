@@ -1894,6 +1894,14 @@ impl Gen {
             Ty::Rec(ri) => {
                 let ri = *ri;
                 let fields = self.recs[ri].fields.clone();
+                // A `wire` record, sent through its encoding and back.
+                if let Some(round_trip) = self.wire_round_trip(ri) {
+                    return Some(S::Assign {
+                        id,
+                        place,
+                        value: round_trip,
+                    });
+                }
                 if self.rng.chance(60) {
                     let (f, ft) = self.rng.pick(&fields).clone();
                     let v = self.value_of(&ft, 2)?;
@@ -2150,7 +2158,14 @@ impl Gen {
                 }
             }
             81..=85 if !self.recs.is_empty() => {
-                let ri = self.rng.below(self.recs.len() as u64) as usize;
+                let mut ri = self.rng.below(self.recs.len() as u64) as usize;
+                // A program with a `wire` record declares it more often, to
+                // send its values through `encoded` and `decoded`.
+                if let Some(w) = self.wire {
+                    if self.rng.chance(50) {
+                        ri = w;
+                    }
+                }
                 let name = format!("r{n}__{}", self.recs[ri].unit);
                 let init = match self.wire_round_trip(ri) {
                     Some(init) => init,
@@ -3107,7 +3122,11 @@ impl Gen {
             }
             let w = 1 + rng.below(20) as u32;
             let signed = rng.chance(40);
-            let offset = if rng.chance(25) { rng.between(-5, 5) } else { 0 };
+            let offset = if rng.chance(25) {
+                rng.between(-5, 5)
+            } else {
+                0
+            };
             let (lo, hi) = if signed {
                 (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
             } else {
@@ -3158,26 +3177,18 @@ impl Gen {
         out
     }
 
-    /// A value of the `wire` record to encode: a variable of it, or a
-    /// record literal (one field per line).
+    /// A variable of the `wire` record to encode. (A record literal
+    /// written inside the call would be text the repairs can't reach.)
     fn wire_value(&mut self, ri: usize) -> Option<E> {
         let same: Vec<String> = self
             .vars()
             .filter(|(_, _, v)| v.ty == Ty::Rec(ri))
             .map(|(_, _, v)| v.name.clone())
             .collect();
-        if !same.is_empty() && self.rng.chance(60) {
-            return Some(E::raw(self.rng.pick(&same).clone()));
-        }
-        let Some(Init::Rec(name, fields)) = self.record_value(ri) else {
+        if same.is_empty() {
             return None;
-        };
-        let mut text = format!("{name} {{\n");
-        for (f, e) in fields {
-            let _ = writeln!(text, "            {f} := {},", e.render());
         }
-        text.push_str("        }");
-        Some(E::raw(text))
+        Some(E::raw(self.rng.pick(&same).clone()))
     }
 
     /// A value of the `wire` record, sent through its encoding and back:
@@ -3200,10 +3211,10 @@ impl Gen {
     /// wire)[first])` or `[last]`.
     fn wire_byte(&mut self) -> Option<E> {
         let ri = self.wire?;
-        if !self.rng.chance(25) {
+        let from = self.wire_value(ri)?;
+        if !self.rng.chance(50) {
             return None;
         }
-        let from = self.wire_value(ri)?;
         let pos = if self.rng.chance(50) {
             Pos::First(None)
         } else {
