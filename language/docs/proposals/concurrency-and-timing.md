@@ -11,7 +11,7 @@ contracts), LN-024 (calibration), LN-026 (atomic access), LN-035
 (hardware access), LN-071 (DMA addresses), and LN-318 (Steelman and
 Ravenscar gaps).
 
-Rules used throughout: R5 (static memory, no recursion), R22 (ranges),
+Rules used throughout: R5 (static memory, recursion only bounded), R22 (ranges),
 R25 and R101 (units, readings), R37 (functions are pure; procedures have
 effects and may give one result), R38 (outcomes), R45 (entry points),
 R53 (no program-wide globals), R62 (DMA buffers), R82 (nullable values),
@@ -803,8 +803,9 @@ without annotations beyond what LN-012 already requires:
 - `-- decreases e;` bounds a loop by the upper end of `e`'s range;
 - a collection method costs at most its capacity (a sorted insert is
   O(n), design notes 10.5);
-- there is no recursion (R5), no function values (R69), and no dynamic
-  dispatch, so the call graph is fixed.
+- recursion runs at most its stated depth (R5, design notes 6.1b), and
+  there are no function values (R69) and no dynamic dispatch, so the
+  call graph is fixed.
 
 A task that takes at most four frames from a channel each release:
 ```

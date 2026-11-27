@@ -63,7 +63,8 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
 | Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
-| **Total** | | **193** | **58** | **92** | **156** | **7** | **506** |
+| Bounded recursion | 770-777 | 5 | 2 | 0 | 1 | 0 | 8 |
+| **Total** | | **198** | **60** | **90** | **159** | **7** | **514** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -731,12 +732,13 @@ Division that can leave a remainder names its rounding, as a conversion
 does. To be built.
 
 #### LN-065: Bounded recursion syntax
-- Status: decided (owner, 2026-11-25, and LN-550): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known. The lines are read and checked (33bffa6) and refused while R5 forbids recursion (L0912); native frames per call come first
+- Status: fixed (COMMIT_FEAT): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known (owner, 2026-11-25, and LN-550). Built on the VM and natively, with a frame per call: checked when compiling (L0619, L0940, L0941, L0912), when a development build runs (L1040, L1041), and proved for a proven build (L0917); the stack counts `N + 1` frames of the cycle (design notes 6.1b). Follow-ups LN-770 to LN-777
 - Source: notes OQ 0a, 0d; showcase pack 1
 - Rules: R5
 
 A contract-style line such as `recursion at most 64;`, with a measure
-that decreases, settled together with `requires` and `ensures`.
+that decreases, settled together with `requires` and `ensures`. Settled
+as `-- recursion <= N;` (LN-550).
 
 #### LN-066: Bounded fractions (`_r`)
 - Status: decided (owner, 2026-11-26): build bounded fractions (`_r`)
@@ -2296,7 +2298,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5, R16
 
-Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
+Lane has no unbounded recursion (only to a stated depth, LN-065), no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 #### LN-206: Formal-methods lines set apart from code
 - Status: fixed (33bffa6, 43de500): proof lines start with `-- ` first on a line and end at `;`, each line they go on to starting with `-- ` too; `-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, `-- recursion <= N;`, and `-- derives x from (a, b);` are lexed, parsed, and checked by every pass, and a development build runs them on the VM and natively (design notes 12.1; grammar.md 4.2, 4.3). Decided by the owner, 2026-11-21
@@ -3154,7 +3156,7 @@ written. Recommended: (a). With no `assume`, (c) leaves running sums
 unprovable.
 
 #### LN-550: The recursion line
-- Status: decided (owner, 2026-11-26): (a) `-- recursion <= N;`. Read and checked (33bffa6); refused while R5 stands (L0912)
+- Status: fixed (COMMIT_FEAT): (a) `-- recursion <= N;`, decided by the owner, 2026-11-26; built with recursion (LN-065)
 - Source: [proposal](proposals/prover.md) 4.5; related LN-065
 - Rules: R5
 
@@ -4861,7 +4863,7 @@ patterns, found a condition"); two local flag constants do get L0834.
 L0834 on the operands' types, so every `xor` of flags is caught.
 
 #### LN-456: Recursive grammars become hand-written stack machines
-- Status: open
+- Status: open: bounded recursion is built (LN-065), so `expr` and `test` could now recurse with a stated depth; they aren't rewritten yet
 - Source: coreutils fourth chunk (`expr`, `test`); showcase pack 1
 - Rules: R5; notes 6.1b
 
@@ -5089,11 +5091,11 @@ crossing's timer and binary search write the three ways as `if`, `else
 if`, `else`), a user function's result copying a whole record
 (LN-400: each byte pushed copies the ring buffer), a constant clashing
 with a function in another case (LN-402: `HEX_DIGITS__TEXT` against
-`hex_digits__text`, `GCD__COUNT_I` against `gcd__count_i`), recursion
-turned into explicit stacks (LN-065, LN-456: Hanoi and Ackermann), and
+`hex_digits__text`, `GCD__COUNT_I` against `gcd__count_i`), and
 bit patterns and choices needing a format in a hole (LN-237, LN-459:
 the CRC program writes its own hex digits, the crossing its own name
-tables).
+tables). Hanoi and Ackermann kept explicit stacks until bounded
+recursion was built (LN-065); they recurse now.
 
 #### LN-700: A choice's members can't be walked through or counted
 - Status: open
@@ -5320,21 +5322,19 @@ treat a short counted `restarts()` loop with a constant limit as a
 known count, so the counter is kept in a register and the loop can be
 unrolled.
 
-#### LN-751: Lane solutions run 1.3 to 2.2 times longer than C and Rust, and much longer for the shortest tasks
+#### LN-751: Lane solutions run 1.1 to 2.2 times longer than C and Rust, and much longer for the shortest tasks
 - Status: open
 - Source: showcase comparison (`rosetta-code`, `project-euler`)
 - Rules: R5, R97, R105, R108; related LN-043, LN-705, LN-707
 
 Non-blank, non-comment lines for the 10 Project Euler problems: Lane
-190, C 99, Rust 86. For the 12 Rosetta tasks: Lane 322, C 242, Rust 237,
+190, C 99, Rust 86. For the 12 Rosetta tasks: Lane 277, C 242, Rust 237,
 Ada 386 (the first entries on the site, which differ in what they do).
 The extra lines come from: a counted loop that takes `start`, a
 `restarts()` test, `restart` and `end` (4 lines where C's `for` takes
 1); declarations first in every block (R97, L0627), which forces a
 nested context before a late constant (needed in the CRC scratch
-program); `leave` in every branch of a `start ... if/else`; the
-explicit stack for Hanoi, with no recursion (R5): 44 lines against 10
-to 16; and ranges on every variable and parameter (which C and Rust
+program); `leave` in every branch of a `start ... if/else`; and ranges on every variable and parameter (which C and Rust
 leave out, and which are the point). Lane is shorter than C and Ada for
 binary search (22 against 49), because its `on null` and ranges take
 the place of an error return and a test. Suggested fix: not a change to
@@ -5682,6 +5682,111 @@ examples, as many public AoC repositories do); replace them with invented
 inputs whose answers are worked out by hand; or move the tests that need
 them to `lane-advent-of-code`. History keeps them either way unless the
 mirror is filtered (`git filter-repo --replace-text`).
+
+---
+
+## Bounded recursion
+
+Found while building bounded recursion (LN-065, LN-550), 2026-11-27.
+
+#### LN-770: A `!=` guard doesn't narrow a range at its end
+- Status: open
+- Source: bounded recursion, 2026-11-27
+- Rules: R22, R98; related LN-065
+
+After `return 1 if n__count_i == 0;`, `n__count_i` in 0 to 20 is still
+0 to 20 to the ranges, so the recursive call's `n__count_i - 1` keeps a
+range check (L1020) that a proven build refuses (L0853). Writing the
+guard as `n__count_i < 1` narrows it. Suggested fix: a `!=` fact that
+equals an end of the interval moves that end by one (Frama-C's Eva and
+SPARK's flow both narrow so); Rel today has no `!=`.
+
+#### LN-771: Native code doesn't compile a recursive function that returns an array or a collection
+- Status: open
+- Source: bounded recursion, 2026-11-27
+- Rules: R5, R109; related LN-065
+
+A recursive call needs its result's type before the routine is
+compiled; native code takes it from the name (a record or nullable
+value) or the static type (a single value). An array or collection
+result is sized from the routine's `return`s, so the build stops with
+L0701 and the program runs on the VM only. Suggested fix: size the
+result from its declaration (`sizes.rs`) before compiling the body.
+
+#### LN-772: A loop's `-- decreases` wasn't compiled natively
+- Status: fixed (COMMIT_FIX)
+- Source: bounded recursion, 2026-11-27
+- Rules: R77; related LN-012
+
+A loop's measure keeps its value as the pass starts in a slot of its
+own (an IR `Set`), which native code refused as an internal store
+(L0701), so a program with a loop measure ran on the VM only. Native
+code now keeps the slot in the frame, and the measure tests agree on
+both engines.
+
+#### LN-773: A measure is one whole number; Ackermann needs a pair
+- Status: decision needed
+- Source: bounded recursion, 2026-11-27; showcase pack 1 (`rosetta-code`)
+- Rules: R5; related LN-065, LN-550
+
+Ackermann's calls make `(m, n)` smaller in order: `m` falls, or `m`
+stays and `n` falls. With one number, the showcase writes
+`m * (VALUE_LIMIT + 1) + n`, which is right only because `n` is
+bounded, and needs a constant to say so. Options: (a) keep one number;
+(b) a list compared in order, `-- decreases m__count_i, n__count_i;`,
+as SPARK's `Subprogram_Variant` and Dafny's `decreases` allow; C and
+Rust have neither. Recommended: (b), when a second real case appears.
+
+#### LN-774: A cycle's depth must cover the measure's largest start, far above the real depth
+- Status: decision needed
+- Source: bounded recursion, 2026-11-27; showcase pack 1 (`rosetta-code`)
+- Rules: R5; related LN-065, LN-773
+
+A proven build shows the depth from the measure: a chain whose measure
+shrinks and stays at least 0 is no longer than its largest start. For
+Ackermann that is 4,003, while the calls nest at most 126 deep for the
+table it prints, so the stack reserves 4,004 frames, about 30 times
+what it uses. Options: (a) keep the rule; (b) let a smaller stated depth
+stand where the prover shows it another way (the measure falling by
+more than 1 per call, or the arguments' ranges at the calls); (c) keep
+the run-time depth check (L1041) in a proven build for such cycles.
+Recommended: (a) now, (b) with the decision procedure (prover phase 3).
+
+#### LN-775: The flow of a recursive routine isn't found by a fixed point
+- Status: open
+- Source: bounded recursion, 2026-11-27
+- Rules: R27; related LN-543, LN-065
+
+`flow.rs` derives a routine's flow by walking its body, and a call of a
+routine it is already walking (a recursive call) takes that routine's
+written `-- derives` line, or every argument when there is none. That
+is safe, but can say a result depends on a parameter it doesn't, so a
+written `-- derives` line that leaves it out is refused (L0914).
+Suggested fix: iterate the cycle's flows to a fixed point, as SPARK's
+flow analysis does for mutually recursive subprograms.
+
+#### LN-776: A recursion deeper than its depth is reported at the measure
+- Status: open
+- Source: bounded recursion, 2026-11-27
+- Rules: R5; related LN-065
+
+L1041 points at the `-- decreases` line, where the routine's entry
+check is, not at `-- recursion <= N;`, which it is about (the message
+names the depth). Suggested fix: give each failure of `RecursionEnter`
+its own position.
+
+#### LN-777: `argument(k)` in a recursive routine isn't compiled natively
+- Status: open
+- Source: bounded recursion, 2026-11-27
+- Rules: R5, R84; related LN-065
+
+Native code copies `argument(k)` into one buffer per call site in
+static memory, which is safe only while the call site can't run again
+before its view is read. In a recursive routine a recursive call can,
+so native code refuses it (L0701) and the program runs on the VM.
+Suggested fix: a buffer per call in the frame, sized by the longest
+argument (a bound the bakery would state), or a copy into the caller's
+storage.
 
 ---
 

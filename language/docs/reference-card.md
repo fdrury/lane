@@ -287,7 +287,7 @@ procedure control(input__text[], height__metres_f) {
 - Guards: `leave context_x if c;`, `restart context_x if c;`, `return if c;`,
   `return v if c;`. An `else if` chain ends in `else` (L0211); an `else` that only exits
   says why in a comment (L0210). `context_x.restarts()` counts passes from 0 (the index in
-  a `for`), so `N` passes is `if context_x.restarts() < N`. No recursion: use a queue.
+  a `for`), so `N` passes is `if context_x.restarts() < N`. Recursion needs a bound (below).
 - A nullable value is used only where it is known present (L0815): in the `not null`
   branch of `on`, in `if x is not null`, or after a guard such as `return if x is null;`
   (`legs.lane`). Test `x is null` or `x is not null`, never `== null`. Null has no default.
@@ -337,7 +337,10 @@ function moved__point(At__Point, facing__heading) {
 - Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__flag[x:, y:]`.
   Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
 - `x.f(a)` means `f(x, a)`: `Here__Point := Here__Point.moved__point(NORTH__HEADING);`.
-  There is no statement `x.f(a);` (L0809). No overloading, recursion, or lambdas.
+  There is no statement `x.f(a);` (L0809). No overloading or lambdas.
+- A routine may recurse, directly or through others, with `-- recursion <= N;` (at most
+  `N` calls below the first, one depth per cycle) and `-- decreases e;` (at least 0,
+  smaller at each recursive call) after its signature (L0619, L0940).
 - A record literal names every field once, one per line (section 3). Fields are read and
   assigned with `.`; `==` and `!=` compare records field by field.
 

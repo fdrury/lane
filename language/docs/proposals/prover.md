@@ -23,8 +23,8 @@ obligations only), LN-206 (proof lines start with `-- `), LN-221 and
 LN-280 to LN-284 (what keeps checks today), and LN-359 (the shape of
 `ranges.rs`).
 
-Rules used throughout: R5 (no recursion, today), R22 and R98 (ranges),
-R27 (one meaning per keyword), R37 (functions are pure; parameters are
+Rules used throughout: R5 (recursion only bounded, design notes 6.1b),
+R22 and R98 (ranges), R27 (one meaning per keyword), R37 (functions are pure; parameters are
 read-only), R38 (outcomes), R53 (no program-wide globals), R58
 (`.length`), R66 (a function's name stands for its result), R81 (`on`),
 R88 (sets and maps are sorted), R93 (reserved words), R97 and R112
@@ -92,7 +92,7 @@ alone (modular proof, as SPARK does):
 | A postcondition | `-- ensures c;` | at the return | checked at run time (L1014) |
 | A loop ends | `-- decreases e;` | at each `restart`: `e` was at least 0 and is now smaller | not checked |
 | A loop invariant | `-- invariant c;` in a loop | at the first pass and after each `restart` | not written |
-| Recursion depth | `-- recursion <= N;` with `-- decreases e;` | at each recursive call | recursion is refused (R5) |
+| Recursion depth | `-- recursion <= N;` with `-- decreases e;` | at entry, at each recursive call, and the depth once per cycle | checked at run time (L1040, L1041); proved by the ranges for a proven build (L0917) |
 | No run-time error | nothing: implied by every operation | at each operation | intervals (5.2a) |
 | A predicate on a value | `-- invariant c;` after a declaration | at every store | not written |
 | Information flow | `-- derives x from (a, b);` | over the whole body | derived and checked (phase 1) |
@@ -124,10 +124,13 @@ construction (design notes 6.1a). Whether they need the line too is
 LN-548.
 
 **Recursion depth.** LN-065 allows recursion with a stated maximum
-depth, so the stack stays known. The prover shows that each recursive
-call makes a measure smaller and keeps it at least 0. The measure's
-range at entry bounds the depth, and the stated depth must be at least
-that. The stack is then the depth times the frame.
+depth, so the stack stays known. The prover shows that the measure is
+at least 0 at entry and that each recursive call makes it smaller. The
+measure's range at entry bounds the depth, and the stated depth must be
+at least that. The stack is then the depth plus one, times the frame.
+Built in stage 0 (design notes 6.1b): the ranges prove the three
+obligations, writing the caller's measure less the callee's as a sum so
+equal terms cancel.
 
 ### 1.3 Predicates, and what a type already covers
 
@@ -588,12 +591,14 @@ function value__count_i(line__text, at__count_i range 0 .. 4_095,
   below the first. The stated depth, 32, must be at least that.
 - The stack is 33 frames of this function, which the stack report (F08)
   adds up.
-- Functions that call each other in a cycle share one stated depth and
-  one measure, written on each.
-- Recursion needs native code with a frame per call. That work is
-  outside this proposal, and R5 changes (section 7).
+- Functions that call each other in a cycle share one stated depth,
+  written on each, and each has a measure in its own parameters; a call
+  compares the callee's measure, with the arguments put in, against the
+  caller's.
+- Native code has a frame per call, and sizes the stack from the depth
+  (design notes 6.1b).
 
-Proposed here: `-- recursion <= N;` (LN-550).
+Decided and built: `-- recursion <= N;` (LN-550).
 
 ### 4.6 Information flow: `-- derives`
 
@@ -755,7 +760,8 @@ A development build runs every `-- requires`, `-- ensures`, and
 `-- invariant` (on loops and values) as a run-time check, as stage 0
 runs contracts today (L1013, L1014). A failure stops the program with
 the line's text. `-- decreases` is checked at each `restart`, and
-`-- recursion` at each call. `-- derives` has no run-time form. The
+`-- recursion` (with the routine's measure) as each routine of a cycle
+is called (L1040, L1041). `-- derives` has no run-time form. The
 audit (`--audit-checks`) also runs every proof line the prover proved,
 and reports a failure of one as a soundness failure (L1090). A proven
 build has none of this code (LN-150).
@@ -979,7 +985,7 @@ between two values (LN-281, LN-282) or validation of an outside value
 | The decision procedure: exact big whole numbers, simplex with branch-and-bound and cuts, congruence closure, arrays, the case search, step limits, and proof output (option (b)) | 14 to 22 hours | 35 to 55 million |
 | Verification conditions from the IR; `-- ensures`, `-- invariant` in loops, room in a collection (LN-032) | 8 to 12 hours | 20 to 30 million |
 | Predicates: `-- invariant` on declarations and records | 4 to 6 hours | 10 to 15 million |
-| `-- recursion` (proof side only; native frames are separate) | 2 to 3 hours | 5 to 8 million |
+| `-- recursion`: built ahead of this phase, with native frames per call (design notes 6.1b) | done | done |
 
 ### Phase 4: later
 
@@ -998,7 +1004,7 @@ tokens.
 ## 7. Effects on existing rules and findings
 
 - **R5**: recursion allowed with `-- recursion <= N;` and a measure
-  (LN-065), once native frames exist.
+  (LN-065); built (design notes 6.1b).
 - **R27**: unchanged: `derives ... from` takes a new word, `from`, so
   `on` keeps its one meaning (LN-543).
 - **R53**: module-level variables go, so `global` is never needed

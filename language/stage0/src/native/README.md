@@ -482,8 +482,17 @@ executable is the same with or without `--listing` (R34).
 
 ## Stack
 
-Lane has no recursion, so each function's stack need is exact: its frame
-plus the deepest of its callees (and the runtime routines). The PE stack
+Each function's stack need is exact: its frame plus the deepest of its
+callees (and the runtime routines). A recursive routine (R5, LN-065) is
+compiled once, with a frame per call like any other; the routines of
+its cycle need `N + 1` frames of the cycle's largest, where `N` is the
+stated depth (`-- recursion <= N;`), above the deepest any of them calls
+outside the cycle, since no more than `N` calls of it run below the
+first. A development build checks that as each call enters
+(`RecursionEnter`: the measure at least 0 and smaller than the
+caller's, L1040, and the calls running, L1041, kept in 16 bytes of
+static memory per cycle; RECURSION-EXIT puts them back before each
+return). A proven build proves it, with no code. The PE stack
 reserve and commit are set to the entry procedure's need plus 256 KiB for
 Windows, rounded up to 64 KiB; on Linux the same size is reserved in
 zeroed static memory, which the kernel maps lazily. The whole stack is committed up front, so no

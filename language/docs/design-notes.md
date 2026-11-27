@@ -77,8 +77,8 @@ and GNU coreutils rewritten in Lane, compared with GNU's, in
   quantities must be declared and is dimensionally checked.
 - **Every number has a declared range and accuracy.** Absence of runtime
   errors is proven at compile time.
-- **All memory is static.** No heap, no recursion, no program-wide
-  globals.
+- **All memory is static.** No heap, no unbounded recursion, no
+  program-wide globals.
 - **Nothing hidden.** No operator precedence, no untraceable optimisations,
   and no representation changes behind the programmer's back.
   Conversions between units, declared once in `.recipe` files, are the
@@ -105,7 +105,7 @@ meaning.
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
-| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
+| R5 | All memory is statically allocated. No heap. Recursion (direct or indirect) only with a stated depth and a measure, `-- recursion <= N;` and `-- decreases e;` on every routine of the cycle, so the stack stays known (LN-065, LN-550). | Decided; implemented (6.1b: checked when compiling, L0619, L0940, L0941; depth and measure checked when a development build runs, L1040, L1041, and proved in a proven build, L0917; the stack counts `N + 1` frames of the cycle); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -1619,8 +1619,61 @@ such as `count of x in values where x > 3` (R69). Lambdas need functions
 as values, and capturing variables needs hidden storage, which is hard to
 analyse statically. Users write ordinary functions.
 
-### 6.1b Problems that are usually recursive (no recursion, R5)
+### 6.1b Problems that are usually recursive (R5)
 
+- **Bounded recursion (LN-065, LN-550; built in stage 0, on the VM and
+  natively).** A routine may call itself, directly or through others,
+  when every routine of the cycle states its depth and a measure after
+  its signature:
+  ```lane
+  procedure move_tower(disks__count_i range 1 to 4, from__character,
+          to__character, via__character)
+  -- recursion <= HANOI_DISKS__COUNT_I;
+  -- decreases disks__count_i;
+  {
+      ...
+      move_tower(disks__count_i - 1, from__character, via__character, to__character);
+      ...
+  }
+  ```
+  `-- recursion <= N;` says at most `N` calls of the cycle run below the
+  first; `-- decreases e;` gives a whole number at least 0 that every
+  recursive call makes smaller. Routines that call each other share one
+  depth, written on each (L0941), and each has its own measure, in its
+  own parameters; a call compares the callee's measure with the
+  caller's. Without both lines a cycle is refused (L0619, L0940); lines
+  on a routine that doesn't recurse are too (L0912). The depth is a
+  constant (L0908).
+  - **A development build** checks, as each routine of a cycle is
+    called, that its measure is at least 0 and, when a routine of its
+    cycle called it, smaller than that caller's (L1040), and that no
+    more than `N` calls of the cycle run below the first (L1041), on the
+    VM and natively alike (the IR's `RecursionEnter`; the cycle's state
+    is two numbers in static memory, put back as each call returns).
+  - **A proven build** has none of that code and proves it instead
+    (L0917, 12.1): the measure at least 0 from the parameters' declared
+    ranges and the `-- requires` lines; smaller at each recursive call,
+    by writing the caller's measure less the callee's (with the
+    arguments put in) as a sum, where equal terms cancel and the rest is
+    bounded by what is known at the call (`n__count_i` less
+    `n__count_i - 1` is 1); and the depth at least the largest value a
+    measure of the cycle can start at. A chain of calls whose measures
+    shrink and stay at least 0 can't be longer than that largest start,
+    so the stack holds.
+  - **The stack** is `N + 1` frames of the cycle's largest frame, above
+    the deepest its routines call outside it (13.2, `lane build`'s
+    stack report and the target's `stack__kibibytes`, L0888).
+  - **Compared.** SPARK allows recursion and proves termination with a
+    `Subprogram_Variant` (a list of expressions, compared in order), but
+    leaves the stack to a separate tool (GNATstack); Lane states the
+    depth where the stack report reads it. MISRA C:2012 rule 17.2 and
+    the JSF C++ rules (rule 119) forbid recursion outright, so a C
+    program keeps an explicit stack. Ada's Ravenscar profile restricts
+    tasking only, and recursion stays allowed and unbounded unless a
+    project adds Annex H's `No_Recursion` restriction. Lane takes
+    SPARK's variant, one whole number for now (LN-773), and adds the
+    depth, so the bound MISRA and JSF want is there without banning the
+    recursive form.
 - **Explicit stack:** depth-first search, flood fill, tree walks, and
   backtracking use a queue as a stack (`q := q.add(x);`, then `last()`
   and `q := q.without_last();`, R92) and a loop. A mechanical transformation (AoC 2015 day 7 does this).
@@ -1630,10 +1683,6 @@ analyse statically. Users write ordinary functions.
   recursive permutations.
 - **Filter/map/reduce** need no recursion at all: they are loops (a
   for-each with a condition).
-- **Option (open): bounded recursion.** Allow recursion with a declared
-  maximum depth that the prover must establish (a variant), so stack use
-  stays statically bounded (depth × frame). SPARK allows recursion;
-  MISRA and JSF forbid it.
 
 ### 6.2 Statements (R13, R19, R51)
 
@@ -1724,7 +1773,7 @@ procedure copied__cat_status(file__count_i range 0 to 9_223_372_036_854_775_807)
   procedures (L0504). Results can't be discarded silently (L0612);
   `null := f(...);` discards one on purpose (L0817 if the right side
   isn't a call that gives a result).
-- No overloading (R57) and no recursion (R5, L0619).
+- No overloading (R57), and recursion only bounded (R5, 6.1b).
 
 ### 7.2 Results and copies
 
@@ -2059,7 +2108,9 @@ Algorithms over different record types are written per type.
 ## 9. Memory (R5)
 
 - Every size and capacity is a compile-time constant. There is no heap.
-- No recursion, so the maximum stack depth is computed exactly.
+- The maximum stack depth is computed: each routine's frame along the
+  deepest chain of calls, and a recursive cycle at its stated depth,
+  `N + 1` frames of its largest (6.1b).
 - Every variable has a starting value. Text starts as spaces, arrays as
   their fill value.
 - The self-hosted compiler will have fixed capacities and report cleanly
@@ -2931,8 +2982,10 @@ Only reading the clock is built in. Timing budgets
   `-- ensures` at every `return`. A proven build has no code for proof
   lines and refuses each one not proved (L0909 at a call, L0917
   otherwise: loop lines and predicates wait for prover phases 2 and 3).
-  Recursion lines are read and checked, then refused (L0912), since R5
-  still forbids recursion. `lane flow` derives every routine's flow
+  A recursive routine's measure is checked as each routine of its cycle
+  is called (L1040), and its depth too (L1041); the ranges prove both
+  for a proven build, which refuses what they can't show (L0917, 6.1b).
+  `lane flow` derives every routine's flow
   (`flow.rs`): which parameters reach its result, by data or by
   control; a written `-- derives` line must list each (L0914), and one
   it lists but the result doesn't use is a warning (L0915). A proven
@@ -2973,8 +3026,10 @@ Only reading the clock is built in. Timing budgets
   guards, for-each over arrays and views, one- and two-dimensional
   arrays with anchored indices and views, records, choices with `on`,
   nullables with guards and `on`, bit patterns, text, functions and
-  procedures (a routine calls only routines made before it, so there is
-  no recursion), and `write_output` with holes. Every loop is bounded and
+  procedures (a routine calls only routines made before it, except
+  bounded recursion: a recursive function, a recursive procedure, or
+  two functions that call each other, each with its depth and measure,
+  6.1b), and `write_output` with holes. Every loop is bounded and
   the work is budgeted, so every program ends. Lane has no undefined
   behaviour and every run-time stop is a coded error, so the engines
   must agree exactly: each program runs on the VM, on the VM with
@@ -3201,7 +3256,8 @@ interference need abstract cache models or measurement.
   defaults (LN-671). Every array must fit in the target's memory, at 8
   bytes an element (L0871; LN-667 for records and the whole program), and
   `lane build` refuses a program whose computed stack doesn't fit
-  (L0888).
+  (L0888): every routine's frame along the deepest chain of calls, with
+  a recursive cycle counted at its stated depth (6.1b).
 - **Profiles (LN-524):** two only, development (the default) and proven
   (`--proven`, R115). A profile never changes what a program means, so
   there is no `profile` block. Cargo and Alire allow named profiles that
@@ -3416,7 +3472,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 
 `language/stage0` is Rust with zero dependencies:
 - **Front end and checker:** names, scopes, contexts, arms, terminators,
-  arrays, purity, recursion, and layout rules. The parser is recursive
+  arrays, purity, bounded recursion (6.1b), and layout rules. The parser is recursive
   descent and follows [grammar.md](grammar.md); `tests/grammar.rs` checks
   the grammar and parses every project file with a table-driven LL(1)
   parser built from it. After lowering, one pass (`typed.rs`) resolves
@@ -3466,7 +3522,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   writer making Linux system calls directly). The code generator and the
   operating-system-neutral runtime are shared; only the I/O, exit, and
   entry routines differ (`windows.rs`, `linux.rs`). On Linux the program
-  runs on its own stack in static memory, sized from the call graph.
+  runs on its own stack in static memory, sized from the call graph and
+  each recursive cycle's stated depth (6.1b).
   It compiles the shared IR, choosing a template for each tree of its
   instructions and reading every lowering decision from it (which checks
   are left out, copies, counters); machine types come from the IR's
@@ -3973,14 +4030,10 @@ design", to be addressed together):
 
 **Syntax and naming**
 
-0a. **Bounded recursion** (LN-065, LN-550): decided as proof lines,
-    `-- recursion <= MAX_DEPTH__COUNT_I;` with a `-- decreases e;`
-    measure, after the signature (12.1). The prover must show each
-    recursive call makes the measure smaller and keeps it at least 0;
-    stack use is depth × frame size. Mutually recursive functions all
-    declare it. Stage 0 reads and checks the lines, and refuses them
-    while R5 forbids recursion (L0912); native frames per call come
-    first.
+0a. **Bounded recursion** (LN-065, LN-550): settled and built, 6.1b.
+    Open from it: a measure of several numbers compared in order
+    (LN-773), and a depth closer to the real one than the measure's
+    largest start (LN-774).
 1. **Bounded fractions (`_r`, R70).** (LN-066) Fixed point and bounded fractions
    both exist (R70). The owner wants a value with "resolution 1/10" to
    still be able to hold 1/3 exactly, which fixed point (one fixed

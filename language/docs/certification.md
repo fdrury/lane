@@ -411,8 +411,9 @@ add, and what stays with the project.
 
 ### 2.2 The code follows the architecture (6.3.4.b)
 
-- **Control coupling is the static call graph**: no recursion (R5,
-  L0619), no function values (R69), no dispatch (R85), imports listed
+- **Control coupling is the static call graph**: recursion only with a
+  stated depth and a measure on every routine of the cycle (R5, L0619,
+  L0940), no function values (R69), no dispatch (R85), imports listed
   item by item with no cycles (R26, L0840-L0846).
 - **Data coupling is the parameter lists and results**: parameters by
   value and read-only (R37, L0606, L0624), functions write nothing
@@ -427,7 +428,8 @@ add, and what stays with the project.
 ### 2.3 Verifiability (6.3.4.c)
 
 - Structured, reducible control flow with named contexts and exits (R7,
-  R8, R47), no recursion (R5), no conditional compilation (R34).
+  R8, R47), recursion only bounded and proved so in a proven build
+  (R5, L0917), no conditional compilation (R34).
 - Functions are pure (R37) and state is passed in and returned (R53),
   so any function can be tested by calling it, and a filter or
   integrator can be stepped (6.4.2.1.b).
@@ -463,7 +465,7 @@ add, and what stays with the project.
 
 | Item in 6.3.4.f | Lane |
 |---|---|
-| stack usage | no recursion (R5); exact stack per function from the call graph (native README, Stack); margin above that is asserted (256 KiB for Windows), to be derived (F08) |
+| stack usage | recursion only bounded (R5): exact stack per function from the call graph, a recursive cycle at its stated depth (native README, Stack); margin above that is asserted (256 KiB for Windows), to be derived (F08) |
 | memory usage | all memory static (R5, notes 9); every size a constant (L0615) |
 | fixed-point overflow and resolution | `_q` designed (R70), not built; overflow ruled out by proof (notes 5.3, 12.1); stage 0 checks at run time (L1009) |
 | floating point | allowed but discouraged (R59); rules open (open question 9) |

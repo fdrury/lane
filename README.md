@@ -41,7 +41,8 @@ those standards want, and builds it in:
 - Every number has a declared range and accuracy. Absence of runtime
   errors is proven at compile time. Floating point is allowed but
   discouraged.
-- All memory is static: no heap, no recursion, no program-wide globals.
+- All memory is static: no heap, no program-wide globals, and recursion
+  only with a stated depth, so the stack is known.
 - Nothing hidden: no operator precedence, no hidden optimizations, and
   no representation changes behind the programmer's back. Unit
   conversions declared once in `.recipe` files are the one deliberate

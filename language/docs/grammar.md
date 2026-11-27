@@ -432,8 +432,10 @@ ParameterShape = "[" ( "]" | name ":" { "," name ":" } "]" ) .
    (LN-550), or the inputs a result is derived from (LN-543). In any
    order. Checked: `requires` and `ensures` are flags, and `ensures` may
    name the result by the function's name (R66, L0908); a measure is a
-   whole number and the depth a constant one, and recursion isn't
-   allowed yet (R5, L0912); `derives` names the result, or one of its
+   whole number and the depth a constant one at least 0 (L0908); a
+   routine that recurses, directly or through others, has both, and the
+   routines of a cycle state one depth (R5, L0619, L0940, L0941); a
+   routine that doesn't recurse has neither (L0912); `derives` names the result, or one of its
    fields, and parameters, or their fields, each once (L0913), and must
    cover what the flow derives (L0914). A contract without `-- ` is
    L0217. *)

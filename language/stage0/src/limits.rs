@@ -7,8 +7,8 @@
 /// add a level; a chain of one operator adds one, however long (LN-474,
 /// and `MAX_CHAIN`). It bounds the recursion of every
 /// pass over the syntax tree, here and in the self-hosted compiler, which
-/// has no recursion (R5) and so needs a static bound for its explicit work
-/// stacks.
+/// recurses only to a stated depth (R5) and so needs a static bound for
+/// its recursion or its explicit work stacks.
 ///
 /// How others do it: C11 (5.2.4.1) requires at least 63 levels of
 /// parenthesized expressions and 127 of blocks (C89: 32, and 15 of
