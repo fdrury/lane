@@ -2879,7 +2879,7 @@ Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`).
 Needed for `expr :`, and later `grep` and `sed`. Safety constraints: a non-backtracking matcher (no exponential time) with memory bounded by the pattern, patterns known when compiling checked then. Owner to choose the comparison semantics. Options: POSIX basic and extended syntax (GNU compatibility), or a smaller Lane-own pattern syntax.
 
 #### LN-480: One-page Lane reference card
-- Status: fixed: [reference-card.md](reference-card.md); `language/stage0/tests/reference_card.rs` checks every code block on it with `lane check`, as one project, and runs its complete program; its length is LN-735
+- Status: fixed (cfe05a2): [reference-card.md](reference-card.md); `language/stage0/tests/reference_card.rs` checks every code block on it with `lane check`, as one project, and runs its complete program; its length is LN-735
 - Source: owner, 2026-11-21; related LN-472, LN-314
 - Rules: R27
 
