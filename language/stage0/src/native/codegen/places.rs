@@ -124,7 +124,7 @@ impl<'p> Cg<'p> {
                     if n > r.dims.len() {
                         return Err(unsupported(at_span, "too many indices"));
                     }
-                    let ix = self.indices(&idx[k..k + n])?;
+                    let ix = self.indices(&idx[k..k + n], true)?;
                     self.index_addr_from(&r, &ix, x, k, at_span);
                     k += n;
                     let at = self.rax_base();
@@ -398,7 +398,7 @@ impl<'p> Cg<'p> {
                 })
             }
             Var::Scalar(sc, loc) => {
-                self.a.load(W64, Rax, loc.mem(0));
+                self.load_loc(Rax, loc);
                 Err(Val::of(sc))
             }
             Var::Obj(o) => {

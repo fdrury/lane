@@ -8,6 +8,97 @@ use super::*;
 use crate::ast::OnLabel;
 use crate::ir::StmtMark;
 
+/// The registers that hold scalar locals (design notes 13.1a, rule 1), in
+/// the order they are given out. Callee-saved in the Windows x64
+/// convention; templates never use them, and the one routine that does
+/// (a collection's search, `coll.rs`) saves them first.
+pub(super) const HOME_REGS: [Reg; 4] = [R12, R13, R14, R15];
+
+/// The local slots instruction `op` names, each with whether the use is
+/// one a register can serve (13.1a, rule 1): a load, a store, a scalar
+/// declaration, a restart counter's reset and step.
+fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
+    let local = |s: &Slot| match s {
+        Slot::Local(k) => Some(*k),
+        Slot::Global(_) => None,
+    };
+    match op {
+        Op::Load(s) | Op::Store(s) => local(s).map(|k| (k, true)).into_iter().collect(),
+        Op::Declare(s, info) => {
+            let scalar = info.sizes == 0 && !info.pad_text && info.text.is_none();
+            local(s).map(|k| (k, scalar)).into_iter().collect()
+        }
+        Op::CounterReset(k, _) | Op::CounterStep(k) => vec![(*k, true)],
+        Op::Set(s)
+        | Op::LoadPath(s, _)
+        | Op::StorePath(s, _)
+        | Op::LoadIndex(s, _)
+        | Op::StoreIndex(s, _)
+        | Op::LengthOf(s, ..)
+        | Op::MapLoad(s)
+        | Op::MapStore(s)
+        | Op::MethodAt(s, ..)
+        | Op::MethodInPlace(s, ..)
+        | Op::ViewAt(s, _)
+        | Op::ViewPath(s, ..)
+        | Op::ViewStore(s, ..) => local(s).map(|k| (k, false)).into_iter().collect(),
+        Op::CheckParamLen(k, _)
+        | Op::FitText(k, ..)
+        | Op::CharAsText(k)
+        | Op::EachStart(k, _)
+        | Op::OnValue(k)
+        | Op::OnTest(k, ..)
+        | Op::CovOn(_, _, k) => vec![(*k, false)],
+        Op::EachTest(a, b) => vec![(*a, false), (*b, false)],
+        Op::EachItem(a, b, c) => vec![(*a, false), (*b, false), (*c, false)],
+        Op::Pop
+        | Op::IsNull(_)
+        | Op::First
+        | Op::Last
+        | Op::MakeRecord(..)
+        | Op::Fit(_)
+        | Op::PathTop(_)
+        | Op::Const(_)
+        | Op::LengthTop(_)
+        | Op::LengthDim(_)
+        | Op::Transpose(_)
+        | Op::Binary(_)
+        | Op::Negate
+        | Op::Not
+        | Op::LogicStart(..)
+        | Op::LogicEnd(_)
+        | Op::Jump(_)
+        | Op::JumpIfFalse(_)
+        | Op::JumpIfTrue(_)
+        | Op::MakeList(_)
+        | Op::MakeFill(_)
+        | Op::FillLike
+        | Op::FitLike
+        | Op::Call(..)
+        | Op::CallBuiltin(..)
+        | Op::Return
+        | Op::ReturnValue
+        | Op::Check(_)
+        | Op::RecursionEnter(..)
+        | Op::Fail(_)
+        | Op::FallOff(_)
+        | Op::MakeCollection(..)
+        | Op::CopyCollection(_)
+        | Op::MethodTop(..)
+        | Op::ViewTop(_)
+        | Op::ViewPathTop(..)
+        | Op::Holes(_)
+        | Op::Convert(_)
+        | Op::RangeCheck(_)
+        | Op::CovStmt(_)
+        | Op::CovEntry(_)
+        | Op::CovCond(_)
+        | Op::CovDecide(_)
+        | Op::CovForEach(_)
+        | Op::CovSite(_) => Vec::new(),
+    }
+}
+
 /// A starting value, read from the IR: a value, `{ all value }`, or a
 /// list (each item one of these), as the declaration or field wrote it.
 #[derive(Clone)]
@@ -321,10 +412,79 @@ impl<'p> Cg<'p> {
             self.untag(old);
         }
         let old = self.tag_item(Ins::FrameExit);
+        for (r, at) in self.f.saved.clone() {
+            self.a.load(W64, r, at.mem(0));
+        }
         self.a.mov_rr(W64, Rsp, Rbp);
         self.a.pop(Rbp);
         self.a.ret();
         self.untag(old);
+    }
+
+    /// Rule 1 of design notes 13.1a: which of a function's scalar locals
+    /// live in registers. A local slot is a candidate when every
+    /// instruction that names it is a `load`, a `store`, a scalar
+    /// `declare`, or its restart counter's `counter_reset` and
+    /// `counter_step`, and its type is a single value held in a general
+    /// register (a whole number, float, flag, character, bit pattern,
+    /// byte, or choice; a parameter of one of those types). Each candidate
+    /// weighs 16^d for each instruction naming it, d the number of loops
+    /// (backward jumps) around that instruction; the heaviest get
+    /// `HOME_REGS` in order, ties going to the lower slot number.
+    fn choose_homes(&self, f: &ir::FuncInfo, params: &[Ty]) -> HashMap<u32, Reg> {
+        let n = f.locals.len();
+        let (mut plain, mut weight) = (vec![true; n], vec![0u64; n]);
+        let mut named = vec![false; n];
+        let back: Vec<(u32, u32)> = (f.entry..f.end)
+            .filter(|&at| !matches!(self.op(at), Op::LogicStart(..)))
+            .filter_map(|at| self.op(at).target().filter(|&t| t <= at).map(|t| (t, at)))
+            .collect();
+        for at in f.entry..f.end {
+            let depth = back.iter().filter(|&&(t, j)| t <= at && at <= j).count();
+            let w = 1u64 << (4 * depth.min(15));
+            for (slot, ok) in local_mentions(self.op(at)) {
+                let Some(k) = usize::try_from(slot).ok().filter(|&k| k < n) else {
+                    continue;
+                };
+                named[k] = true;
+                plain[k] &= ok;
+                weight[k] = weight[k].saturating_add(w);
+            }
+        }
+        let held = |k: usize| match params.get(k) {
+            Some(Ty::S(s)) => !s.is_agg(),
+            Some(_) => false,
+            None => {
+                matches!(
+                    f.locals[k].ty,
+                    Type::Whole
+                        | Type::Float
+                        | Type::Character
+                        | Type::Flag
+                        | Type::Byte
+                        | Type::Choice(_)
+                ) || matches!(f.locals[k].ty, Type::Bits(w) if w > 0)
+            }
+        };
+        let mut candidates: Vec<usize> = (0..n)
+            .filter(|&k| named[k] && plain[k] && held(k))
+            .collect();
+        candidates.sort_by_key(|&k| (std::cmp::Reverse(weight[k]), k));
+        candidates
+            .into_iter()
+            .zip(HOME_REGS)
+            .map(|(k, r)| (k as u32, r))
+            .collect()
+    }
+
+    /// Where a scalar declared in `slot` is held: its home register, or a
+    /// new 8-byte slot of the frame (static memory for a module-level
+    /// value).
+    pub(super) fn scalar_home(&mut self, slot: Slot, span: Span) -> CR<Loc> {
+        match slot {
+            Slot::Local(k) if self.f.homes.contains_key(&k) => Ok(Loc::Reg(self.f.homes[&k])),
+            _ => self.alloc(8, 8, span),
+        }
     }
 
     /// Patch the frame size; returns the stack this function needs.
@@ -390,6 +550,18 @@ impl<'p> Cg<'p> {
         self.a.bind(self.funcs[idx].label);
         self.a.name_label(self.funcs[idx].label, &f.name);
         let patch = self.prologue();
+        // The home registers this function uses keep their callers'
+        // values in the frame (13.1a, rule 1).
+        self.f.homes = self.choose_homes(f, &params);
+        let mut regs: Vec<Reg> = self.f.homes.values().copied().collect();
+        regs.sort_by_key(|r| HOME_REGS.iter().position(|h| h == r));
+        let old = self.tag_item(Ins::FrameEnter);
+        for r in regs {
+            let at = self.alloc(8, 8, f.span)?;
+            self.a.store(W64, at.mem(0), r);
+            self.f.saved.push((r, at));
+        }
+        self.untag(old);
         let mut word = 0i32;
         let strided = self.funcs[idx].strided.clone();
         for (k, ty) in params.iter().enumerate() {
@@ -405,7 +577,16 @@ impl<'p> Cg<'p> {
                 }
                 Ty::S(s) => {
                     word += 1;
-                    Var::Scalar(*s, at(word - 1))
+                    match self.f.homes.get(&(k as u32)) {
+                        // A parameter held in a register: loaded on entry.
+                        Some(&r) => {
+                            let old = self.tag_item(Ins::FrameEnter);
+                            self.a.load(W64, r, at(word - 1).mem(0));
+                            self.untag(old);
+                            Var::Scalar(*s, Loc::Reg(r))
+                        }
+                        None => Var::Scalar(*s, at(word - 1)),
+                    }
                 }
                 Ty::C(c, _) => {
                     // Passed by address; read-only.
@@ -959,10 +1140,8 @@ impl<'p> Cg<'p> {
                 // An arm's condition, or a `return`'s guard.
                 let old = self.tag(What::Source, span);
                 self.f.arm_tag = Some(old);
-                self.cond(c, span)?;
                 let l = self.label_at(t);
-                self.a.test_rr(W32, Rax, Rax);
-                self.a.jcc(Cond::E, l);
+                self.cond_jump(c, span, l, false)?;
                 self.f.arm_tag = None;
                 self.untag(old);
                 Ok(())
@@ -970,11 +1149,8 @@ impl<'p> Cg<'p> {
             Op::JumpIfTrue(t) => {
                 // `leave ... if cond;` or `restart ... if cond;`.
                 let c = self.arg(at, 0);
-                self.cond(c, span)?;
                 let l = self.label_at(t);
-                self.a.test_rr(W32, Rax, Rax);
-                self.a.jcc(Cond::Ne, l);
-                Ok(())
+                self.cond_jump(c, span, l, true)
             }
             Op::Return => self.ret(None, span, false),
             Op::ReturnValue => {
@@ -992,7 +1168,10 @@ impl<'p> Cg<'p> {
             Op::Check(_) => self.contract(at),
             Op::RecursionEnter(cycle, first) => self.recursion_enter(at, cycle, first),
             Op::CounterReset(c, top) => {
-                let counter = self.temp();
+                let counter = match self.f.homes.get(&c) {
+                    Some(&r) => Loc::Reg(r),
+                    None => self.temp(),
+                };
                 self.declare(
                     Slot::Local(c),
                     VarInfo {
@@ -1003,7 +1182,10 @@ impl<'p> Cg<'p> {
                 );
                 let old = self.tag_item(Ins::ContextCounter);
                 let l = self.label_at(top);
-                self.a.store_imm(W64, counter.mem(0), 0);
+                match counter {
+                    Loc::Reg(r) => self.a.alu_rr(Alu::Xor, W32, r, r),
+                    _ => self.a.store_imm(W64, counter.mem(0), 0),
+                }
                 self.a.jmp(l);
                 self.untag(old);
                 Ok(())
@@ -1013,9 +1195,14 @@ impl<'p> Cg<'p> {
                     unreachable!("a counter")
                 };
                 let old = self.tag_item(Ins::ContextCounter);
-                self.a.load(W64, Rax, counter.mem(0));
-                self.a.alu_ri(Alu::Add, W64, Rax, 1);
-                self.a.store(W64, counter.mem(0), Rax);
+                match counter {
+                    Loc::Reg(r) => self.a.alu_ri(Alu::Add, W64, r, 1),
+                    _ => {
+                        self.a.load(W64, Rax, counter.mem(0));
+                        self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                        self.a.store(W64, counter.mem(0), Rax);
+                    }
+                }
                 self.untag(old);
                 Ok(())
             }
@@ -1063,6 +1250,22 @@ impl<'p> Cg<'p> {
                 format!("`{}` can't be compiled natively here", ir::opcode(other)),
             )),
         }
+    }
+
+    /// Jump to `l` when the condition `c` is `when`: the condition into
+    /// rax, then a test and a jump; or, for a comparison of two single
+    /// values, the compare's own flags (13.1a, rule 4).
+    fn cond_jump(&mut self, c: X, span: Span, l: Label, when: bool) -> CR<()> {
+        self.f.fuse = Some((c, l, when));
+        self.f.fused = false;
+        let r = self.cond(c, span);
+        self.f.fuse = None;
+        r?;
+        if !std::mem::take(&mut self.f.fused) {
+            self.a.test_rr(W32, Rax, Rax);
+            self.a.jcc(if when { Cond::Ne } else { Cond::E }, l);
+        }
+        Ok(())
     }
 
     // ----- contexts -----------------------------------------------------------
@@ -1514,7 +1717,7 @@ impl<'p> Cg<'p> {
                     sc: elem,
                 })
             } else {
-                Var::Scalar(elem, self.alloc(8, 8, d.span)?)
+                Var::Scalar(elem, self.scalar_home(d.slot, d.span)?)
             }
         } else {
             let dims = self.const_dims(d.info)?;
@@ -1603,8 +1806,8 @@ impl<'p> Cg<'p> {
             }
             let v = self.expr(e)?;
             let sc = self.decl_scalar(&d, v)?;
-            let loc = self.alloc(8, 8, d.span)?;
-            self.a.store(W64, loc.mem(0), Rax);
+            let loc = self.scalar_home(d.slot, d.span)?;
+            self.store_loc(loc, Rax);
             self.declare(
                 d.slot,
                 VarInfo {
@@ -1968,7 +2171,7 @@ impl<'p> Cg<'p> {
                 }
                 let v = self.expr(value)?;
                 self.store_check(sc, v, span)?;
-                self.a.store(W64, loc.mem(0), Rax);
+                self.store_loc(loc, Rax);
                 Ok(())
             }
             Var::Array(r) => self.assign_array(&r, slot, info.global, value, span),
@@ -2000,14 +2203,17 @@ impl<'p> Cg<'p> {
         if indices.len() < r.dims.len() {
             // A row (a named text in an array of them): indices, the value,
             // then the bounds check, as in the VM.
-            let idx = self.indices(indices)?;
+            let idx = self.indices(indices, false)?;
             let src = self.text_source(value)?;
             self.index_addr(&r, &idx, at);
             let base = self.rax_base();
             let row = r.rows(indices.len(), base);
             return self.store_source(src, &row, span);
         }
-        let idx = self.indices(indices)?;
+        // With a value read where it is, nothing is evaluated between the
+        // indices and the bounds check.
+        let now = !r.elem.is_agg() && self.stable_leaf(value)?.is_some();
+        let idx = self.indices(indices, now)?;
         if r.elem.is_agg() {
             // Indices, then the value (built apart), then the bounds
             // check, as in the VM.
@@ -2018,29 +2224,34 @@ impl<'p> Cg<'p> {
             self.copy_bytes(ABase::At(t), base, r.elem.size() as u64);
             return Ok(());
         }
-        let value_slot = self.temp();
-        let v = if self.is_array(value)? {
-            self.arr(value)?;
-            None
-        } else {
-            let v = self.expr(value)?;
-            self.a.store(W64, value_slot.mem(0), Rax);
-            Some(v)
+        // A value read where it is waits for nothing (13.1a, rule 2);
+        // any other waits in a temporary while the bounds are checked.
+        let pending = match self.stable_leaf(value)? {
+            Some((leaf, v)) => Some((v, leaf)),
+            None if self.is_array(value)? => {
+                self.arr(value)?;
+                None
+            }
+            None => {
+                let v = self.expr(value)?;
+                let t = self.temp();
+                self.a.store(W64, t.mem(0), Rax);
+                Some((v, Leaf::At(t)))
+            }
         };
         self.index_addr(&r, &idx, at);
-        let Some(v) = v else {
+        let Some((v, value)) = pending else {
             return Err(trap(
                 "L1010",
                 span,
                 format!("cannot store a array where a {} is held", r.elem.kind()),
             ));
         };
-        let addr = self.temp();
-        self.a.store(W64, addr.mem(0), Rax);
-        self.a.load(W64, Rax, value_slot.mem(0));
+        // The element's address waits in r9, which the checks keep.
+        self.a.mov_rr(W64, R9, Rax);
+        self.leaf_into(Rax, value);
         self.store_check(r.elem, v, span)?;
-        self.a.load(W64, Rcx, addr.mem(0));
-        self.store_elem(r.elem, Mem::Base(Rcx, 0), Rax);
+        self.store_elem(r.elem, Mem::Base(R9, 0), Rax);
         Ok(())
     }
 
@@ -2159,7 +2370,7 @@ impl<'p> Cg<'p> {
                     return Err(not_array());
                 }
                 let args = self.argv(store);
-                let idx = self.indices(&args[..n as usize])?;
+                let idx = self.indices(&args[..n as usize], true)?;
                 self.index_addr(&r, &idx, store);
                 let at = self.rax_base();
                 Ok(r.rows(n as usize, at))

@@ -1357,7 +1357,9 @@ impl<'p> Cg<'p> {
 
     /// search(rcx = items, rdx = count, r8 = key) -> rax = the key's
     /// position, rdx = 1; or rax = where it would go, rdx = 0. Keeps the
-    /// bounds in r14 (low) and r15 (high), the middle in rbx.
+    /// bounds in r14 (low) and r15 (high), the middle in rbx; r12 to r15
+    /// hold the caller's scalars (13.1a), so they are saved first and put
+    /// back before returning (four pushes keep the stack's alignment).
     fn emit_search(&mut self, sc: Sc, order: u16) {
         let cmp = self.routine(false, sc, order);
 
@@ -1367,6 +1369,9 @@ impl<'p> Cg<'p> {
             self.a.new_label(),
             self.a.new_label(),
         );
+        for r in [R12, R13, R14, R15] {
+            self.a.push(r);
+        }
         self.a.mov_rr(W64, R12, Rcx);
         self.a.mov_rr(W64, R13, R8);
         self.a.alu_rr(Alu::Xor, W32, R14, R14);
@@ -1394,10 +1399,16 @@ impl<'p> Cg<'p> {
         self.a.bind(found);
         self.a.mov_rr(W64, Rax, Rbx);
         self.a.mov_ri(W32, Rdx, 1);
+        for r in [R15, R14, R13, R12] {
+            self.a.pop(r);
+        }
         self.a.ret();
         self.a.bind(not_found);
         self.a.mov_rr(W64, Rax, R14);
         self.a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        for r in [R15, R14, R13, R12] {
+            self.a.pop(r);
+        }
         self.a.ret();
     }
 

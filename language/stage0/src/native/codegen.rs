@@ -335,6 +335,9 @@ enum Loc {
     Frame(i32),
     /// Static memory (`.bss`, `.rdata`).
     Sym(Symbol, i32),
+    /// A register: the home of a scalar local (`stmts.rs`, `homes`), which
+    /// has no address. Only `Cg::load_loc` and `Cg::store_loc` reach it.
+    Reg(Reg),
 }
 
 impl Loc {
@@ -342,6 +345,7 @@ impl Loc {
         match self {
             Loc::Frame(o) => Mem::Base(Rbp, o + extra),
             Loc::Sym(s, a) => Mem::Symbol(s, a + extra),
+            Loc::Reg(r) => unreachable!("a value held in {r:?} has no address"),
         }
     }
 
@@ -349,6 +353,7 @@ impl Loc {
         match self {
             Loc::Frame(o) => Loc::Frame(o + extra),
             Loc::Sym(s, a) => Loc::Sym(s, a + extra),
+            Loc::Reg(r) => unreachable!("a value held in {r:?} has no address"),
         }
     }
 }
@@ -616,6 +621,17 @@ struct FnState<'p> {
     /// memory (calls running, then the innermost measure), put back by
     /// every return (`epilogue`).
     recursion: Option<(Loc, Symbol)>,
+    /// The local slots held in registers, and their registers (`homes`).
+    homes: HashMap<u32, Reg>,
+    /// Each home register, and the frame slot keeping its caller's value.
+    saved: Vec<(Reg, Loc)>,
+    /// A condition compiled as a compare and a jump (13.1a, rule 4): its
+    /// instruction, the jump's target, and whether it jumps when true.
+    fuse: Option<(X, Label, bool)>,
+    /// That jump, for the compare about to be emitted.
+    fuse_now: Option<(Label, bool)>,
+    /// Whether the compare took the jump.
+    fused: bool,
 }
 
 /// A scalar in rax, with its type, and its value if it is a bit-pattern
@@ -711,6 +727,9 @@ struct Cg<'p> {
     /// The sites of the instruction checks, as the IR decided them, by
     /// instruction: where each starts in `ir.sites`.
     sites: HashMap<u32, usize>,
+    /// Module-level constants given by a literal, and the literal's bits
+    /// (13.1a, rule 3).
+    literals: HashMap<u32, i64>,
 }
 
 /// A compiled program.
@@ -804,6 +823,7 @@ pub fn build_files_for(
         section: runtime,
         stub_labels: Vec::new(),
         sites: HashMap::new(),
+        literals: literal_globals(ir),
     };
     for (k, s) in ir.sites.iter().enumerate() {
         cg.sites.entry(s.at).or_insert(k);
@@ -1288,6 +1308,87 @@ impl<'p> Cg<'p> {
         }
     }
 
+    /// `r` = the 8-byte value at `loc`: a load, or a move from its home
+    /// register.
+    fn load_loc(&mut self, r: Reg, loc: Loc) {
+        match loc {
+            Loc::Reg(home) => self.a.mov_rr(W64, r, home),
+            _ => self.a.load(W64, r, loc.mem(0)),
+        }
+    }
+
+    /// The 8-byte value at `loc` = `r`.
+    fn store_loc(&mut self, loc: Loc, r: Reg) {
+        match loc {
+            Loc::Reg(home) => self.a.mov_rr(W64, home, r),
+            _ => self.a.store(W64, loc.mem(0), r),
+        }
+    }
+
+    /// An operand read where it is, with nothing to evaluate (13.1a, rule
+    /// 2): a literal, `first`, a module-level constant given by a literal,
+    /// or a single value held in a variable. With its type, as `expr`
+    /// gives it.
+    fn leaf(&mut self, x: X) -> CR<Option<(Leaf, Val)>> {
+        let span = self.sp(x);
+        Ok(match *self.op(x) {
+            Op::Const(k) => match &self.ir.consts[k as usize] {
+                Value::Int(v) => Some((Leaf::Imm(*v), Val::of(Sc::Int))),
+                Value::Float(v) => Some((Leaf::Imm(v.to_bits() as i64), Val::of(Sc::Float))),
+                Value::Bits { value, .. } => Some((
+                    Leaf::Imm(*value as i64),
+                    Val {
+                        sc: Sc::Bits(0),
+                        lit: Some(*value),
+                    },
+                )),
+                Value::Bool(b) => Some((Leaf::Imm(*b as i64), Val::of(Sc::Bool))),
+                Value::Char(c) => Some((Leaf::Imm(*c as i64), Val::of(Sc::Char))),
+                Value::Choice { index, .. } => {
+                    let sc = self.sc_of(self.ty_of(x), span)?.unwrap_or(Sc::Int);
+                    Some((Leaf::Imm(*index as i64), Val::of(sc)))
+                }
+                _ => None,
+            },
+            Op::First => Some((Leaf::Imm(0), Val::of(Sc::Int))),
+            Op::Load(slot) => match self.var_of(slot).map(|v| v.var.clone()) {
+                Some(Var::Scalar(sc, loc)) => match (slot, self.literal(slot)) {
+                    (Slot::Global(_), Some(v)) => Some((Leaf::Imm(v), Val::of(sc))),
+                    _ => Some((Leaf::At(loc), Val::of(sc))),
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// A leaf whose value nothing evaluated after it can change: a
+    /// literal, or a local variable (an expression never assigns one; a
+    /// procedure it calls may assign a module-level variable).
+    fn stable_leaf(&mut self, x: X) -> CR<Option<(Leaf, Val)>> {
+        Ok(self
+            .leaf(x)?
+            .filter(|(l, _)| !matches!(l, Leaf::At(Loc::Sym(..)))))
+    }
+
+    /// `r` = the leaf's value.
+    fn leaf_into(&mut self, r: Reg, leaf: Leaf) {
+        match leaf {
+            Leaf::Imm(v) => self.imm(r, v),
+            Leaf::At(loc) => self.load_loc(r, loc),
+        }
+    }
+
+    /// The literal a module-level constant is given by (13.1a, rule 3),
+    /// once compiling a function: the module's initialization stores
+    /// that value before any function runs.
+    fn literal(&self, slot: Slot) -> Option<i64> {
+        match slot {
+            Slot::Global(g) if !self.f.is_init => self.literals.get(&g).copied(),
+            _ => None,
+        }
+    }
+
     fn addr_of(&mut self, r: Reg, b: ABase) {
         match b {
             ABase::At(loc) => self.a.lea(r, loc.mem(0)),
@@ -1460,7 +1561,7 @@ impl<'p> Cg<'p> {
             self.stub_labels.push((s.label, s.code, s.span));
             for p in s.pre {
                 match p {
-                    Pre::Load(r, loc) => self.a.load(W64, r, loc.mem(0)),
+                    Pre::Load(r, loc) => self.load_loc(r, loc),
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
                     Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
                 }
@@ -1674,10 +1775,13 @@ impl<'p> Cg<'p> {
     // ----- arrays ------------------------------------------------------------
 
     /// Evaluate indices into slots (all of them first, as the VM does),
-    /// with what is known about each when compiling.
-    fn indices(&mut self, indices: &[X]) -> CR<Vec<Ix>> {
+    /// with what is known about each when compiling. A literal or a local
+    /// variable is read where it is when the bounds are checked, and with
+    /// `now` (the bounds are checked next, with nothing evaluated in
+    /// between) the last index stays in rax (13.1a, rule 5).
+    fn indices(&mut self, indices: &[X], now: bool) -> CR<Vec<Ix>> {
         let mut out = Vec::new();
-        for &i in indices {
+        for (k, &i) in indices.iter().enumerate() {
             let position = self.const_position(i)?;
             if self.is_array(i)? {
                 self.arr(i)?;
@@ -1687,7 +1791,11 @@ impl<'p> Cg<'p> {
                     "expected a number, found a array",
                 ));
             }
-            let v = self.expr(i)?;
+            let stable = self.stable_leaf(i)?;
+            let v = match stable {
+                Some((_, v)) => v,
+                None => self.expr(i)?,
+            };
             // A choice member indexes an array declared with its choice by
             // its position (R102).
             if !matches!(v.sc, Sc::Int | Sc::Choice(_)) {
@@ -1697,14 +1805,21 @@ impl<'p> Cg<'p> {
                     format!("expected a number, found a {}", v.sc.kind()),
                 ));
             }
-            let t = self.temp();
-            self.a.store(W64, t.mem(0), Rax);
+            let src = match stable {
+                Some((leaf, _)) => IxSrc::Leaf(leaf),
+                None if now && k + 1 == indices.len() => IxSrc::Rax,
+                None => {
+                    let t = self.temp();
+                    self.a.store(W64, t.mem(0), Rax);
+                    IxSrc::At(t)
+                }
+            };
             let known = match v.sc {
                 Sc::Choice(id) => Known::Choice(id),
                 _ => position.map_or(Known::Nothing, Known::Position),
             };
             out.push(Ix {
-                loc: t,
+                src,
                 known,
                 span: self.sp(i),
             });
@@ -1771,7 +1886,11 @@ impl<'p> Cg<'p> {
             None
         };
         for (k, (ix, proof)) in idx.iter().zip(proofs).enumerate() {
-            self.a.load(W64, Rdx, ix.loc.mem(0));
+            match ix.src {
+                IxSrc::At(t) => self.a.load(W64, Rdx, t.mem(0)),
+                IxSrc::Leaf(leaf) => self.leaf_into(Rdx, leaf),
+                IxSrc::Rax => self.a.mov_rr(W64, Rdx, Rax),
+            }
             match (proof, stub) {
                 (Some(reason), _) => {
                     self.omit("L1001 index", ix.span, reason);
@@ -1800,19 +1919,49 @@ impl<'p> Cg<'p> {
                     self.a.alu_rr(Alu::Add, W64, R10, Rdx);
                 }
             } else if k == 0 {
-                self.a.mov_rr(W64, R10, Rdx);
+                if idx.len() > 1 {
+                    self.a.mov_rr(W64, R10, Rdx);
+                }
             } else {
                 self.a.imul_rr(W64, R10, R8);
                 self.a.alu_rr(Alu::Add, W64, R10, Rdx);
             }
         }
+        // The position (rdx for one index, r10 for more) times the bytes
+        // per step, added to the base.
+        let index = if idx.len() == 1 && r.steps.is_none() {
+            Rdx
+        } else {
+            R10
+        };
         if r.steps.is_none() {
             let rest = r.dims[idx.len()..].to_vec();
+            // 13.1a, rule 5: a step of 1, 2, 4 or 8 bytes known when
+            // compiling is the scale of one `lea`.
+            let step = rest
+                .iter()
+                .try_fold(r.elem.size() as u64, |s, d| match d {
+                    DimV::K(n) => s.checked_mul(*n),
+                    DimV::At(_) => None,
+                })
+                .filter(|s| matches!(s, 1 | 2 | 4 | 8));
+            if let Some(step) = step {
+                match r.base {
+                    ABase::At(Loc::Frame(o)) => {
+                        self.a.lea(Rax, Mem::Index(Rbp, index, step as u8, o))
+                    }
+                    base => {
+                        self.addr_of(Rax, base);
+                        self.a.lea(Rax, Mem::Index(Rax, index, step as u8, 0));
+                    }
+                }
+                return;
+            }
             self.stride(Rcx, &rest, r.elem);
-            self.a.imul_rr(W64, R10, Rcx);
+            self.a.imul_rr(W64, index, Rcx);
         }
         self.addr_of(Rax, r.base);
-        self.a.alu_rr(Alu::Add, W64, Rax, R10);
+        self.a.alu_rr(Alu::Add, W64, Rax, index);
     }
 
     /// The value of a position known when compiling: `first`, `last` of an
@@ -2187,7 +2336,7 @@ impl<'p> Cg<'p> {
                     ));
                 };
                 let args = self.argv(e);
-                let idx = self.indices(&args)?;
+                let idx = self.indices(&args, true)?;
                 self.index_addr(&r, &idx, e);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
@@ -2431,7 +2580,7 @@ impl<'p> Cg<'p> {
                 "a record or nullable value is needed here",
             ));
         }
-        let idx = self.indices(indices)?;
+        let idx = self.indices(indices, true)?;
         self.index_addr(r, &idx, x);
         let base = self.rax_base();
         Ok(ObjRef { base, sc: r.elem })
@@ -3204,7 +3353,10 @@ impl<'p> Cg<'p> {
             }
             Op::Load(slot) => match self.var(slot)?.var {
                 Var::Scalar(sc, loc) => {
-                    self.a.load(W64, Rax, loc.mem(0));
+                    match self.literal(slot) {
+                        Some(v) => self.imm(Rax, v),
+                        None => self.load_loc(Rax, loc),
+                    }
                     Ok(Val::of(sc))
                 }
                 Var::Array(_) => Err(unsupported(span, "an array can't be used here")),
@@ -3223,7 +3375,7 @@ impl<'p> Cg<'p> {
             Op::LoadIndex(slot, n) => {
                 let Var::Array(r) = self.var(slot)?.var else {
                     let args = self.argv(e);
-                    self.indices(&args)?;
+                    self.indices(&args, false)?;
                     return Err(trap(
                         "L1010",
                         span,
@@ -3234,7 +3386,7 @@ impl<'p> Cg<'p> {
                     return Err(unsupported(span, "an array can't be used here"));
                 }
                 let args = self.argv(e);
-                let idx = self.indices(&args)?;
+                let idx = self.indices(&args, true)?;
                 self.index_addr(&r, &idx, e);
                 self.load_value(r.elem, span)
             }
@@ -3417,7 +3569,7 @@ impl<'p> Cg<'p> {
                     ));
                 };
                 let args = self.argv(x);
-                let idx = self.indices(&args)?;
+                let idx = self.indices(&args, true)?;
                 self.index_addr(&r, &idx, x);
                 let slot = self.temp();
                 self.a.store(W64, slot.mem(0), Rax);
@@ -3481,6 +3633,14 @@ impl<'p> Cg<'p> {
     /// A binary operator (an IR `Binary`, or `LogicEnd` for `and`/`or`).
     fn binary(&mut self, op: BinOp, e: X) -> CR<Val> {
         let span = self.sp(e);
+        // A condition compiled as a compare and a jump (13.1a, rule 4).
+        let fuse = match self.f.fuse {
+            Some((x, l, when)) if x == e => {
+                self.f.fuse = None;
+                Some((l, when))
+            }
+            _ => None,
+        };
         let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
         let ls = self.shape(lhs)?;
         let record = match ls {
@@ -3506,9 +3666,8 @@ impl<'p> Cg<'p> {
                 self.a.bind(end);
                 return Ok(Val::of(Sc::Bool));
             }
-            let t = self.temp();
-            self.a.store(W64, t.mem(0), Rax);
-            return self.binary_rest(op, Some((l, t)), rhs, e);
+            let t = self.left_slot(rhs)?;
+            return self.binary_rest(op, Some((l, t)), rhs, e, fuse);
         }
         if l_arr {
             let la = self.arr(lhs)?;
@@ -3527,9 +3686,20 @@ impl<'p> Cg<'p> {
             return Err(self.type_fault(op, Operand::Array, r.sc.operand(r.lit), span));
         }
         let l = self.expr(lhs)?;
+        let t = self.left_slot(rhs)?;
+        self.binary_rest(op, Some((l, t)), rhs, e, fuse)
+    }
+
+    /// Where the left operand (in rax) waits while the right one is
+    /// evaluated: nowhere if the right one is a leaf (13.1a, rule 2), read
+    /// straight into rcx; otherwise a temporary.
+    fn left_slot(&mut self, rhs: X) -> CR<Option<Loc>> {
+        if self.leaf(rhs)?.is_some() {
+            return Ok(None);
+        }
         let t = self.temp();
         self.a.store(W64, t.mem(0), Rax);
-        self.binary_rest(op, Some((l, t)), rhs, e)
+        Ok(Some(t))
     }
 
     /// `==` and `!=` on records: field by field (R79). Equal values have the
@@ -3572,19 +3742,61 @@ impl<'p> Cg<'p> {
         }
     }
 
-    fn binary_rest(&mut self, op: BinOp, left: Option<(Val, Loc)>, rhs: X, e: X) -> CR<Val> {
+    fn binary_rest(
+        &mut self,
+        op: BinOp,
+        left: Option<(Val, Option<Loc>)>,
+        rhs: X,
+        e: X,
+        fuse: Option<(Label, bool)>,
+    ) -> CR<Val> {
         let span = self.sp(e);
         let (l, t) = left.expect("left operand");
         if self.is_array(rhs)? {
             self.arr(rhs)?;
             return Err(self.type_fault(op, l.sc.operand(l.lit), Operand::Array, span));
         }
-        let r = self.expr(rhs)?;
+        let (r, leaf) = match t {
+            Some(_) => (self.expr(rhs)?, None),
+            None => {
+                let (leaf, r) = self.leaf(rhs)?.expect("a leaf");
+                (r, Some(leaf))
+            }
+        };
         let result = binary_rule(op, l.sc.operand(l.lit), r.sc.operand(r.lit))
             .map_err(|f| type_error(f.at(span)))?;
         let rsc = Sc::of(result).ok_or_else(|| unsupported(span, "unexpected array result"))?;
-        self.a.mov_rr(W64, Rcx, Rax);
-        self.a.load(W64, Rax, t.mem(0));
+        match (t, leaf) {
+            (Some(t), _) => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.load(W64, Rax, t.mem(0));
+            }
+            (None, Some(leaf)) => self.leaf_into(Rcx, leaf),
+            (None, None) => unreachable!("an operand"),
+        }
+        // A literal right operand: its value, known when compiling.
+        let known = match leaf {
+            Some(Leaf::Imm(v)) => Some(v),
+            _ => None,
+        };
+        self.f.fuse_now = fuse;
+        let r = self.binary_ops(op, l, r, rsc, e, known);
+        self.f.fuse_now = None;
+        r
+    }
+
+    /// rax = rax `op` rcx, for operands of types `l` and `r` giving `rsc`;
+    /// `known`: rcx's value, when it is a literal.
+    fn binary_ops(
+        &mut self,
+        op: BinOp,
+        l: Val,
+        r: Val,
+        rsc: Sc,
+        e: X,
+        known: Option<i64>,
+    ) -> CR<Val> {
+        let span = self.sp(e);
         match (l.sc, r.sc) {
             (Sc::Int, Sc::Int) => self.int_op(op, e),
             (Sc::Float, Sc::Float) => self.float_op(op, e)?,
@@ -3611,7 +3823,7 @@ impl<'p> Cg<'p> {
                     self.a.cmp_rr(W64, Rcx, Rdx);
                     self.a.jcc(Cond::A, stub);
                 }
-                self.bits_op(op, w, span);
+                self.bits_op(op, w, span, known);
             }
             _ => {
                 return Err(unsupported(
@@ -3904,6 +4116,12 @@ impl<'p> Cg<'p> {
             _ => Cond::Ae,
         };
         self.a.cmp_rr(W64, Rax, Rcx);
+        if let Some((label, when)) = self.f.fuse_now.take() {
+            // 13.1a, rule 4: the jump reads the compare's flags.
+            self.a.jcc(if when { cond } else { opposite(cond) }, label);
+            self.f.fused = true;
+            return;
+        }
         self.a.setcc(cond, Rax);
         self.a.movzx_r8(W32, Rax, Rax);
     }
@@ -3911,7 +4129,7 @@ impl<'p> Cg<'p> {
     /// rax = rax `op` rcx on `width`-bit patterns (R63). Shift amounts are
     /// whole numbers; shifting by the width or more gives 0, rotating uses
     /// the amount mod width, and a negative amount stops (L1015).
-    fn bits_op(&mut self, op: BinOp, w: u8, span: Span) {
+    fn bits_op(&mut self, op: BinOp, w: u8, span: Span, known: Option<i64>) {
         match op {
             BinOp::And => self.a.alu_rr(Alu::And, W64, Rax, Rcx),
             BinOp::Or => self.a.alu_rr(Alu::Or, W64, Rax, Rcx),
@@ -3935,36 +4153,50 @@ impl<'p> Cg<'p> {
                 self.a.test_rr(W64, Rcx, Rcx);
                 self.a.jcc(Cond::S, negative);
                 let old = self.tag_item(Ins::ShiftAmount);
-                if matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) {
-                    let zero = self.a.new_label();
-                    self.a.cmp_ri(W64, Rcx, w as i32);
-                    self.a.jcc(Cond::Ae, zero);
-                    let s = if op == BinOp::ShiftLeft {
-                        Shift::Shl
-                    } else {
-                        Shift::Shr
-                    };
-                    self.a.shift_cl(s, W64, Rax);
-                    self.mask_rax(w);
-                    self.a.jmp(done);
-                    self.a.bind(zero);
-                    self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                let s = if op == BinOp::ShiftLeft {
+                    Shift::Shl
                 } else {
-                    let (first, second) = if op == BinOp::RotateLeft {
-                        (Shift::Shl, Shift::Shr)
-                    } else {
-                        (Shift::Shr, Shift::Shl)
-                    };
-                    self.a.alu_ri(Alu::And, W32, Rcx, w as i32 - 1);
-                    self.a.jcc(Cond::E, done);
-                    self.a.mov_rr(W64, R9, Rax);
-                    self.a.shift_cl(first, W64, Rax);
-                    self.a.mov_ri(W32, R10, w as i32);
-                    self.a.alu_rr(Alu::Sub, W64, R10, Rcx);
-                    self.a.mov_rr(W64, Rcx, R10);
-                    self.a.shift_cl(second, W64, R9);
-                    self.a.alu_rr(Alu::Or, W64, Rax, R9);
-                    self.mask_rax(w);
+                    Shift::Shr
+                };
+                match known {
+                    // 13.1a, rule 6: a literal amount is known when
+                    // compiling, so the shift by it is one instruction, or
+                    // gives 0 at the width or more.
+                    Some(k) if k >= 0 && matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) => {
+                        if k < w as i64 {
+                            self.a.shift_ri(s, W64, Rax, k as u8);
+                            self.mask_rax(w);
+                        } else {
+                            self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                        }
+                    }
+                    _ if matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) => {
+                        let zero = self.a.new_label();
+                        self.a.cmp_ri(W64, Rcx, w as i32);
+                        self.a.jcc(Cond::Ae, zero);
+                        self.a.shift_cl(s, W64, Rax);
+                        self.mask_rax(w);
+                        self.a.jmp(done);
+                        self.a.bind(zero);
+                        self.a.alu_rr(Alu::Xor, W32, Rax, Rax);
+                    }
+                    _ => {
+                        let (first, second) = if op == BinOp::RotateLeft {
+                            (Shift::Shl, Shift::Shr)
+                        } else {
+                            (Shift::Shr, Shift::Shl)
+                        };
+                        self.a.alu_ri(Alu::And, W32, Rcx, w as i32 - 1);
+                        self.a.jcc(Cond::E, done);
+                        self.a.mov_rr(W64, R9, Rax);
+                        self.a.shift_cl(first, W64, Rax);
+                        self.a.mov_ri(W32, R10, w as i32);
+                        self.a.alu_rr(Alu::Sub, W64, R10, Rcx);
+                        self.a.mov_rr(W64, Rcx, R10);
+                        self.a.shift_cl(second, W64, R9);
+                        self.a.alu_rr(Alu::Or, W64, Rax, R9);
+                        self.mask_rax(w);
+                    }
                 }
                 self.a.bind(done);
                 self.untag(old);
@@ -4192,9 +4424,21 @@ impl<'p> Cg<'p> {
 /// An evaluated index: its slot, and what is known about it when
 /// compiling.
 struct Ix {
-    loc: Loc,
+    src: IxSrc,
     known: Known,
     span: Span,
+}
+
+/// Where an evaluated index waits for the bounds check.
+#[derive(Clone, Copy)]
+enum IxSrc {
+    /// A temporary.
+    At(Loc),
+    /// Read where it is (13.1a, rule 2): a literal, or a local variable,
+    /// which nothing evaluated meanwhile can change.
+    Leaf(Leaf),
+    /// The last index, still in rax: nothing is evaluated after it.
+    Rax,
 }
 
 #[derive(Clone, Copy)]
@@ -4236,6 +4480,95 @@ fn is_shift(op: BinOp) -> bool {
         op,
         BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight
     )
+}
+
+/// The condition that holds exactly when `c` doesn't: x86 pairs them,
+/// differing in the lowest bit of their number.
+fn opposite(c: Cond) -> Cond {
+    use Cond::*;
+    match c {
+        O => No,
+        No => O,
+        B => Ae,
+        Ae => B,
+        E => Ne,
+        Ne => E,
+        Be => A,
+        A => Be,
+        S => Ns,
+        Ns => S,
+        P => Np,
+        Np => P,
+        L => Ge,
+        Ge => L,
+        Le => G,
+        G => Le,
+    }
+}
+
+/// A value read where it is (13.1a, rule 2).
+#[derive(Clone, Copy)]
+enum Leaf {
+    Imm(i64),
+    At(Loc),
+}
+
+/// Module-level constants given by a literal (13.1a, rule 3): a scalar
+/// declaration of a module-level value whose value is a single literal
+/// (a whole number, float, bit pattern, flag or character), before the
+/// initialization's first call, of a value nothing else in the program
+/// stores into. By slot, with the literal's bits as the declaration
+/// stores them.
+fn literal_globals(ir: &Ir) -> HashMap<u32, i64> {
+    let written = |g: u32| {
+        ir.code.iter().any(|op| match op {
+            Op::Store(s)
+            | Op::Set(s)
+            | Op::StorePath(s, _)
+            | Op::StoreIndex(s, _)
+            | Op::MapStore(s)
+            | Op::MethodInPlace(s, ..)
+            | Op::ViewStore(s, ..) => *s == Slot::Global(g),
+            _ => false,
+        })
+    };
+    let first_call = (ir.init_entry..ir.init_end)
+        .find(|&at| matches!(ir.code[at as usize], Op::Call(..)))
+        .unwrap_or(ir.init_end);
+    let args = ir.operands(ir.init_entry, ir.init_end);
+    let mut out = HashMap::new();
+    for at in ir.init_entry..first_call {
+        if let Op::Declare(Slot::Global(g), info) = ir.code[at as usize] {
+            let plain = info.sizes == 0 && !info.pad_text && info.text.is_none();
+            let operand = args[(at - ir.init_entry) as usize].first().copied();
+            let value = match operand.map(|x| &ir.code[x as usize]) {
+                Some(Op::Const(k)) if plain => match &ir.consts[*k as usize] {
+                    Value::Int(v) => Some(*v),
+                    Value::Float(v) => Some(v.to_bits() as i64),
+                    Value::Bits { value, .. } => Some(*value as i64),
+                    Value::Bool(b) => Some(*b as i64),
+                    Value::Char(c) => Some(*c as i64),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(v) = value {
+                out.insert(g, v);
+            }
+        }
+    }
+    // Declared once (in the initialization), and never stored into.
+    let declared: Vec<u32> = ir
+        .code
+        .iter()
+        .filter_map(|op| match op {
+            Op::Declare(Slot::Global(g), _) => Some(*g),
+            _ => None,
+        })
+        .filter(|g| out.contains_key(g))
+        .collect();
+    out.retain(|g, _| declared.iter().filter(|h| *h == g).count() == 1 && !written(*g));
+    out
 }
 
 fn negate(c: Cond) -> Cond {
