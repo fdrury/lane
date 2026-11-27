@@ -1365,6 +1365,7 @@ impl Loader {
         }
         let mut items = Vec::new();
         let mut conflicts = Vec::new();
+        let mut public_routines = std::collections::HashSet::new();
         for (name, m) in &modules {
             let mut renames: HashMap<String, String> = HashMap::new();
             for item in &m.program.items {
@@ -1401,11 +1402,19 @@ impl Loader {
                 let mut r = Rename { renames: &renames };
                 match &mut item {
                     Item::Function(f) => {
+                        let public = m
+                            .program
+                            .public
+                            .as_ref()
+                            .is_some_and(|p| p.contains(&f.name.norm));
                         r.rename(&mut f.name);
                         if let Some(result) = &mut f.result {
                             r.rename(result);
                         }
                         walk::walk_function(&mut r, f);
+                        if public {
+                            public_routines.insert(f.name.norm.clone());
+                        }
                     }
                     Item::Decl(d) => walk::walk_decl(&mut r, d, true),
                     _ => {}
@@ -1429,6 +1438,7 @@ impl Loader {
         items.append(&mut program.items);
         program.items = items;
         program.imported.clear();
+        program.public_routines = public_routines;
         // Each module was analysed on its own: its proofs that checks
         // can't fail (R100) go with its items.
         for (_, m) in &modules {

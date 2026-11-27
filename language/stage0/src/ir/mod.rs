@@ -328,6 +328,8 @@ pub struct FuncInfo {
     pub strided: Vec<bool>,
     /// Its static type: what it returns (`Void` for nothing).
     pub ty: Type,
+    /// A whole-number result's declared range (R22).
+    pub result_range: Option<(i64, i64)>,
 }
 
 /// A named value's slot: its name (whose unit gives its type, R1), its
@@ -347,6 +349,11 @@ pub struct SlotInfo {
     pub konst: Option<i128>,
     /// A set's own order (R103).
     pub order: Option<OrderSpec>,
+    /// A whole number's range, declared or calculated (R22, R98): of the
+    /// value, or of each element of an array. Every store into the slot is
+    /// checked or proved to keep it (5.2a), so a certificate may claim it
+    /// (`proofcheck.rs`).
+    pub range: Option<(i64, i64)>,
 }
 
 impl SlotInfo {
@@ -365,6 +372,7 @@ impl SlotInfo {
             no_value: false,
             konst: None,
             order: None,
+            range: None,
         }
     }
 }

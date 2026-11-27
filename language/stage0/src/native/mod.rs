@@ -202,16 +202,37 @@ pub fn report(sources: &crate::project::Sources, diags: &[crate::diag::Diagnosti
 pub fn certify_output(
     built: &codegen::Output,
     program: &crate::ast::Program,
+    entry: &str,
 ) -> Option<(Vec<crate::diag::Diagnostic>, String)> {
     let calls = certify::stopping_calls(program);
     let (list, refused) = certify::unproven(&built.listing.trace, &calls);
-    if list.is_empty() && refused.is_empty() {
+    // LN-552: every proof line written is proved too.
+    let lines = certify::proof_lines(program, entry);
+    if list.is_empty() && refused.is_empty() && lines.is_empty() {
         return None;
     }
     let mut diags = certify::diagnostics(&list, &program.ranges);
     diags.extend(certify::refusals(&refused));
+    let mut summary = certify::summary(&list, &refused);
+    if !lines.is_empty() {
+        let part = format!("{} proof line(s) not proved", lines.len());
+        summary = if list.is_empty() && refused.is_empty() {
+            part
+        } else {
+            format!("{summary}; {part}")
+        };
+    }
+    diags.extend(lines);
     diags.sort_by_key(|d| (d.span.file, d.span.line, d.span.col));
-    Some((diags, certify::summary(&list, &refused)))
+    Some((diags, summary))
+}
+
+/// The program as a proven build lowers it: no code for proof lines,
+/// which are proved instead (LN-150, LN-542).
+pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
+    let mut p = program.clone();
+    p.proven = true;
+    p
 }
 
 /// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
@@ -311,12 +332,15 @@ pub fn build_command(args: &[String]) -> ExitCode {
     if failed {
         return ExitCode::from(crate::diag::exit::COMPILE);
     }
-    let built = match codegen::build_files_for(
-        &loaded.program,
-        &entry,
-        loaded.sources.file_table(),
-        target,
-    ) {
+    let lowered;
+    let program = if proven {
+        lowered = proven_program(&loaded.program);
+        &lowered
+    } else {
+        &loaded.program
+    };
+    let built = match codegen::build_files_for(program, &entry, loaded.sources.file_table(), target)
+    {
         Ok(b) => b,
         Err(d) => {
             report(&loaded.sources, &[d], json && proven);
@@ -345,7 +369,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     // R115: a proven build refuses to build while a run-time check
     // remains unproven; one that passes writes the same executable.
     if proven {
-        match certify_output(&built, &loaded.program) {
+        match certify_output(&built, &loaded.program, &entry) {
             Some((diags, summary)) => {
                 let mut all = loaded.diags.clone();
                 all.extend(diags);

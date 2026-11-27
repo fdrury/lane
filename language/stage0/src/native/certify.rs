@@ -26,9 +26,9 @@
 //! for a run-time stop.
 
 use super::listing::Trace;
-use crate::ast::{Expr, ExprKind, Program};
+use crate::ast::{Block, Expr, ExprKind, Function, Item, Program, Proof, ProofKind, StmtKind};
 use crate::diag::Diagnostic;
-use crate::ranges::{CheckEntry, Iv, Obligation, Report};
+use crate::ranges::{CheckEntry, ContractKind, Iv, Obligation, Report};
 use crate::span::Span;
 
 /// One check a proven build can't accept.
@@ -269,6 +269,144 @@ fn fix(u: &Unproven) -> &'static str {
         "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
         "L1008" => "read the file with `open_file` and `read_chunk` and handle their outcomes (LN-223)",
         _ => "make the check provable, or build without `--proven` while developing",
+    }
+}
+
+/// The routines a build compiles: the start, and every routine it calls,
+/// directly or not.
+pub fn reached<'p>(program: &'p Program, entry: &str) -> Vec<&'p Function> {
+    let funcs: std::collections::HashMap<&str, &Function> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Function(f) => Some((f.name.norm.as_str(), f)),
+            _ => None,
+        })
+        .collect();
+    struct Calls(Vec<String>);
+    impl crate::walk::VisitMut for Calls {
+        fn expr(&mut self, e: &mut Expr) {
+            match &e.kind {
+                ExprKind::Call { callee, .. } => self.0.push(callee.norm.clone()),
+                ExprKind::MethodCall { method, .. } => self.0.push(method.norm.clone()),
+                _ => {}
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
+    let mut seen: Vec<&Function> = Vec::new();
+    let mut todo = vec![entry.to_ascii_lowercase()];
+    while let Some(name) = todo.pop() {
+        let Some(&f) = funcs.get(name.as_str()) else {
+            continue;
+        };
+        if seen.iter().any(|s| std::ptr::eq(*s, f)) {
+            continue;
+        }
+        seen.push(f);
+        let mut calls = Calls(Vec::new());
+        crate::walk::walk_function(&mut calls, &mut f.clone());
+        todo.extend(calls.0);
+    }
+    seen
+}
+
+/// The proof lines a proven build must prove and stage 0 can't yet, as
+/// errors (LN-552): each `-- requires` not shown at a call (L0909), each
+/// `-- ensures` not shown at every `return`, and every loop's and
+/// variable's line (L0917); and each public routine of a module with no
+/// `-- derives` line (L0916, LN-544). Only for the routines the build
+/// compiles.
+pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
+    let reached = reached(program, entry);
+    let inside = |s: Span| {
+        reached.iter().any(|f| {
+            f.span.file == s.file
+                && (f.span.line, f.span.col) <= (s.line, s.col)
+                && (s.line, s.col) <= (f.span.end_line, f.span.end_col)
+        })
+    };
+    let mut out = Vec::new();
+    for c in &program.ranges.contracts {
+        if c.proof.is_some() || !inside(c.span) {
+            continue;
+        }
+        out.push(match c.kind {
+            ContractKind::Requires => Diagnostic::error(
+                "L0909",
+                c.span,
+                format!(
+                    "the precondition `{}` of `{}` isn't shown at this call: {}",
+                    c.text, c.function, c.why
+                ),
+            )
+            .with_help("guard the call, narrow the arguments' declared ranges, or pass arrays of declared sizes, so the ranges show it (R115)"),
+            ContractKind::Ensures => Diagnostic::error(
+                "L0917",
+                c.span,
+                format!(
+                    "the postcondition `{}` of `{}` isn't proved: {}",
+                    c.text, c.function, c.why
+                ),
+            )
+            .with_help("stage 0 proves a postcondition only where the ranges show it at every `return`; the decision procedure comes in prover phase 3 (LN-540)"),
+        });
+    }
+    for f in &reached {
+        let mut lines = Vec::new();
+        proofs_in(&f.body, &mut lines);
+        for p in lines {
+            let what = match (p.kind, &p.of) {
+                (ProofKind::Decreases, _) => "loop measure",
+                (ProofKind::Invariant, None) => "loop invariant",
+                (ProofKind::Invariant, Some(_)) => "predicate",
+            };
+            out.push(
+                Diagnostic::error(
+                    "L0917",
+                    p.span,
+                    format!("this {what} isn't proved in a proven build yet"),
+                )
+                .with_help("loop measures and invariants need the relational domains (prover phase 2), predicates the decision procedure (phase 3); a development build checks them when it runs"),
+            );
+        }
+        if program.public_routines.contains(&f.name.norm) && f.derives.is_empty() {
+            out.push(
+                Diagnostic::error(
+                    "L0916",
+                    f.name.span,
+                    format!(
+                        "`{}` is public, so a proven build needs its flow written: `-- derives ... from (...);`",
+                        f.name.text
+                    ),
+                )
+                .with_help("`lane flow` prints what each result is derived from; write it after the signature, in the body and the `.liner` (LN-544)"),
+            );
+        }
+    }
+    out
+}
+
+/// Every proof line of the blocks in `b`.
+fn proofs_in<'a>(b: &'a Block, out: &mut Vec<&'a Proof>) {
+    out.extend(b.proofs.iter());
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Context { arms, default, .. } => {
+                for a in arms {
+                    proofs_in(&a.body, out);
+                }
+                if let Some(d) = default {
+                    proofs_in(d, out);
+                }
+            }
+            StmtKind::On { branches, .. } => {
+                for br in branches {
+                    proofs_in(&br.body, out);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

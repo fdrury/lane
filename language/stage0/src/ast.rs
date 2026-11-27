@@ -1206,6 +1206,10 @@ pub struct Program {
     /// callers outside it may call (R43). `None` for a program, whose every
     /// call is its own.
     pub public: Option<std::collections::HashSet<String>>,
+    /// The routines of the program's modules that their `.liner`s make
+    /// public, by their final names: a proven build needs a `-- derives`
+    /// line on each it compiles (LN-544, L0916).
+    pub public_routines: std::collections::HashSet<String>,
     /// Lowered for a proven build (`--proven`, R115): the proof lines get
     /// no code, since each is proved instead (LN-150, LN-542); a
     /// development build checks each one when it runs.

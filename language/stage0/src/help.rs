@@ -28,7 +28,9 @@ COMMANDS
       --proven [--start <procedure>]
                      also compiles the program as `build --proven`
                      would, and reports every run-time check that
-                     remains unproven (L0853), without building.
+                     remains unproven (L0853) and every proof line it
+                     can't prove (L0909, L0916, L0917), without
+                     building.
 
   run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks]
       Checks the program, then runs it on the Lane virtual machine: a
@@ -131,8 +133,8 @@ COMMANDS
       `common/parsing.lane` (the module's body) and `common/parsing.liner`
       (its spec) from there. The spec lists what is public: constants
       with their values, and the signatures of functions and procedures
-      with their `requires` and `ensures` lines, exactly as the body
-      writes them. Everything else in the body is private. A constant in
+      with their proof lines (`-- requires`, `-- ensures`, `-- derives`),
+      exactly as the body writes them. Everything else in the body is private. A constant in
       the spec is shared: importers list it like a function
       (`use local common.parsing { TEXT_LIMIT__COUNT_I };`) and use it in
       sizes and ranges too. List every item
@@ -186,7 +188,24 @@ COMMANDS
       Lists every whole number's range: declared, or calculated for
       `range ?` (with the stores it came from), the storage width it
       implies, the ones that couldn't be calculated and why, and every
-      run-time range check, kept or omitted because it is proved.
+      run-time range check, kept or omitted because it is proved; then
+      each callee's `-- requires` at each call and each `-- ensures`,
+      shown by the ranges or not.
+
+  proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]
+      Writes the build's proof certificate (`<file>.proof`): the IR's
+      fingerprint, each whole number's range, and each run-time check
+      the build leaves out with the prover's reason; then checks it with
+      a separate small checker that shares no analysis with the prover
+      and says how many it re-verifies (an interim aid, LN-541).
+      `--check` checks a certificate written before.
+
+  flow <file.lane>
+      Lists, for every function, which parameters its result is derived
+      from, by data or by control (and each field's, for a result that
+      is always a record literal). A `-- derives x from (a, b);` line
+      after a signature is checked against it (L0914); a proven build
+      needs one on every public routine of a module (L0916).
 
   taste <file.lane> --start <procedure> [--report text|json|none]
         [--output <file>] [--save <file.taste>] [--load <file.taste>]...

@@ -12,6 +12,178 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
     run_in(&[], src, "main", std::env::temp_dir())
 }
 
+/// The ranges' verdicts on the contracts of `src`: (kind, line, shown).
+fn contracts(src: &str) -> Vec<(&'static str, u32, bool)> {
+    let (program, diags) = crate::front_end(src);
+    assert!(
+        diags
+            .iter()
+            .all(|d| d.severity != crate::diag::Severity::Error),
+        "{diags:?}"
+    );
+    let mut out: Vec<(&'static str, u32, bool)> = program
+        .ranges
+        .contracts
+        .iter()
+        .map(|c| {
+            let kind = match c.kind {
+                crate::ranges::ContractKind::Requires => "requires",
+                crate::ranges::ContractKind::Ensures => "ensures",
+            };
+            (kind, c.span.line, c.proof.is_some())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The errors a proven build of `src` (from `main`) reports, by code.
+fn proven_codes(src: &str) -> Vec<&'static str> {
+    let (program, _) = crate::front_end(src);
+    let files = vec![("main.lane".to_string(), src.to_string())];
+    let lowered = crate::native::proven_program(&program);
+    let built = crate::native::codegen::build_files_for(
+        &lowered,
+        "main",
+        files,
+        crate::native::target::Target::WindowsX64,
+    )
+    .unwrap();
+    let mut codes: Vec<&'static str> = crate::native::certify_output(&built, &program, "main")
+        .map(|(d, _)| d.iter().map(|d| d.code).collect())
+        .unwrap_or_default();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// A precondition the ranges show at one call and not at the other, and
+/// a postcondition they show at the `return`.
+const CALLS: &str = "constant LIMIT__COUNT_I := 10;
+constant TWO__COUNT_I := 2;
+
+function half__count_i(x__count_i range 0 to 100) range 0 to 50
+-- requires x__count_i <= LIMIT__COUNT_I;
+-- ensures half__count_i <= LIMIT__COUNT_I;
+{
+    return (x__count_i / TWO__COUNT_I).round_toward_zero();
+}
+
+procedure main(void) {
+    constant SMALL__COUNT_I := 4;
+    variable n__count_i range 0 to 100 := 0;
+    write_output(half__count_i(SMALL__COUNT_I));
+    n__count_i := LIMIT__COUNT_I * TWO__COUNT_I;
+    write_output(half__count_i(n__count_i));
+    return;
+}
+";
+
+#[test]
+fn requires_is_shown_at_each_call_by_the_ranges() {
+    assert_eq!(
+        contracts(CALLS),
+        vec![
+            ("ensures", 6, true),
+            ("requires", 14, true),
+            ("requires", 16, false),
+        ]
+    );
+    // A development build checks the call the ranges couldn't show.
+    assert_eq!(run(CALLS), Err(vec!["L1013"]));
+    // A proven build refuses it at the call (L0909); the postcondition is
+    // proved, so no L0917.
+    let codes = proven_codes(CALLS);
+    assert!(codes.contains(&"L0909"), "{codes:?}");
+    assert!(!codes.contains(&"L0917"), "{codes:?}");
+}
+
+/// `first` decides by `b`, so its result is derived from `b` by control.
+const FLOWS: &str = "function chosen__count_i(a__count_i range 0 to 9, b__count_i range 0 to 9, pick__flag) range 0 to 9
+-- derives chosen__count_i from (a__count_i, b__count_i, pick__flag);
+{
+    return a__count_i if pick__flag;
+    return b__count_i;
+}
+
+function first__count_i(a__count_i range 0 to 9, b__count_i range 0 to 9) range 0 to 9
+-- derives first__count_i from (a__count_i);
+{
+    return chosen__count_i(a__count_i, a__count_i, b__count_i > 1);
+}
+
+procedure main(void) {
+    write_output(first__count_i(1, 1));
+    return;
+}
+";
+
+#[test]
+fn derives_lines_are_checked_against_the_flow() {
+    assert_eq!(codes(FLOWS), vec!["L0914"]);
+    let fixed = FLOWS.replace(
+        "-- derives first__count_i from (a__count_i);",
+        "-- derives first__count_i from (a__count_i, b__count_i);",
+    );
+    assert_eq!(codes(&fixed), Vec::<&str>::new());
+    // Listed but never used: a warning.
+    let wide = fixed.replace(
+        "-- derives chosen__count_i from (a__count_i, b__count_i, pick__flag);",
+        "-- derives chosen__count_i from (a__count_i, b__count_i, pick__flag);\n-- ensures chosen__count_i >= 0;",
+    );
+    assert_eq!(codes(&wide), Vec::<&str>::new());
+    let wide = fixed.replace(
+        "first__count_i(a__count_i range 0 to 9, b__count_i range 0 to 9)",
+        "first__count_i(a__count_i range 0 to 9, b__count_i range 0 to 9, c__flag)",
+    );
+    let wide = wide
+        .replace(
+            "from (a__count_i, b__count_i);",
+            "from (a__count_i, b__count_i, c__flag);",
+        )
+        .replace("first__count_i(1, 1)", "first__count_i(1, 1, true)");
+    assert_eq!(codes(&wide), vec!["L0915"]);
+    // Not a parameter.
+    let bad = fixed.replace(
+        "from (a__count_i, b__count_i);",
+        "from (a__count_i, z__count_i);",
+    );
+    assert_eq!(codes(&bad), vec!["L0913"]);
+    // A result derived from nothing.
+    let void = "function k__count_i(a__count_i range 0 to 9) range 0 to 9\n-- derives k__count_i from (void);\n{\n    return 0;\n}\n";
+    assert_eq!(codes(void), Vec::<&str>::new());
+}
+
+#[test]
+fn lane_flow_prints_every_routine() {
+    let src = FLOWS.replace("-- derives first__count_i from (a__count_i);\n", "");
+    let (program, _) = crate::front_end(&src);
+    let (flows, diags) = crate::flow::analyse(&program);
+    assert!(diags.is_empty(), "{diags:?}");
+    let text = crate::flow::report(&flows, &|_| "main.lane".to_string());
+    assert!(
+        text.contains(
+            "chosen__count_i derives from (a__count_i, b__count_i, pick__flag)  [written, checked]"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("first__count_i derives from (a__count_i, b__count_i)\n"),
+        "{text}"
+    );
+    assert!(text.contains("procedure main: no result"), "{text}");
+}
+
+#[test]
+fn a_proven_build_has_no_code_for_proof_lines() {
+    // The loop's lines and the predicate are refused (L0917); the contract
+    // checks are gone from the code, and the precondition is shown at its
+    // call.
+    let codes = proven_codes(ALL_LINES);
+    assert!(codes.contains(&"L0917"), "{codes:?}");
+    assert!(!codes.contains(&"L0909"), "{codes:?}");
+}
+
 /// Every proof line in its place: a function's contracts and `derives`,
 /// a loop's measure and invariant, and a variable's predicate, one going
 /// on over two lines.

@@ -28,7 +28,12 @@ pub fn print(ir: &Program, file: &str, start: &str) -> String {
         let _ = writeln!(out, "\nmodule-level values");
         for (k, s) in ir.global_names.iter().enumerate() {
             let (name, ty) = (&s.name.text, &s.ty);
-            let _ = writeln!(out, "  G{k:<4} {name} : {}", show_type(ty));
+            let _ = writeln!(
+                out,
+                "  G{k:<4} {name} : {}{}",
+                show_type(ty),
+                show_range(s.range)
+            );
         }
     }
     let _ = writeln!(
@@ -60,12 +65,22 @@ pub fn print(ir: &Program, file: &str, start: &str) -> String {
             } else {
                 "local"
             };
-            let _ = writeln!(out, "  L{k:<4} {name} : {}  ({role})", show_type(ty));
+            let _ = writeln!(
+                out,
+                "  L{k:<4} {name} : {}{}  ({role})",
+                show_type(ty),
+                show_range(s.range)
+            );
         }
         let names: Vec<&str> = f.locals.iter().map(|s| s.name.text.as_str()).collect();
         body(ir, &mut out, f.entry, f.end, &names);
     }
     out
+}
+
+/// ` range lo..hi`, or nothing.
+fn show_range(r: Option<(i64, i64)>) -> String {
+    r.map_or(String::new(), |(lo, hi)| format!(" range {lo}..{hi}"))
 }
 
 fn body(ir: &Program, out: &mut String, start: u32, end: u32, _locals: &[&str]) {

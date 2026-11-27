@@ -4012,6 +4012,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                     BinOp::Sub => Some(a.sub(b)),
                     BinOp::Mul => Some(a.mul(b)),
                     BinOp::Div(rounding) => a.div(b, *rounding),
+                    // Two known whole numbers, neither negative: the
+                    // remainder itself (`rem` and `mod` agree there).
+                    BinOp::Rem | BinOp::Mod
+                        if a.lo == a.hi && b.lo == b.hi && a.lo >= 0 && b.lo > 0 =>
+                    {
+                        Some(Iv::point(a.lo % b.lo))
+                    }
                     BinOp::Rem => a.rem(b),
                     BinOp::Mod => a.modulo(b),
                     _ => None,
@@ -5475,6 +5482,40 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
             span.line,
             span.col,
         ));
+    }
+    // Contracts (LN-206): each callee's `-- requires` at each call, and
+    // each `-- ensures` at every `return`.
+    let mut contracts: Vec<&ContractEntry> = report
+        .contracts
+        .iter()
+        .filter(|c| c.span.file == 0)
+        .collect();
+    contracts.sort_by_key(|c| (c.span.line, c.span.col));
+    if !contracts.is_empty() {
+        let shown = contracts.iter().filter(|c| c.proof.is_some()).count();
+        out.push_str(&format!(
+            "Contracts (proof lines, LN-206): {shown} shown by the ranges, {} not (a development build checks them when it runs; a proven build refuses them, L0909, L0917).\n",
+            contracts.len() - shown
+        ));
+        for c in contracts {
+            let kind = match c.kind {
+                ContractKind::Requires => "requires at this call",
+                ContractKind::Ensures => "ensures",
+            };
+            let why = c.proof.as_deref().unwrap_or(&c.why);
+            out.push_str(&format!(
+                "  {}  {}:{}:{}  {kind} of `{}`: {why}\n",
+                if c.proof.is_some() {
+                    "shown  "
+                } else {
+                    "unshown"
+                },
+                file_of(c.span),
+                c.span.line,
+                c.span.col,
+                c.function,
+            ));
+        }
     }
     out
 }

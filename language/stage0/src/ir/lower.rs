@@ -63,6 +63,8 @@ struct Compiler<'p> {
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
     /// A proven build: proof lines get no code (LN-150).
     proven: bool,
+    /// The ranges calculated for `range ?` (5.2), by the name's position.
+    calculated: HashMap<Span, (i64, i64)>,
     /// The predicates of the variables in scope (LN-546), by name: checked
     /// after every store into one.
     predicates: HashMap<String, (String, Vec<Expr>)>,
@@ -150,6 +152,20 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         ensures: None,
         proven: program.proven,
         predicates: HashMap::new(),
+        calculated: program
+            .ranges
+            .sections
+            .iter()
+            .flat_map(|s| &s.vars)
+            .filter(|v| v.how == crate::ranges::How::Calculated)
+            .filter_map(|v| {
+                let iv = v.range?;
+                Some((
+                    v.span,
+                    (i64::try_from(iv.lo).ok()?, i64::try_from(iv.hi).ok()?),
+                ))
+            })
+            .collect(),
         record_index: HashMap::new(),
         record_decls: HashMap::new(),
         members: types.members,
@@ -187,11 +203,12 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 locals: Vec::new(),
                 fname: f.name.clone(),
                 result: f.result.clone(),
-                has_contracts: !f.requires.is_empty() || !f.ensures.is_empty(),
-                has_ensures: !f.ensures.is_empty(),
+                has_contracts: !program.proven && (!f.requires.is_empty() || !f.ensures.is_empty()),
+                has_ensures: !program.proven && !f.ensures.is_empty(),
                 body: 0,
                 strided: strided.get(&f.name.norm).cloned().unwrap_or_default(),
                 ty: c.decl_type(&f.name),
+                result_range: c.declared_range(&f.result_range, &f.name),
             });
         }
     }
@@ -613,6 +630,23 @@ impl Compiler<'_> {
             no_value: false,
             konst: sym.and_then(|s| s.value),
             order: None,
+            range: None,
+        }
+    }
+
+    /// A whole number's range as numbers: its declared bounds folded, or
+    /// the range the ranges calculated for `range ?` (5.2).
+    fn declared_range(&self, range: &Option<RangeSpec>, name: &Name) -> Option<(i64, i64)> {
+        let value_of = |n: &Name| self.table.sym(n).and_then(|s| s.value);
+        let fold = |e: &Expr| {
+            crate::check::fold_constant(e, &value_of)
+                .and_then(|r| r.ok())
+                .and_then(|v| i64::try_from(v).ok())
+        };
+        match range {
+            Some(RangeSpec::Bounds { low, high, .. }) => Some((fold(low)?, fold(high)?)),
+            Some(RangeSpec::Calculated { .. }) => self.calculated.get(&name.span).copied(),
+            None => None,
         }
     }
 
@@ -629,6 +663,7 @@ impl Compiler<'_> {
                 _ => None,
             },
             order: d.order.clone(),
+            range: self.declared_range(&d.range, &d.name),
             ..self.slot_info(&d.name)
         }
     }
@@ -669,6 +704,7 @@ impl Compiler<'_> {
             let info = SlotInfo {
                 dims,
                 order: p.order.clone(),
+                range: self.declared_range(&p.range, &p.name),
                 ..self.slot_info(&p.name)
             };
             let slot = self.new_slot(info);

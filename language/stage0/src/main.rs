@@ -24,6 +24,7 @@ mod diag;
 mod dims;
 mod fetch;
 mod floats;
+mod flow;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -38,6 +39,7 @@ mod outcomes;
 mod parser;
 mod process;
 mod project;
+mod proofcheck;
 mod ranges;
 mod scalars;
 mod semantics;
@@ -325,6 +327,11 @@ pub fn check_parsed_with(
         .any(|d| d.severity == Severity::Error);
     let (range_diags, range_report, range_plan) = ranges::check(&program, errors);
     c.diags.extend(range_diags);
+    // Information flow (LN-543): written `-- derives` lines against what
+    // each result is derived from.
+    if !errors {
+        c.diags.extend(flow::analyse(&program).1);
+    }
     program.ranges = range_report;
     // Avoid cascades: inside a function that already has a syntax error,
     // drop follow-on errors that the syntax error usually causes.
@@ -508,7 +515,7 @@ pub fn no_start(command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -721,14 +728,14 @@ fn command() -> ExitCode {
                 let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
                 if let (true, true, Some(entry)) = (proven, clean, &start) {
                     match native::codegen::build_files_for(
-                        &loaded.program,
+                        &native::proven_program(&loaded.program),
                         entry,
                         loaded.sources.file_table(),
                         loaded.target.system,
                     ) {
                         Ok(built) => {
                             if let Some((diags, summary)) =
-                                native::certify_output(&built, &loaded.program)
+                                native::certify_output(&built, &loaded.program, entry)
                             {
                                 loaded.diags.extend(diags);
                                 if !json {
@@ -810,6 +817,8 @@ fn command() -> ExitCode {
                 ExitCode::from(diag::exit::COMPILE)
             }
         }
+        "flow" => flow::command(&args[1..]),
+        "proof" => proofcheck::command(&args[1..]),
         "ranges" => {
             // Every whole number's range, declared or calculated, and every
             // run-time range check, kept or omitted (R22, R98, R100).

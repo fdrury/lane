@@ -4358,7 +4358,7 @@ procedure count(file__count_i range 0 to 9_223_372_036_854_775_807) {
         all.iter().filter(|u| u.code == "L1008").count() > 1,
         "{all:?}"
     );
-    let (diags, summary) = super::certify_output(&built, &program).expect("refused");
+    let (diags, summary) = super::certify_output(&built, &program, "main").expect("refused");
     let refused: Vec<_> = diags.iter().filter(|d| d.code == "L0872").collect();
     assert_eq!(refused.len(), 1, "{diags:#?}");
     assert_eq!(refused[0].span.line, 2);
