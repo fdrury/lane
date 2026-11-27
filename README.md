@@ -54,7 +54,7 @@ those standards want, and builds it in:
 
 | Path | Contents |
 |------|----------|
-| `language/docs/` | Design notes, the normative grammar, and, later, the language reference |
+| `language/docs/` | Design notes, the normative grammar, the one-page [reference card](language/docs/reference-card.md), and, later, the language reference |
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
 | `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |

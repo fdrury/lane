@@ -2879,14 +2879,14 @@ Sketch: `total__count_i(grid[x is row, y is column])`, using `is` (or `equals`).
 Needed for `expr :`, and later `grep` and `sed`. Safety constraints: a non-backtracking matcher (no exponential time) with memory bounded by the pattern, patterns known when compiling checked then. Owner to choose the comparison semantics. Options: POSIX basic and extended syntax (GNU compatibility), or a smaller Lane-own pattern syntax.
 
 #### LN-480: One-page Lane reference card
-- Status: decided (owner, 2026-11-21); queued
+- Status: fixed: [reference-card.md](reference-card.md); `language/stage0/tests/reference_card.rs` checks every code block on it with `lane check`, as one project, and runs its complete program; its length is LN-735
 - Source: owner, 2026-11-21; related LN-472, LN-314
 - Rules: R27
 
 A single page: the few rules, one worked example per construct, and the
 common errors with their fixes. For people, and as the first thing any AI
 model reads before writing Lane. Also the base for trying cheaper models on
-the showcase programs.
+the showcase programs. Writing it found LN-730 to LN-735.
 
 #### LN-481: A small model that writes Lane programs
 - Status: open (idea from the owner, 2026-11-21)
@@ -5244,6 +5244,97 @@ a day that takes a second in C takes minutes there. Suggested fix: run
 `lane run` through the native back end when the program uses nothing
 the VM alone offers (the differential tests already compare the two),
 or make the VM's dispatch cheaper; decide which after LN-708.
+
+---
+
+## Reference card
+
+Found while writing `reference-card.md` (LN-480) and checking every
+code block on it with `lane check`, as a small model would meet them.
+
+#### LN-730: `lane check` passes `_q` and `_r` values that no engine runs
+- Status: open
+- Source: reference card (LN-480)
+- Rules: R70, R86; related LN-066
+
+`constant HALF__COUNT_Q := 0.5;` and `variable x__count_q :=
+HALF__COUNT_Q;` check with no error. Then `lane run` stops on the
+literal with L1012 ("decimal numbers are not supported by the stage 0
+interpreter yet"), and `lane build` refuses with L0701. The design notes
+(4.8) say no engine supports `_q` or `_r`. A model told that a program
+which passes `lane check` is correct is misled, so the card has to say
+"not built". Compared: GNAT reports a construct it doesn't implement
+when compiling, and so does rustc for an unstable feature. Suggested
+fix: report L0701 from `lane check` too, since every engine lacks it.
+
+#### LN-731: A typed literal `1__count_i` gives three errors, one asking for `1_cou_nti`
+- Status: open
+- Source: reference card (LN-480); related LN-317
+- Rules: R105, R108
+
+LN-317 decided that a literal in an expression carries its name
+(`x__count_i + 1__count_i`), but it isn't built. Written today it gives
+L0106 ("numbers cannot have suffixes"), then L0107 ("`1__count_i` is
+grouped wrongly: write `1_cou_nti`"), then L0851 for `1_cou_nti`. The
+second and third regroup the letters as if they were digits. Suggested
+fix: L0106 alone, saying typed literals are decided and not built yet,
+and what to write today (`x__count_i + 1`).
+
+#### LN-732: `xor` of two flags is still an error, with help about run time
+- Status: open
+- Source: reference card (LN-480); related LN-144, LN-455
+- Rules: R63, R91
+
+LN-144 decided that `xor` works on flags, but `p__flag xor q__flag` is
+still L0834 ("`xor` needs bit patterns, found a condition"), whose help
+reads "this would stop the program every time it runs here (L1010 or
+L1017 in `lane run`), so it is reported now". It doesn't say what to
+write. So the card teaches `(p and (not q)) or ((not p) and q)`, which
+stays correct once LN-144 is built, and avoids `p != q`, which LN-144
+makes an error. Suggested fix: build LN-144; until then, a help that
+gives that form.
+
+#### LN-733: A length in a hole gives two or three errors, one asking for what was written
+- Status: open
+- Source: reference card (LN-480)
+- Rules: R56, R120; related LN-253
+
+`write_output("{grid__count_i.x.length} columns\n");` gives L0860
+("`length` can't be shown in a hole: its name has no unit"), L0634
+("`grid__count_i.x` is a dimension, and a dimension has only a length",
+with the help "write `grid__count_i.x.length`", which is what was
+written), and L0807 (no field `length`). `{line__text.length}` gives
+L0860 and L0807 ("`line__text` is a array of `__text` values, not a
+record"). A hole holds a name or a field path (L0115), and `.length` is
+neither. Suggested fix: one error, "a hole names a value: store
+`grid__count_i.x.length` in a constant first".
+
+#### LN-734: The design notes list `clamp`, which isn't built
+- Status: open
+- Source: reference card (LN-480); related LN-186
+- Rules: R16
+
+Section 8 of the design notes ("No generics") lists `minimum`,
+`maximum`, `absolute_value`, and `clamp` as operations on every numeric
+type. `clamp(x__count_i, 0, LIMIT__COUNT_I)` is L0605 ("`clamp` is not
+declared"), so the card lists the other three and writes
+`minimum(maximum(x, 0), LIMIT)`. Fix: build `clamp`, or drop it from the
+notes.
+
+#### LN-735: The reference card needs about 480 lines, not 400
+- Status: decision needed
+- Source: reference card (LN-480)
+
+The brief for the card (a project's four kinds of files, names,
+declarations, expressions, arrays, contexts, functions and procedures,
+input and output, bit encodings, a complete program, and the ten most
+common errors), each with code that passes `lane check`, fills about
+480 lines of at most about 90 characters, against a target of 250 to
+400; about 300 of them are code. Options: (a) keep about 480; (b) turn
+the input and output and the bit-encoding examples into prose, about 40
+lines fewer, whose forms are then checked only by hand; (c) a page of
+rules and a second page of examples. Recommended: (a), since a model
+copies checked code more reliably than it follows prose.
 
 ---
 
