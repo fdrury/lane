@@ -1099,7 +1099,7 @@ agree, and a job's inputs never change under it. The cost is up to one
 deadline of latency.
 
 #### LN-504: A full channel
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) a full channel drops its oldest item, keeping the newest; drops are counted, readable by sender and receiver (`.dropped()`), and the health step is told on the first drop
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.4, 4.4
 - Rules: R38, R100, R115
 
@@ -1111,7 +1111,7 @@ branch is live validation at a boundary (R100); `lane timing` still
 reports when the rates show room.
 
 #### LN-505: Scheduling
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): the ARINC 653 way: fixed priorities first; then a time table of partitions with priorities inside each; same step code under both
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8, 3.9
 - Rules: R5, R53
 
@@ -1166,7 +1166,7 @@ clock. The bakery names the time unit, a reading from the recipe.
 Recommended: (b).
 
 #### LN-510: Timing budgets in source
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): no absolute times in `.lane` source (no `within`); task budgets in the bakery, optional per-function budgets in a target block; source holds only chip-independent bounds
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.3
 - Rules: R93, R115; related LN-206
 
@@ -3023,6 +3023,19 @@ L0121 caps one expression at 10,000 operators, a backstop for the
 compiler's own stack. Like the nesting limit, it is a default that the
 bakery's `limits` block may override (`operators: 20000,`), for
 generated code.
+
+#### LN-583: Quantum computing as a future package
+- Status: deferred (owner, 2026-11-26)
+- Source: owner, 2026-11-26
+
+A quantum package (gates, a device connection, measurement giving flags,
+many shots) driven from classical Lane, as Q#, Qiskit and OpenQASM do.
+The one language change it needs is a move-only kind of value that is
+never copied and is used up exactly once (qubits cannot be cloned), as
+in Silq. Lane's static sizes and bounded loops already fit fixed
+circuits. The prover would cover only the classical parts; claims about
+probabilities are out of its scope. Gates run backwards would want an
+inverse form (Q#'s `Adjoint`).
 
 ## Compiler and checker
 
