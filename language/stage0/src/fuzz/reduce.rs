@@ -406,10 +406,14 @@ fn replace_shown(e: &mut E, shown: &str, nth: &mut usize, bounds: Option<&(E, E)
                 );
             }
             (None, E::Index(_, parts)) => {
+                // A view of one element, or of none when it already is one:
+                // an array a function is only ever passed empty has no
+                // element to view (seed 1604).
                 for p in parts.iter_mut().filter(|p| p.pos != Pos::All) {
+                    let one = p.pos == Pos::First(None) && p.len.as_deref() == Some(&E::raw("1"));
                     p.pos = Pos::First(None);
                     if p.len.is_some() {
-                        p.len = Some(Box::new(E::raw("1")));
+                        p.len = Some(Box::new(E::raw(if one { "0" } else { "1" })));
                     }
                 }
             }
