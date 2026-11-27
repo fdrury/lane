@@ -32,12 +32,12 @@ pub const NESTING_CEILING: usize = 4096;
 /// How many operators deep an expression may be when each operator of a
 /// chain counts (L0121). A chain of one associative operator, `a + b + c
 /// + …`, is flat: it is one level of the nesting above (LN-474), so a
-/// generated sum of a thousand terms is accepted. Stage 0 still holds a
-/// chain as a tree leaning left, and its passes recurse into it, so its
-/// operators, with those of the chains inside its operands, are bounded
-/// here instead: 10,000, forty times the nesting, a tenth of what the
-/// compiler's stack (main.rs) is sized for, and small enough that every
-/// pass stays fast (each is linear in a chain's length).
+/// generated sum of a thousand terms is accepted. Stage 0 holds a chain as
+/// a tree leaning left, which its passes read in a loop (LN-758), so the
+/// compiler's stack (main.rs) is no reason for a bound; the passes' time
+/// is. Its operators, with those of the chains inside its operands, are
+/// bounded here instead: 10,000, forty times the nesting, and small enough
+/// that every pass stays fast (each is linear in a chain's length).
 ///
 /// How others do it: C and C++ set no limit on an expression's length
 /// (C11 5.2.4.1 bounds only nesting), and compilers that recurse into a

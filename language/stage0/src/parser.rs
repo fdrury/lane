@@ -61,8 +61,8 @@ struct RoutineProofs {
 /// How deep the parser is, or how high a tree it built rises, measured
 /// two ways: `nest` counts real nesting (L0120), where a chain of one
 /// operator is one level (LN-474); `tree` counts every operator of a
-/// chain too (L0121), since a chain is a tree leaning left and stage 0's
-/// passes recurse into it.
+/// chain too (L0121), since a chain is a tree leaning left as deep as it
+/// is long, which every pass reads (in a loop, LN-758).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Height {
     nest: usize,
@@ -2382,7 +2382,7 @@ impl<'a> Parser<'a> {
     /// nesting (L0120) is its deepest operand's. It is read in a loop. The
     /// tree it builds leans left: of n operands, the first sits n - 1
     /// levels down and the k-th (k >= 2) n - k + 1, which counts toward
-    /// L0121 (`MAX_CHAIN`), since stage 0's passes recurse into it.
+    /// L0121 (`MAX_CHAIN`), since every pass reads it (in a loop, LN-758).
     fn chain(&mut self) -> PResult<Expr> {
         let (first, height) = self.measured(Self::operand)?;
         let mut heights = vec![height];
