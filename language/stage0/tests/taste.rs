@@ -19,6 +19,12 @@ fn lane(dir: &Path, args: &[&str]) -> (String, String, i32) {
     )
 }
 
+// The project folders, each published as its own repository: absent
+// from the published `lane` repository, so skipped there.
+#[allow(dead_code)]
+#[path = "../src/test_projects.rs"]
+mod test_projects;
+
 /// A fresh folder, removed when dropped.
 struct Folder(PathBuf);
 
@@ -45,7 +51,9 @@ impl Drop for Folder {
 /// way under both.
 #[test]
 fn taste_runs_every_aoc_day_exactly_like_run() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects/advent-of-code");
+    let Some(root) = test_projects::project_dir("advent-of-code") else {
+        return;
+    };
     let reports = Folder::new("aoc");
     let mut jobs: Vec<(PathBuf, String, &str)> = Vec::new();
     for year in ["2015", "2016"] {

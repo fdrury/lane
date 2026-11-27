@@ -203,6 +203,9 @@ fn listings_match_the_code_section_on_both_targets() {
         ("2015", "23", "solve"),
         ("2016", "01", "solve"),
     ] {
+        if crate::test_projects::project_dir(&format!("advent-of-code/{year}")).is_none() {
+            continue;
+        }
         for &target in ALL {
             let (out, ranges) = build_day(year, day, entry, target);
             let json = render(&out, &ranges, true);

@@ -3043,9 +3043,10 @@ fn builds_are_deterministic() {
 /// folder's recipes, the shared `common.parsing` module), on the VM and natively, with `input`
 /// as its input file; both must print `stdout` and exit with 0.
 fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../projects/advent-of-code/2015")
-        .join(format!("day{day}.lane"));
+    let Some(year) = crate::test_projects::project_dir("advent-of-code/2015") else {
+        return;
+    };
+    let path = year.join(format!("day{day}.lane"));
     let name = format!("day{day}_{entry}_disk");
     let file = format!("input_day{day}.txt");
     on_disk(
@@ -3249,9 +3250,9 @@ fn aoc_days_7_to_10() {
 /// holds, and exit with 0 (every program checks its own answers against
 /// published values and fails otherwise).
 fn showcase(folder: &str, program: &str, entry: &str) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../projects/examples")
-        .join(folder);
+    let Some(dir) = crate::test_projects::project_dir(&format!("examples/{folder}")) else {
+        return;
+    };
     let expected = std::fs::read_to_string(dir.join(format!("{program}.expected")))
         .unwrap()
         .replace("\r\n", "\n");

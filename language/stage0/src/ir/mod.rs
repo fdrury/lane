@@ -919,6 +919,11 @@ mod tests {
             "examples/rosetta-code",
             "examples/benchmarks-game",
         ] {
+            // A project published apart (absent here) is skipped.
+            let top = dir.split('/').next().unwrap_or(dir);
+            if crate::test_projects::project_dir(top).is_none() {
+                continue;
+            }
             let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
                 continue;
             };
@@ -945,7 +950,9 @@ mod tests {
     #[test]
     fn every_project_program_lowers_to_typed_stack_code() {
         let programs = project_programs();
-        assert!(programs.len() > 50, "{} programs", programs.len());
+        if crate::test_projects::all_present(&crate::test_projects::PROJECTS) {
+            assert!(programs.len() > 50, "{} programs", programs.len());
+        }
         for (path, program) in programs {
             let ir = super::lower(&program);
             if let Err(e) = ir.validate() {

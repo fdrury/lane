@@ -1697,6 +1697,11 @@ mod tests {
             "examples/rosetta-code",
             "examples/benchmarks-game",
         ] {
+            // A project published apart (absent here) is skipped.
+            let top = dir.split('/').next().unwrap_or(dir);
+            if crate::test_projects::project_dir(top).is_none() {
+                continue;
+            }
             let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
                 continue;
             };
@@ -1708,7 +1713,9 @@ mod tests {
             }
         }
         files.sort();
-        assert!(files.len() > 50, "{} programs", files.len());
+        if crate::test_projects::all_present(&crate::test_projects::PROJECTS) {
+            assert!(files.len() > 50, "{} programs", files.len());
+        }
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
             let loaded = crate::project::load(&path, &source).unwrap();

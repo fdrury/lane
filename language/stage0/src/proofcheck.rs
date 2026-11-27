@@ -926,8 +926,9 @@ procedure main(void) {
     /// are printed, for the design notes (5.2a).
     #[test]
     fn every_advent_of_code_certificate_checks() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../projects/advent-of-code");
+        let Some(root) = crate::test_projects::project_dir("advent-of-code") else {
+            return;
+        };
         let (mut days, mut obligations, mut verified) = (0, 0, 0);
         for year in ["2015", "2016"] {
             let mut files: Vec<_> = std::fs::read_dir(root.join(year))

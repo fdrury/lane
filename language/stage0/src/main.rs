@@ -49,6 +49,8 @@ mod span;
 mod start;
 mod taster;
 #[cfg(test)]
+mod test_projects;
+#[cfg(test)]
 mod tests_arrays;
 #[cfg(test)]
 mod tests_assignment;
@@ -3087,6 +3089,9 @@ variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
 
     #[test]
     fn aoc_days_6_7_and_9_use_records_collections_and_views() {
+        if crate::test_projects::project_dir("advent-of-code/2015").is_none() {
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("lane-aoc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

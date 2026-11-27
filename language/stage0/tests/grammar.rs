@@ -16,6 +16,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+// The project folders, each published as its own repository: absent
+// from the published `lane` repository, so skipped there.
+#[allow(dead_code)]
+#[path = "../src/test_projects.rs"]
+mod test_projects;
+
 // The real lexer, compiled into this test. It needs `crate::span` (used
 // as is) and `crate::diag` (a stand-in with the two calls it makes).
 #[allow(dead_code)]
@@ -1314,7 +1320,10 @@ fn real_programs_parse_with_the_grammar() {
     let table = Table::new(&g);
     let root = repo_root();
     let mut files = Vec::new();
-    source_files(&root.join("projects"), &mut files);
+    let projects = test_projects::all_present(&test_projects::PROJECTS);
+    if root.join("projects").is_dir() {
+        source_files(&root.join("projects"), &mut files);
+    }
     source_files(&root.join("language/examples"), &mut files);
     // Deliberately broken, to show the diagnostics.
     files.retain(|p| !p.ends_with("examples/mistakes.lane"));
@@ -1335,13 +1344,17 @@ fn real_programs_parse_with_the_grammar() {
             failures.push(format!("{shown}:{e}"));
         }
     }
-    assert!(files.len() > 90, "found only {} files", files.len());
-    for name in ["projects/advent-of-code", "projects/coreutils"] {
-        assert!(
-            files.iter().any(|p| p.starts_with(root.join(name))),
-            "no files under {name}"
-        );
+    if projects {
+        assert!(files.len() > 90, "found only {} files", files.len());
+        for name in ["advent-of-code", "coreutils"] {
+            let dir = test_projects::project_dir(name).unwrap();
+            assert!(
+                files.iter().any(|p| p.starts_with(&dir)),
+                "no files under projects/{name}"
+            );
+        }
     }
+    assert!(!files.is_empty(), "found no files");
     assert!(
         failures.is_empty(),
         "{} of {} files don't parse with the grammar:\n{}",
