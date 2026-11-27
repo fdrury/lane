@@ -1,7 +1,10 @@
 # Proposal: array operations
 
-Status: **proposal for the owner to review**, 2026-11-26. Nothing here
-is decided or built. It answers the owner's decision of 2026-11-26 on
+Status: **decided and built.** The owner decided LN-590 to LN-599 as
+recommended here on 2026-11-26 (LN-599 as `x.each(f, extra...)`), and
+stage 0 builds them on every engine and natively: design notes 10.7
+says what is built, and the findings LN-680 to LN-692 what differs from
+this text or is still to do. It answers the owner's decision of 2026-11-26 on
 LN-068: support array operations to remove loops, with a lint that
 suggests the array form when a loop does pure element-by-element work.
 Loops stay for conditions, early exits, and dependence between
@@ -349,15 +352,17 @@ another. Rather than a loop, a view may rename the dimensions it keeps:
 
 ```
 // other__count_i has dimensions row and col. Here they are called x and y.
-total__count_i := (grid__count_i + other__count_i[x is row, y is col]);
+total__count_i := grid__count_i + other__count_i[row is x, col is y];
 ```
 
-`x is row` reads "within this view, `row` is called `x`". The new name
-is on the left, as in `unit celsius is reading of kelvin`. Rules:
+`row is x` reads "`row` is (here) `x`". The array's own name comes
+first, as in a call's mapping (LN-475), so `is` in a bracket has one
+reading (LN-681). Rules:
 
-- Every kept dimension is renamed or kept: `[x is row, y is col]` and
-  `[row: all, y is col]` are both legal; they follow the view rules of
-  R84 and R56.
+- Every kept dimension is renamed or kept: `[row is x, col is y]` and
+  `[row: first, col is y]` are both legal; they follow the view rules of
+  R84 and R56. A renamed dimension is kept whole; a dimension a range
+  keeps can't be renamed yet (LN-682).
 - The order of dimensions never changes. A view that would put `y`
   before `x` is an error. There is no transpose in this proposal.
 - Renaming moves no data. It changes the name in the view's shape.

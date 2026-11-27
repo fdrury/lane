@@ -509,6 +509,11 @@ associative operator, and anything else takes parentheses. The grammar
 states this directly, so `a + b - c` is not a sentence of Lane (the
 parser reports it as L0301, and `a - b - c` as L0302).
 
+The operators take arrays and views as operands as well as single
+values (LN-590): `c__count_i := a__count_i + 1;` is the same syntax as
+on numbers. Where an array operation may stand, the shapes of its
+arrays, and their elements are checked, not syntax (L0880-L0884).
+
 The expressions after `range`, after `if` and `on` on a start line, and
 after `for ... in` are **header expressions**: the same as an expression
 except that a record literal (`Point { ... }`) may not stand at their
@@ -613,26 +618,37 @@ Suffix = Bracket | "." Member .
 
 (* A field, `.length`, or a method: `x.f(args)` means `f(x, args)` (R85).
    After `.`, `first` and `last` are the collection methods `first()`
-   and `last()` (R92). Checked: `.length` has no parentheses and
-   `.size()` has them (R58, L0215); `.restarts()` belongs to a context
-   (R77, L0202). *)
+   and `last()` (R92). An array's reductions, `.sum()`, `.minimum()`,
+   `.maximum()`, `.count_of(v)`, `.all_of(v)`, `.any_of(v)` (LN-592),
+   and `.each(f, extra...)` (LN-599) are methods with reserved names, not
+   keywords; `each` takes a function's name as its first argument.
+   Checked: `.length` has no parentheses and `.size()` has them (R58,
+   L0215); `.restarts()` belongs to a context (R77, L0202); a reduction
+   reduces an array (L0885); `each` names a function of the program
+   (L0886). *)
 Member = ( name | "first" | "last" ) [ Arguments ] .
 
 (* `[all]`, an index `[first + i]`, a view `[first + 6 for 7]` (R84),
-   every dimension named, `[x: first + 3, y: all]` (R56), or every
+   every dimension named, `[x: first + 3, y: all]` (R56), every
    dimension mapped to a parameter's names, `[x is row, y is column]`
-   (LN-475). The first dimension's name, and a first mapping (whose `is`
-   and name `NullTest` reads), are read as an expression (LN-392).
-   Checked: an index or view start is anchored (R99, L0827, L0826); the
-   dimension names are the array's, all of them, in order (L0633-L0637);
-   a choice index is a choice value (R102); a mapping maps every
-   dimension once, stands only as a call's argument, and only with other
-   mappings (L0639). *)
+   (LN-475), or a view that renames the dimensions it keeps whole,
+   `[row is x, col is y]` or `[row: first, col is y]` (LN-596). The
+   first dimension's name, and a first mapping (whose `is` and name
+   `NullTest` reads), are read as an expression (LN-392). Checked: an
+   index or view start is anchored (R99, L0827, L0826); the dimension
+   names are the array's, all of them, in order (L0633-L0637); a choice
+   index is a choice value (R102); a mapping in any other order (a
+   transpose) stands only as a call's argument with every dimension
+   mapped (L0639). *)
 Bracket = "[" ( "all"
-              | Expression ( ":" DimensionPart { "," name ":" DimensionPart }
+              | Expression ( ":" DimensionPart { "," NamedItem }
                            | "for" Length
-                           | { "," name "is" name } ) )
+                           | { "," NamedItem } ) )
           "]" .
+
+(* A later dimension of a named bracket: its position, range, or `all`,
+   or its new name, `y is col`, which keeps it whole (LN-475, LN-596). *)
+NamedItem = name ( ":" DimensionPart | "is" name ) .
 
 (* One named dimension's position, range, or `all`. Checked: `first for
    all` is written `all` (L0823). *)
@@ -873,7 +889,8 @@ decides, without changing the language:
 - **Named dimensions (LN-392).** `[x: 3]` and `[i]` both start `[ name`.
   `Sizes` and `Bracket` read the first item as an expression and then
   look for `:`; the checker requires a plain word before it (L0634).
-  Later dimensions start `name ":"` directly. `ParameterShape` needs no
+  Later dimensions start with a name (`NamedItem`), and the token after
+  it decides: `:` a position, range, or `all`, `is` a new name (LN-596). `ParameterShape` needs no
   factoring: `]` or a name follows `[`.
 - **Keyed list items (LN-393).** `{ NORTH__HEADING := EAST__HEADING, }`
   and `{ a__count_i, }` both start `{ name`. `ListBody` reads the first

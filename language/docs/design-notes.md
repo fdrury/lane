@@ -114,7 +114,7 @@ meaning.
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
 | R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open (LN-001) |
 | R13 | Every statement ends with `;`. One statement per line. | Decided; implemented |
-| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. | Decided; implemented |
+| R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided; floats are compared only with `compare` (L0881) |
@@ -156,7 +156,7 @@ meaning.
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists lives in locals of a task's never-ending top-level context. Tasks and interrupts share data only through channels or protected objects. External data uses the calibration and register storage classes. | Decided; mechanisms proposed (LN-072) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
-| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639) |
+| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; binary64 implemented in stage 0 on every engine and natively (5.1); binary32 has no spelling yet (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
@@ -184,7 +184,7 @@ meaning.
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
-| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first for all` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
+| R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first for all` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
 | R86 | Whole-number widths come only from declared ranges (R22); there is no default width. Ranges exist (5.2); every engine stores every whole number in 64 bits, and every intermediate must fit 64 bits or stop with L1009 (`semantics.rs`, the one definition the VM, native code, constant folding, and the ranges share); widths following from ranges is the next step; no intermediate is ever wider than 64 bits. `lane ranges` shows the width each range implies. | Decided; ranges implemented, and the overflow checks they prove left out natively (5.2a); widths next (LN-106) |
 | R87 | No constructors: records are built with a literal naming every field, and setup logic lives in ordinary functions that return a record. No inheritance: composition plus variants handled with `on` instead. | Decided |
@@ -196,9 +196,9 @@ meaning.
 | R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
 | R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
-| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). | Decided; implemented in stage 0 (4.3), compile time only |
+| R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
-| R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
+| R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, or `x.size()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 for 7]`. A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
@@ -2220,10 +2220,14 @@ constant LABEL__TEXT := "volts";
     `[x: 4, y: 3]` array to `grid__count_i[row:, column:]`, and
     `[y is row, x is column]` passes it turned, a transpose: natively a
     view with its steps swapped, nothing copied (the VM copies, which a
-    read-only parameter can't tell). A mapping stands only as an
-    argument written in the call, and only with other mappings (L0639):
-    an array isn't renamed by storing it, and a view is taken first and
-    then passed. One helper now serves `[x, y]` and `[row, column]`
+    read-only parameter can't tell). Only an argument written in the
+    call, with every dimension mapped, turns the array (L0639). Anywhere
+    else, or beside a position or a range, `x is row` renames a
+    dimension a view keeps whole, in the declared order (LN-596, 10.7):
+    `other__count_i[row is x, col is y]` is `other__count_i` seen as
+    `[x, y]`, so it meets a `[x, y]` array in one array operation, and
+    `[row: first, col is y]` keeps one renamed dimension. The array's
+    own name comes first, as in a call. One helper now serves `[x, y]` and `[row, column]`
     arrays. Compared: Ada's named associations map a parameter's name to
     an argument, not dimensions; NumPy's `transpose` and Fortran's
     `TRANSPOSE` reorder by position (Fortran's copies); xarray renames
@@ -2428,7 +2432,8 @@ dimension, rather than NumPy's views that outlive the expression.
   dimensions with the same names, `block__count_i[y:, x:]` for a block, `name[]` for a column, a
   text method, `write_output`), as the array of a for-each, on the right of `:=`
   to copy into an array of its shape (text is padded, R21), and in `==`
-  / `!=` (equal lengths). Another number of dimensions is L0823 (L0411
+  / `!=` (equal lengths), as an operand of an array operation or a
+  reduction (10.7). Another number of dimensions is L0823 (L0411
   for an argument). It can't be stored as a value, returned, or made
   from a single value (L0823).
 - **For-each goes row by row:** a for-each over a view visits its first
@@ -2655,6 +2660,97 @@ record and a capacity chosen for the caller, and `find` with views
 covers the AoC uses in a few lines.
 
 ---
+
+### 10.7 Array operations (LN-590 to LN-599, implemented in stage 0 and natively)
+
+The operators work on whole arrays and views, one element at a time, so
+a loop that does the same to every element is one statement (the design
+and its comparisons are in
+[the proposal](proposals/array-operations.md)):
+
+```
+c__count_i := a__count_i + b__count_i;
+hot__flag := temperature__count_i > LIMIT__COUNT_I;
+lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: all] := not lit__flag[x: first + LEFT__COUNT_I for WIDTH__COUNT_I, y: all];
+constant LIT__COUNT_I := lit__flag.count_of(true);
+limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
+```
+
+- **The operators (LN-590).** `+ - * /` (with its rounding, R104), `rem`,
+  `mod`, the wrapping and bit operators, `and`, `or`, `xor`, `not`,
+  unary `-`, and `< <= > >=` work element by element; R14 is unchanged
+  (`a + (b * c)`). `==` and `!=` keep their meaning on two arrays: one
+  flag for the whole (R19, LN-680), as Ada's `=` and Julia's `==` do,
+  where Fortran and NumPy compare element by element; equal elements are
+  counted or tested with the reductions. Elements are numbers, flags, or
+  bit patterns, present (L0881); text is read and compared whole
+  (LN-684). Element types meet the scalar rules (L0834).
+- **One shape (LN-591).** The arrays of an operation have the same
+  dimension names in the same order (R56, L0637) and the same length in
+  each: lengths known when compiling are compared then (L0882), others
+  just before the pass (L1011). One single value may stand beside an
+  array and stands for every element; nothing else spreads, as in
+  Fortran and unlike NumPy.
+- **Where it stands.** An operation is never a value by itself: it is
+  the right side of `:=` to an array, a row, a field, or a view, a local
+  declaration's value, an operand of another, or a reduction's array
+  (L0880). Not an argument, a result, a condition, or a module
+  constant's value (LN-685); store it first. A single value in it is read
+  once, before the pass (LN-689), as Fortran reads its right side first.
+- **Overlap (LN-595).** A source that views the target's array at another
+  offset is refused (L0883): the result would depend on the order. The
+  target itself (`grid := grid + 1`, read and written in one step), and
+  views the constants keep apart, are fine. A single value or a bracket
+  that reads the target's elements is refused too (L0884); its lengths
+  may be read.
+- **Reductions (LN-592, LN-593).** `.sum()`, `.minimum()`, `.maximum()`
+  of whole numbers; `.count_of(v)`, `.all_of(v)`, `.any_of(v)` of any
+  elements that compare (L0885). They take an array, a row, a field, a
+  view, or an operation, in order, first dimension slowest. The names
+  are reserved helpers, as `find` is (K18, L0604). `.minimum()` and
+  `.maximum()` are nullable (`_ni`) unless every length is known above 0
+  when compiling; a sum and a count of nothing are 0, `.all_of` of
+  nothing is true.
+- **`.each(f, extra...)` (LN-599).** A function of the program, named,
+  not called, pure (R37): its first parameter takes each element, its
+  others the extra arguments, passed unchanged to every call (L0886). It
+  gives an array of `f`'s results, `f`'s unit and range, and stands where
+  an operation stands. No lambdas; no procedures; no built-ins yet
+  (LN-687). Compared: Rust's and Python's `map` take a closure; Julia's
+  `f.(x)` fuses; Ada and C write the loop.
+- **Renaming in a view (LN-596).** `other__count_i[row is x, col is y]`,
+  or `[row: first, col is y]`: the dimension is kept whole under its new
+  name, the array's own name first as in a call (LN-475, LN-681), in the
+  declared order; a transpose is an argument's alone (L0639). A
+  dimension a range keeps can't be renamed yet (LN-682).
+- **Units (R96) and ranges (R98).** Each element has the unit rules of
+  the scalar operation: a sum of readings is refused (L0716), a
+  minimum of readings is a reading, a count is a `count`. Each element's
+  range is worked out from the operands' (`0 to 10` plus 1 is `1 to
+  11`), and stored into a narrower range keeps a check per element
+  (L1020), or is L0724 when always outside. A sum of `n` elements in `lo
+  to hi` is `n * lo to n * hi`, a count `0 to n`, a minimum the
+  element's range; `n` comes from declared sizes and the lengths callers
+  pass (LN-686).
+- **How it runs.** After every check, `arrays::lower` turns each
+  operation into the loop it stands for, before the IR, so the VM and
+  native code run the same loops (13.11). An assignment is one pass over
+  the target's elements, each computed and stored in place: no array is
+  built for any part of it (R5). A reduction (and an operation inside
+  it) becomes a call of a function made for it, whose parameters are the
+  arrays and single values it reads; a view is passed in place, as any
+  argument. Range checks and conversions on the stored value apply to
+  each element. The passes are compiler-inserted code; Taster counts
+  them as source statements for now (LN-688).
+- **The lints (LN-597, LN-598).** A counted loop (`start c if
+  c.restarts() < N`) whose one statement stores elements at the counter
+  from elements at the counter is L0910, with the array form in its
+  help; a for-each over an array (or nested over its rows) or a counted
+  loop that only totals, counts, keeps the largest or smallest, or folds
+  flags is L0911. Warnings in every build, never errors, and only for
+  loops whose array form gives the same results. Loops counted by a
+  variable (`i := i + 1;`) are not read yet (LN-683). In the Advent of
+  Code programs, 2015 day 18 and 2016 day 8 are flagged.
 
 ## 11. Concurrency, hardware, and time
 
