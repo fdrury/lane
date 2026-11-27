@@ -5573,7 +5573,7 @@ builds only, Ada has no such operator (`Shift_Right` takes a
 `Natural`).
 
 #### LN-833: Should a project be able to build with no optimisation rules?
-- Status: decision needed
+- Status: wontfix (owner, 2026-11-27): no `optimise: none` setting for now
 - Source: native optimisation (asked for as an option, not built)
 - Rules: R34, R15; notes 13.1a, 13.2
 
@@ -5905,7 +5905,7 @@ cost but touches some thirty passes; the self-hosted compiler does so
 made proof lines (`-- requires ...;`, L0217, LN-206).
 
 #### LN-756: The coreutils name GNU's source files and internal functions
-- Status: decision needed
+- Status: decided (owner, 2026-11-27): (b) rewrite `fmt`, `tsort` and the base64/base32 decoders clean-room from documented behaviour, as uutils does; GPL-3.0 for lane-coreutils is the fallback
 - Source: publication prep (the `lane-coreutils` README's provenance statement)
 
 The published coreutils README says the tools are independent
@@ -5921,7 +5921,7 @@ clean-room rewrite from the manual and black-box comparison; if not, the
 comments should say "matches GNU's behaviour" without naming its files.
 
 #### LN-757: Advent of Code example inputs in the public `lane` repository
-- Status: decision needed
+- Status: decided (owner, 2026-11-27): (a) move Advent of Code example inputs and solutions out of the public compiler tests into the private AoC project, and strip them from the `lane` mirror's history
 - Source: publication prep (audit of the `lane` mirror)
 
 Advent of Code asks that puzzle text and inputs not be redistributed, and

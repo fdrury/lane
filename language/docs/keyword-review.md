@@ -208,6 +208,8 @@ datasheet, it means "do not touch". We write 0 and ignore it, which is
 
 ### K2. One word for both kinds of constant (LN-003)
 
+**Answer:** decided (owner, 2026-11-27): (a) `constant` for both.
+
 `constant` is the word for a value known when compiling and for one
 worked out while running. Both are UPPER. The compiler tells them
 apart. Is one word right? Options:
@@ -227,6 +229,8 @@ Recommend (a): it is the Ada way, and the reader needs to know "fixed
 after this line", not when. A second word breaks "one way" (R27).
 
 ### K3. The word for a loop's shrinking measure (LN-012, LN-548)
+
+**Answer:** decided (owner, 2026-11-27): (a) `decreases`.
 
 Today's decision is `-- decreases n;`. Is it the right word? Options:
 
@@ -263,6 +267,8 @@ Recommend (a): only the doc wording changes.
 
 ### K5. Word order of `encoding` (LN-301)
 
+**Answer:** decided (owner, 2026-11-27): (b) type first, `encoding Head_Status exit_code { ... }`; `of` then keeps one meaning (`reading of`).
+
 Today: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
 Options:
 
@@ -283,6 +289,8 @@ also gives `of` a second meaning with `reading of`; both mean "belonging
 to".
 
 ### K6. `out` (LN-007)
+
+**Answer:** decided (owner, 2026-11-27): (b) retire `out`; the parser still explains `in`/`out` before a parameter.
 
 `out` has no meaning in Lane. It is reserved so `procedure f(out x)`
 gets a clear error. Options:
