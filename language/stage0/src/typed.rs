@@ -354,6 +354,7 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
+        | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Null
         | ExprKind::First => {}
@@ -1025,6 +1026,7 @@ impl<'p> Typer<'p> {
             "bits64" => Type::Bits(64),
             "byte" => Type::Byte,
             u if u.ends_with("_i") => Type::Whole,
+            u if u.ends_with("_f") => Type::Float,
             _ => Type::Unknown,
         }
     }
@@ -1276,6 +1278,7 @@ impl<'p> Typer<'p> {
             ExprKind::Bool(_) => Type::Flag,
             // No engine holds a decimal yet (L1012 when it runs).
             ExprKind::Decimal(_) => Type::Unknown,
+            ExprKind::Float(_) => Type::Float,
             ExprKind::Str(s) if s.len() == 1 => Type::Character,
             ExprKind::Str(s) => Type::Character.array(vec![Dim::Fixed(s.len() as u64)]),
             ExprKind::Holes { parts, cap } => {
@@ -1377,7 +1380,11 @@ impl<'p> Typer<'p> {
                     return method_type(m, &r);
                 }
                 if Rounding::from_method(&method.norm).is_some() {
-                    return r;
+                    // A float rounded is a whole number (LN-202).
+                    return match r.present() {
+                        Type::Float => Type::Whole,
+                        _ => r,
+                    };
                 }
                 // `receiver.f(args)` is `f(receiver, args)` (R85).
                 match self.resolve(method) {
@@ -1513,6 +1520,10 @@ impl<'p> Typer<'p> {
             "file_length" | "argument_count" | "standard_input" => Type::Whole,
             "write_output" | "write_error" | "close_file" => Type::Void,
             "to_byte" => Type::Byte,
+            "compare" => match self.table.type_names.get("compare_outcome") {
+                Some(&r) => self.table.symbols[r as usize].ty.clone(),
+                None => Type::Unknown,
+            },
             _ => {
                 let ops: Vec<types::Operand> = args
                     .iter()

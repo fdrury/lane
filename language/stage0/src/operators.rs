@@ -7,11 +7,15 @@ use crate::ast::{BinOp, Rounding};
 use crate::span::Span;
 use crate::value::{mask, rt, Value, R};
 
-/// `a < b`, on whole numbers or characters.
+/// `a < b`, on whole numbers or characters. Floats are compared only with
+/// `compare` (R17).
 pub(crate) fn less(a: &Value, b: &Value, span: Span) -> R<bool> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Ok(x < y),
         (Value::Char(x), Value::Char(y)) => Ok(x < y),
+        (Value::Float(_), _) | (_, Value::Float(_)) => {
+            Err(fault(crate::types::float_order(), span))
+        }
         _ => Err(rt(
             "L1010",
             span,
@@ -27,6 +31,9 @@ pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
         // Inside records, a nullable field may be null on one side.
         (Value::Null, Value::Null) => Ok(true),
         (Value::Null, _) | (_, Value::Null) => Ok(false),
+        (Value::Float(_), _) | (_, Value::Float(_)) => {
+            Err(fault(crate::types::float_order(), span))
+        }
         (Value::Record(x), Value::Record(y)) => {
             if x.info.name != y.info.name {
                 return Err(rt(
@@ -90,6 +97,46 @@ pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
             "L1010",
             span,
             format!("cannot compare a {} and a {}", a.kind(), b.kind()),
+        )),
+    }
+}
+
+/// A typing rule's fault, as the VM reports it.
+fn fault(f: crate::types::Fault, span: Span) -> crate::diag::Diagnostic {
+    let d = rt(f.code, span, f.message);
+    match f.help {
+        Some(h) => d.with_help(h),
+        None => d,
+    }
+}
+
+/// `compare(a, b)` (R20): the member of `Compare_Outcome` it gives, by
+/// position: above, overlap, below. With no declared error band (R12),
+/// overlap means equal.
+pub(crate) fn compare(a: &Value, b: &Value, span: Span) -> R<u32> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(match x.cmp(y) {
+            std::cmp::Ordering::Greater => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Less => 2,
+        }),
+        (Value::Float(x), Value::Float(y)) => Ok(crate::floats::compare(*x, *y)),
+        (Value::Int(_), Value::Float(_)) => Err(fault(
+            crate::types::mixed(crate::types::Operand::Whole, crate::types::Operand::Float),
+            span,
+        )),
+        (Value::Float(_), Value::Int(_)) => Err(fault(
+            crate::types::mixed(crate::types::Operand::Float, crate::types::Operand::Whole),
+            span,
+        )),
+        _ => Err(rt(
+            "L1010",
+            span,
+            format!(
+                "`compare` needs two numbers, found a {} and a {}",
+                a.kind(),
+                b.kind()
+            ),
         )),
     }
 }
@@ -288,6 +335,19 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
         BinOp::Gt => Ok(Value::Bool(less(&r, &l, span)?)),
         BinOp::Le => Ok(Value::Bool(!less(&r, &l, span)?)),
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => {
+            if let (Value::Float(a), Value::Float(b)) = (&l, &r) {
+                return float_arithmetic(*op, *a, *b, span);
+            }
+            if matches!(
+                (&l, &r),
+                (Value::Int(_), Value::Float(_)) | (Value::Float(_), Value::Int(_))
+            ) {
+                let operand = |v: &Value| match v {
+                    Value::Int(_) => crate::types::Operand::Whole,
+                    _ => crate::types::Operand::Float,
+                };
+                return Err(fault(crate::types::mixed(operand(&l), operand(&r)), span));
+            }
             let (Value::Int(a), Value::Int(b)) = (&l, &r) else {
                 return Err(rt(
                     "L1010",
@@ -308,7 +368,7 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
                 return Err(rt(
                     "L1010",
                     span,
-                    format!("`{}` needs numbers", op.symbol()),
+                    format!("`{}` needs whole numbers", op.symbol()),
                 ));
             };
             arithmetic(*op, *a, *b, span)
@@ -340,6 +400,19 @@ pub(crate) fn arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> R<Value> {
             "L1010",
             span,
             format!("`{}` is not whole-number arithmetic", op.symbol()),
+        )),
+    }
+}
+
+/// A float operator on two floats (`floats::binary`).
+pub(crate) fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> R<Value> {
+    match crate::floats::binary(op, a, b) {
+        Some(Ok(v)) => Ok(Value::Float(v)),
+        Some(Err(f)) => Err(rt(f.code(), span, f.message())),
+        None => Err(rt(
+            "L1010",
+            span,
+            format!("`{}` is not float arithmetic", op.symbol()),
         )),
     }
 }

@@ -13,6 +13,22 @@
 //!   records a [`Reloc`]; the image writer patches it once the section
 //!   layout is known.
 
+/// An SSE2 register, `xmm0` to `xmm15`, by number: floats (R116) are held
+/// and computed only in these, with scalar double-precision instructions;
+/// the x87 stack and FMA are never used, so every operation rounds once,
+/// to nearest even, as the VM's does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Xmm(pub u8);
+
+/// The SSE2 scalar double-precision arithmetic (`F2 0F op`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sse {
+    Add = 0x58,
+    Mul = 0x59,
+    Sub = 0x5C,
+    Div = 0x5E,
+}
+
 /// A general-purpose register. The discriminant is the hardware number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reg {
@@ -824,6 +840,50 @@ impl Asm {
         self.start();
         self.u8(0x90);
     }
+
+    // ----- SSE2 scalar doubles (floats, R116) -----
+
+    /// A mandatory prefix, then REX, `0F op`, and a register ModRM.
+    fn sse_rr(&mut self, prefix: u8, w: bool, op: u8, reg: u8, rm: u8) {
+        self.start();
+        self.u8(prefix);
+        self.rex(w, reg, rm, false);
+        self.put(&[0x0F, op]);
+        self.modrm(0b11, reg, rm);
+    }
+
+    /// `movq dst, src`: a float's 64 bits into an SSE register.
+    pub fn movq_to_xmm(&mut self, dst: Xmm, src: Reg) {
+        self.sse_rr(0x66, true, 0x6E, dst.0, src.num());
+    }
+
+    /// `movq dst, src`: a float's 64 bits out of an SSE register.
+    pub fn movq_from_xmm(&mut self, dst: Reg, src: Xmm) {
+        self.sse_rr(0x66, true, 0x7E, src.0, dst.num());
+    }
+
+    /// `addsd`, `subsd`, `mulsd`, `divsd`: `dst := dst op src`, rounded to
+    /// nearest even (the default control word).
+    pub fn sse(&mut self, op: Sse, dst: Xmm, src: Xmm) {
+        self.sse_rr(0xF2, false, op as u8, dst.0, src.0);
+    }
+
+    /// `ucomisd a, b`: ZF for equal, CF for below, neither for above (PF
+    /// only for a NaN, which is never a value).
+    pub fn ucomisd(&mut self, a: Xmm, b: Xmm) {
+        self.sse_rr(0x66, false, 0x2E, a.0, b.0);
+    }
+
+    /// `cvtsi2sd dst, src`: a 64-bit whole number as the nearest float.
+    pub fn cvtsi2sd(&mut self, dst: Xmm, src: Reg) {
+        self.sse_rr(0xF2, true, 0x2A, dst.0, src.num());
+    }
+
+    /// `cvttsd2si dst, src`: a float as a 64-bit whole number, toward
+    /// zero (the caller checks it is in range first).
+    pub fn cvttsd2si(&mut self, dst: Reg, src: Xmm) {
+        self.sse_rr(0xF2, true, 0x2C, dst.num(), src.0);
+    }
 }
 
 #[cfg(test)]
@@ -853,6 +913,20 @@ mod tests {
             });
             assert_eq!(hex(&got), $expected, "{}", stringify!($body));
         }};
+    }
+
+    #[test]
+    fn sse2_scalar_doubles() {
+        check!("66 48 0F 6E C0", |a| a.movq_to_xmm(Xmm(0), Rax));
+        check!("66 49 0F 6E C9", |a| a.movq_to_xmm(Xmm(1), R9));
+        check!("66 48 0F 7E C8", |a| a.movq_from_xmm(Rax, Xmm(1)));
+        check!("F2 0F 58 C1", |a| a.sse(Sse::Add, Xmm(0), Xmm(1)));
+        check!("F2 0F 5C C1", |a| a.sse(Sse::Sub, Xmm(0), Xmm(1)));
+        check!("F2 0F 59 C1", |a| a.sse(Sse::Mul, Xmm(0), Xmm(1)));
+        check!("F2 0F 5E C1", |a| a.sse(Sse::Div, Xmm(0), Xmm(1)));
+        check!("66 0F 2E C1", |a| a.ucomisd(Xmm(0), Xmm(1)));
+        check!("F2 48 0F 2A C8", |a| a.cvtsi2sd(Xmm(1), Rax));
+        check!("F2 48 0F 2C C0", |a| a.cvttsd2si(Rax, Xmm(0)));
     }
 
     #[test]

@@ -41,6 +41,8 @@ use crate::types::{self, Operand};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum T {
     Number,
+    /// A float (`_f`, R59).
+    Float,
     Flag,
     Char,
     /// A bit pattern; width 0 is a literal that takes its width from where
@@ -57,6 +59,7 @@ impl T {
     fn operand(self) -> Option<Operand> {
         Some(match self {
             T::Number => Operand::Whole,
+            T::Float => Operand::Float,
             T::Flag => Operand::Flag,
             T::Char => Operand::Character,
             T::Bits(width) => Operand::Bits {
@@ -74,6 +77,7 @@ impl T {
     fn of(o: Operand) -> T {
         match o {
             Operand::Whole => T::Number,
+            Operand::Float => T::Float,
             Operand::Flag => T::Flag,
             Operand::Character => T::Char,
             Operand::Bits { width, .. } => T::Bits(width),
@@ -110,6 +114,7 @@ fn unit_type(norm: &str) -> Option<(T, usize)> {
         "bits64" => (T::Bits(64), 0),
         "byte" => (T::Byte, 0),
         u if u.ends_with("_i") && names::number_unit(u).is_some() => (T::Number, 0),
+        u if u.ends_with("_f") && names::number_unit(u).is_some() => (T::Float, 0),
         _ => return None,
     })
 }
@@ -159,6 +164,15 @@ impl Pass<'_> {
                 "this would stop the program every time it runs here (L1010 or L1017 in `lane \
                  run`), so it is reported now (R100)",
             ));
+    }
+
+    /// L0881: floats compared with an operator (R17, LN-025).
+    fn float_err(&mut self, span: Span, what: &str) {
+        let f = types::float_order();
+        self.diags.push(
+            Diagnostic::error("L0881", span, format!("{what}: {}", f.message))
+                .with_help(f.help.unwrap_or_default()),
+        );
     }
 
     /// L0835: a byte used as something other than a byte (LN-246).
@@ -375,6 +389,7 @@ impl Pass<'_> {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Transposed { base, .. } => self.ty(base),
             ExprKind::Int(_) => T::Number,
+            ExprKind::Float(_) => T::Float,
             ExprKind::Bool(_) => T::Flag,
             ExprKind::Bits(_) => T::Bits(0),
             ExprKind::Str(s) if s.len() == 1 => T::Char,
@@ -432,6 +447,7 @@ impl Pass<'_> {
                         return T::Unknown;
                     }
                     (UnOp::Neg, T::Number) => T::Number,
+                    (UnOp::Neg, T::Float) => T::Float,
                     (UnOp::Not, T::Flag) => T::Flag,
                     (UnOp::Not, T::Bits(w)) if w != 0 => T::Bits(w),
                     // `not` on a literal takes its width from where it is used.
@@ -472,6 +488,14 @@ impl Pass<'_> {
                     }
                     return if compare { T::Flag } else { T::Unknown };
                 }
+                let comparison = matches!(
+                    op,
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                );
+                if comparison && (l == T::Float || r == T::Float) {
+                    self.float_err(e.span, &format!("`{}` on a float", op.symbol()));
+                    return T::Flag;
+                }
                 let (Some(ls), Some(rs)) = (l.operand(), r.operand()) else {
                     return T::Unknown;
                 };
@@ -499,16 +523,43 @@ impl Pass<'_> {
                     "to_bits32" => T::Bits(32),
                     "to_bits64" => T::Bits(64),
                     "to_byte" => T::Byte,
+                    "to_float" => {
+                        if !matches!(ts.first(), Some(T::Number | T::Unknown)) {
+                            let t = ts.first().copied().unwrap_or(T::Unknown);
+                            self.err(e.span, format!("expected a number, found a {}", t.kind()));
+                        }
+                        T::Float
+                    }
+                    "minimum" | "maximum" if ts.contains(&T::Float) => {
+                        self.float_err(e.span, &format!("`{}` of a float", callee.text));
+                        T::Unknown
+                    }
+                    "compare" if ts.len() == 2 => {
+                        if let (Some(a), Some(b)) = (ts[0].operand(), ts[1].operand()) {
+                            if let Some(Err(f)) = types::builtin("compare", &[a, b]) {
+                                self.err(e.span, f.message);
+                            }
+                        }
+                        T::Unknown
+                    }
                     "minimum" | "maximum" if ts.len() == 2 && ts[0] == ts[1] => ts[0],
                     // A function or procedure that gives a byte.
                     n if names::unit(n) == Some("byte") => T::Byte,
                     _ => T::Unknown,
                 }
             }
-            ExprKind::MethodCall { receiver, args, .. } => {
-                self.ty(receiver);
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let r = self.ty(receiver);
                 for a in args {
                     self.ty(a);
+                }
+                // A float rounded is a whole number (LN-202).
+                if r == T::Float && Rounding::from_method(&method.norm).is_some() {
+                    return T::Number;
                 }
                 T::Unknown
             }

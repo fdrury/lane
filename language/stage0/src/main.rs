@@ -18,6 +18,7 @@ mod collections;
 mod definite;
 mod diag;
 mod dims;
+mod floats;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -47,6 +48,8 @@ mod tests_days_6_10;
 mod tests_dims;
 #[cfg(test)]
 mod tests_findings_2016;
+#[cfg(test)]
+mod tests_floats;
 #[cfg(test)]
 mod tests_holes;
 #[cfg(test)]

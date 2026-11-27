@@ -200,6 +200,14 @@ impl Checker {
                     self.literal(e, s.clone(), near);
                 }
             }
+            // `0.0f` and `1.0f` are written anywhere; any other float is
+            // named (R108).
+            ExprKind::Float(s) => {
+                let value = s.trim_end_matches('0').trim_end_matches('.');
+                if value != "0" && value != "1" && !value.is_empty() {
+                    self.literal(e, format!("{}f", crate::lexer::show_int(s)), near);
+                }
+            }
             ExprKind::Bits(v) => {
                 if *v > 1 {
                     self.literal(e, show_bits(*v), near);

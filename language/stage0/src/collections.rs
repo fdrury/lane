@@ -162,6 +162,8 @@ pub fn holes_text(texts: &[Option<&str>], values: Vec<Value>, cap: Option<usize>
             Some(t) => out.extend_from_slice(t.as_bytes()),
             None => match values.next() {
                 Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
+                // Its exact value (`floats::show`).
+                Some(Value::Float(x)) => out.extend_from_slice(crate::floats::show(x).as_bytes()),
                 Some(Value::Char(c)) => out.push(c),
                 Some(Value::Array(items)) => {
                     let start = out.len();

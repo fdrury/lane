@@ -331,6 +331,10 @@ impl Pass {
         if unit.ends_with("_i") || unit.ends_with("_ni") {
             return Some(val.and_then(|v| v.digits).unwrap_or(WIDEST_DIGITS));
         }
+        // A float's exact value (`floats::show`).
+        if unit.ends_with("_f") || unit.ends_with("_nf") {
+            return Some(crate::floats::SHOWN_MAX);
+        }
         // Anything else is an error the checker reports (L0860).
         Some(1)
     }

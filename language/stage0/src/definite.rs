@@ -508,6 +508,7 @@ impl Analysis {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
+            | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Restarts(_)
             | ExprKind::Null

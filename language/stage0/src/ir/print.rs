@@ -299,6 +299,9 @@ pub fn builtin_name(b: super::Builtin) -> String {
         B::ToCount => "to_count".into(),
         B::ToByte => "to_byte".into(),
         B::AbsoluteValue => "absolute_value".into(),
+        B::ToFloat => "to_float".into(),
+        B::Compare => "compare".into(),
+        B::ToWhole(r) => r.method().into(),
         B::Process(k) => crate::process::NAMES[k as usize].into(),
     }
 }
@@ -319,6 +322,7 @@ fn rounding_name(r: crate::ast::Rounding) -> &'static str {
 pub fn show_type(t: &Type) -> String {
     match t {
         Type::Whole => "whole".into(),
+        Type::Float => "float".into(),
         Type::Character => "character".into(),
         Type::Flag => "flag".into(),
         Type::Bits(0) => "bits literal".into(),

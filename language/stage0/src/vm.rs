@@ -330,6 +330,8 @@ impl<'a> Vm<'a> {
                 }
                 Op::Negate => match self.pop() {
                     Value::Int(i) => self.stack.push(crate::operators::negate(i, span)?),
+                    // Exact: only the sign changes.
+                    Value::Float(x) => self.stack.push(Value::Float(-x)),
                     v => {
                         return Err(rt(
                             "L1010",

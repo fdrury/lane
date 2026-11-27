@@ -1118,6 +1118,7 @@ impl<'p> Cg<'p> {
     fn sc_of(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
         Ok(Some(match t {
             Type::Whole => Sc::Int,
+            Type::Float => return Err(unsupported(at, "floats are not supported natively yet")),
             Type::Character => Sc::Char,
             Type::Flag => Sc::Bool,
             Type::Bits(w) => Sc::Bits(*w),
@@ -1860,6 +1861,7 @@ impl<'p> Cg<'p> {
         let ty = self.ir.ty(e).clone();
         let read = match &ty {
             Type::Whole
+            | Type::Float
             | Type::Character
             | Type::Flag
             | Type::Bits(_)

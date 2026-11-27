@@ -68,7 +68,23 @@ outcome Folder_Result {
     FOUND__FOLDER_RESULT gives (folder__byte[4096], folder_size__count_i range 1 to 4096),
     FAILED__FOLDER_RESULT gives folder_error__file_error,
 }
+
+// What `on compare(a, b)` acts on (R20): `a` above `b`, the two
+// overlapping (equal, while no error band is declared, R12), or `a`
+// below `b`. Its arms are written `above`, `overlap` and `below`.
+choice Compare_Outcome {
+    ABOVE__COMPARE_OUTCOME,
+    OVERLAP__COMPARE_OUTCOME,
+    BELOW__COMPARE_OUTCOME,
+}
 ";
+
+/// The members of `Compare_Outcome`, in order (`floats::compare`).
+pub const COMPARE_OUTCOMES: [&str; 3] = [
+    "ABOVE__COMPARE_OUTCOME",
+    "OVERLAP__COMPARE_OUTCOME",
+    "BELOW__COMPARE_OUTCOME",
+];
 
 /// The members of `File_Error`, in order.
 const FILE_ERRORS: [&str; 6] = [

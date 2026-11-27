@@ -259,11 +259,14 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
         opsize16: false,
     };
     let mut rep = false;
+    // `F2`: the scalar double-precision prefix of the SSE2 forms (floats).
+    let mut sd = false;
     let mut b = c.byte()?;
     loop {
         match b {
             0x66 => c.opsize16 = true,
             0xF3 => rep = true,
+            0xF2 => sd = true,
             _ => break,
         }
         b = c.byte()?;
@@ -278,6 +281,34 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
     let mut branch: Option<i32> = None;
     let mut conditional = false;
     let text = match b {
+        // SSE2 scalar doubles (floats, R116): only register forms.
+        0x0F if sd || (c.opsize16 && matches!(c.code.get(c.p), Some(0x6E | 0x7E | 0x2E))) => {
+            let op = c.byte()?;
+            let m = c.modrm()?;
+            let Rm::Reg(rm) = m.rm else {
+                return None;
+            };
+            let xmm = |n: u8| format!("xmm{n}");
+            let text = match (sd, c.opsize16, op, c.w()) {
+                (true, false, 0x58, false) => format!("addsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x59, false) => format!("mulsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x5C, false) => format!("subsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x5E, false) => format!("divsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x2A, true) => {
+                    format!("cvtsi2sd {}, {}", xmm(m.reg), R64[rm as usize])
+                }
+                (true, false, 0x2C, true) => {
+                    format!("cvttsd2si {}, {}", R64[m.reg as usize], xmm(rm))
+                }
+                (false, true, 0x6E, true) => format!("movq {}, {}", xmm(m.reg), R64[rm as usize]),
+                (false, true, 0x7E, true) => format!("movq {}, {}", R64[rm as usize], xmm(m.reg)),
+                (false, true, 0x2E, false) => format!("ucomisd {}, {}", xmm(m.reg), xmm(rm)),
+                _ => return None,
+            };
+            sd = false;
+            c.opsize16 = false;
+            text
+        }
         0x0F => {
             let op = c.byte()?;
             match op {
@@ -465,7 +496,7 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
     };
     // A REX prefix, 0x66 or rep that the form doesn't use would make the
     // bytes mean something else to a reader: refuse them.
-    if rep && !text.starts_with("rep") {
+    if (rep && !text.starts_with("rep")) || sd {
         return None;
     }
     let len = c.p - at;
@@ -571,6 +602,23 @@ mod tests {
         check("FD", "std");
         check("FC", "cld");
         check("0F 05", "syscall");
+    }
+
+    #[test]
+    fn sse2_scalar_doubles() {
+        check("66 48 0F 6E C0", "movq xmm0, rax");
+        check("66 48 0F 7E C8", "movq rax, xmm1");
+        check("F2 0F 58 C1", "addsd xmm0, xmm1");
+        check("F2 0F 5C C1", "subsd xmm0, xmm1");
+        check("F2 0F 59 C1", "mulsd xmm0, xmm1");
+        check("F2 0F 5E C1", "divsd xmm0, xmm1");
+        check("66 0F 2E C1", "ucomisd xmm0, xmm1");
+        check("F2 48 0F 2A C8", "cvtsi2sd xmm1, rax");
+        check("F2 48 0F 2C C0", "cvttsd2si rax, xmm0");
+        // No x87, no other prefixes, no memory forms.
+        assert!(decode(&hex("F2 0F 58 00"), 0, 0).is_none());
+        assert!(decode(&hex("F2 48 89 D8"), 0, 0).is_none());
+        assert!(decode(&hex("D9 C0"), 0, 0).is_none());
     }
 
     #[test]

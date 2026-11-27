@@ -119,6 +119,10 @@ pub enum ExprKind {
     Bits(u64),
     Bool(bool),
     Decimal(String),
+    /// A float literal (R59, R60): `0.5f`, its digits without `_` or the
+    /// `f`. It names the binary64 value nearest it, ties to even
+    /// (`floats::literal`).
+    Float(String),
     Str(String),
     /// A text literal with holes (LN-253): `"Flew {distance__kilometres_i}
     /// km"`. Each hole holds one name or field path, never an expression.

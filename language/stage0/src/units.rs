@@ -578,6 +578,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
+        | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Null
@@ -1522,6 +1523,10 @@ impl UnitChecker {
         // `x.round_toward_negative()` (or, once applied, its conversion): `x`, and how
         // to round it.
         let (shown, rounding) = match &value.kind {
+            // A float rounded is a whole number, converted as one (LN-202).
+            ExprKind::MethodCall { receiver, .. } if crate::floats::written_float(receiver) => {
+                (value, None)
+            }
             ExprKind::MethodCall {
                 receiver, method, ..
             } => match Rounding::from_method(&method.norm) {
@@ -1635,6 +1640,17 @@ impl UnitChecker {
             "{}, but {dest} is {to}",
             self.describe(value, g, *gs, *gz, how)
         );
+        // A float converts between units only once a conversion of floats
+        // is decided (LN-622): it would always round.
+        if crate::floats::written_float(value) {
+            self.err(
+                "L0882",
+                value.span,
+                format!("{msg}: a float doesn't convert between units yet"),
+                format!("convert the value while it is a whole number, or keep it in {from}"),
+            );
+            return Stored::Reported;
+        }
         // The same dimension at another scale or zero: a conversion (R25,
         // R101). A reading's zero moves too: `w = v * gs/ws + (gz - wz)/ws`.
         let factor = gs.div(*ws);
@@ -2376,7 +2392,7 @@ impl UnitChecker {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Transposed { base, .. } => self.expr(base),
-            ExprKind::Int(_) | ExprKind::Decimal(_) => U::Flex,
+            ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Float(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
             // A hole shows its value as it is: no unit to check (LN-253).
             ExprKind::Holes { parts, .. } => {
@@ -2421,6 +2437,19 @@ impl UnitChecker {
             ExprKind::Call { callee, args } => {
                 let all: Vec<&Expr> = args.iter().collect();
                 self.call(callee, &all, e)
+            }
+            // A float rounded to a whole number (LN-202): its unit.
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if Rounding::from_method(&method.norm).is_some()
+                && crate::floats::written_float(receiver) =>
+            {
+                for a in args {
+                    self.expr(a);
+                }
+                self.expr(receiver)
             }
             // `x.round_toward_negative()`: `x`, rounded where it is stored, which
             // `store` checks (R25).
@@ -2739,7 +2768,13 @@ impl UnitChecker {
                 );
                 U::Skip
             }
-            "absolute_value" => arg(0),
+            "absolute_value" | "to_float" => arg(0),
+            // `on compare(a, b)` (R20): one unit on both sides, as a
+            // comparison.
+            "compare" if args.len() == 2 => {
+                self.same("`compare`", call, (args[0], arg(0)), (args[1], arg(1)));
+                U::Skip
+            }
             "to_count" => {
                 if let U::Dim {
                     dim,
@@ -3054,6 +3089,7 @@ pub fn show(e: &Expr) -> String {
     };
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
+        ExprKind::Float(s) => format!("{}f", crate::lexer::show_int(s)),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
         ExprKind::Bits(v) => crate::lexer::show_hex(*v),
         ExprKind::Bool(b) => b.to_string(),
@@ -3082,7 +3118,12 @@ pub fn show(e: &Expr) -> String {
             receiver,
             method,
             args,
-        } => format!("{}.{}({})", show(receiver), method.text, list(args)),
+        } => match receiver.kind {
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => {
+                format!("({}).{}({})", show(receiver), method.text, list(args))
+            }
+            _ => format!("{}.{}({})", show(receiver), method.text, list(args)),
+        },
         ExprKind::Restarts(n) => format!("{}.restarts()", n.text),
         ExprKind::DimLength { base, name, .. } => format!("{}.{name}.length", show(base)),
         ExprKind::Transposed {

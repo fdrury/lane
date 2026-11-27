@@ -1589,8 +1589,16 @@ impl<'a> Parser<'a> {
                     each = Some(ForEach { item, array });
                     default = Some(self.block()?);
                 } else if self.eat_kw(Kw::On) {
-                    let value = self.header_expr()?;
-                    let branches = self.on_branches()?;
+                    let compare = self.at_kw(Kw::Compare);
+                    let value = if compare {
+                        self.compare_head()?
+                    } else {
+                        self.header_expr()?
+                    };
+                    let mut branches = self.on_branches()?;
+                    if compare {
+                        compare_labels(&mut branches);
+                    }
                     self.expect_kw(Kw::End, "`end` followed by the context name")?;
                     let end_name = self.name("the context name after `end`")?;
                     let span = start.to(end_name.span);
@@ -1696,11 +1704,10 @@ impl<'a> Parser<'a> {
                 Err(())
             }
             Tok::Keyword(Kw::Compare) => {
-                self.diags.push(Diagnostic::error(
-                    "L0202",
-                    start,
-                    "this construct is not implemented in stage 0",
-                ));
+                self.diags.push(
+                    Diagnostic::error("L0202", start, "`compare` goes on a context's start line")
+                        .with_help("start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x"),
+                );
                 Err(())
             }
             Tok::Keyword(Kw::Null) if *self.peek_at(1) == Tok::Assign => {
@@ -2123,6 +2130,32 @@ impl<'a> Parser<'a> {
     }
 
     /// The branches of `start context_x on value { ... }` (R81).
+    /// `compare(a, b)` after `on` (R20, LN-008): a call of the built-in
+    /// `compare`, which only this head may write (`compare` is a keyword).
+    fn compare_head(&mut self) -> PResult<Expr> {
+        let start = self.span();
+        self.bump();
+        let callee = Name {
+            text: "compare".to_string(),
+            norm: "compare".to_string(),
+            span: start,
+            id: crate::ast::NodeId::NONE,
+        };
+        self.expect(Tok::LParen, "`(` after `compare`")?;
+        let a = self.expr()?;
+        self.expect(Tok::Comma, "`,` between the two values `compare` compares")?;
+        let b = self.expr()?;
+        let end = self.expect(Tok::RParen, "`)`")?;
+        Ok(Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Call {
+                callee,
+                args: vec![a, b],
+            },
+            span: start.to(end),
+        })
+    }
+
     fn on_branches(&mut self) -> PResult<Vec<OnBranch>> {
         self.expect(Tok::LBrace, "`{`")?;
         let mut branches = Vec::new();
@@ -2338,7 +2371,11 @@ impl<'a> Parser<'a> {
                     // `(a / b).round_toward_zero()`: the division says how it
                     // rounds (R104), so the method belongs to the `/`. (After
                     // anything else, it is a conversion's rounding, R25.)
-                    let rounding = Rounding::from_method(&member.norm);
+                    // A division of floats is rounded to the nearest float,
+                    // and the method makes a whole number of its result
+                    // (LN-202), as after any float.
+                    let rounding = Rounding::from_method(&member.norm)
+                        .filter(|_| !crate::floats::written_float(&e));
                     if let (
                         Some(rounding),
                         true,
@@ -3113,6 +3150,25 @@ impl<'a> Parser<'a> {
                     span: start,
                 })
             }
+            Tok::Float(mut s) => {
+                self.bump();
+                if crate::floats::literal(&s).is_none() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0106",
+                            start,
+                            "this float literal has no binary64 value: it is too large, or so near zero that it would become 0",
+                        )
+                        .with_help("a float is at most about 1.8 * 10^308 in size, and the smallest that isn't zero is about 4.9 * 10^-324"),
+                    );
+                    s = "0.0".to_string();
+                }
+                Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::Float(s),
+                    span: start,
+                })
+            }
             Tok::Str(_) | Tok::Holes(_) => {
                 let (literal, span) = self.joined_literal();
                 let start = span;
@@ -3313,6 +3369,25 @@ fn one_dimension_named(array: &Name, dim: &Name, size: &Expr, p: &Parser) -> Dia
 }
 
 /// `use` anywhere but the top of a file (R26).
+/// The arms of `on compare(a, b)`, `above`, `overlap` and `below`, are
+/// the members of the language's `Compare_Outcome` (`process::RECIPE`):
+/// each keeps its text as written, for messages, and names its member.
+/// Anything else is left as written, for the checker to report (L0880).
+fn compare_labels(branches: &mut [OnBranch]) {
+    for b in branches {
+        for l in &mut b.labels {
+            if let OnLabel::Member(m) = l {
+                if COMPARE_ARMS.contains(&m.norm.as_str()) {
+                    m.norm = format!("{}__compare_outcome", m.norm);
+                }
+            }
+        }
+    }
+}
+
+/// The arms of `on compare(a, b)`, in the order of `Compare_Outcome`.
+pub const COMPARE_ARMS: [&str; 3] = ["above", "overlap", "below"];
+
 fn misplaced_use(span: Span) -> Diagnostic {
     Diagnostic::error(
         "L0840",

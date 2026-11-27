@@ -30,6 +30,9 @@ pub enum Type {
     /// (LN-350). Its unit is checked by `units.rs` and its range by
     /// `ranges.rs`; neither changes how it is held.
     Whole,
+    /// A float (`_f`, R59, R70): an IEEE 754 binary64 number, always
+    /// finite (`floats.rs`). Its unit is checked as a whole number's is.
+    Float,
     /// One character (`__character`), 0 to 127.
     Character,
     /// A condition (`__flag`): `true` or `false`.
@@ -147,6 +150,7 @@ impl Type {
     pub fn operand(&self, literal: Option<u64>) -> Operand {
         match self.present() {
             Type::Whole => Operand::Whole,
+            Type::Float => Operand::Float,
             Type::Character => Operand::Character,
             Type::Flag => Operand::Flag,
             Type::Bits(w) => Operand::Bits {
@@ -172,6 +176,7 @@ impl Type {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
     Whole,
+    Float,
     Character,
     Flag,
     Bits {
@@ -192,6 +197,7 @@ impl Operand {
     pub fn kind(self) -> &'static str {
         match self {
             Operand::Whole => "number",
+            Operand::Float => "float",
             Operand::Character => "character",
             Operand::Flag => "condition",
             Operand::Bits { .. } => "bit pattern",
@@ -215,6 +221,7 @@ impl Operand {
     pub fn ty(self) -> Type {
         match self {
             Operand::Whole => Type::Whole,
+            Operand::Float => Type::Float,
             Operand::Character => Type::Character,
             Operand::Flag => Type::Flag,
             Operand::Bits { width, .. } => Type::Bits(width),
@@ -279,6 +286,8 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
         BinOp::Gt | BinOp::Le => less(r, l).map(|_| Operand::Flag),
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) => match (l, r) {
             (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
+            (Operand::Float, Operand::Float) => Ok(Operand::Float),
+            (Operand::Whole, Operand::Float) | (Operand::Float, Operand::Whole) => Err(mixed(l, r)),
             _ => Err(Fault::new(
                 "L1010",
                 format!(
@@ -292,7 +301,7 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
             (Operand::Whole, Operand::Whole) => Ok(Operand::Whole),
             _ => Err(Fault::new(
                 "L1010",
-                format!("`{}` needs numbers", op.symbol()),
+                format!("`{}` needs whole numbers", op.symbol()),
             )),
         },
         BinOp::Xor
@@ -309,6 +318,28 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
         .help("bit operations work on `__bits8/16/32/64` values")),
         BinOp::And | BinOp::Or => logic(op, l, r),
     }
+}
+
+/// A float and a whole number in one operation (R59): never mixed.
+pub fn mixed(l: Operand, r: Operand) -> Fault {
+    Fault::new(
+        "L1010",
+        format!(
+            "arithmetic needs two numbers of one kind, found a {} and a {}",
+            l.kind(),
+            r.kind()
+        ),
+    )
+    .help("make a float of a whole number with `to_float(n)`, or a whole number of a float with a rounding method: `x.round_nearest_even()`")
+}
+
+/// Floats are compared only with `compare` (R17, R20, LN-025).
+pub fn float_order() -> Fault {
+    Fault::new(
+        "L1010",
+        "a float is compared only with `compare`, never with `==`, `!=`, `<`, `<=`, `>` or `>=`",
+    )
+    .help("`start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x` (R20)")
 }
 
 /// `l and r`, `l or r`: on conditions they stop early and give a
@@ -338,6 +369,7 @@ pub fn equal(a: Operand, b: Operand) -> Rule {
     use Operand::*;
     match (a, b) {
         (Null, _) | (_, Null) => Ok(Flag),
+        (Float, _) | (_, Float) => Err(float_order()),
         (
             Bits {
                 width: wx,
@@ -371,6 +403,7 @@ pub fn less(a: Operand, b: Operand) -> Rule {
         (Operand::Whole, Operand::Whole) | (Operand::Character, Operand::Character) => {
             Ok(Operand::Flag)
         }
+        (Operand::Float, _) | (_, Operand::Float) => Err(float_order()),
         _ => Err(Fault::new(
             "L1010",
             format!("cannot order a {} and a {}", a.kind(), b.kind()),
@@ -463,6 +496,7 @@ pub fn bits(op: BinOp, l: Operand, r: Operand) -> Rule {
 pub fn unary(op: UnOp, x: Operand) -> Rule {
     match (op, x) {
         (UnOp::Neg, Operand::Whole) => Ok(Operand::Whole),
+        (UnOp::Neg, Operand::Float) => Ok(Operand::Float),
         (UnOp::Not, Operand::Flag) => Ok(Operand::Flag),
         (UnOp::Not, Operand::Bits { width, .. }) if width != 0 => Ok(Operand::bits(width)),
         _ => Err(Fault::new(
@@ -595,6 +629,27 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
             )),
         },
         "absolute_value" => whole(first).map(|_| Operand::Whole),
+        "to_float" => whole(first).map(|_| Operand::Float),
+        // `on compare(a, b)` (R20): two whole numbers or two floats.
+        "compare" => {
+            let second = args.get(1).copied().unwrap_or(Operand::Unknown);
+            match (first, second) {
+                (Operand::Whole, Operand::Whole) | (Operand::Float, Operand::Float) => {
+                    Ok(Operand::Choice)
+                }
+                (Operand::Whole, Operand::Float) | (Operand::Float, Operand::Whole) => {
+                    Err(mixed(first, second))
+                }
+                (a, b) => Err(Fault::new(
+                    "L1010",
+                    format!(
+                        "`compare` needs two numbers, found a {} and a {}",
+                        a.kind(),
+                        b.kind()
+                    ),
+                )),
+            }
+        }
         _ => return None,
     })
 }
@@ -610,6 +665,7 @@ mod tests {
     fn sample(o: Operand) -> Value {
         match o {
             Operand::Whole => Value::Int(1),
+            Operand::Float => Value::Float(1.5),
             Operand::Character => Value::Char(b'a'),
             Operand::Flag => Value::Bool(true),
             Operand::Bits { width, literal } => Value::Bits {
@@ -631,6 +687,7 @@ mod tests {
     fn of(v: &Value) -> Operand {
         match v {
             Value::Int(_) => Operand::Whole,
+            Value::Float(_) => Operand::Float,
             Value::Char(_) => Operand::Character,
             Value::Bool(_) => Operand::Flag,
             Value::Bits { width, .. } => Operand::bits(*width),
@@ -644,6 +701,7 @@ mod tests {
     fn operands() -> Vec<Operand> {
         let mut all = vec![
             Operand::Whole,
+            Operand::Float,
             Operand::Character,
             Operand::Flag,
             Operand::Choice,
@@ -749,13 +807,14 @@ mod tests {
                     "to_byte",
                     "to_count",
                     "absolute_value",
+                    "to_float",
                 ] {
                     let id = crate::builtins::Id::from_name(name).unwrap();
                     let engine = run(id, vec![sample(l)]);
                     let rule = builtin(name, &[l]).unwrap();
                     same(rule, engine, &format!("{name}({l:?})"));
                 }
-                for name in ["minimum", "maximum"] {
+                for name in ["minimum", "maximum", "compare"] {
                     let id = crate::builtins::Id::from_name(name).unwrap();
                     let engine = run(id, vec![sample(l), sample(r)]);
                     let rule = builtin(name, &[l, r]).unwrap();
@@ -765,6 +824,7 @@ mod tests {
             for op in [UnOp::Neg, UnOp::Not] {
                 let engine = match (op, sample(l)) {
                     (UnOp::Neg, Value::Int(i)) => crate::operators::negate(i, span),
+                    (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
                     (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                     (UnOp::Not, Value::Bits { value, width }) if width != 0 => {
                         Ok(Value::Bits { value, width })

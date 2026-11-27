@@ -288,6 +288,9 @@ pub enum Tok {
     Keyword(Kw),
     Int(String),
     Decimal(String),
+    /// A float literal (R59, R60): a decimal number followed by `f`,
+    /// `0.5f`. The text is the digits without `_` or the `f`.
+    Float(String),
     Str(String),
     /// A text literal with at least one hole (LN-253).
     Holes(Vec<LexPart>),
@@ -341,6 +344,7 @@ impl Tok {
             Tok::Ident(s) => format!("name `{s}`"),
             Tok::Keyword(k) => format!("keyword `{}`", format!("{k:?}").to_lowercase()),
             Tok::Int(s) | Tok::Decimal(s) => format!("number `{s}`"),
+            Tok::Float(s) => format!("number `{s}f`"),
             Tok::Str(_) | Tok::Holes(_) => "string".to_string(),
             Tok::Assign => "`:=`".into(),
             Tok::Colon => "`:`".into(),
@@ -658,9 +662,35 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 }
                 digits(&mut c);
             }
+            // A float literal (R59, R60): a decimal number and `f`, with
+            // its fractional part always shown (`1.0f`, never `1f`).
+            let float_end = c.pos + 1;
+            let is_float = c.peek() == Some(b'f')
+                && !source
+                    .as_bytes()
+                    .get(float_end)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+            if is_float && !is_decimal {
+                c.bump();
+                let t = make(&c, Tok::Int("0".into()));
+                let whole = source[start..c.pos - 1].to_string();
+                diags.push(
+                    Diagnostic::error(
+                        "L0106",
+                        t.span,
+                        format!("a float literal shows its fractional part: `{whole}.0f` (R60)"),
+                    )
+                    .with_help("a float is written with digits on both sides of the point and `f`: `1.0f`, `0.5f`"),
+                );
+            }
+            let suffix_f = is_float && is_decimal;
+            if suffix_f {
+                c.bump();
+            }
             // Letters or underscores glued to a number are an error (no suffixes).
-            if c.peek()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            if !is_float
+                && c.peek()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
             {
                 while c
                     .peek()
@@ -675,7 +705,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                     "numbers cannot have suffixes; names must start with a letter",
                 ));
             }
-            let written = &source[start..c.pos];
+            let written = &source[start..c.pos - usize::from(suffix_f)];
             // R105: five or more digits are grouped by threes from the
             // right (and a fraction's from the point); four or fewer have
             // no `_`.
@@ -693,7 +723,9 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 diags.push(grouping(t.span, written, &wanted, rule));
             }
             let text = written.replace('_', "");
-            let tok = if is_decimal {
+            let tok = if suffix_f {
+                Tok::Float(text)
+            } else if is_decimal {
                 Tok::Decimal(text)
             } else {
                 Tok::Int(text)

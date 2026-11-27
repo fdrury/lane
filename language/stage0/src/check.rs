@@ -50,6 +50,7 @@ fn scalar_of_unit(unit: &str) -> Type {
         "bits64" => Type::Bits(64),
         "byte" => Type::Byte,
         u if u.ends_with("_i") => Type::Whole,
+        u if u.ends_with("_f") => Type::Float,
         _ => Type::Unknown,
     }
 }
@@ -788,6 +789,7 @@ impl Checker {
             ExprKind::Bits(_) => Ty::scalar(Type::Bits(0), 0),
             ExprKind::Bool(_) => Ty::scalar(Type::Flag, 0),
             ExprKind::Decimal(_) => Ty::scalar(Type::Unknown, 0),
+            ExprKind::Float(_) => Ty::scalar(Type::Float, 0),
             ExprKind::Str(s) => Ty::scalar(Type::Character, if s.len() == 1 { 0 } else { 1 }),
             // Never a character, even with one hole (LN-253).
             ExprKind::Holes { .. } => Ty::scalar(Type::Character, 1),
@@ -881,6 +883,22 @@ impl Checker {
                 receiver, method, ..
             } if Method::find(&method.norm).is_some() => {
                 self.lang_method_ty(receiver, Method::find(&method.norm).expect("checked"))
+            }
+            // A float rounded: a whole number in its unit (LN-202).
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if Rounding::from_method(&method.norm).is_some()
+                && crate::floats::written_float(receiver) =>
+            {
+                let r = self.ty_of(receiver, proofs);
+                Ty {
+                    kind: Kind::Scalar(Type::Whole),
+                    nullable: false,
+                    dims: Some(0),
+                    unit: r
+                        .unit
+                        .map(|u| format!("{}_i", u.strip_suffix("_f").unwrap_or(&u))),
+                }
             }
             // `x.round_toward_negative()`: `x`, rounded where it converts (R25).
             ExprKind::MethodCall {
@@ -3246,7 +3264,8 @@ impl Checker {
             0 if unit == "character" => Ok(()),
             1 if text => Ok(()),
             0 if names::number_unit(unit).is_some() => {
-                if unit.ends_with("_i") {
+                // A float shows its exact value (`floats::show`).
+                if unit.ends_with("_i") || unit.ends_with("_f") {
                     Ok(())
                 } else {
                     later(format!(
@@ -4016,6 +4035,10 @@ impl Checker {
 
     /// R81: every case of the `on` value appears exactly once.
     fn check_on_cases(&mut self, name: &Name, value: &Expr, branches: &[OnBranch]) {
+        if matches!(&value.kind, ExprKind::Call { callee, .. } if callee.norm == "compare") {
+            self.check_compare_arms(name, branches);
+            return;
+        }
         let ty = self.ty_of(value, false);
         let labels: Vec<&OnLabel> = branches.iter().flat_map(|b| b.labels.iter()).collect();
         let text_value = ty.dims == Some(1)
@@ -4133,6 +4156,56 @@ impl Checker {
             &choice.members,
             &labels,
         );
+    }
+
+    /// `on compare(a, b)` (R20): `above`, `overlap` and `below`, each
+    /// exactly once; outcomes share an arm only by being listed (L0880).
+    fn check_compare_arms(&mut self, name: &Name, branches: &[OnBranch]) {
+        let arms = crate::parser::COMPARE_ARMS;
+        let mut count = [0usize; 3];
+        for l in branches.iter().flat_map(|b| b.labels.iter()) {
+            let k = match l {
+                OnLabel::Member(m) => arms
+                    .iter()
+                    .position(|a| m.norm == format!("{a}__compare_outcome")),
+                _ => None,
+            };
+            match k {
+                Some(k) => count[k] += 1,
+                None => self.err_help(
+                    "L0880",
+                    l.span(),
+                    "a `compare` arm is `above`, `overlap`, or `below`",
+                    "`above` when the first value is above the second, `below` when it is below, `overlap` when they can't be told apart (with no declared error band: equal)",
+                ),
+            }
+        }
+        let missing: Vec<String> = (0..3)
+            .filter(|&k| count[k] == 0)
+            .map(|k| format!("`{}`", arms[k]))
+            .collect();
+        let twice: Vec<String> = (0..3)
+            .filter(|&k| count[k] > 1)
+            .map(|k| format!("`{}`", arms[k]))
+            .collect();
+        let mut problems = Vec::new();
+        if !missing.is_empty() {
+            problems.push(format!("missing {}", missing.join(", ")));
+        }
+        if !twice.is_empty() {
+            problems.push(format!("listed more than once: {}", twice.join(", ")));
+        }
+        if !problems.is_empty() {
+            self.err_help(
+                "L0880",
+                name.span,
+                format!(
+                    "`on compare` must handle `above`, `overlap` and `below` exactly once: {}",
+                    problems.join("; ")
+                ),
+                "there is no `else`: list each outcome in one arm (several may share one: `above, overlap { ... }`)",
+            );
+        }
     }
 
     /// Every member of a choice or outcome appears exactly once among the
@@ -4845,7 +4918,11 @@ impl Checker {
     fn is_text_or_character(&self, e: &Expr) -> bool {
         if matches!(
             e.kind,
-            ExprKind::Int(_) | ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Decimal(_)
+            ExprKind::Int(_)
+                | ExprKind::Bits(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Decimal(_)
+                | ExprKind::Float(_)
         ) {
             return false;
         }
@@ -5417,6 +5494,7 @@ impl Checker {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
+            | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Null => {}
             ExprKind::Holes { .. } => self.holes(e, false),
@@ -6040,6 +6118,10 @@ pub(crate) fn unproved_division(
     else {
         return None;
     };
+    // A float division rounds to the nearest float (R116).
+    if crate::floats::written_float(lhs) || crate::floats::written_float(rhs) {
+        return None;
+    }
     let constant = |x: &Expr| fold_constant(x, value_of).and_then(Result::ok);
     match (constant(lhs), constant(rhs)) {
         (_, Some(-1..=1)) => return None,
@@ -6186,6 +6268,7 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::Bits(_)
         | ExprKind::Bool(_)
         | ExprKind::Decimal(_)
+        | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Null
         | ExprKind::First
@@ -6697,6 +6780,7 @@ impl Lower {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
+            | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Holes { .. }
             | ExprKind::Name(_)

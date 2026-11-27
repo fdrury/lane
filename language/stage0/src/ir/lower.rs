@@ -462,6 +462,7 @@ fn items_type(t: &Type) -> Type {
 fn value_type(v: &Value) -> Type {
     match v {
         Value::Int(_) => Type::Whole,
+        Value::Float(_) => Type::Float,
         Value::Bool(_) => Type::Flag,
         Value::Char(_) => Type::Character,
         Value::Bits { width, .. } => Type::Bits(*width),
@@ -531,7 +532,7 @@ pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
         Op::CallBuiltin(b, _) => match b {
             Builtin::CharacterFromCode => CheckKind::CharacterCode,
             Builtin::ToBits(_) => CheckKind::BitsRange,
-            Builtin::AbsoluteValue => CheckKind::Overflow,
+            Builtin::AbsoluteValue | Builtin::ToWhole(_) => CheckKind::Overflow,
             Builtin::ReadFile | Builtin::FileLength => CheckKind::File,
             _ => return None,
         },
@@ -1584,6 +1585,10 @@ impl Compiler<'_> {
                 e.span,
             ),
             ExprKind::Bool(b) => self.constant(Value::Bool(*b), e.span),
+            ExprKind::Float(s) => {
+                let v = crate::floats::literal(s).expect("checked by the lexer");
+                self.constant(Value::Float(v), e.span)
+            }
             ExprKind::Decimal(_) => {
                 let id = self.failure(
                     "L1012",
@@ -1618,6 +1623,20 @@ impl Compiler<'_> {
                     Some(slot) => self.emit_indexed(Op::LoadPath(slot, id), e, e.span),
                     None => self.emit_indexed(Op::PathTop(id), e, e.span),
                 };
+            }
+            // A float rounded by one of the five methods: a whole number
+            // (R25, LN-202).
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if args.is_empty()
+                && *self.table.ty(receiver).present() == Type::Float
+                && Rounding::from_method(&method.norm).is_some() =>
+            {
+                let r = Rounding::from_method(&method.norm).expect("checked");
+                self.expr(receiver);
+                self.emit(Op::CallBuiltin(Builtin::ToWhole(r), 1), e.span);
             }
             ExprKind::MethodCall {
                 receiver,

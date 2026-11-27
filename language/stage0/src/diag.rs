@@ -258,8 +258,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0106",
         "Malformed number",
         "Numbers are written as digits, optionally followed by `.` and more digits \
-      (e.g. `42`, `0.05`), with `_` between groups of digits (L0107). Exponents and \
-      suffixes are not supported.",
+      (e.g. `42`, `0.05`), with `_` between groups of digits (L0107). The one suffix is a \
+      float's `f` (R59, R60), after a fractional part that is always shown: `0.5f`, \
+      `1.0f`, never `1f` or `1.f`. A float literal names the binary64 value nearest it \
+      (ties to even), so it must have one: not too large (about 1.8 * 10^308 at most), and \
+      not so near zero that it would become 0. Exponents are not supported (LN-621).",
     ),
     (
         "L0107",
@@ -325,7 +328,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0202",
         "Unsupported construct in stage 0",
         "This construct is reserved for the language but the stage 0 bootstrap compiler does \
-      not implement it yet.",
+      not implement it yet. `compare` is written only on a context's start line: \
+      `start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end \
+      context_x` (R20, L0880).",
     ),
     (
         "L0208",
@@ -1105,7 +1110,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1002",
         "Division by zero (run time)",
-        "The divisor was zero. The prover will rule this out at compile time.",
+        "The divisor was zero: a whole number's, or a float's (`0.0f` or `-0.0f`, R116), \
+      since a float division by zero would give an infinity or a NaN, which are never \
+      values (LN-025). The prover will rule this out at compile time.",
     ),
     (
         "L1005",
@@ -1135,7 +1142,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       fit. Where the operands' ranges prove a result fits, native code has no check \
       (design notes 5.2a); `lane ranges` lists each overflow check with its proof or why \
       it couldn't be proved. Narrow the ranges of the operands, or compute in smaller \
-      steps.",
+      steps.\n\
+      A float (R116) overflows when a result is too large for binary64 (about 1.8 * \
+      10^308 in size), where IEEE 754 would give an infinity, which is never a value \
+      (LN-025); and a float converted to a whole number by a rounding method overflows when \
+      it is 2^63 or more in size. Tiny results are never an error: they become subnormal, \
+      then zero, as IEEE 754 says (no flush to zero).",
     ),
     (
         "L1010",
@@ -1927,7 +1939,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       padding (R21). Every other kind needs a format, which says how to show it, and \
       formats will be declared in the bakery (LN-237), which is not built yet:\n\
       - a byte is raw data, neither a number nor a character;\n\
-      - a `_q`, `_r`, or `_f` number needs its places and rounding;\n\
+      - a `_q` or `_r` number needs its places and rounding (a float, `_f`, shows its \
+      exact value in decimal, `0.5`, `3.0`, \
+      `0.1000000000000000055511151231257827021181583404541015625`, since nothing is \
+      rounded);\n\
       - a bit pattern needs its base (hex, binary, or octal);\n\
       - a flag, a choice, and a record have no default form yet;\n\
       - an array or a collection is written item by item, and an outcome is read only \
@@ -1936,6 +1951,38 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Until formats exist, write what the value means with literals: \
       a branch per member in `start context_shown on heading__heading { ... } end \
       context_shown`, writing `write_output(\"north\\n\");` in `NORTH__HEADING`'s.",
+    ),
+    (
+        "L0880",
+        "The arms of `compare`",
+        "`start context_x on compare(a, b) { ... } end context_x` (R20, LN-008) compares two \
+      whole numbers or two floats of one unit, and has exactly three arms: `above` (the \
+      first is above the second), `overlap` (they can't be told apart), and `below`. Each \
+      appears exactly once; outcomes share an arm only by being listed together (`above, \
+      overlap { ... }`), and there is no `else`. Until accuracies are declared (R12), no \
+      value carries an error band, so `overlap` means equal.\n\
+      Example: an overspeed warning puts `overlap` with `above` (warn early); permission to \
+      proceed puts it with `below` (act only when sure).",
+    ),
+    (
+        "L0881",
+        "Floats are compared only with `compare`",
+        "A float (`_f`, R59) carries the rounding of every operation before it, so `==`, \
+      `!=`, `<`, `<=`, `>`, `>=`, `minimum` and `maximum` don't apply to it (R17, LN-025): \
+      `0.1f + 0.2f` is not the float nearest 0.3. Write the three outcomes instead, so the \
+      case where the two can't be told apart is decided where it is written: \
+      `start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end \
+      context_x` (L0880). C and Rust allow `==` on floats and leave the trap to linters \
+      (`-Wfloat-equal`, Clippy's `float_cmp`); MISRA C:2012 and SPARK reviews flag it; \
+      Lane makes it an error.",
+    ),
+    (
+        "L0882",
+        "A float doesn't convert between units yet",
+        "A whole number stored where another scale of its unit is wanted is converted \
+      exactly or rounded as written (R25). A float would always round, and how a float \
+      conversion is written is not decided yet (LN-622), so stage 0 refuses it. Convert \
+      while the value is a whole number, or keep the float in its own unit.",
     ),
     (
         "L0861",

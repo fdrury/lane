@@ -45,8 +45,9 @@ in words). Each production is a name, `=`, an expression, and `.`:
 
 Names written in **CamelCase** are syntactic productions, built from
 tokens. Names in **lower_snake_case** are lexical productions, built from
-characters; the syntax uses five of them as token classes: `name`,
-`whole_number`, `decimal_number`, `bit_pattern`, and `text_literal`.
+characters; the syntax uses six of them as token classes: `name`,
+`whole_number`, `decimal_number`, `float_number`, `bit_pattern`, and
+`text_literal`.
 Every production has a note. A note that starts **Checked:** names a
 rule the compiler enforces beyond the grammar: it is semantic, it stays
 in the design notes, and the note gives its rule and diagnostic code.
@@ -111,7 +112,7 @@ comment_character = printable | tab | carriage_return .
 printable = " " .. "~" .
 
 (* One token. Where two could match, the longer one wins. *)
-token = keyword | name | whole_number | decimal_number | bit_pattern
+token = keyword | name | whole_number | decimal_number | float_number | bit_pattern
       | text_literal | operator | error_token .
 
 (* An ASCII letter. *)
@@ -130,7 +131,7 @@ name = word - keyword .
 
 (* The keywords, reserved everywhere: none is ever a name (R93). They are
    the lexer's `KEYWORDS` table, which `lane keywords` prints. *)
-keyword = "all" | "and" | "ascending" | "choice" | "constant"
+keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
         | "descending" | "else" | "encoding" | "end" | "ensures"
         | "equals" | "false" | "first" | "for" | "function" | "gives"
         | "if" | "in" | "is" | "last" | "leave" | "lib" | "local"
@@ -140,11 +141,10 @@ keyword = "all" | "and" | "ascending" | "choice" | "constant"
         | "true" | "type" | "unit" | "use" | "variable" | "void"
         | "xor" | reserved_word .
 
-(* Keywords no syntax uses: `compare` waits for R20's three-way
-   comparison (L0202); `queue`, `set`, and `map` are only ever the last
+(* Keywords no syntax uses: `queue`, `set`, and `map` are only ever the last
    word of a collection's name (R89); `out` is reserved so that `in`/`out`
    parameter modes get a clear error (L0624). *)
-reserved_word = "compare" | "map" | "out" | "queue" | "set" .
+reserved_word = "map" | "out" | "queue" | "set" .
 
 (* A whole number. Up to four digits have no `_`; five or more are
    grouped by threes from the right (R105): `9999`, `10_000`,
@@ -167,6 +167,14 @@ three_digits = digit digit digit .
 (* A decimal number: digits on both sides of the point (`1.` is L0106).
    The fraction groups by threes from the point (R105): `0.000_25`. *)
 decimal_number = whole_number "." fraction .
+
+(* A float (R59, R60): a decimal number and `f`, so its fractional part is
+   always shown: `0.5f`, `1.0f`, never `1f` or `1.f` (L0106). There is no
+   exponent (LN-621). Checked: it names the binary64 value nearest it,
+   ties to even, and must have one, neither too large nor so near zero
+   that it would be 0 (L0106); outside a constant's value, a range, and a
+   size, only `0.0f` and `1.0f` may be written (R108, L0851). *)
+float_number = decimal_number "f" .
 
 (* A fraction's digits: up to four with no `_`, more in threes from the
    point, the last group shorter. *)
@@ -476,9 +484,16 @@ ElseIfArms = "if" HeaderExpression Block "else" ( Block | ElseIfArms ) .
    of each element in turn. *)
 ForEach = "for" name "in" HeaderExpression Block .
 
-(* `on value { ... }` (R81). Checked: every case handled exactly once
-   (L0811 for `else`, L0829-L0832). *)
-OnBranches = "on" HeaderExpression "{" { OnBranch } "}" .
+(* `on value { ... }` (R81), or `on compare(a, b) { ... }` (R20).
+   Checked: every case handled exactly once (L0811 for `else`,
+   L0829-L0832); a `compare`'s arms are `above`, `overlap`, and `below`,
+   each once (L0880). *)
+OnBranches = "on" ( CompareHead | HeaderExpression ) "{" { OnBranch } "}" .
+
+(* The three-way comparison (R20, LN-008), written only here: two whole
+   numbers or two floats of one unit (L0834, L0712). With no declared
+   error band (R12), `overlap` means equal. *)
+CompareHead = "compare" "(" Expression "," Expression ")" .
 
 (* One branch: its cases, shared by listing them (R81), then its block. *)
 OnBranch = OnLabel { "," OnLabel } Block .
@@ -573,9 +588,9 @@ HeaderAtom = name [ Arguments ] | CommonAtom .
    in an index or a view's start (L0826). *)
 CommonAtom = Literal | "(" Expression ")" | "first" | "last" .
 
-(* A literal. Checked: whole and decimal numbers only where R108 allows
-   them (L0851). *)
-Literal = whole_number | decimal_number | bit_pattern | TextLiteral
+(* A literal. Checked: whole, decimal and float numbers only where R108
+   allows them (L0851). *)
+Literal = whole_number | decimal_number | float_number | bit_pattern | TextLiteral
         | "true" | "false" | "null" .
 
 (* A text, perhaps written over several lines as adjacent literals, which

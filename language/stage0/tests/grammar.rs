@@ -62,10 +62,11 @@ const GRAMMAR: &str = "language/docs/grammar.md";
 const SYNTAX_STARTS: [&str; 4] = ["Program", "Recipe", "Spec", "Bakery"];
 const LEXICAL_STARTS: [&str; 2] = ["source_text", "name_structure"];
 /// The token classes: lexical productions the syntax uses as terminals.
-const TOKEN_CLASSES: [&str; 5] = [
+const TOKEN_CLASSES: [&str; 6] = [
     "name",
     "whole_number",
     "decimal_number",
+    "float_number",
     "bit_pattern",
     "text_literal",
 ];
@@ -636,6 +637,7 @@ fn terminal(tok: &Tok) -> Option<String> {
         Tok::Keyword(k) => return Some(keyword_word(*k).to_string()),
         Tok::Int(_) => "whole_number",
         Tok::Decimal(_) => "decimal_number",
+        Tok::Float(_) => "float_number",
         Tok::Str(_) | Tok::Holes(_) => "text_literal",
         Tok::Bits(_) => "bit_pattern",
         Tok::Assign => ":=",
@@ -734,6 +736,7 @@ fn token_kinds() -> Vec<Tok> {
             Tok::Bits(_) => 40,
             Tok::Error => 41,
             Tok::Eof => 42,
+            Tok::Float(_) => 43,
         }
     }
     let kinds = vec![
@@ -780,6 +783,7 @@ fn token_kinds() -> Vec<Tok> {
         Tok::Bits(1),
         Tok::Error,
         Tok::Eof,
+        Tok::Float(String::new()),
     ];
     for (k, t) in kinds.iter().enumerate() {
         assert_eq!(ordinal(t), k, "token_kinds is out of order at {t:?}");
@@ -905,6 +909,7 @@ fn terminals_match_the_lexer() {
         ("name", "line_length__count_i"),
         ("whole_number", "4_294_967_295"),
         ("decimal_number", "0.000_25"),
+        ("float_number", "10_000.000_25f"),
         ("bit_pattern", "0xFFFF_FFFF"),
         ("text_literal", "\"a {x} \\n\""),
     ] {

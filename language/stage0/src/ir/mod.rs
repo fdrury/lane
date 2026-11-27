@@ -870,6 +870,7 @@ fn binop_name(op: BinOp) -> &'static str {
 pub fn machine_type(t: &Type) -> String {
     match t {
         Type::Whole => "i64".into(),
+        Type::Float => "f64".into(),
         Type::Character => "char".into(),
         Type::Flag => "flag".into(),
         Type::Bits(0) => "bits".into(),

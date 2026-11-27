@@ -1282,6 +1282,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
             | ExprKind::Decimal(_)
+            | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Null
             | ExprKind::First => {}
@@ -2841,6 +2842,15 @@ impl<'p, 'g> Fa<'p, 'g> {
                 f.whole.then(|| f.iv.unwrap_or_else(Iv::full))
             }
             ExprKind::Call { callee, args } => self.call_iv(&callee.norm, args, facts),
+            // A float rounded to a whole number (LN-202): any whole number,
+            // since it is checked for overflow (L1009).
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if Rounding::from_method(&method.norm).is_some()
+                && crate::floats::written_float(receiver) =>
+            {
+                Some(Iv::full())
+            }
             ExprKind::MethodCall {
                 receiver,
                 method,
@@ -4299,7 +4309,7 @@ impl Validator<'_> {
             "L0721",
             spec.span(),
             format!("`{}` isn't a whole number, so it takes no range", name.text),
-            "only whole numbers (`_i`, `_ni`) declare a range; a bit pattern has its width, and flags, characters, text, choices, and records have none".into(),
+            "only whole numbers (`_i`, `_ni`) declare a range; a bit pattern has its width, a float (`_f`) has none yet (LN-623), and flags, characters, text, choices, and records have none".into(),
             file,
         );
     }

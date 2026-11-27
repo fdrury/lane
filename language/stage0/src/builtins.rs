@@ -109,6 +109,20 @@ pub const ALL: &[Builtin] = &[
         is_procedure: false,
         arity: 1,
     },
+    // Floats (R59, `floats.rs`): a whole number as a float. A float
+    // becomes a whole number only by a rounding method (R25).
+    Builtin {
+        name: "to_float",
+        is_procedure: false,
+        arity: 1,
+    },
+    // `on compare(a, b)` (R20): only that head writes it, since `compare`
+    // is a keyword.
+    Builtin {
+        name: "compare",
+        is_procedure: false,
+        arity: 2,
+    },
     // The process interface (provisional, design notes 13.10).
     Builtin {
         name: "argument_count",
@@ -331,6 +345,13 @@ pub enum Id {
     ToCount,
     ToByte,
     AbsoluteValue,
+    /// `to_float(n)`.
+    ToFloat,
+    /// `compare(a, b)`, giving a `Compare_Outcome`.
+    Compare,
+    /// `x.round_toward_zero()` and the other methods on a float: a whole
+    /// number (R25, LN-202). Never written as a call.
+    ToWhole(crate::ast::Rounding),
     /// A process built-in: its position in `process::NAMES`.
     Process(u8),
 }
@@ -351,6 +372,8 @@ impl Id {
             "to_count" => Id::ToCount,
             "to_byte" => Id::ToByte,
             "absolute_value" => Id::AbsoluteValue,
+            "to_float" => Id::ToFloat,
+            "compare" => Id::Compare,
             _ => Id::Process(crate::process::NAMES.iter().position(|n| *n == name)? as u8),
         })
     }
@@ -461,6 +484,29 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
                 .map(|v| Some(Value::Int(v)))
                 .map_err(|f| rt(f.code(), span, f.message()))
         }
+        Id::ToFloat => {
+            let n = int(next())?;
+            Ok(Some(Value::Float(crate::floats::from_whole(n))))
+        }
+        Id::Compare => {
+            let a = next();
+            let b = next();
+            let index = crate::operators::compare(&a, &b, span)?;
+            Ok(Some(Value::Choice {
+                index,
+                member: Rc::from(crate::process::COMPARE_OUTCOMES[index as usize]),
+            }))
+        }
+        Id::ToWhole(rounding) => match next() {
+            Value::Float(x) => crate::floats::to_whole(x, rounding)
+                .map(|v| Some(Value::Int(v)))
+                .map_err(|f| rt(f.code(), span, f.message())),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a float, found a {}", v.kind()),
+            )),
+        },
         Id::Process(_) => unreachable!("run above"),
     }
 }
