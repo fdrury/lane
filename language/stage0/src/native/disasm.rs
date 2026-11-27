@@ -572,6 +572,17 @@ mod tests {
         check("45 0F B6 C1", "movzx r8d, r9b");
     }
 
+    /// Array indexing (design notes 13.1a, rule 5).
+    #[test]
+    fn indexed_addresses() {
+        check("48 8D 04 D0", "lea rax, [rax+rdx*8]");
+        check("48 8D 84 D5 80 FE FF FF", "lea rax, [rbp+rdx*8-0x180]");
+        check("48 8D 44 15 F0", "lea rax, [rbp+rdx*1-0x10]");
+        check("4B 8D 04 64", "lea rax, [r12+r12*2]");
+        check("49 8D 44 95 00", "lea rax, [r13+rdx*4+0x0]");
+        check("4A 8B 04 C8", "mov rax, qword [rax+r9*8]");
+    }
+
     #[test]
     fn arithmetic_and_strings() {
         check("48 01 D8", "add rax, rbx");

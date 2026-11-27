@@ -151,6 +151,9 @@ pub enum Mem {
     Label(Label),
     /// `[rip + disp]` reaching `symbol + addend`, patched by the image writer.
     Symbol(Symbol, i32),
+    /// `[base + index * scale + disp]`: scale 1, 2, 4 or 8; the index is
+    /// never rsp (array indexing, design notes 13.1a rule 5).
+    Index(Reg, Reg, u8, i32),
 }
 
 /// A RIP-relative reference to a symbol, for the image writer to patch.
@@ -425,6 +428,40 @@ impl Asm {
                     _ => {}
                 }
             }
+            Mem::Index(base, index, scale, disp) => {
+                assert!(index != Reg::Rsp, "rsp can't be an index");
+                let ss = match scale {
+                    1 => 0,
+                    2 => 1,
+                    4 => 2,
+                    8 => 3,
+                    _ => panic!("scale {scale}"),
+                };
+                // REX.X extends the index.
+                let v = 0x40
+                    | (w as u8) << 3
+                    | (reg >> 3 & 1) << 2
+                    | (index.num() >> 3 & 1) << 1
+                    | (base.num() >> 3 & 1);
+                if v != 0x40 || force_rex {
+                    self.u8(v);
+                }
+                self.put(opcode);
+                let md = if disp == 0 && base.low() != 5 {
+                    0b00
+                } else if fits_i8(disp) {
+                    0b01
+                } else {
+                    0b10
+                };
+                self.modrm(md, reg, 0b100);
+                self.u8(ss << 6 | index.low() << 3 | base.low());
+                match md {
+                    0b01 => self.u8(disp as i8 as u8),
+                    0b10 => self.i32(disp),
+                    _ => {}
+                }
+            }
             Mem::Label(_) | Mem::Symbol(..) => {
                 self.rex(w, reg, 0, force_rex);
                 self.put(opcode);
@@ -432,7 +469,7 @@ impl Asm {
                 let target = match mem {
                     Mem::Label(l) => RipTarget::Label(l),
                     Mem::Symbol(s, a) => RipTarget::Symbol(s, a),
-                    Mem::Base(..) => unreachable!(),
+                    Mem::Base(..) | Mem::Index(..) => unreachable!(),
                 };
                 self.pending = Some((self.code.len(), target));
                 self.i32(0);
@@ -913,6 +950,22 @@ mod tests {
             });
             assert_eq!(hex(&got), $expected, "{}", stringify!($body));
         }};
+    }
+
+    #[test]
+    fn indexed_addresses() {
+        check!("48 8D 04 D0", |a| a.lea(Rax, Mem::Index(Rax, Rdx, 8, 0)));
+        check!("48 8D 84 D5 80 FE FF FF", |a| a
+            .lea(Rax, Mem::Index(Rbp, Rdx, 8, -0x180)));
+        check!("48 8D 44 15 F0", |a| a
+            .lea(Rax, Mem::Index(Rbp, Rdx, 1, -0x10)));
+        check!("4B 8D 04 64", |a| a.lea(Rax, Mem::Index(R12, R12, 2, 0)));
+        check!("49 8D 44 95 00", |a| a.lea(Rax, Mem::Index(R13, Rdx, 4, 0)));
+        check!("4A 8B 04 C8", |a| a.load(
+            W64,
+            Rax,
+            Mem::Index(Rax, R9, 8, 0)
+        ));
     }
 
     #[test]
