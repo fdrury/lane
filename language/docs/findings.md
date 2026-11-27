@@ -3431,6 +3431,18 @@ library of 5.7, whose results are not correctly rounded in any
 language's library, so Lane would ship its own, with a documented error
 bound (as CORE-MATH and CRlibm do).
 
+#### LN-758: Checker passes recurse once per operator in a chain
+- Status: open
+- Source: LN-754 fix review, 2026-11-27
+- Rules: R5; related LN-474, LN-582, LN-754
+
+The checker and unit checker recurse once per operator in a long chain
+(`a + b + ...`), so a 100,000-term chain needs about 250 MiB of stack in
+release and 1.3 GiB in debug. LN-754 reserved 1 GiB (release) and 4 GiB
+(debug) of thread stack; a 4 GiB debug stack may fail to start on small
+Linux machines. The lasting fix is to walk chains iteratively in each
+pass, as the parser already does.
+
 ## Compiler and checker
 
 
