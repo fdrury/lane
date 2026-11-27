@@ -388,7 +388,7 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                     p.span,
                     format!("this {what} isn't proved in a proven build yet"),
                 )
-                .with_help("loop measures and invariants need the relational domains (prover phase 2), predicates the decision procedure (phase 3); a development build checks them when it runs"),
+                .with_help("a loop measure is proved when it is a sum of variables each stepped toward 0, one on every pass (`lane ranges` says why not); loop invariants and predicates need the decision procedure (prover phase 3); a development build checks them when it runs"),
             );
         }
         for u in &program.ranges.unbounded {
