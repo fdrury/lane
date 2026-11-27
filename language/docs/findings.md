@@ -258,7 +258,7 @@ need a stride.
 results instead of sentinels.
 
 #### LN-012: A bound on restarting contexts
-- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built in part (785e2ff): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); a proven build refuses it until phase 2 proves it (L0917); requiring it on loops not bounded by construction is LN-606
+- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built in part (33bffa6): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); a proven build refuses it until phase 2 proves it (L0917); requiring it on loops not bounded by construction is LN-606
 - Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
 - Rules: R7, R77
 
@@ -303,7 +303,7 @@ Proposed: an effect class for reads of files, registers and the like,
 and user effect functions callable only from procedures.
 
 #### LN-016: Frame contracts (`global`, `depends`)
-- Status: decided (owner, 2026-11-26): start the prover, with flow contracts, written `-- derives x from (a, b);` (LN-543); no `global` (LN-545). Built (4484a62): every routine's flow is derived, written lines are checked, `lane flow` prints it
+- Status: decided (owner, 2026-11-26): start the prover, with flow contracts, written `-- derives x from (a, b);` (LN-543); no `global` (LN-545). Built (43de500): every routine's flow is derived, written lines are checked, `lane flow` prints it
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19
 - Rules: R53
 - Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
@@ -730,7 +730,7 @@ Division that can leave a remainder names its rounding, as a conversion
 does. To be built.
 
 #### LN-065: Bounded recursion syntax
-- Status: decided (owner, 2026-11-25, and LN-550): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known. The lines are read and checked (785e2ff) and refused while R5 forbids recursion (L0912); native frames per call come first
+- Status: decided (owner, 2026-11-25, and LN-550): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known. The lines are read and checked (33bffa6) and refused while R5 forbids recursion (L0912); native frames per call come first
 - Source: notes OQ 0a, 0d; showcase pack 1
 - Rules: R5
 
@@ -2055,7 +2055,7 @@ Concurrency, real-time and calibration are only proposed; bit packing is deferre
 Appel ch. 5, Aho et al. ch. 5-6: semantic analysis should produce one attributed tree. Stage 0 decides types in the checker (some left `Plain`), in `scalars.rs` (by running VM arithmetic on samples), in native code generation (from initializers), and in the VM at run time, so the back end rejects programs the checker accepted (L0701). Recommendation: written typing rules, a type and resolved symbol on every node, and a back end that accepts every checked program.
 
 #### LN-321: Check removal rests on an unverified interval analysis
-- Status: open in part: the domain and transfer functions are written (notes 5.2a); the audit runs every left-out check; a certificate per build and an interim checker that shares no analysis with `ranges.rs` are built (4484a62, `lane proof`; it re-verifies 708 of 2,374 Advent of Code obligations, LN-602). The owner chose to qualify the prover itself (LN-541)
+- Status: open in part: the domain and transfer functions are written (notes 5.2a); the audit runs every left-out check; a certificate per build and an interim checker that shares no analysis with `ranges.rs` are built (43de500, `lane proof`; it re-verifies 708 of 2,374 Advent of Code obligations, LN-602). The owner chose to qualify the prover itself (LN-541)
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: R100, R110, R115; related LN-145
 
@@ -2298,7 +2298,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 #### LN-206: Formal-methods lines set apart from code
-- Status: fixed (cad1e0c, 4484a62): proof lines start with `-- ` first on a line and end at `;`, each line they go on to starting with `-- ` too; `-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, `-- recursion <= N;`, and `-- derives x from (a, b);` are lexed, parsed, and checked by every pass, and a development build runs them on the VM and natively (design notes 12.1; grammar.md 4.2, 4.3). Decided by the owner, 2026-11-21
+- Status: fixed (33bffa6, 43de500): proof lines start with `-- ` first on a line and end at `;`, each line they go on to starting with `-- ` too; `-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, `-- recursion <= N;`, and `-- derives x from (a, b);` are lexed, parsed, and checked by every pass, and a development build runs them on the VM and natively (design notes 12.1; grammar.md 4.2, 4.3). Decided by the owner, 2026-11-21
 - Source: owner, 2026-11-20; related LN-311
 - Rules: R13
 
@@ -3053,7 +3053,7 @@ only as a source of hints that count once Lane turns them into
 certificates.
 
 #### LN-541: Proof certificates and the independent checker
-- Status: decided (owner, 2026-11-26): (c) qualify the prover itself; a separate checker may be used temporarily to get moving. The interim checker is built (4484a62, `lane proof`, notes 5.2a), and documented as interim
+- Status: decided (owner, 2026-11-26): (c) qualify the prover itself; a separate checker may be used temporarily to get moving. The interim checker is built (43de500, `lane proof`, notes 5.2a), and documented as interim
 - Source: [proposal](proposals/prover.md) 5; related LN-321, LN-151
 - Rules: R110, R115
 
@@ -3065,7 +3065,7 @@ only the arithmetic; (c) no checker, qualify the prover. Recommended:
 qualifying, TQL-5, or TQL-4 if proof replaces tests.
 
 #### LN-542: What the prover may change in the code
-- Status: decided (owner, 2026-11-26): (a) relational domains are fixed rules applied in every build; the decision procedure only accepts or rejects; a proven build emits no checks. Built in part (4484a62): a proven build has no code for proof lines, the one way it differs from a development build (notes 13.1)
+- Status: decided (owner, 2026-11-26): (a) relational domains are fixed rules applied in every build; the decision procedure only accepts or rejects; a proven build emits no checks. Built in part (43de500): a proven build has no code for proof lines, the one way it differs from a development build (notes 13.1)
 - Source: [proposal](proposals/prover.md) 3.6; related LN-019, LN-145
 - Rules: R100, R110, R115
 
@@ -3079,7 +3079,7 @@ decision procedure proved and in the proof lines a development build
 runs, which the listing shows.
 
 #### LN-543: How `depends` is written
-- Status: fixed (785e2ff, a9abbbc): `-- derives x from (a, b);`, a field as `x.f`, `(void)` for no inputs, checked against the derived flow (L0913 to L0915). Decided by the owner, 2026-11-26: (c), as SPARK 2005
+- Status: fixed (33bffa6, 43de500): `-- derives x from (a, b);`, a field as `x.f`, `(void)` for no inputs, checked against the derived flow (L0913 to L0915). Decided by the owner, 2026-11-26: (c), as SPARK 2005
 - Source: [proposal](proposals/prover.md) 4.6; related LN-016
 - Rules: R27, R93
 
@@ -3089,7 +3089,7 @@ English in the owner's word, though `on` gets a second meaning (R27);
 `(void)` for no inputs, and a record result may be split by field.
 
 #### LN-544: Where `depends` is required
-- Status: fixed (a9abbbc): derived for every routine and printed by `lane flow`; a proven build refuses a public routine of a module it compiles without the line (L0916). Decided by the owner, 2026-11-26: (b)
+- Status: fixed (43de500): derived for every routine and printed by `lane flow`; a proven build refuses a public routine of a module it compiles without the line (L0916). Decided by the owner, 2026-11-26: (b)
 - Source: [proposal](proposals/prover.md) 4.6
 - Rules: R43, R115
 
@@ -3153,7 +3153,7 @@ written. Recommended: (a). With no `assume`, (c) leaves running sums
 unprovable.
 
 #### LN-550: The recursion line
-- Status: decided (owner, 2026-11-26): (a) `-- recursion <= N;`. Read and checked (785e2ff); refused while R5 stands (L0912)
+- Status: decided (owner, 2026-11-26): (a) `-- recursion <= N;`. Read and checked (33bffa6); refused while R5 stands (L0912)
 - Source: [proposal](proposals/prover.md) 4.5; related LN-065
 - Rules: R5
 
@@ -3172,7 +3172,7 @@ written where a reader looks.
 fragment; (b) none. Recommended: (a), late (phase 4).
 
 #### LN-552: What a proven build must prove
-- Status: fixed (a9abbbc): a proven build refuses each proof line not proved (L0909, L0916, L0917) beside each unproven check (L0853). Decided by the owner, 2026-11-26: (a)
+- Status: fixed (43de500): a proven build refuses each proof line not proved (L0909, L0916, L0917) beside each unproven check (L0853). Decided by the owner, 2026-11-26: (a)
 - Source: [proposal](proposals/prover.md) 4.10, 6; related LN-150
 - Rules: R115
 
@@ -3475,7 +3475,7 @@ named values in recipes.
 letter. Proposed: refuse a name with no type (R2).
 
 #### LN-080: The prover isn't built
-- Status: open; phase 1 of the [prover plan](proposals/prover.md) is built (cad1e0c, 4484a62): proof lines, contracts shown at calls by the intervals, flow contracts, proven builds that refuse unproved proof lines, and certificates
+- Status: open; phase 1 of the [prover plan](proposals/prover.md) is built (33bffa6, 43de500): proof lines, contracts shown at calls by the intervals, flow contracts, proven builds that refuse unproved proof lines, and certificates
 - Source: notes 13.7, 12.1; review 11-18 #3; certification D3
 - Rules: R22, R100
 - Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
@@ -4314,7 +4314,7 @@ Recommended: (b) a counter only where `.restarts()` is read. Native code
 follows it; the bound for never-ending contexts is LN-012.
 
 #### LN-150: Contracts in certified builds (D8)
-- Status: fixed (a9abbbc): a proven build has no code for proof lines and refuses each one not proved (L0909, L0917). Decided by the owner, 2026-11-26: contracts are proof obligations only in proven builds, no code
+- Status: fixed (43de500): a proven build has no code for proof lines and refuses each one not proved (L0909, L0917). Decided by the owner, 2026-11-26: contracts are proof obligations only in proven builds, no code
 - Source: certification D8
 
 Recommended: (a) proof obligations only, no code.
