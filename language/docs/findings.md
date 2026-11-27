@@ -5920,23 +5920,22 @@ clean-room rewrite from the manual and black-box comparison; if not, the
 comments should say "matches GNU's behaviour" without naming its files.
 
 #### LN-757: Advent of Code example inputs in the public `lane` repository
-- Status: decided (owner, 2026-11-27): (a) move Advent of Code example inputs and solutions out of the public compiler tests into the private AoC project, and strip them from the `lane` mirror's history
+- Status: fixed (fac9481, d86b510, f65f926, 79118e4) as decided (owner, 2026-11-27, option (a)): the examples, their answers, and the five older day versions the differential tests ran moved to `projects/advent-of-code/testdata` (private); the compiler's tests read them from there and skip with a note when the project is absent, as the other project tests do; `tools/publish.sh` drops the old paths from the `lane` mirror's history and scrubs the inline examples from old `.rs` and `.md` text with `tools/publish-scrub.txt`
 - Source: publication prep (audit of the `lane` mirror)
 
 Advent of Code asks that puzzle text and inputs not be redistributed, and
 its solutions go to the private `lane-advent-of-code`. But the compiler's
-tests carry the 2015 puzzles' example inputs with the puzzles' published
-answers: `src/main.rs` (`aoc_days_6_7_and_9_use_records_collections_and_views`:
-days 6, 7, 9), `src/native/differential.rs` (`aoc_days_1_to_5`,
-`aoc_day_6`, `aoc_days_7_to_10`: days 1 to 3, 5 to 10), the format
-comments of `src/native/testdata/aoc2015_*.lane`, and `findings.md`
-(LN-330's day 4 key). `testdata/` also holds five AoC 2015 solutions.
-These are a few lines each, and the published answers make them an
-independent oracle, so they weren't replaced. Options: keep them (short
-examples, as many public AoC repositories do); replace them with invented
-inputs whose answers are worked out by hand; or move the tests that need
-them to `lane-advent-of-code`. History keeps them either way unless the
-mirror is filtered (`git filter-repo --replace-text`).
+tests carried the 2015 puzzles' example inputs with the puzzles' published
+answers (`src/main.rs`, `src/native/differential.rs`), five older day
+solutions and a recipe in `src/native/testdata/`, and one example key in
+this file (LN-330). Now `testdata/examples/<name>.example` and `.answer`
+hold each input and answer, `testdata/flat/` and `testdata/records/` the
+older versions, and the tests have no puzzle text. The scrub list has no
+comment lines on purpose: git filter-repo reads every line as text to
+replace. The audit of the rebuilt mirror's `git log -p --all` for every
+moved line finds only generic strings (`"abc"`, `malformed line`) and
+Lane's own invented inputs; the mirror's tests pass with the Advent of
+Code tests skipped.
 
 ---
 
