@@ -2387,7 +2387,7 @@ writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
 #### LN-278: Reserved and fixed bits
-- Status: fixed (3bedb54): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0891); the word still goes to the keyword review (`unused`, `unassigned`)
+- Status: decided (owner, 2026-11-27): unused bits are written `unused` (K1); 0 when encoding, ignored when decoding
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100
 
@@ -3109,7 +3109,7 @@ stage 0 still accepts. Options: (a) no `global`: module-level variables
 go; (b) a `-- global` line naming them. Recommended: (a).
 
 #### LN-546: Where predicates go, and their word
-- Status: decided (owner, 2026-11-26): (b) `-- invariant` after a declaration and inside a record (owner asked to see (c) before closing)
+- Status: decided (owner, 2026-11-27): (b) `-- invariant` after a declaration and inside a record; not on units
 - Source: [proposal](proposals/prover.md) 1.3, 4.7; related LN-017
 - Rules: R22, R88
 
@@ -3121,7 +3121,7 @@ predicates already: a set is sorted by construction (R88), a range
 bounds, a choice enumerates.
 
 #### LN-547: How checked narrowing is written
-- Status: decided (owner, 2026-11-26): (a) `on narrow(raw into dest)`, range taken from the destination's declaration
+- Status: decided (owner, 2026-11-27): `on narrow(raw to dest)` (K9), range from the destination's declaration
 - Source: [proposal](proposals/prover.md) 4.8; related LN-017, LN-018
 - Rules: R38, R81, R100, R112
 

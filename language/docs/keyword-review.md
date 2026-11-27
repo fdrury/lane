@@ -181,6 +181,8 @@ it, and a recommendation. The examples are sketches, not final syntax.
 
 ### K1. The word for unused bits (LN-278)
 
+**Answer:** decided (owner, 2026-11-27): `unused`.
+
 What do we call bits that are not a field? Options:
 
 - (a) `reserved`.
@@ -293,6 +295,8 @@ Recommend (b): it breaks R27 less. A word with no meaning is a trap.
 
 ### K7. `shared` and its verbosity (LN-512, LN-503)
 
+**Answer:** decided (owner, 2026-11-27): keep `shared` (shorter alternatives were not shorter enough).
+
 A shared value has one writer and the latest value is read. In source it
 is a name ending: `speed__knots_shared`. Options:
 
@@ -332,6 +336,8 @@ drops its oldest item, LN-504).
 
 ### K9. `into` (LN-547) and the fate of `to`
 
+**Answer:** decided (owner, 2026-11-27): `to`, freed by `..` (`narrow(raw to dest)`).
+
 `on narrow(raw into dest)` needs a word between the two. Ranges are now
 `a .. b`, so `to` is free once `range 0 to 9` becomes `range 0 .. 9`.
 Options:
@@ -348,6 +354,8 @@ Recommend (b): no new word, and `to` keeps one meaning. If you want
 `to` gone entirely, (a).
 
 ### K10. `start` and `end` (LN-007)
+
+**Answer:** decided (owner, 2026-11-27): (b), the entry point is `main` (bakery `main: run__flight_log`); `start`/`end` stay for contexts.
 
 `start context_x ... end context_x`. `start` also names the program's
 entry point (the "start procedure", the bakery key `start:`). Options:
@@ -366,6 +374,8 @@ Recommend (b): the context word stays, and the entry point gets the
 name every engineer expects.
 
 ### K11. Words reserved only in one place (LN-512, LN-248)
+
+**Answer:** open: owner asked for arguments from other safety languages.
 
 R93 says every keyword is reserved everywhere. Bakery words (`core`,
 `clock`, `step`, `budget`), proof-line words (`invariant`, `decreases`,
