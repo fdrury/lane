@@ -328,7 +328,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     if built.stack_bytes > stack_limit {
         let (span, file) = loaded.target.at.clone().unzip();
         let mut d = crate::diag::Diagnostic::error(
-            "L0886",
+            "L0888",
             span.unwrap_or_default(),
             format!(
                 "the program needs {} KiB of stack, and target `{}` has {} KiB",

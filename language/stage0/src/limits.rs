@@ -26,7 +26,7 @@ pub const MAX_NESTING: usize = 256;
 /// The most the bakery may raise the nesting limit to: what the
 /// compiler's own stack (main.rs) holds with room to spare, tested in
 /// `tests_limits.rs`. Clang's `-fbracket-depth` has no ceiling, so a large
-/// enough value overflows its stack; Lane's bakery refuses one (L0881).
+/// enough value overflows its stack; Lane's bakery refuses one (L0884).
 pub const NESTING_CEILING: usize = 4096;
 
 /// How many operators deep an expression may be when each operator of a

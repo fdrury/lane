@@ -221,7 +221,7 @@ fn use_needs_a_bakery() {
     );
     let err = p.check("app");
     assert!(
-        err.contains("[L0880]") && err.contains("lane.bakery:1:"),
+        err.contains("[L0883]") && err.contains("lane.bakery:1:"),
         "{err}"
     );
 }

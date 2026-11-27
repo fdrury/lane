@@ -2752,7 +2752,7 @@ A function or procedure may return early only through guards
 numbers, characters and text.
 
 #### LN-520: The bakery's syntax
-- Status: fixed (73eee61, ed8da8b): option C, blocks of `key: value` with a space after the colon, read by Lane's lexer (`bakery.rs`, L0880, L0881, grammar.md 5); tasks will use the same form (LN-663)
+- Status: fixed (73eee61, ed8da8b): option C, blocks of `key: value` with a space after the colon, read by Lane's lexer (`bakery.rs`, L0883, L0884, grammar.md 5); tasks will use the same form (LN-663)
 - Source: [proposal](proposals/bakery.md) 3, 4; LN-249
 - Rules: R34, R48, R93; related LN-236, LN-248, LN-484
 
@@ -2769,7 +2769,7 @@ the formatter writes `base: 10`, as named dimensions do, where the
 owner wrote `base:10`.
 
 #### LN-521: Where a dependency's files live, and how they arrive
-- Status: fixed (73eee61): each dependency is a folder in the project, `dependencies/<name>/` unless `directory` says otherwise; `lane fetch` copies it from the `url` in the bakery (a folder or a `file:` URL) and every build reads only the copy (L0882). Fetching over the network is LN-661
+- Status: fixed (73eee61): each dependency is a folder in the project, `dependencies/<name>/` unless `directory` says otherwise; `lane fetch` copies it from the `url` in the bakery (a folder or a `file:` URL) and every build reads only the copy (L0885). Fetching over the network is LN-661
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R119; related LN-140, LN-470
 
@@ -2783,7 +2783,7 @@ path). Compared: Zig names a URL and a hash; Go and Cargo use a
 registry; `go mod vendor` and `cargo vendor` copy into the project.
 
 #### LN-522: Content hashes in the bakery, not a lock file
-- Status: fixed (73eee61): `sha256` beside each version, written by `lane fetch` and checked on every build (L0883): SHA-256 over the files in path order (path, a zero byte, length, contents), names starting with `.` left out, line ends hashed as line feeds so Windows and Linux checkouts agree; no lock file
+- Status: fixed (73eee61): `sha256` beside each version, written by `lane fetch` and checked on every build (L0886): SHA-256 over the files in path order (path, a zero byte, length, contents), names starting with `.` left out, line ends hashed as line feeds so Windows and Linux checkouts agree; no lock file
 - Source: [proposal](proposals/bakery.md) 1.6, 6
 - Rules: R34, R119; notes 13.3
 
@@ -2795,7 +2795,7 @@ Cargo, Go, Alire and npm keep hashes in a second file; Zig keeps them in
 the manifest.
 
 #### LN-523: Pinning the Lane version
-- Status: fixed (73eee61): `project { lane: "0.0.1", }`; another Lane is a warning in development and an error in a proven build (L0885). Every project bakery pins it (ed8da8b, 5d85c00)
+- Status: fixed (73eee61): `project { lane: "0.0.1", }`; another Lane is a warning in development and an error in a proven build (L0887). Every project bakery pins it (ed8da8b, 5d85c00)
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34; notes 13.2
 
@@ -2806,7 +2806,7 @@ proven one. Compared: Go's `go` and `toolchain` lines, Cargo's
 `rust-version`, Zig's `minimum_zig_version` (all minimums).
 
 #### LN-524: Build profiles
-- Status: fixed (73eee61): two profiles, development and proven (`--proven`), with no `profile` block (a `profile` block is L0880 and says why); `--target server` picks a bakery `target` block, `--target linux-x86-64` a system's defaults, on `check`, `run`, and `build`. Which target applies without `--target` is LN-671
+- Status: fixed (73eee61): two profiles, development and proven (`--proven`), with no `profile` block (a `profile` block is L0883 and says why); `--target server` picks a bakery `target` block, `--target linux-x86-64` a system's defaults, on `check`, `run`, and `build`. Which target applies without `--target` is LN-671
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R115; related LN-256
 
@@ -2817,7 +2817,7 @@ compilation, R34). Compared: Cargo and Alire allow named profiles that
 change compiler switches.
 
 #### LN-525: Memory and array limits from the target
-- Status: fixed (73eee61): a `target` gives `memory__mebibytes` (1024 by default, at most 1536) and `stack__kibibytes`; every array must fit in the memory (L0871), and `lane build` refuses a program whose computed stack doesn't fit (L0886); `limits` sets `nesting` (up to 4096), `operators` (up to 100,000, LN-582), and `dimensions` (at most 8), fed to `Parser::with_max_nesting`, the operator limit, and the checker. Records' true sizes and the whole program's data are LN-667
+- Status: fixed (73eee61): a `target` gives `memory__mebibytes` (1024 by default, at most 1536) and `stack__kibibytes`; every array must fit in the memory (L0871), and `lane build` refuses a program whose computed stack doesn't fit (L0888); `limits` sets `nesting` (up to 4096), `operators` (up to 100,000, LN-582), and `dimensions` (at most 8), fed to `Parser::with_max_nesting`, the operator limit, and the checker. Records' true sizes and the whole program's data are LN-667
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R5; related LN-352, LN-353, LN-474
 
@@ -2842,7 +2842,7 @@ modules, and a dependency's holes use its own bakery's formats. An
 importer can't use a dependency's formats for now.
 
 #### LN-527: Naming a program and its file
-- Status: fixed (73eee61, ed8da8b): `program tools::compare_routes { start: ..., }` names `tools/compare_routes.lane` (L0887 if missing); `lane run`, `check --proven`, and `build` start there unless `--start` says otherwise. coreutils and the showcase examples have a block per program. Two programs in one file are LN-665, Advent of Code's folders and several starts LN-666, `--version` LN-669
+- Status: fixed (73eee61, ed8da8b): `program tools::compare_routes { start: ..., }` names `tools/compare_routes.lane` (L0889 if missing); `lane run`, `check --proven`, and `build` start there unless `--start` says otherwise. coreutils and the showcase examples have a block per program. Two programs in one file are LN-665, Advent of Code's folders and several starts LN-666, `--version` LN-669
 - Source: [proposal](proposals/bakery.md) 3, 6
 - Rules: R45, R122; related LN-243, LN-260
 
@@ -3828,7 +3828,7 @@ The tooling is planned.
 
 The bakery's `format` blocks are read and checked (`unit`, `base`,
 `places`, `rounding`, `grouped`, `signed`, `width`, `align`,
-`labelled`; L0881), and each bakery's formats are kept apart (LN-526),
+`labelled`; L0884), and each bakery's formats are kept apart (LN-526),
 but no hole can name one yet: `{TOTAL__DOLLARS_Q:money}` (LN-484)
 needs the lexer to read `:` in a hole, the checker to find the format
 in the bakery of the file's own package, and every engine to apply it.
@@ -3866,7 +3866,7 @@ pass of their own.
 The concurrency proposal puts tasks, interrupts, and their timing in the
 bakery, in the same `key: value` form (LN-520). They are left out of
 this build: a `task`, `interrupt`, `channel`, `partition`, or `schedule`
-block is L0880, whose help names this ID.
+block is L0883, whose help names this ID.
 
 #### LN-664: A dependency's types and units can't reach an importer
 - Status: decision needed
@@ -3923,7 +3923,7 @@ stack, must fit in the target's memory. Stage 0 checks each array alone,
 counting 8 bytes an element (the largest scalar), so a record element
 can take more than it counts and a byte or character element less; the
 module-level data is not summed. The stack is checked against
-`stack__kibibytes` by `lane build` (L0886). Fix: size each element from
+`stack__kibibytes` by `lane build` (L0888). Fix: size each element from
 its type, as the native back end does, and sum the module-level arrays.
 
 #### LN-668: Renaming an imported item with `as`
@@ -3974,7 +3974,7 @@ host; Alire has no targets. Recommended: (a).
 - Rules: R119; related LN-470, LN-521
 
 Built: every dependency of a dependency is pinned in the root bakery
-too, by the name its dependent uses, at the same version (L0882, L0847),
+too, by the name its dependent uses, at the same version (L0885, L0847),
 and `use lib` inside a dependency names the root's dependencies. So one
 folder per package, one hash each, and LN-470's one version falls out.
 Options: (a) as built, as Go and Alire flatten; (b) each dependency

@@ -159,7 +159,7 @@ COMMANDS
       tools::compare_routes {` names `tools/compare_routes.lane` and its
       `start`. `limits {` sets `nesting`, `operators`, and `dimensions`;
       `lints {` the complexity thresholds; `format money {` a named
-      format. `lane explain L0880` lists every key.
+      format. `lane explain L0883` lists every key.
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)

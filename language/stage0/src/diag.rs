@@ -1799,7 +1799,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Project root",
         "`use` reads modules from the project root: the nearest folder at or above the program's \
       that holds a `lane.bakery` file (R34, R48). An empty bakery, or one of only comments, \
-      means every default (L0880 gives its form). Create one in the project's top folder. \
+      means every default (L0883 gives its form). Create one in the project's top folder. \
       Recipes apply to their folder and every folder below it, up to the root.",
     ),
     (
@@ -1858,7 +1858,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       for you; Alire refuses, as Lane does. Lane picks none and hides nothing.",
     ),
     (
-        "L0880",
+        "L0883",
         "The bakery's form",
         "The bakery, `lane.bakery`, is blocks of `key: value` pairs (LN-520), read by Lane's \
       own lexer: a block is its kind, its name, and its pairs in braces, one pair per line, \
@@ -1878,7 +1878,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       proven (`--proven`), so there is no `profile` block (LN-524).",
     ),
     (
-        "L0881",
+        "L0884",
         "A bakery value out of its range",
         "Each bakery value is checked against its key: a version is three whole numbers, \
       `2.1.0`, exact (R119: no ranges, no `^` or `~`, no `latest`); a hash is 64 lowercase hex \
@@ -1889,7 +1889,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       10, its `align` needs a `width`, and `labelled` needs a `unit`.",
     ),
     (
-        "L0882",
+        "L0885",
         "A dependency that doesn't match its pin",
         "Each dependency is a copy of another project, kept in this one (LN-521): in \
       `dependencies/<name>/` unless its `directory` says otherwise, under version control. \
@@ -1902,7 +1902,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the version the copy is.",
     ),
     (
-        "L0883",
+        "L0886",
         "A dependency's content hash",
         "The bakery pins each dependency by its version and its content hash, `sha256`, \
       beside it (LN-522; no lock file). Every build hashes the dependency's folder and \
@@ -1916,7 +1916,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       fetch` to write its own hash.",
     ),
     (
-        "L0885",
+        "L0887",
         "Another Lane version",
         "The bakery's `project` block names the exact Lane version the project is built with \
       (`lane: \"0.0.1\",`, LN-523), for bit-for-bit builds and the configuration index. With \
@@ -1927,7 +1927,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       and passes its tests with this one.",
     ),
     (
-        "L0886",
+        "L0888",
         "The target's stack",
         "A target's `stack__kibibytes` (LN-525) is the stack it gives a program. The native \
       back end computes the most stack the program can use (Lane has no recursion, R5), and \
@@ -1936,7 +1936,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       array belongs at the top level, in static memory.",
     ),
     (
-        "L0887",
+        "L0889",
         "A program's file",
         "A `program` block is named by its file's path from the project root, with `::` \
       between folders (LN-527): `program tools::compare_routes` is \

@@ -724,20 +724,20 @@ Signature = RoutineHeader ( ";" | Contract { Contract } ) .
    root folder and holds the project's settings, as blocks of `key:
    value` pairs. An empty bakery, or one of only comments, means every
    default. Checked: each kind and key is one the bakery defines, each
-   written once, a misspelt one naming the nearest (L0880); each value
-   suits its key (L0881). *)
+   written once, a misspelt one naming the nearest (L0883); each value
+   suits its key (L0884). *)
 Bakery = { BakeryBlock } .
 
 (* A block: its kind (`project`, `dependency`, `format`, `target`,
    `program`, `limits`, or `lints`), its name, and its pairs. Checked:
-   `limits` and `lints` have no name and every other kind has one (L0880);
+   `limits` and `lints` have no name and every other kind has one (L0883);
    one pair per line, and the closing `}` on its own line (L0603). *)
 BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
 
 (* A block's name. A program's is its file's path from the project root,
    its parts joined by `::` with no space between the colons (LN-527):
    `program tools::compare_routes` is `tools/compare_routes.lane`.
-   Checked: only a program's name is a path (L0880). *)
+   Checked: only a program's name is a path (L0883). *)
 BakeryName = BakeryWord { ":" ":" BakeryWord } .
 
 (* A part of a block's name: a name, or `true` or `false`, so that

@@ -101,7 +101,7 @@ fn a_program_block_gives_the_start() {
     let (_, err, code) = f.lane("tools", &["check", "plain.lane"]);
     assert_eq!(code, 65);
     assert!(
-        err.contains("[L0887]") && err.contains("no file") && err.contains("missing.lane"),
+        err.contains("[L0889]") && err.contains("no file") && err.contains("missing.lane"),
         "{err}"
     );
 }
@@ -150,7 +150,7 @@ fn dependencies_are_fetched_hashed_and_imported() {
     let (_, err, code) = f.lane("app", &["check", "main.lane"]);
     assert_eq!(code, 65);
     assert!(
-        err.contains("[L0882]") && err.contains("run `lane fetch`"),
+        err.contains("[L0885]") && err.contains("run `lane fetch`"),
         "{err}"
     );
     let (out, err, code) = f.lane("app", &["fetch"]);
@@ -173,7 +173,7 @@ fn dependencies_are_fetched_hashed_and_imported() {
     let (_, err, code) = f.lane("app", &["run", "main.lane"]);
     assert_eq!(code, 65);
     assert!(
-        err.contains("[L0883]") && err.contains("don't match this hash"),
+        err.contains("[L0886]") && err.contains("don't match this hash"),
         "{err}"
     );
     // So is a copy of another version.
@@ -187,7 +187,7 @@ fn dependencies_are_fetched_hashed_and_imported() {
     let (_, err, code) = f.lane("app", &["check", "main.lane"]);
     assert_eq!(code, 65);
     assert!(
-        err.contains("[L0882]") && err.contains("pinned at 2.2.0") && err.contains("version 2.1.0"),
+        err.contains("[L0885]") && err.contains("pinned at 2.2.0") && err.contains("version 2.1.0"),
         "{err}"
     );
     // A dependency the bakery doesn't pin.
@@ -284,7 +284,7 @@ fn one_version_of_each_package() {
     );
     let (_, err, _) = f.lane(".", &["check", "compare.lane"]);
     assert!(
-        err.contains("[L0882]") && err.contains("names the package `geodesic`"),
+        err.contains("[L0885]") && err.contains("names the package `geodesic`"),
         "{err}"
     );
 }
@@ -357,7 +357,7 @@ fn targets_give_the_memory() {
     );
     assert_eq!(code, 65, "{err}");
     assert!(
-        err.contains("[L0886]") && err.contains("target `tiny_stack` has 64 KiB"),
+        err.contains("[L0888]") && err.contains("target `tiny_stack` has 64 KiB"),
         "{err}"
     );
 }
@@ -416,12 +416,12 @@ fn the_lane_version_warns_then_refuses() {
     let (out, err, code) = f.lane(".", &["run", "hello.lane"]);
     assert_eq!((out.as_str(), code), ("hello\n", 0), "{err}");
     assert!(
-        err.contains("warning[L0885]") && err.contains("built with Lane 9.9.9"),
+        err.contains("warning[L0887]") && err.contains("built with Lane 9.9.9"),
         "{err}"
     );
     let (_, err, code) = f.lane(".", &["check", "hello.lane", "--proven"]);
     assert_eq!(code, 65);
-    assert!(err.contains("error[L0885]"), "{err}");
+    assert!(err.contains("error[L0887]"), "{err}");
 }
 
 #[test]
@@ -436,7 +436,7 @@ fn bakery_errors_are_in_the_bakery() {
     let (_, err, code) = f.lane(".", &["check", "hello.lane"]);
     assert_eq!(code, 65);
     assert!(
-        err.contains("[L0880]")
+        err.contains("[L0883]")
             && err.contains("lane.bakery:2:5")
             && err.contains("did you mean `places`?"),
         "{err}"

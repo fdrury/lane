@@ -6,7 +6,7 @@
 //! fetch` is the one step that reads from outside the project: for each
 //! dependency with a `url`, it replaces the folder with a fresh copy, and
 //! for every dependency it writes `sha256` beside the version. A build
-//! never fetches; it checks the hash (L0883).
+//! never fetches; it checks the hash (L0886).
 //!
 //! Stage 0 fetches from a folder: a `file:` URL or a plain path, relative
 //! to the project root. Fetching over the network is not built yet
@@ -193,7 +193,7 @@ pub fn command(args: &[String]) -> ExitCode {
             }
         }
         // The copy's own bakery should name the version pinned here; the
-        // build checks it (L0882).
+        // build checks it (L0885).
         let theirs = std::fs::read_to_string(dest.join(BAKERY))
             .ok()
             .and_then(|t| bakery::parse(&t).0.project)
@@ -202,7 +202,7 @@ pub fn command(args: &[String]) -> ExitCode {
         let pinned = dep.version.as_ref().map(|v| v.value.clone());
         if theirs != pinned {
             eprintln!(
-                "warning: `{name}` is pinned at {}, and the copy in `{rel}` is {}: the build will refuse it (L0882)",
+                "warning: `{name}` is pinned at {}, and the copy in `{rel}` is {}: the build will refuse it (L0885)",
                 pinned.as_deref().unwrap_or("no version"),
                 theirs.as_deref().unwrap_or("no version")
             );

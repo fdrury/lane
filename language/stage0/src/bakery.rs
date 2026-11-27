@@ -17,8 +17,8 @@
 //! computed: there are no expressions, constants, or references to code
 //! but a program's start, so the bakery can't become a build script (R34).
 //!
-//! This module reads and checks one bakery on its own (its form, L0880,
-//! and its values, L0881). What needs the file system or the program (a
+//! This module reads and checks one bakery on its own (its form, L0883,
+//! and its values, L0884). What needs the file system or the program (a
 //! dependency's directory, version and hash, two versions of one
 //! package, a program's file) is `project.rs`.
 //!
@@ -283,7 +283,7 @@ impl Reader<'_> {
 
     fn error(&mut self, span: Span, message: String, help: &str) {
         self.diags
-            .push(Diagnostic::error("L0880", span, message).with_help(help));
+            .push(Diagnostic::error("L0883", span, message).with_help(help));
     }
 
     /// Skip to the end of the pair or block that went wrong: past the next
@@ -856,12 +856,12 @@ impl Values {
 impl Checker {
     fn form(&mut self, span: Span, message: String, help: impl Into<String>) {
         self.diags
-            .push(Diagnostic::error("L0880", span, message).with_help(help));
+            .push(Diagnostic::error("L0883", span, message).with_help(help));
     }
 
     fn value(&mut self, span: Span, message: String, help: impl Into<String>) {
         self.diags
-            .push(Diagnostic::error("L0881", span, message).with_help(help));
+            .push(Diagnostic::error("L0884", span, message).with_help(help));
     }
 
     fn blocks(&mut self, blocks: Vec<Block>) {
@@ -1408,7 +1408,7 @@ limits {
             )
         };
         let (c, m, h) = one("dependecy geodesy {\n    version: \"1.0.0\",\n}\n");
-        assert_eq!(c, "L0880");
+        assert_eq!(c, "L0883");
         assert!(m.contains("`dependecy` is not a kind"), "{m}");
         assert_eq!(h, "did you mean `dependency`?");
         let (_, m, h) = one("format money {\n    plcaes: 2,\n}\n");
@@ -1463,7 +1463,7 @@ limits {
         let one = |src: &str| {
             let d = parse(src).1;
             assert_eq!(d.len(), 1, "{src}\n{d:#?}");
-            assert_eq!(d[0].code, "L0881", "{d:#?}");
+            assert_eq!(d[0].code, "L0884", "{d:#?}");
             d[0].message.clone()
         };
         assert_eq!(

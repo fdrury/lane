@@ -7,9 +7,9 @@
 //!   has no project, and a `use` line is an error (L0841). An empty bakery,
 //!   or one of only comments, means every default.
 //! - **The bakery's checks** that need the file system: the Lane version
-//!   (L0885, LN-523); each dependency's folder, version, and content hash
-//!   (L0882, L0883, LN-521, LN-522); one version of each package (L0847,
-//!   LN-470); each program's file (L0887, LN-527). The target (`--target`,
+//!   (L0887, LN-523); each dependency's folder, version, and content hash
+//!   (L0885, L0886, LN-521, LN-522); one version of each package (L0847,
+//!   LN-470); each program's file (L0889, LN-527). The target (`--target`,
 //!   LN-524) and the `limits` block give the limits the program is parsed
 //!   and checked against (LN-525).
 //! - **Recipes** apply to their folder and every folder below it: a file
@@ -532,7 +532,7 @@ impl Loader {
         })
     }
 
-    /// L0885 (LN-523): the bakery's `lane` version is this compiler's. A
+    /// L0887 (LN-523): the bakery's `lane` version is this compiler's. A
     /// development build warns; a proven build refuses.
     fn check_lane_version(&mut self, b: &Bakery, file: &str, proven: bool) {
         let Some(lane) = b.project.as_ref().and_then(|p| p.lane.as_ref()) else {
@@ -546,17 +546,17 @@ impl Loader {
             lane.value
         );
         let mut d = if proven {
-            Diagnostic::error("L0885", lane.span, message)
+            Diagnostic::error("L0887", lane.span, message)
                 .with_help("a proven build uses the exact Lane its bakery names (LN-523): build with that compiler, or change `lane` once the project builds and passes with this one")
         } else {
-            Diagnostic::warning("L0885", lane.span, message)
+            Diagnostic::warning("L0887", lane.span, message)
                 .with_help("a development build goes on; a proven build will refuse (LN-523). Change `lane` once the project builds and passes with this compiler")
         };
         d.file = Some(file.to_string());
         self.diags.push(d);
     }
 
-    /// L0887 (LN-527): each program block names a file that exists.
+    /// L0889 (LN-527): each program block names a file that exists.
     fn check_programs(&mut self, b: &Bakery, file: &str) {
         let Some((root_shown, root)) = self.root.clone() else {
             return;
@@ -566,7 +566,7 @@ impl Loader {
             if !path.is_file() {
                 let shown = root_shown.join(p.file()).display().to_string();
                 let mut d = Diagnostic::error(
-                    "L0887",
+                    "L0889",
                     p.path.span,
                     format!("program `{}` has no file `{shown}`", p.shown()),
                 )
@@ -622,7 +622,7 @@ impl Loader {
                 };
                 report(
                     self,
-                    "L0882",
+                    "L0885",
                     dep.name.span,
                     format!(
                         "dependency `{name}` has no folder `{}`",
@@ -635,7 +635,7 @@ impl Loader {
             let their_file = shown_dir.join(BAKERY).display().to_string();
             let bakery_path = dir.join(BAKERY);
             let Ok(text) = std::fs::read_to_string(&bakery_path) else {
-                report(self, "L0882", dep.name.span, format!("dependency `{name}` has no `{their_file}`"), "a dependency is a project: its folder holds its bakery, whose `project` block names the package and its version".to_string());
+                report(self, "L0885", dep.name.span, format!("dependency `{name}` has no `{their_file}`"), "a dependency is a project: its folder holds its bakery, whose `project` block names the package and its version".to_string());
                 continue;
             };
             let their = self.read_bakery(&their_file, &text);
@@ -663,14 +663,14 @@ impl Loader {
                 } else {
                     format!("name the dependency as its package is named, or, for a second copy under another name, add `copy_of: {}` (LN-470)", their_name.as_deref().unwrap_or("its_package"))
                 };
-                report(self, "L0882", dep.name.span, format!("dependency `{name}` is the package `{package}`, but `{their_file}` {found}"), help);
+                report(self, "L0885", dep.name.span, format!("dependency `{name}` is the package `{package}`, but `{their_file}` {found}"), help);
                 continue;
             }
             if let Some(v) = &dep.version {
                 if their_version.as_deref() != Some(v.value.as_str()) {
                     let found =
                         their_version.map_or("no version".to_string(), |t| format!("version {t}"));
-                    report(self, "L0882", v.span, format!("dependency `{name}` is pinned at {}, and `{their_file}` gives {found}", v.value), "the copy in the project is another version: fetch the version pinned here (`lane fetch`), or pin the one the copy is".to_string());
+                    report(self, "L0885", v.span, format!("dependency `{name}` is pinned at {}, and `{their_file}` gives {found}", v.value), "the copy in the project is another version: fetch the version pinned here (`lane fetch`), or pin the one the copy is".to_string());
                     continue;
                 }
             }
@@ -680,7 +680,7 @@ impl Loader {
                 None => {
                     report(
                         self,
-                        "L0883",
+                        "L0886",
                         dep.name.span,
                         format!("dependency `{name}` has no `sha256`"),
                         format!(
@@ -698,7 +698,7 @@ impl Loader {
                     };
                     report(
                         self,
-                        "L0883",
+                        "L0886",
                         h.span,
                         format!(
                             "the files of `{}` don't match this hash: they hash to {hash}",
@@ -749,7 +749,7 @@ impl Loader {
                         }
                     }
                     Some(m) => {
-                        report(self, "L0882", dep.name.span, format!("`{}` names `{}` the package `{}`, and this bakery names it the package `{}`", dep.name.value, need.name.value, need.package(), m.package()), "every dependency of a build is pinned in the root bakery under one name, as its dependencies name it".to_string());
+                        report(self, "L0885", dep.name.span, format!("`{}` names `{}` the package `{}`, and this bakery names it the package `{}`", dep.name.value, need.name.value, need.package(), m.package()), "every dependency of a build is pinned in the root bakery under one name, as its dependencies name it".to_string());
                     }
                     None => match same_package {
                         Some(m) if m.version.as_ref().is_some_and(|v| v.value != want) => {
@@ -765,7 +765,7 @@ impl Loader {
                             );
                         }
                         _ => {
-                            report(self, "L0882", dep.name.span, format!("`{}` needs `{}` {want}, which this bakery doesn't pin", dep.name.value, need.name.value), format!("every dependency of a build is pinned in the root bakery: add `dependency {} {{` with `version: \"{want}\",` and run `lane fetch`", need.name.value));
+                            report(self, "L0885", dep.name.span, format!("`{}` needs `{}` {want}, which this bakery doesn't pin", dep.name.value, need.name.value), format!("every dependency of a build is pinned in the root bakery: add `dependency {} {{` with `version: \"{want}\",` and run `lane fetch`", need.name.value));
                         }
                     },
                 }

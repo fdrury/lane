@@ -219,7 +219,7 @@ meaning.
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
-| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0881): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
@@ -2757,7 +2757,7 @@ interference need abstract cache models or measurement.
   in quotes, a whole number, `true` or `false`, or a name. There are no
   expressions and no constants, so the bakery holds data and can't
   become a build script. A misspelt kind or key names the nearest
-  (L0880); each value is checked against its key (L0881). The grammar is
+  (L0883); each value is checked against its key (L0884). The grammar is
   `grammar.md` 5.
 
   ```
@@ -2818,7 +2818,7 @@ interference need abstract cache models or measurement.
 - **`project`** names the project, its `version` (three whole numbers,
   what a dependency on it pins), and `lane`, the exact Lane version it
   is built with (LN-523). Another Lane warns in a development build and
-  is refused in a proven one (L0885). Go's `go` line, Cargo's
+  is refused in a proven one (L0887). Go's `go` line, Cargo's
   `rust-version`, and Zig's `minimum_zig_version` are minimums; Lane's is
   exact, for the configuration index.
 - **`dependency`** pins another project by its full, exact `version` and
@@ -2829,8 +2829,8 @@ interference need abstract cache models or measurement.
   folder, or a `file:` URL, relative to the root; over the network is not
   built yet, LN-661) and writes each hash into the bakery. Every build
   reads the copy, never the network, and checks that its bakery names the
-  package and version pinned here (L0882) and that its files hash to the
-  pinned hash (L0883). The hash is SHA-256 over the files in the order of
+  package and version pinned here (L0885) and that its files hash to the
+  pinned hash (L0886). The hash is SHA-256 over the files in the order of
   their paths: each file's path, a zero byte, its length in 8 bytes, and
   its contents, leaving out names that start with `.`, with line ends
   hashed as line feeds so Windows and Linux checkouts agree. There is no
@@ -2861,7 +2861,7 @@ interference need abstract cache models or measurement.
   defaults (LN-671). Every array must fit in the target's memory, at 8
   bytes an element (L0871; LN-667 for records and the whole program), and
   `lane build` refuses a program whose computed stack doesn't fit
-  (L0886).
+  (L0888).
 - **Profiles (LN-524):** two only, development (the default) and proven
   (`--proven`, R115). A profile never changes what a program means, so
   there is no `profile` block. Cargo and Alire allow named profiles that
@@ -2870,7 +2870,7 @@ interference need abstract cache models or measurement.
   between folders (`program tools::compare_routes` is
   `tools/compare_routes.lane`, LN-527), and names its `start` (R45).
   `lane run`, `check --proven`, and `build` start there unless `--start`
-  says otherwise; a block whose file doesn't exist is L0887. Packages
+  says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
 - **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
   the `operators` in one expression (10,000, up to 100,000), and an
@@ -3215,10 +3215,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   merged into one program for the engines and the native back end
   (`project.rs`; L0840-L0849).
 - **The bakery** (R34, R48, section 13.2): read by Lane's lexer
-  (`bakery.rs`, L0880, L0881); dependencies' folders, versions, and
-  hashes checked on every build (L0882, L0883, L0847); `lane fetch`
+  (`bakery.rs`, L0883, L0884); dependencies' folders, versions, and
+  hashes checked on every build (L0885, L0886, L0847); `lane fetch`
   (`fetch.rs`) copies from folders and writes the hashes; targets,
-  limits, and program starts feed the build (L0885 to L0887).
+  limits, and program starts feed the build (L0887 to L0889).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
   Arrays, records, and collections are shared when copied (`Rc`, copied
