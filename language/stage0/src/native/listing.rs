@@ -40,6 +40,8 @@ pub enum What {
 pub enum Item {
     FrameEnter,
     FrameExit,
+    /// Before a recursive routine's epilogue: its cycle's state put back.
+    RecursionExit,
     CallLineSave,
     CallLineSet,
     ContextCounter,
@@ -171,6 +173,7 @@ impl Item {
         match self {
             Item::FrameEnter
             | Item::FrameExit
+            | Item::RecursionExit
             | Item::CallLineSave
             | Item::CallLineSet
             | Item::ContextCounter
@@ -187,6 +190,7 @@ impl Item {
         match self {
             Item::FrameEnter => "FRAME-ENTER".into(),
             Item::FrameExit => "FRAME-EXIT".into(),
+            Item::RecursionExit => "RECURSION-EXIT".into(),
             Item::CallLineSave => "CALL-LINE-SAVE".into(),
             Item::CallLineSet => "CALL-LINE-SET".into(),
             Item::ContextCounter => "CONTEXT-COUNTER".into(),
@@ -215,6 +219,11 @@ impl Item {
                 .into(),
             Item::FrameExit => "Function epilogue at each `return`: mov rsp, rbp; pop rbp; ret. \
                 A scalar result is in rax; others are already in the caller's result slot."
+                .into(),
+            Item::RecursionExit => "Before the epilogue of a recursive routine in a development \
+                build (R5, LN-065): one call of its cycle fewer is running, and the measure its \
+                entry replaced (kept in its frame) is the cycle's again, for the next recursive \
+                call's check (CHK-RECURSION-MEASURE)."
                 .into(),
             Item::CallLineSave => "On entry to a function with `requires` or `ensures`: copy \
                 the calling line from static memory into the frame, for \"called from line N\" \
@@ -300,6 +309,8 @@ fn check_name(code: &str) -> &'static str {
         "L1018" => "FULL",
         "L1019" => "CHARACTER",
         "L1020" => "RANGE",
+        "L1040" => "RECURSION-MEASURE",
+        "L1041" => "RECURSION-DEPTH",
         _ => "OTHER",
     }
 }
@@ -319,6 +330,8 @@ fn check_title(code: &str) -> &'static str {
         "L1018" => "a full collection",
         "L1019" => "a character code outside 0..127",
         "L1020" => "a whole number outside its declared range",
+        "L1040" => "a recursion's measure below 0, or not smaller than its caller's",
+        "L1041" => "a recursion deeper than its stated depth",
         _ => "other",
     }
 }

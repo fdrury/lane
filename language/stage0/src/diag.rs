@@ -874,9 +874,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0619",
-        "Recursion is not allowed",
-        "Functions and procedures may not call themselves, directly or through other calls \
-      (R5: the stack must be statically bounded). Use a restartable context instead.",
+        "Recursion without a bound",
+        "A routine may call itself, directly or through others, only with a stated bound \
+      (R5, LN-065): after its signature, `-- recursion <= N;` says at most `N` calls of the \
+      cycle run below the first, and `-- decreases e;` gives a whole number at least 0 \
+      that every recursive call makes smaller. Every routine of the cycle states both, with \
+      the same depth. The stack is then known: `N + 1` frames of the cycle at most, which \
+      the stack report and the target's `stack__kibibytes` count (L0888). SPARK allows \
+      recursion with a `Subprogram_Variant` proved to decrease, and its stack is bounded by \
+      a separate tool; MISRA C (rule 17.2) and the JSF rules (rule 119) forbid recursion; \
+      Ada's Ravenscar profile restricts tasking only, so recursion stays allowed and \
+      unbounded unless a project adds Annex H's `No_Recursion`. Lane writes the bound where \
+      the reader and the stack report find it.\n\
+      Fix: add the two lines to every routine in the cycle (`-- recursion <= \
+      MAX_DEPTH__COUNT_I;`, `-- decreases n__count_i;`), or rewrite it with a restartable \
+      context and a queue as a stack.",
     ),
     (
         "L0620",
@@ -1315,6 +1327,25 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `Loop_Variant`, Dafny's `decreases`, and ACSL's `loop variant` are the same idea.",
     ),
     (
+        "L1040",
+        "Recursion measure failed (run time)",
+        "A recursive routine's `-- decreases` measure was below 0 as it was called, or, called \
+      by a routine of its own cycle, wasn't smaller than that caller's (R5, LN-065). Either \
+      means the recursion might not end, or might go deeper than its stated depth. A \
+      development build checks both at each call of the cycle; a proven build needs them \
+      proved (L0917), and has no check. SPARK checks a `Subprogram_Variant` the same way \
+      when assertions are on, and Dafny's `decreases` on a recursive method is proved.",
+    ),
+    (
+        "L1041",
+        "Recursion deeper than its stated depth (run time)",
+        "More calls of a recursive cycle were running than `-- recursion <= N;` allows: `N` \
+      below the first (R5, LN-065). The stack the program reserves holds `N + 1` frames of \
+      the cycle, so the program stops here, before it could run out of stack. A measure \
+      that decreases and starts at most `N` keeps the depth (L1040); a proven build proves \
+      that (L0917).",
+    ),
+    (
         "L1025",
         "Variable predicate failed (run time)",
         "A variable's `-- invariant` (its predicate, LN-546) was false after a store into it: \
@@ -1368,11 +1399,32 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0912",
-        "Recursion lines, with no recursion allowed yet",
+        "Recursion lines on a routine that doesn't recurse",
         "`-- recursion <= N;` and a routine's `-- decreases` measure state how deep a \
-      recursion may go (LN-065, LN-550). Lane allows no recursion yet (R5): it waits for \
-      native code with a frame per call. The lines are read and checked, so they are ready \
-      when it comes, but a routine that has them is refused today.",
+      recursion may go (LN-065, LN-550). They belong only on a routine that calls itself, \
+      directly or through others: on any other they describe a recursion that isn't there, \
+      and a reader would look for it. Fix: remove both lines. (Before recursion was built, \
+      this code refused every recursion line.)",
+    ),
+    (
+        "L0940",
+        "A recursive routine with only one of its two lines",
+        "A recursive routine states both its depth, `-- recursion <= N;`, and its measure, \
+      `-- decreases e;` (R5, LN-550). The depth bounds the stack: `N + 1` frames of its \
+      cycle at most. The measure is why the depth holds: a whole number at least 0 that \
+      every recursive call makes smaller, so a chain of calls can't be longer than the \
+      measure's largest value, which a proven build shows is at most `N` (L0917). SPARK \
+      asks for the measure only (`Subprogram_Variant`), and leaves the stack to a separate \
+      analysis; Lane asks for both, so the stack report needs no other tool.",
+    ),
+    (
+        "L0941",
+        "Routines that call each other state different depths",
+        "Routines that call each other in a cycle share one depth (R5, LN-550): `-- recursion \
+      <= N;` bounds the calls of the whole cycle below the first, whichever routines they \
+      are, so the stack holds `N + 1` frames of the cycle's largest. Different numbers on \
+      its routines would leave unclear which holds. Fix: write the same depth on each, best \
+      as one constant.",
     ),
     (
         "L0913",
@@ -2231,10 +2283,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0888",
         "The target's stack",
         "A target's `stack__kibibytes` (LN-525) is the stack it gives a program. The native \
-      back end computes the most stack the program can use (Lane has no recursion, R5), and \
-      `lane build` refuses a program that needs more than its target has.\n\
-      Fix: give the target more stack, or keep less in each procedure's locals: a large \
-      array belongs at the top level, in static memory.",
+      back end computes the most stack the program can use: each routine's frame and the \
+      deepest chain of calls, with a recursive cycle counted at its stated depth, `N + 1` \
+      frames of its largest (R5, LN-065); and `lane build` refuses a program that needs \
+      more than its target has.\n\
+      Fix: give the target more stack, keep less in each procedure's locals (a large array \
+      belongs at the top level, in static memory), or lower a recursion's depth.",
     ),
     (
         "L0889",

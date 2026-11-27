@@ -262,6 +262,9 @@ pub struct Checker {
     /// The type of the current function's result.
     result: Option<Ty>,
     calls: HashMap<String, Vec<(String, Span)>>,
+    /// Each routine's stated recursion depth (`-- recursion <= N;`),
+    /// folded: `None` when it isn't a constant (L0908).
+    depths: HashMap<String, Option<i128>>,
     comment_lines: Vec<u32>,
     records: HashMap<String, RecordTy>,
     choices: HashMap<String, ChoiceTy>,
@@ -315,6 +318,7 @@ impl Checker {
             generated: false,
             result: None,
             calls: HashMap::new(),
+            depths: HashMap::new(),
             comment_lines,
             records: HashMap::new(),
             choices: HashMap::new(),
@@ -2653,50 +2657,163 @@ impl Checker {
         }
     }
 
-    /// Recursion is not allowed (R5: the stack must be statically bounded).
+    /// Recursion is bounded (R5, LN-065, LN-550): a routine may call itself,
+    /// directly or through others, only when every routine in the cycle
+    /// states its depth, `-- recursion <= N;`, and a measure,
+    /// `-- decreases e;` (L0619, L0940), the same depth on each (L0941).
+    /// Recursion lines on a routine that doesn't recurse are L0912.
     fn check_recursion(&mut self, program: &Program) {
-        fn visit(
-            node: &str,
-            calls: &HashMap<String, Vec<(String, Span)>>,
-            path: &mut Vec<String>,
-            done: &mut HashSet<String>,
-            found: &mut Vec<(String, Span, Vec<String>)>,
-        ) {
-            if done.contains(node) {
-                return;
+        let funcs: Vec<&Function> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Function(f) => Some(f),
+                _ => None,
+            })
+            .collect();
+        let order: Vec<String> = funcs.iter().map(|f| f.name.norm.clone()).collect();
+        let graph: HashMap<String, Vec<String>> = self
+            .calls
+            .iter()
+            .map(|(k, v)| (k.clone(), v.iter().map(|(c, _)| c.clone()).collect()))
+            .collect();
+        let cycles = crate::recursion::cycles_of(&order, &graph);
+        let by_name: HashMap<&str, &Function> =
+            funcs.iter().map(|f| (f.name.norm.as_str(), *f)).collect();
+        for f in &funcs {
+            if cycles.cycle_of(&f.name.norm).is_some() {
+                continue;
             }
-            path.push(node.to_string());
-            for (callee, span) in calls.get(node).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if let Some(pos) = path.iter().position(|p| p == callee) {
-                    let mut cycle: Vec<String> = path[pos..].to_vec();
-                    cycle.push(callee.clone());
-                    found.push((node.to_string(), *span, cycle));
-                } else {
-                    visit(callee, calls, path, done, found);
-                }
-            }
-            path.pop();
-            done.insert(node.to_string());
-        }
-        let mut found = Vec::new();
-        let mut done = HashSet::new();
-        for item in &program.items {
-            if let Item::Function(f) = item {
-                visit(
-                    &f.name.norm,
-                    &self.calls,
-                    &mut Vec::new(),
-                    &mut done,
-                    &mut found,
+            if let Some(e) = f.recursion.as_ref().or(f.decreases.as_ref()) {
+                self.err_help(
+                    "L0912",
+                    e.span,
+                    format!(
+                        "`{}` states how deep it may recurse, but it never calls itself, directly or through others",
+                        f.name.text
+                    ),
+                    "remove its `-- recursion` and `-- decreases` lines: they describe a recursion that isn't there",
                 );
             }
         }
-        for (_, span, cycle) in found {
-            self.diags.push(
-                Diagnostic::error("L0619", span, format!("recursion: {}", cycle.join(" -> ")))
-                    .with_help("rewrite with a restartable context; recursion is not allowed"),
-            );
+        for members in &cycles.cycles {
+            // The cycle as a reader follows it: from its first routine,
+            // each call to the next routine in the cycle.
+            let path = self.cycle_path(members, &cycles);
+            let shown: Vec<&str> = path
+                .iter()
+                .map(|n| {
+                    by_name
+                        .get(n.as_str())
+                        .map_or(n.as_str(), |f| f.name.text.as_str())
+                })
+                .collect();
+            let route = shown.join(" -> ");
+            let mut depths: Vec<(i128, &Function)> = Vec::new();
+            for name in members {
+                let Some(f) = by_name.get(name.as_str()) else {
+                    continue;
+                };
+                match (&f.recursion, &f.decreases) {
+                    (None, None) => {
+                        let span = self
+                            .calls
+                            .get(name)
+                            .and_then(|cs| cs.iter().find(|(c, _)| cycles.same(c, name)))
+                            .map_or(f.name.span, |(_, s)| *s);
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0619",
+                                span,
+                                format!("recursion without a bound: {route}"),
+                            )
+                            .with_help(format!(
+                                "a routine may recurse only with a stated depth and a measure: after `{}`'s signature, write `-- recursion <= MAX_DEPTH__COUNT_I;` and `-- decreases e;` (a whole number at least 0 that each recursive call makes smaller), on every routine in the cycle; or rewrite it with a restartable context",
+                                f.name.text
+                            )),
+                        );
+                    }
+                    (Some(e), None) | (None, Some(e)) => {
+                        let (has, missing) = if f.recursion.is_some() {
+                            ("its depth", "a measure, `-- decreases e;`")
+                        } else {
+                            ("a measure", "its depth, `-- recursion <= N;`")
+                        };
+                        self.err_help(
+                            "L0940",
+                            e.span,
+                            format!(
+                                "`{}` recurses ({route}), and states {has} but not {missing}",
+                                f.name.text
+                            ),
+                            "a recursive routine states both: `-- recursion <= N;` bounds how deep it goes, and `-- decreases e;` shows each recursive call gets closer to the end",
+                        );
+                    }
+                    (Some(_), Some(_)) => {
+                        if let Some(Some(n)) = self.depths.get(name) {
+                            depths.push((*n, f));
+                        }
+                    }
+                }
+            }
+            if let Some((first, first_f)) = depths.first().copied() {
+                for (n, f) in &depths[1..] {
+                    if *n != first {
+                        let span = f.recursion.as_ref().map_or(f.name.span, |e| e.span);
+                        self.err_help(
+                            "L0941",
+                            span,
+                            format!(
+                                "`{}` and `{}` call each other ({route}), so they share one depth, but state {n} and {first}",
+                                f.name.text, first_f.name.text
+                            ),
+                            "write the same depth on every routine in the cycle, best as one constant: `-- recursion <= MAX_DEPTH__COUNT_I;`",
+                        );
+                    }
+                }
+            }
         }
+    }
+
+    /// One cycle through `members`, as names: from the first member,
+    /// following calls that stay in the cycle, back to where it started.
+    fn cycle_path(&self, members: &[String], cycles: &crate::recursion::Cycles) -> Vec<String> {
+        let start = members[0].clone();
+        // A breadth-first search for the shortest way back to the start.
+        let mut prev: HashMap<String, String> = HashMap::new();
+        let mut queue = std::collections::VecDeque::from([start.clone()]);
+        let mut seen: HashSet<String> = HashSet::from([start.clone()]);
+        let mut back: Option<String> = None;
+        while let Some(n) = queue.pop_front() {
+            for (c, _) in self.calls.get(&n).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if !cycles.same(c, &start) {
+                    continue;
+                }
+                if *c == start {
+                    back = Some(n.clone());
+                    break;
+                }
+                if seen.insert(c.clone()) {
+                    prev.insert(c.clone(), n.clone());
+                    queue.push_back(c.clone());
+                }
+            }
+            if back.is_some() {
+                break;
+            }
+        }
+        let mut path = vec![start.clone()];
+        if let Some(mut at) = back {
+            let mut rev = Vec::new();
+            while at != start {
+                rev.push(at.clone());
+                at = prev.get(&at).cloned().unwrap_or_else(|| start.clone());
+            }
+            rev.reverse();
+            path.extend(rev);
+        }
+        path.push(start);
+        path
     }
 
     /// Check a declaration's sizes and value; returns the array's sizes
@@ -3628,21 +3745,31 @@ impl Checker {
         for e in &f.requires {
             self.proof_value(e);
         }
-        // A recursion's measure and depth (LN-550): read and checked, then
-        // refused, since no routine may recurse yet (R5).
+        // A recursion's measure and depth (LN-550): the measure a whole
+        // number, the depth a constant one at least 0 (L0908). Whether the
+        // routine recurses, and with both lines, is checked once every
+        // call is known (`check_recursion`).
         for e in f.decreases.iter().chain(&f.recursion) {
             self.proof_value(e);
         }
-        if let Some(e) = f.recursion.as_ref().or(f.decreases.as_ref()) {
-            self.err_help(
-                "L0912",
-                e.span,
-                format!(
-                    "`{}` states how deep it may recurse, but no routine may recurse yet (R5)",
-                    f.name.text
+        if let Some(e) = &f.recursion {
+            let before = self.diags.len();
+            let depth = self.fold(e);
+            match depth {
+                Some(n) if n >= 0 => {}
+                _ if self.diags.len() > before => {}
+                _ => self.err_help(
+                    "L0908",
+                    e.span,
+                    format!(
+                        "the depth of `{}`'s recursion must be a constant whole number at least 0",
+                        f.name.text
+                    ),
+                    "write a whole number or a constant: `-- recursion <= MAX_DEPTH__COUNT_I;`",
                 ),
-                "recursion waits for native code with a frame per call (LN-065); until then, write the routine with a loop and remove its `-- recursion` and `-- decreases` lines",
-            );
+            }
+            self.depths
+                .insert(f.name.norm.clone(), depth.filter(|n| *n >= 0));
         }
         // `ensures` may name the result (e.g. `-- ensures total__count >= 0;`).
         self.scopes.push(HashMap::new());

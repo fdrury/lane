@@ -867,8 +867,10 @@ impl<'p> Typer<'p> {
         };
         match info.status {
             Status::Done => return self.table.symbols[id as usize].ty.clone(),
-            // Recursion (refused by the checker).
-            Status::Typing => return Type::Unknown,
+            // A recursive call (R5, LN-065): the type its name gives,
+            // known before the body (an array sized only by its
+            // `return`s is known after, so it is unknown here).
+            Status::Typing => return self.table.symbols[id as usize].ty.clone(),
             Status::Pending => {}
         }
         let (f, imported) = (info.ast, info.imported);
@@ -910,8 +912,8 @@ impl<'p> Typer<'p> {
         for d in f.result_dims.iter().flatten() {
             self.expr(d);
         }
-        // A result typed by its name is known before the body, so a call
-        // inside it (refused, but typed) doesn't loop.
+        // A result typed by its name is known before the body, so a
+        // recursive call inside it has its type and doesn't loop.
         if let Some(t) = &named {
             self.table.symbols[id as usize].ty = t.clone();
         }

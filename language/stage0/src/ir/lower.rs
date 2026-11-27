@@ -125,6 +125,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             holes: Vec::new(),
             globals: 0,
             global_names: Vec::new(),
+            cycles: Vec::new(),
             init_entry: 0,
             init_end: 0,
             sites: Vec::new(),
@@ -209,8 +210,40 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
                 strided: strided.get(&f.name.norm).cloned().unwrap_or_default(),
                 ty: c.decl_type(&f.name),
                 result_range: c.declared_range(&f.result_range, &f.name),
+                cycle: None,
             });
         }
+    }
+    // The cycles of routines that recurse (R5, LN-065), each with its
+    // depth: the checker refused a cycle without one (L0619, L0940).
+    let cycles = crate::recursion::of_program(program);
+    for members in &cycles.cycles {
+        let depth = members.iter().find_map(|m| {
+            let Some(Item::Function(f)) = program
+                .items
+                .iter()
+                .find(|i| matches!(i, Item::Function(f) if f.name.norm == *m))
+            else {
+                return None;
+            };
+            let value_of = |n: &Name| c.table.sym(n).and_then(|s| s.value);
+            let e = f.recursion.as_ref()?;
+            crate::check::fold_constant(e, &value_of)
+                .and_then(|r| r.ok())
+                .and_then(|v| u64::try_from(v).ok())
+        });
+        let Some(depth) = depth else { continue };
+        let id = c.ir.cycles.len() as u32;
+        let members: Vec<u32> = members
+            .iter()
+            .filter_map(|m| c.ir.func_index.get(m).copied())
+            .collect();
+        for &m in &members {
+            c.ir.funcs[m as usize].cycle = Some(id);
+            // A failed measure or depth says where it was called from.
+            c.ir.funcs[m as usize].has_contracts |= !program.proven;
+        }
+        c.ir.cycles.push(super::Cycle { members, depth });
     }
     // The types the program declares, as native code lays them out.
     for item in &program.items {
@@ -546,7 +579,7 @@ pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
             BinOp::ShiftLeft | BinOp::ShiftRight | BinOp::RotateLeft | BinOp::RotateRight,
         ) => CheckKind::Shift,
         Op::RangeCheck(_) => CheckKind::Range,
-        Op::Check(_) => CheckKind::Contract,
+        Op::Check(_) | Op::RecursionEnter(..) => CheckKind::Contract,
         Op::CheckParamLen(..) | Op::FitText(..) | Op::FitLike => CheckKind::Length,
         Op::Declare(_, info) | Op::Fit(info) if length(info) => CheckKind::Length,
         Op::MapStore(_) | Op::MakeCollection(..) | Op::CopyCollection(_) => {
@@ -753,6 +786,7 @@ impl Compiler<'_> {
             Some((slot, f.ensures.clone(), f.name.text.clone()))
         };
         self.ir.funcs[index].body = self.here();
+        self.recursion_entry(f, index);
         self.block(&f.body);
         let id = self.failure(
             "L0504",
@@ -775,6 +809,47 @@ impl Compiler<'_> {
         self.ir.funcs[index].end = self.here();
         self.ir.funcs[index].locals = std::mem::take(&mut self.local_names);
         self.ensures = None;
+    }
+
+    /// A recursive routine's entry, as a development build checks it (R5,
+    /// LN-065): its measure at least 0, smaller than its caller's when a
+    /// routine of its cycle called it, and the cycle's depth not yet used
+    /// up (L1040, L1041). One statement, the first of the body; a proven
+    /// build proves these instead (the ranges, L0917).
+    fn recursion_entry(&mut self, f: &Function, index: usize) {
+        let (Some(cycle), Some(measure), false) = (
+            self.ir.funcs[index].cycle,
+            f.decreases.as_ref(),
+            self.proven,
+        ) else {
+            return;
+        };
+        let depth = self.ir.cycles[cycle as usize].depth;
+        let name = &f.name.text;
+        let first = self.failure(
+            "L1040",
+            format!("the measure of `{name}` is below 0 as it is called"),
+            true,
+        );
+        self.failure(
+            "L1040",
+            format!("the measure of `{name}` isn't smaller than its caller's, which is in the same cycle"),
+            true,
+        );
+        self.failure(
+            "L1041",
+            format!(
+                "`{name}` recurses deeper than its stated depth, {depth} calls below the first"
+            ),
+            true,
+        );
+        self.cov_quiet(true);
+        let span = f.recursion.as_ref().map_or(measure.span, |e| e.span);
+        let mark = self.stmt_start(span, "proof line");
+        self.expr(measure);
+        self.emit(Op::RecursionEnter(cycle, first), measure.span);
+        self.stmt_end(mark);
+        self.cov_quiet(false);
     }
 
     /// Emit postcondition checks before a return. The returned value (if

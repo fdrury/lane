@@ -165,6 +165,14 @@ pub enum Op {
     ReturnValue,
     /// Pop a condition; if false, raise the numbered contract failure.
     Check(u32),
+    /// A recursive routine's entry in a development build (R5, LN-065):
+    /// pop its measure; raise failure `n` if it is below 0, `n + 1` if a
+    /// routine of the same cycle called it and it isn't smaller than that
+    /// caller's, `n + 2` if more calls of the cycle are already running
+    /// than its depth allows (`Program::cycles`). Then this call's measure is
+    /// the cycle's, and one more call of it runs, until this routine
+    /// returns. (cycle, n)
+    RecursionEnter(u32, u32),
     /// Pop the expected length; check the parameter in the slot has that
     /// many elements at the given depth (R75).
     CheckParamLen(u32, u8),
@@ -330,6 +338,20 @@ pub struct FuncInfo {
     pub ty: Type,
     /// A whole-number result's declared range (R22).
     pub result_range: Option<(i64, i64)>,
+    /// The cycle of routines it is in, if it recurses (R5, LN-065): an
+    /// index into `Program::cycles`.
+    pub cycle: Option<u32>,
+}
+
+/// Routines that call each other, directly or through others (R5,
+/// LN-065, `recursion.rs`): at most `depth` calls of them nested below
+/// the first, so at most `depth + 1` of their frames at once.
+#[derive(Debug, Clone)]
+pub struct Cycle {
+    /// The routines, as indices into `Program::funcs`.
+    pub members: Vec<u32>,
+    /// The stated depth, `-- recursion <= N;`.
+    pub depth: u64,
 }
 
 /// A named value's slot: its name (whose unit gives its type, R1), its
@@ -465,6 +487,8 @@ pub struct Program {
     pub choices: Vec<(Name, Vec<Name>)>,
     /// Every named text type (R95) and its length.
     pub text_types: Vec<(Name, u32)>,
+    /// The cycles of routines that recurse (R5, LN-065).
+    pub cycles: Vec<Cycle>,
     /// Code that initializes the globals; ends with `Return`.
     pub init_entry: u32,
     pub init_end: u32,
@@ -549,6 +573,7 @@ impl Program {
             Op::Return => (0, false),
             Op::ReturnValue => (1, false),
             Op::Check(_) => (1, false),
+            Op::RecursionEnter(..) => (1, false),
             Op::CheckParamLen(..) => (1, false),
             // A failure stands for the value it never gives.
             Op::Fail(_) => (0, true),
@@ -756,7 +781,8 @@ impl Program {
             | Op::Pop
             | Op::JumpIfFalse(_)
             | Op::JumpIfTrue(_)
-            | Op::Check(_) => last,
+            | Op::Check(_)
+            | Op::RecursionEnter(..) => last,
             _ => None,
         };
         (opcode(op), machine_type(ty.unwrap_or(self.ty(at))))
@@ -816,6 +842,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::Return => "return",
         Op::ReturnValue => "return_value",
         Op::Check(_) => "check",
+        Op::RecursionEnter(..) => "recursion_enter",
         Op::CheckParamLen(..) => "check_param_length",
         Op::Fail(_) => "fail",
         Op::FitText(..) => "fit_text_param",

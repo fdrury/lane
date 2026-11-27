@@ -29,6 +29,8 @@ fn contracts(src: &str) -> Vec<(&'static str, u32, bool)> {
             let kind = match c.kind {
                 crate::ranges::ContractKind::Requires => "requires",
                 crate::ranges::ContractKind::Ensures => "ensures",
+                crate::ranges::ContractKind::Measure => "measure",
+                crate::ranges::ContractKind::Depth => "depth",
             };
             (kind, c.span.line, c.proof.is_some())
         })
@@ -279,7 +281,7 @@ fn a_predicate_names_its_variable() {
 }
 
 #[test]
-fn recursion_lines_are_read_then_refused() {
+fn recursion_lines_on_a_routine_that_never_recurses() {
     let src = "constant MAX_DEPTH__COUNT_I := 8;\n\nfunction depth__count_i(d__count_i range 0 to 8) range 0 to 8\n-- recursion <= MAX_DEPTH__COUNT_I;\n-- decreases d__count_i;\n{\n    return d__count_i;\n}\n";
     assert_eq!(codes(src), vec!["L0912"]);
 }

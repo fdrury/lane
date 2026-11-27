@@ -272,9 +272,12 @@ impl<'p> Cg<'p> {
     pub(super) fn ensure_fn(&mut self, idx: usize, nested: bool) -> CR<()> {
         match self.funcs[idx].status {
             Status::Done => Ok(()),
+            // A recursive call (R5, LN-065): the routine is being compiled
+            // already, with its parameters known.
+            Status::Compiling if self.funcs[idx].info.cycle.is_some() => Ok(()),
             Status::Compiling => Err(unsupported(
                 self.funcs[idx].info.span,
-                "recursion is not allowed",
+                "recursion without `-- recursion <= N;` (L0619)",
             )),
             Status::Pending => {
                 let skip = self.a.new_label();
@@ -305,6 +308,18 @@ impl<'p> Cg<'p> {
     }
 
     pub(super) fn epilogue(&mut self) {
+        if let Some((saved, state)) = self.f.recursion {
+            // A recursive routine returns (R5, LN-065): one call of its
+            // cycle fewer, and its caller's measure back (rax holds the
+            // result, so rcx carries it).
+            let old = self.tag_item(Ins::RecursionExit);
+            self.a.load(W64, Rcx, Mem::Symbol(state, 0));
+            self.a.alu_ri(Alu::Sub, W64, Rcx, 1);
+            self.a.store(W64, Mem::Symbol(state, 0), Rcx);
+            self.a.load(W64, Rcx, saved.mem(0));
+            self.a.store(W64, Mem::Symbol(state, 8), Rcx);
+            self.untag(old);
+        }
         let old = self.tag_item(Ins::FrameExit);
         self.a.mov_rr(W64, Rsp, Rbp);
         self.a.pop(Rbp);
@@ -352,6 +367,7 @@ impl<'p> Cg<'p> {
         let result_agg = self.result_agg(f)?;
         self.f = FnState {
             name: f.name.clone(),
+            cycle: f.cycle,
             has_ensures: f.has_ensures,
             result_name: f.result.as_ref().map(|r| r.norm.clone()),
             result_agg,
@@ -487,8 +503,11 @@ impl<'p> Cg<'p> {
         }
         self.emit_stubs();
         let stack = self.finish_frame(patch);
+        let outside = self.f.callee_stack.max(STACK_BYTES);
         let e = &mut self.funcs[idx];
         e.stack = stack;
+        e.frame = stack - outside;
+        e.outside = outside;
         e.result = self.f.result.clone();
         e.status = Status::Done;
         // No `return` compiled (each one is after a statement that always
@@ -508,6 +527,144 @@ impl<'p> Cg<'p> {
                 ),
             ));
         }
+        if let Some(p) = &e.predicted {
+            if e.result.as_ref() != Some(p) {
+                return Err(unsupported(
+                    f.span,
+                    format!(
+                        "`{}` calls itself before its result's type is known natively",
+                        f.name
+                    ),
+                ));
+            }
+        }
+        self.cycle_stack(idx);
+        Ok(())
+    }
+
+    /// The result a recursive call gives while its routine is still being
+    /// compiled (R5, LN-065): a record or nullable value by its name, or a
+    /// single value by its static type. An array or a collection is known
+    /// only from the routine's `return`s, so it isn't compiled yet.
+    pub(super) fn predicted_result(&mut self, idx: usize, span: Span) -> CR<Option<Ty>> {
+        let f = self.funcs[idx].info;
+        if f.result.is_none() {
+            return Ok(None);
+        }
+        let ty = match self.result_agg(f)? {
+            Some(sc) => Ty::S(sc),
+            None => match self.sc_of(&f.ty, span)? {
+                Some(sc) if !matches!(f.ty, crate::types::Type::Array(..)) => Ty::S(sc),
+                _ => {
+                    return Err(unsupported(
+                        span,
+                        format!(
+                            "`{}` calls itself and returns an array or a collection, which isn't compiled natively yet",
+                            f.name
+                        ),
+                    ))
+                }
+            },
+        };
+        self.funcs[idx].predicted = Some(ty.clone());
+        Ok(Some(ty))
+    }
+
+    /// Once every routine of a recursive routine's cycle is compiled, the
+    /// stack each needs (R5, LN-065): at most `depth + 1` frames of the
+    /// cycle at once, each no larger than its largest, below the deepest
+    /// the cycle's routines call outside it.
+    fn cycle_stack(&mut self, idx: usize) {
+        let Some(cycle) = self.funcs[idx].info.cycle else {
+            return;
+        };
+        let c = &self.ir.cycles[cycle as usize];
+        if c.members
+            .iter()
+            .any(|&m| self.funcs[m as usize].status != Status::Done)
+        {
+            return;
+        }
+        let frame = c
+            .members
+            .iter()
+            .map(|&m| self.funcs[m as usize].frame)
+            .max()
+            .unwrap_or(0);
+        let outside = c
+            .members
+            .iter()
+            .map(|&m| self.funcs[m as usize].outside)
+            .max()
+            .unwrap_or(0);
+        let stack = frame
+            .saturating_mul(c.depth.saturating_add(1))
+            .saturating_add(outside);
+        for &m in &c.members {
+            self.funcs[m as usize].stack = stack;
+        }
+    }
+
+    /// A recursive routine's entry (`Op::RecursionEnter`, R5, LN-065):
+    /// the measure checked against 0, against the caller's when a routine
+    /// of the cycle called it, and the cycle's depth, as the VM checks
+    /// them; then this call's measure is the cycle's, and one more of its
+    /// calls runs.
+    pub(super) fn recursion_enter(&mut self, at: X, cycle: u32, first: u32) -> CR<()> {
+        let span = self.sp(at);
+        let m = self.arg(at, 0);
+        let v = self.expr(m)?;
+        if v.sc != Sc::Int {
+            return Err(unsupported(span, "a measure is a whole number"));
+        }
+        let state = match self.cycle_state.get(&cycle) {
+            Some(&s) => s,
+            None => {
+                let s = self.img.bss(16, 8);
+                self.cycle_state.insert(cycle, s);
+                s
+            }
+        };
+        let depth = self.ir.cycles[cycle as usize].depth;
+        let old = self.tag(What::Source, span);
+        let stubs: Vec<Label> = (0..3)
+            .map(|k| {
+                let failure = &self.ir.failures[(first + k) as usize];
+                let d = Diagnostic::error(failure.code, span, failure.message.clone())
+                    .with_help(format!("called from line {}", ph('d', 0)));
+                let pre = match self.f.call_line {
+                    Some(slot) => vec![Pre::Load(Rdx, slot)],
+                    None => vec![],
+                };
+                let fail = self.rt.fail;
+                self.stub(&d, fail, pre)
+            })
+            .collect();
+        // At least 0.
+        self.a.test_rr(W64, Rax, Rax);
+        self.a.jcc(Cond::L, stubs[0]);
+        // Smaller than the caller's, when a call of the cycle is running.
+        let first_call = self.a.new_label();
+        self.a.load(W64, Rcx, Mem::Symbol(state, 0));
+        self.a.test_rr(W64, Rcx, Rcx);
+        self.a.jcc(Cond::E, first_call);
+        self.a.load(W64, Rdx, Mem::Symbol(state, 8));
+        self.a.cmp_rr(W64, Rax, Rdx);
+        self.a.jcc(Cond::Ge, stubs[1]);
+        // No more calls running than the depth allows.
+        self.imm(Rdx, i64::try_from(depth).unwrap_or(i64::MAX));
+        self.a.cmp_rr(W64, Rcx, Rdx);
+        self.a.jcc(Cond::G, stubs[2]);
+        self.a.bind(first_call);
+        // This call's measure is the cycle's until it returns.
+        let saved = self.temp();
+        self.a.load(W64, Rdx, Mem::Symbol(state, 8));
+        self.a.store(W64, saved.mem(0), Rdx);
+        self.a.store(W64, Mem::Symbol(state, 8), Rax);
+        self.a.alu_ri(Alu::Add, W64, Rcx, 1);
+        self.a.store(W64, Mem::Symbol(state, 0), Rcx);
+        self.f.recursion = Some((saved, state));
+        self.untag(old);
         Ok(())
     }
 
@@ -807,6 +964,7 @@ impl<'p> Cg<'p> {
                 self.ret(Some(value), span, false)
             }
             Op::Check(_) => self.contract(at),
+            Op::RecursionEnter(cycle, first) => self.recursion_enter(at, cycle, first),
             Op::CounterReset(c, top) => {
                 let counter = self.temp();
                 self.declare(

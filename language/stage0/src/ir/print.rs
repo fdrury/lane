@@ -222,6 +222,15 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
             let f = &ir.failures[*id as usize];
             with(format!("{} {:?}", f.code, f.message))
         }
+        Op::RecursionEnter(cycle, _) => {
+            let c = &ir.cycles[*cycle as usize];
+            let names: Vec<&str> = c
+                .members
+                .iter()
+                .map(|&m| ir.funcs[m as usize].name.as_str())
+                .collect();
+            with(format!("cycle {} depth <= {}", names.join(" "), c.depth))
+        }
         Op::CounterReset(c, t) => with(format!("L{c} -> {t}")),
         Op::CounterStep(c) | Op::OnValue(c) => with(format!("L{c}")),
         Op::EachStart(items, copy) => {

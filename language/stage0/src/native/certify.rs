@@ -350,6 +350,18 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                 ),
             )
             .with_help("stage 0 proves a postcondition only where the ranges show it at every `return`; the decision procedure comes in prover phase 3 (LN-540)"),
+            ContractKind::Measure => Diagnostic::error(
+                "L0917",
+                c.span,
+                format!("the recursion measure of `{}` isn't proved: {}", c.function, c.why),
+            )
+            .with_help("the ranges show a measure at least 0 from its parameters' declared ranges and its `-- requires`, and smaller at a recursive call when the difference is a sum the ranges bound above 0 (`n__count_i - 1` against `n__count_i`); narrow a range, or write the measure as such a sum (R5, LN-065)"),
+            ContractKind::Depth => Diagnostic::error(
+                "L0917",
+                c.span,
+                format!("the recursion depth `{}` isn't proved: {}", c.text, c.why),
+            )
+            .with_help("the depth must be at least the largest value a measure of the cycle can start at, from its parameters' declared ranges; raise the depth, or narrow the parameters (R5, LN-065)"),
         });
     }
     for f in &reached {

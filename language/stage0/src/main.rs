@@ -41,6 +41,7 @@ mod process;
 mod project;
 mod proofcheck;
 mod ranges;
+mod recursion;
 mod scalars;
 mod semantics;
 mod sha256;
@@ -80,6 +81,8 @@ mod tests_procedures;
 mod tests_proofs;
 #[cfg(test)]
 mod tests_ranges;
+#[cfg(test)]
+mod tests_recursion;
 #[cfg(test)]
 mod tests_views;
 mod typed;

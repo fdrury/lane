@@ -437,6 +437,11 @@ struct Globals {
     /// Each function's `-- requires` lines with its parameters' names, to
     /// show them at each call (LN-206, L0909).
     requires: HashMap<String, (Vec<String>, Vec<Expr>)>,
+    /// The program's recursive cycles (R5, LN-065), and each recursive
+    /// routine's measure with its parameters' names, to show it smaller
+    /// at each recursive call.
+    cycles: crate::recursion::Cycles,
+    measures: HashMap<String, (String, Vec<String>, Expr)>,
 }
 
 impl Globals {
@@ -557,6 +562,12 @@ pub enum ContractKind {
     Requires,
     /// A function's `-- ensures`, at all its `return`s.
     Ensures,
+    /// A recursive routine's measure (R5, LN-065): at least 0 as it is
+    /// called (the line's span), and smaller at each recursive call than
+    /// the caller's (the call's span).
+    Measure,
+    /// A cycle's stated depth covers the largest its measures start at.
+    Depth,
 }
 
 /// One contract obligation and whether the ranges show it: a callee's
@@ -1067,6 +1078,15 @@ struct Fa<'p, 'g> {
     /// value it returns with what is known there.
     ensures: (Vec<&'p Expr>, Option<String>),
     returns: Vec<(&'p Expr, Vec<Fact<'p>>)>,
+    /// The routine being analysed (normalized), for its recursive calls.
+    routine: String,
+    /// Each call of a routine of the same recursive cycle: the callee, the
+    /// arguments, what is known there, and where (R5, LN-065).
+    rec_calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>, Span)>,
+    /// A recursive routine's measure with what its `-- requires` give at
+    /// entry; then its interval there, for its cycle's depth.
+    entry_measure: Option<(&'p Expr, Vec<Fact<'p>>)>,
+    pub(crate) measure_iv: Option<Iv>,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -1101,6 +1121,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             contract_calls: Vec::new(),
             ensures: (Vec::new(), None),
             returns: Vec::new(),
+            routine: String::new(),
+            rec_calls: Vec::new(),
+            entry_measure: None,
+            measure_iv: None,
             proving: std::cell::Cell::new(false),
         }
     }
@@ -1337,6 +1361,12 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     fn call_sites(&mut self, callee: &Name, args: &[&'p Expr], facts: &[Fact<'p>], span: Span) {
+        if self.g.cycles.same(&self.routine, &callee.norm)
+            && self.g.measures.contains_key(&callee.norm)
+        {
+            self.rec_calls
+                .push((callee.norm.clone(), args.to_vec(), facts.to_vec(), span));
+        }
         if self
             .g
             .requires
@@ -1563,6 +1593,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             f.ensures.iter().collect(),
             f.result.as_ref().map(|r| r.norm.clone()),
         );
+        self.routine = f.name.norm.clone();
+        if let (Some(m), true) = (&f.decreases, self.g.measures.contains_key(&f.name.norm)) {
+            self.entry_measure = Some((m, facts.clone()));
+        }
         self.block(&f.body, &mut facts);
     }
 
@@ -3859,6 +3893,181 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// A recursive routine's measure (R5, LN-065): at least 0 as it is
+    /// called, from its parameters' ranges and what its `-- requires`
+    /// give; and at each call of its cycle, the callee's measure (its
+    /// parameters standing for the arguments) smaller than this routine's.
+    /// The difference of the two is written as a sum of terms, so equal
+    /// terms cancel (`n__count_i` against `n__count_i - 1` leaves 1), and
+    /// the rest is bounded by the intervals known at the call. Both are
+    /// read where the call is: a parameter never changes (R37).
+    fn decide_recursion(&mut self, report: &mut Report) {
+        let Some((own_name, own_params, own)) = self.g.measures.get(&self.routine) else {
+            return;
+        };
+        let _ = own_params;
+        if let Some((m, facts)) = &self.entry_measure {
+            let iv = self.eval(m, facts);
+            self.measure_iv = iv;
+            let (proof, why) = match iv {
+                Some(iv) if iv.lo >= 0 => (
+                    Some(format!("`{}` is {} as it is called", shown(m), show_iv(iv))),
+                    String::new(),
+                ),
+                Some(iv) => (
+                    None,
+                    format!("`{}` may be {} as it is called", shown(m), show_iv(iv)),
+                ),
+                None => (
+                    None,
+                    format!("the ranges give no interval for `{}`", shown(m)),
+                ),
+            };
+            report.contracts.push(ContractEntry {
+                span: m.span,
+                kind: ContractKind::Measure,
+                function: own_name.clone(),
+                text: format!("{} >= 0", shown(m)),
+                proof,
+                why,
+            });
+        }
+        for (callee, args, facts, span) in &self.rec_calls {
+            let Some((callee_name, params, theirs)) = self.g.measures.get(callee) else {
+                continue;
+            };
+            let sub: HashMap<String, &Expr> = params
+                .iter()
+                .cloned()
+                .zip(args.iter().map(|a| &**a))
+                .collect();
+            let none = HashMap::new();
+            let mut lin = Lin::default();
+            let ok = self.lin(own, &none, 1, &mut lin) && self.lin(theirs, &sub, -1, &mut lin);
+            let mut iv = Some(Iv::point(lin.k));
+            if ok {
+                for (_, (coeff, e, with_sub)) in &lin.terms {
+                    let t = if *with_sub {
+                        self.eval_sub(e, &sub, facts)
+                    } else {
+                        self.eval(e, facts)
+                    };
+                    iv = match (iv, t) {
+                        (Some(a), Some(t)) => Some(a.add(t.mul(Iv::point(*coeff)))),
+                        _ => None,
+                    };
+                }
+            }
+            let text = format!(
+                "the measure of `{callee_name}` at this call is smaller than `{own_name}`'s"
+            );
+            let (proof, why) = match (ok, iv) {
+                (true, Some(d)) if d.lo >= 1 => (
+                    Some(format!(
+                        "`{}` less `{}` with the arguments put in is {}",
+                        shown(own),
+                        shown(theirs),
+                        show_iv(d)
+                    )),
+                    String::new(),
+                ),
+                (true, Some(d)) => (
+                    None,
+                    format!(
+                        "`{}` less `{}` with the arguments put in may be {}",
+                        shown(own),
+                        shown(theirs),
+                        show_iv(d)
+                    ),
+                ),
+                _ => (
+                    None,
+                    format!(
+                        "`{}` less `{}` with the arguments put in isn't a sum the ranges can bound",
+                        shown(own),
+                        shown(theirs)
+                    ),
+                ),
+            };
+            report.contracts.push(ContractEntry {
+                span: *span,
+                kind: ContractKind::Measure,
+                function: callee_name.clone(),
+                text,
+                proof,
+                why,
+            });
+        }
+    }
+
+    /// Add `coeff` times `e` to `out`, as a sum of terms (each name in
+    /// `sub` standing for its argument): `+`, `-`, negation, and `*` by a
+    /// constant are opened up; constants fold; anything else is a term,
+    /// keyed by its text. `false` if a coefficient leaves 64 bits.
+    fn lin<'e>(
+        &self,
+        e: &'e Expr,
+        sub: &HashMap<String, &'e Expr>,
+        coeff: i128,
+        out: &mut Lin<'e>,
+    ) -> bool {
+        let fits = |v: i128| v.unsigned_abs() < 1u128 << 62;
+        if !fits(coeff) {
+            return false;
+        }
+        if let Some(v) = self.fold(e) {
+            out.k = match coeff.checked_mul(v).and_then(|x| out.k.checked_add(x)) {
+                Some(k) if fits(k) => k,
+                _ => return false,
+            };
+            return true;
+        }
+        match &e.kind {
+            ExprKind::Name(n) if sub.contains_key(&n.norm) => {
+                let none = HashMap::new();
+                self.lin(sub[&n.norm], &none, coeff, out)
+            }
+            ExprKind::Binary {
+                op: BinOp::Add,
+                lhs,
+                rhs,
+            } => self.lin(lhs, sub, coeff, out) && self.lin(rhs, sub, coeff, out),
+            ExprKind::Binary {
+                op: BinOp::Sub,
+                lhs,
+                rhs,
+            } => self.lin(lhs, sub, coeff, out) && self.lin(rhs, sub, -coeff, out),
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => self.lin(operand, sub, -coeff, out),
+            ExprKind::Binary {
+                op: BinOp::Mul,
+                lhs,
+                rhs,
+            } if self.fold(lhs).is_some() || self.fold(rhs).is_some() => {
+                let (k, x) = match self.fold(lhs) {
+                    Some(k) => (k, rhs),
+                    None => (self.fold(rhs).unwrap_or(0), lhs),
+                };
+                match coeff.checked_mul(k) {
+                    Some(c) => self.lin(x, sub, c, out),
+                    None => false,
+                }
+            }
+            _ => {
+                let with_sub = self.mentions_any(e, sub);
+                let key = format!("{}{}", if with_sub { "callee " } else { "" }, shown(e));
+                let t = out.terms.entry(key).or_insert((0, e, with_sub));
+                t.0 = match t.0.checked_add(coeff) {
+                    Some(c) if fits(c) => c,
+                    _ => return false,
+                };
+                true
+            }
+        }
+    }
+
     /// Does the condition `c` hold wherever the facts hold, with each name
     /// in `sub` standing for its expression? `Ok` with the reason, or
     /// `Err` with why the intervals can't show it. Conditions of `and`,
@@ -4353,6 +4562,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.diags.extend(past);
         self.decide_proofs(report);
         self.decide_contracts(report);
+        self.decide_recursion(report);
         self.proving.set(false);
         self.ub_cache.borrow_mut().clear();
         for s in 0..self.sites.len() {
@@ -5066,6 +5276,18 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     g.records = records;
     g.fns = fns;
     g.vars = gvars;
+    g.cycles = crate::recursion::of_program(program);
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            if let (Some(m), Some(_)) = (&f.decreases, g.cycles.cycle_of(&f.name.norm)) {
+                let params = f.params.iter().map(|p| p.name.norm.clone()).collect();
+                g.measures.insert(
+                    f.name.norm.clone(),
+                    (f.name.text.clone(), params, m.clone()),
+                );
+            }
+        }
+    }
     for item in &all {
         if let Item::Function(f) = item {
             if !f.requires.is_empty() {
@@ -5175,6 +5397,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     }
     g.public = program.public.clone();
     infer_param_lens(program, &mut g);
+    let mut measure_ivs: HashMap<String, Option<Iv>> = HashMap::new();
     for item in &program.items {
         let Item::Function(f) = item else { continue };
         let kind = if f.result.is_some() {
@@ -5192,6 +5415,9 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         fa.function(f);
         fa.solve();
         fa.decide(&mut plan, &mut report);
+        if g.measures.contains_key(&f.name.norm) {
+            measure_ivs.insert(f.name.norm.clone(), fa.measure_iv);
+        }
         report.sections.push(fa.section());
         for (v, why) in &fa.failures {
             report
@@ -5200,8 +5426,87 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         }
         diags.append(&mut fa.diags);
     }
+    cycle_depths(program, &g, &measure_ivs, &mut report);
     let _ = Severity::Error;
     (diags, report, plan)
+}
+
+/// Each recursive cycle's stated depth against its measures (R5,
+/// LN-065): every chain of recursive calls makes the measure smaller and
+/// keeps it at least 0, so it holds at most as many calls below the first
+/// as the largest value a measure starts at. The depth must be at least
+/// that.
+fn cycle_depths(
+    program: &Program,
+    g: &Globals,
+    measure_ivs: &HashMap<String, Option<Iv>>,
+    report: &mut Report,
+) {
+    let funcs: HashMap<&str, &Function> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Function(f) => Some((f.name.norm.as_str(), f)),
+            _ => None,
+        })
+        .collect();
+    for members in &g.cycles.cycles {
+        let Some((line, first)) = members.iter().find_map(|m| {
+            let f = funcs.get(m.as_str())?;
+            Some((f.recursion.as_ref()?, *f))
+        }) else {
+            continue;
+        };
+        let Some(depth) = fold(line, &|n: &Name| g.consts.get(&n.norm).copied()) else {
+            continue;
+        };
+        let mut largest: Option<i128> = Some(i128::MIN);
+        let mut why = String::new();
+        for m in members {
+            match measure_ivs.get(m).copied().flatten() {
+                Some(iv) if iv.hi < INF => largest = largest.map(|l| l.max(iv.hi)),
+                _ => {
+                    largest = None;
+                    let name = funcs
+                        .get(m.as_str())
+                        .map_or(m.as_str(), |f| f.name.text.as_str());
+                    why = format!("the measure of `{name}` has no upper bound the ranges can show");
+                    break;
+                }
+            }
+        }
+        let (proof, why) = match largest {
+            Some(l) if l <= depth => (
+                Some(format!(
+                    "the measures start at most at {}, so at most {} calls run below the first, within {depth}",
+                    l.max(0),
+                    l.max(0)
+                )),
+                String::new(),
+            ),
+            Some(l) => (
+                None,
+                format!("a measure may start at {l}, so a chain of {l} calls below the first fits it, more than {depth}"),
+            ),
+            None => (None, why),
+        };
+        let names: Vec<&str> = members
+            .iter()
+            .map(|m| {
+                funcs
+                    .get(m.as_str())
+                    .map_or(m.as_str(), |f| f.name.text.as_str())
+            })
+            .collect();
+        report.contracts.push(ContractEntry {
+            span: line.span,
+            kind: ContractKind::Depth,
+            function: first.name.text.clone(),
+            text: format!("recursion <= {} ({})", shown(line), names.join(", ")),
+            proof,
+            why,
+        });
+    }
 }
 
 /// The sizes each array parameter can have, from every call of its
@@ -5501,6 +5806,8 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
             let kind = match c.kind {
                 ContractKind::Requires => "requires at this call",
                 ContractKind::Ensures => "ensures",
+                ContractKind::Measure => "recursion measure",
+                ContractKind::Depth => "recursion depth",
             };
             let why = c.proof.as_deref().unwrap_or(&c.why);
             out.push_str(&format!(
@@ -5568,4 +5875,14 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
         }
     }
     items
+}
+
+/// A whole-number expression as a sum (R5, LN-065: a recursion's measure
+/// less its callee's): each term's coefficient, the term, and whether it
+/// names a callee's parameters (read with the arguments put in), by the
+/// term's text; and a constant.
+#[derive(Default)]
+struct Lin<'e> {
+    terms: std::collections::BTreeMap<String, (i128, &'e Expr, bool)>,
+    k: i128,
 }

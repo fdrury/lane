@@ -528,8 +528,18 @@ struct FnEntry<'p> {
     /// Known once compiled; `None` for procedures.
     result: Option<Ty>,
     has_contracts: bool,
-    /// Bytes of stack this function needs, including its callees.
+    /// Bytes of stack this function needs, including its callees. For a
+    /// recursive routine, its whole cycle at its stated depth (R5,
+    /// LN-065): set once every routine of the cycle is compiled.
     stack: u64,
+    /// Its own frame (return address, saved rbp, locals, outgoing
+    /// arguments), and the most its callees outside its cycle need: the
+    /// parts of a recursive routine's stack.
+    frame: u64,
+    outside: u64,
+    /// The result a recursive call took while the routine was still being
+    /// compiled, from its name and static type, checked once it is.
+    predicted: Option<Ty>,
     /// For each parameter: may it be passed a view laid out with steps of
     /// its own (a block or a column, R84)? Such a parameter takes a step
     /// per dimension after its lengths (`views.rs`).
@@ -598,6 +608,14 @@ struct FnState<'p> {
     /// The slot of the collection a for-each tests, for its item.
     each_slot: Option<Loc>,
     callee_stack: u64,
+    /// The cycle of a recursive routine (R5, LN-065), whose calls inside
+    /// it count in the cycle's stack, not in `callee_stack`.
+    cycle: Option<u32>,
+    /// After `RecursionEnter`: the frame slot holding the measure this
+    /// call replaced as its cycle's, and the cycle's state in static
+    /// memory (calls running, then the innermost measure), put back by
+    /// every return (`epilogue`).
+    recursion: Option<(Loc, Symbol)>,
 }
 
 /// A scalar in rax, with its type, and its value if it is a bit-pattern
@@ -640,6 +658,9 @@ enum StoreMode {
 }
 
 struct Cg<'p> {
+    /// Each cycle's state in static memory, once a routine of it enters
+    /// (`RecursionEnter`): calls running, then the innermost measure.
+    cycle_state: HashMap<u32, Symbol>,
     a: Asm,
     img: Image,
     rt: Runtime,
@@ -752,6 +773,7 @@ pub fn build_files_for(
     let io = IoRuntime::new(&mut a);
     let listed_files = files.clone();
     let mut cg = Cg {
+        cycle_state: HashMap::new(),
         a,
         img,
         rt,
@@ -811,6 +833,9 @@ pub fn build_files_for(
             result: None,
             has_contracts: f.has_contracts,
             stack: 0,
+            frame: 0,
+            outside: 0,
+            predicted: None,
             strided: f.strided.clone(),
         });
     }
@@ -2730,7 +2755,12 @@ impl<'p> Cg<'p> {
     ) -> CR<Option<Called>> {
         self.ensure_fn(idx, true)?;
         let params = self.funcs[idx].params.clone();
-        let result = self.funcs[idx].result.clone();
+        let result = match &self.funcs[idx].result {
+            None if self.funcs[idx].status == Status::Compiling => {
+                self.predicted_result(idx, span)?
+            }
+            r => r.clone(),
+        };
         let is_procedure = self.funcs[idx].info.is_procedure;
         let fname = self.funcs[idx].info.name.clone();
         if params.len() != args.len() {
@@ -3016,7 +3046,10 @@ impl<'p> Cg<'p> {
             self.untag(old);
         }
         self.a.call(self.funcs[idx].label);
-        self.f.callee_stack = self.f.callee_stack.max(self.funcs[idx].stack);
+        // A call inside the cycle counts in the cycle's stack (R5, LN-065).
+        if self.f.cycle.is_none() || self.f.cycle != self.funcs[idx].info.cycle {
+            self.f.callee_stack = self.f.callee_stack.max(self.funcs[idx].stack);
+        }
         if let Some(Ty::S(s)) = result {
             if !s.is_agg() {
                 out = Some(Called::Scalar(s));
