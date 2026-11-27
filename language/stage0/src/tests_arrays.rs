@@ -118,6 +118,32 @@ fn operators_work_element_by_element() {
     assert_eq!(run(ELEMENT_BY_ELEMENT).unwrap(), ELEMENT_BY_ELEMENT_OUTPUT);
 }
 
+/// An array operation lowers to well-formed stack code, with and without
+/// Taster's probes, including the stop after a shape check that fails
+/// (LN-753). `lane run` checks this only in a debug build, so it is
+/// checked here in every build.
+#[test]
+fn array_operations_lower_to_well_formed_stack_code() {
+    let late = program(
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
+    variable short__count_i range 0 to 4 := THREE__COUNT_I;
+    c__count_i := a__count_i[first for short__count_i] + 1;
+",
+    );
+    for src in [ELEMENT_BY_ELEMENT, late.as_str()] {
+        let (program, diags) = crate::front_end(src);
+        assert!(
+            diags
+                .iter()
+                .all(|d| d.severity != crate::diag::Severity::Error),
+            "{diags:?}"
+        );
+        assert_eq!(crate::ir::lower(&program).validate(), Ok(()));
+        assert_eq!(crate::ir::lower_covered(&program).0.validate(), Ok(()));
+    }
+}
+
 /// `.minimum()` and `.maximum()` give null for an empty view unless its
 /// lengths are known above 0 when compiling (LN-593); a sum and a count
 /// of nothing are 0, and `.all_of` of nothing is true.

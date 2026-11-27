@@ -652,12 +652,16 @@ impl Program {
                     }
                     at_target.insert(t, d);
                 }
+                // A failure is an expression, not the end of a block: it
+                // stands for the value it never gives (`effect`), and the
+                // code that would use that value follows it, as `operands`
+                // and native code read it. That code is never run but is
+                // still checked to be well-formed (LN-753).
                 depth = match op {
                     Op::Jump(_)
                     | Op::CounterReset(..)
                     | Op::Return
                     | Op::ReturnValue
-                    | Op::Fail(_)
                     | Op::FallOff(_) => None,
                     _ => Some(after),
                 };
