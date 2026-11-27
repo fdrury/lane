@@ -64,9 +64,6 @@
 //! built, and the proof goes into the certificate (`lane proof`), where
 //! `proofcheck.rs` replays it with its own arithmetic.
 
-// Wired into the ranges next (`ranges/solve.rs`).
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 
 /// An atom: a whole-number value the caller names.
@@ -305,6 +302,7 @@ pub fn congruence(x: Atom, y: Atom, args: &[(Lin, Lin)]) -> Option<Vec<Clause>> 
 /// The read-over-write clauses for `read`, the element at `i` of an array
 /// after `v` was stored at `j`, and `old`, the element at `i` before the
 /// store: at the same position the stored value, elsewhere the old one.
+#[allow(dead_code)] // The ranges end an array's facts at a store (LN-861).
 pub fn read_over_write(read: Atom, i: &Lin, j: &Lin, v: &Lin, old: Atom) -> Option<Vec<Clause>> {
     let d = i.plus(j, -1)?;
     let lt = d.plus(&Lin::konst(1), 1)?;

@@ -1061,6 +1061,7 @@ impl Fa<'_, '_> {
                         text: shown(&p.expr),
                         proof,
                         why,
+                        certificate: None,
                     });
                 }
             }

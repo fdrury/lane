@@ -1,0 +1,1010 @@
+//! The decision procedure at a proof line (prover phase 3; design notes
+//! 5.2a, prover proposal 3.2). The fixed rules of the ranges (intervals,
+//! then the bounded relational search) come first; what they leave open
+//! at a callee's `-- requires`, an `-- ensures` at a `return`, a loop's
+//! written `-- invariant`, or a variable's predicate is put to
+//! `decide.rs`: the facts known at the point and the line denied, over
+//! atoms. A proof shows the line; it never changes the code a development
+//! build makes (R110, LN-542), and goes into the certificate.
+//!
+//! **Atoms.** A value the procedure can't take apart is an atom, named by
+//! its text with each callee's parameter replaced by its argument: a
+//! variable, `a.length`, `t.size()`, a call of a pure function (R37), a
+//! record's field, an element, a product or quotient of two values, a
+//! character (its code, 0 to 255), a flag (0 or 1). Equal text is the same
+//! value: a store ends every fact that reads what it stores, so two
+//! occurrences in the facts of one point name one value. Only locals,
+//! constants, choices, and pure calls may appear in an atom; a module-level
+//! variable or a call with effects can't, and a line or fact that needs
+//! one isn't used. Each atom gets its interval from the ranges (`eval`);
+//! two calls of one function get Ackermann's clause; a call of a function
+//! with an `-- ensures` gets that line with its arguments and result put
+//! in (sound as LN-600 is: a development build checks it at the callee's
+//! `return`, a proven build proves it there); `minimum`, `maximum`, and
+//! `absolute_value` get their definitions.
+//!
+//! **Facts.** Every fact of the point: bounds (`x < n`), relations
+//! (`Σ c·t + k <= 0`), and the conditions the relations can't hold
+//! (`Bound::Cond`: `or`, `!=`, flags, calls, fields), each as written.
+
+use std::collections::HashMap;
+
+use super::relations::Term;
+use super::{Bound, Fa, Fact, Iv, Rel, Subject, ARGUMENTS, INF};
+use crate::ast::*;
+use crate::decide::{self, Atom, Formula, Hyp, Lin, Proof, Src};
+use crate::names;
+
+/// The most atoms one problem may name, and how deep `-- ensures` lines
+/// are put in at calls inside them (R110: counts).
+const ATOMS: usize = 64;
+const INSTANCES: u32 = 2;
+/// The most clauses a formula may become (`decide::cnf`).
+const CLAUSES: usize = 32;
+/// The most pairs of calls given Ackermann's clause.
+const PAIRS: usize = 24;
+
+/// Pure built-ins: the same arguments give the same result.
+const PURE: &[&str] = &[
+    "minimum",
+    "maximum",
+    "absolute_value",
+    "character_code",
+    "argument_count",
+    "argument",
+    "to_count",
+];
+
+/// What a name stands for in a line read with arguments put in.
+#[derive(Clone)]
+struct Val<'a> {
+    /// Its text, for atoms' names.
+    key: String,
+    /// Its value, when it is a whole number, a character, or a flag.
+    lin: Option<Lin>,
+    /// The caller's expression, when it has one, for its interval.
+    expr: Option<&'a Expr>,
+}
+
+/// The names put in, and whether the line belongs to another routine
+/// (a callee's), whose other names can't be the caller's locals.
+#[derive(Clone, Default)]
+struct Env<'a> {
+    vals: HashMap<String, Val<'a>>,
+    callee: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Whole,
+    Char,
+    Flag,
+}
+
+struct Tr<'a, 'p, 'g> {
+    fa: &'a Fa<'p, 'g>,
+    facts: &'a [Fact<'p>],
+    keys: Vec<String>,
+    index: HashMap<String, Atom>,
+    /// Each call atom: its function and its arguments' values.
+    calls: Vec<(Atom, String, Vec<Option<Lin>>)>,
+    /// What the atoms bring: intervals, definitions, `-- ensures`.
+    side: Vec<(Formula, String)>,
+    instances: u32,
+}
+
+fn unit_of(norm: &str) -> &str {
+    names::unit(norm).unwrap_or("")
+}
+
+impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
+    fn new(fa: &'a Fa<'p, 'g>, facts: &'a [Fact<'p>]) -> Self {
+        Tr {
+            fa,
+            facts,
+            keys: Vec::new(),
+            index: HashMap::new(),
+            calls: Vec::new(),
+            side: Vec::new(),
+            instances: 0,
+        }
+    }
+
+    /// The value of a constant name, folded.
+    fn konst(&self, n: &Name, env: &Env) -> Option<i128> {
+        if env.vals.contains_key(&n.norm) {
+            return None;
+        }
+        if env.callee && self.fa.var_of(n).is_some() {
+            return None;
+        }
+        self.fa
+            .const_of(n)
+            .or_else(|| self.fa.g.consts.get(&n.norm).copied())
+    }
+
+    /// The text that names `e`'s value, or `None` if it reads something
+    /// that may change unseen (a module-level variable), calls something
+    /// with effects, or isn't a value the procedure can name.
+    fn key(&self, e: &Expr, env: &Env, d: u32) -> Option<String> {
+        if d > 48 {
+            return None;
+        }
+        let k = |x: &Expr| self.key(x, env, d + 1);
+        Some(match &e.kind {
+            ExprKind::Int(s) => s.parse::<i128>().ok()?.to_string(),
+            ExprKind::Bits(b) => format!("bits:{b:#x}"),
+            ExprKind::Bool(b) => b.to_string(),
+            ExprKind::Str(s) => format!("{s:?}"),
+            ExprKind::Name(n) => self.name_key(n, env)?,
+            ExprKind::Restarts(n) => format!("{}.restarts()", n.norm),
+            ExprKind::Length { base, used } => {
+                format!("{}.{}", k(base)?, if *used { "size()" } else { "length" })
+            }
+            ExprKind::Index { base, indices } => {
+                let ix: Option<Vec<String>> = indices.iter().map(k).collect();
+                format!("{}[{}]", self.name_key(base, env)?, ix?.join("]["))
+            }
+            ExprKind::Element { base, indices } => {
+                let ix: Option<Vec<String>> = indices.iter().map(k).collect();
+                format!("{}[{}]", k(base)?, ix?.join("]["))
+            }
+            ExprKind::Field { base, field } => format!("{}.{}", k(base)?, field.norm),
+            ExprKind::Call { callee, args } => {
+                if !self.pure(&callee.norm) {
+                    return None;
+                }
+                let a: Option<Vec<String>> = args.iter().map(k).collect();
+                format!("{}({})", callee.norm, a?.join(", "))
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                if !self.pure(&method.norm) {
+                    return None;
+                }
+                let mut a = vec![k(receiver)?];
+                for x in args {
+                    a.push(k(x)?);
+                }
+                format!("{}({})", method.norm, a.join(", "))
+            }
+            ExprKind::Unary { op, operand } => format!("{op:?}({})", k(operand)?),
+            ExprKind::Binary { op, lhs, rhs } => {
+                format!("({} {} {})", k(lhs)?, op.symbol(), k(rhs)?)
+            }
+            ExprKind::IsNull { value, negated } => {
+                format!(
+                    "{} is {}null",
+                    k(value)?,
+                    if *negated { "not " } else { "" }
+                )
+            }
+            ExprKind::View {
+                base,
+                start,
+                length,
+                rest,
+            } if rest.is_empty() => format!(
+                "{}[{} for {}]",
+                k(base)?,
+                k(start)?,
+                match length {
+                    Some(l) => k(l)?,
+                    None => "all".into(),
+                }
+            ),
+            ExprKind::First => "first".into(),
+            ExprKind::Last { length } => format!("last({})", k(length)?),
+            ExprKind::RangeCheck { value, .. } => k(value)?,
+            _ => return None,
+        })
+    }
+
+    fn name_key(&self, n: &Name, env: &Env) -> Option<String> {
+        if let Some(v) = env.vals.get(&n.norm) {
+            return Some(v.key.clone());
+        }
+        if let Some(k) = self.konst(n, env) {
+            return Some(k.to_string());
+        }
+        match self.fa.var_of(n) {
+            // A callee's line can't name the caller's locals.
+            Some(_) if env.callee => None,
+            Some(_) => Some(n.norm.clone()),
+            None if self.fa.g.mutable(&n.norm) => None,
+            // A constant, a choice: the same everywhere.
+            None => Some(format!("const:{}", n.norm)),
+        }
+    }
+
+    fn pure(&self, callee: &str) -> bool {
+        PURE.contains(&callee) || self.fa.g.fns.contains_key(callee)
+    }
+
+    /// Is `e` a value of this kind, by the unit its name carries?
+    fn typed(&self, e: &Expr, env: &Env, kind: Kind) -> bool {
+        let by_name = |norm: &str| match kind {
+            Kind::Whole => super::holds_whole(norm),
+            Kind::Char => unit_of(norm) == "character",
+            Kind::Flag => unit_of(norm) == "flag",
+        };
+        let element = |norm: &str| match kind {
+            Kind::Whole => super::holds_whole(norm),
+            Kind::Char => {
+                let u = unit_of(norm);
+                u == "text" || u == "character" || self.fa.g.text_sizes.contains_key(u)
+            }
+            Kind::Flag => unit_of(norm) == "flag",
+        };
+        match &e.kind {
+            ExprKind::Name(n) => by_name(&n.norm),
+            ExprKind::Field { field, .. } => by_name(&field.norm),
+            ExprKind::Call { callee, .. } => match callee.norm.as_str() {
+                "character_code" | "argument_count" | "to_count" => kind == Kind::Whole,
+                c => by_name(c),
+            },
+            ExprKind::MethodCall { method, .. } => by_name(&method.norm),
+            ExprKind::Index { base, .. } => element(&base.norm),
+            ExprKind::Element { base, .. } => match &base.kind {
+                ExprKind::Field { field, .. } => element(&field.norm),
+                ExprKind::Name(n) => element(&n.norm),
+                _ => false,
+            },
+            ExprKind::Length { .. } | ExprKind::Restarts(_) => kind == Kind::Whole,
+            ExprKind::Binary {
+                op: BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod,
+                ..
+            } => kind == Kind::Whole,
+            ExprKind::IsNull { .. } => kind == Kind::Flag,
+            ExprKind::RangeCheck { value, .. } => self.typed(value, env, kind),
+            _ => false,
+        }
+    }
+
+    /// Does `e` read a name put in?
+    fn mentions_env(&self, e: &Expr, env: &Env) -> bool {
+        let mut found = false;
+        self.fa
+            .each_name(e, &mut |n: &Name| found |= env.vals.contains_key(&n.norm));
+        found
+    }
+
+    /// The interval the ranges give `e`.
+    fn interval(&self, e: &Expr, env: &Env, kind: Kind) -> Option<Iv> {
+        let default = match kind {
+            Kind::Whole => None,
+            Kind::Char => Some(Iv::new(0, 255)),
+            Kind::Flag => Some(Iv::new(0, 1)),
+        };
+        let found = if kind != Kind::Whole {
+            None
+        } else if !self.mentions_env(e, env) {
+            if env.callee {
+                None
+            } else {
+                self.fa.eval(e, self.facts)
+            }
+        } else {
+            let mut sub: HashMap<String, &Expr> = HashMap::new();
+            let mut all = true;
+            self.fa.each_name(e, &mut |n: &Name| {
+                if let Some(v) = env.vals.get(&n.norm) {
+                    match v.expr {
+                        Some(x) => {
+                            sub.insert(n.norm.clone(), x);
+                        }
+                        None => all = false,
+                    }
+                }
+            });
+            if all {
+                self.fa.eval_sub(e, &sub, self.facts)
+            } else {
+                None
+            }
+        };
+        let found = found.or_else(|| match &e.kind {
+            ExprKind::Call { callee, .. } | ExprKind::MethodCall { method: callee, .. } => {
+                self.fa.g.fns.get(&callee.norm).and_then(|f| f.result)
+            }
+            _ => None,
+        });
+        match (found, default) {
+            (Some(a), Some(b)) => a.meet(b).or(Some(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The atom named `key`, with its interval as a fact.
+    fn keyed(&mut self, key: String, iv: Option<Iv>) -> Option<Atom> {
+        if let Some(&a) = self.index.get(&key) {
+            return Some(a);
+        }
+        if self.keys.len() >= ATOMS {
+            return None;
+        }
+        let a = self.keys.len() as Atom;
+        self.index.insert(key.clone(), a);
+        self.keys.push(key.clone());
+        if let Some(iv) = iv {
+            let x = Lin::atom(a);
+            let mut parts = Vec::new();
+            if iv.lo > -INF {
+                parts.push(Formula::le(Lin::konst(iv.lo).plus(&x, -1)?));
+            }
+            if iv.hi < INF {
+                parts.push(Formula::le(x.plus(&Lin::konst(-iv.hi), 1)?));
+            }
+            if !parts.is_empty() {
+                self.side.push((
+                    Formula::And(parts),
+                    format!("`{}` is in {}", key, super::show_iv(iv)),
+                ));
+            }
+        }
+        Some(a)
+    }
+
+    /// `e` as an atom: its interval, and for a call, its arguments for
+    /// Ackermann's clause and its `-- ensures` put in.
+    fn atom(&mut self, e: &'a Expr, env: &Env<'a>, kind: Kind) -> Option<Lin> {
+        if !self.typed(e, env, kind) {
+            return None;
+        }
+        let key = self.key(e, env, 0)?;
+        if let Some(&a) = self.index.get(&key) {
+            return Some(Lin::atom(a));
+        }
+        let iv = self.interval(e, env, kind);
+        let a = self.keyed(key, iv)?;
+        let call: Option<(&Name, Vec<&'a Expr>)> = match &e.kind {
+            ExprKind::Call { callee, args } => Some((callee, args.iter().collect())),
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                let mut all = vec![&**receiver];
+                all.extend(args.iter());
+                Some((method, all))
+            }
+            _ => None,
+        };
+        if let Some((callee, args)) = call {
+            let lins: Vec<Option<Lin>> = args.iter().map(|x| self.value(x, env)).collect();
+            self.calls.push((a, callee.norm.clone(), lins.clone()));
+            self.instantiate(&callee.norm, &args, &lins, env, a);
+        }
+        Some(Lin::atom(a))
+    }
+
+    /// An argument's value, whatever its kind.
+    fn value(&mut self, e: &'a Expr, env: &Env<'a>) -> Option<Lin> {
+        [Kind::Whole, Kind::Char, Kind::Flag]
+            .into_iter()
+            .find_map(|k| match k {
+                Kind::Flag => self.flag(e, env),
+                _ => self.tr(e, env, k, 0),
+            })
+    }
+
+    /// A callee's `-- ensures` lines at its call `a`, its parameters
+    /// standing for the arguments and its result for `a`.
+    fn instantiate(
+        &mut self,
+        callee: &str,
+        args: &[&'a Expr],
+        lins: &[Option<Lin>],
+        env: &Env<'a>,
+        a: Atom,
+    ) {
+        if self.instances >= INSTANCES {
+            return;
+        }
+        let g = self.fa.g;
+        let Some((params, result, lines)) = g.ensures.get(callee) else {
+            return;
+        };
+        if params.len() != args.len() {
+            return;
+        }
+        let mut inner = Env {
+            vals: HashMap::new(),
+            callee: true,
+        };
+        for ((p, arg), lin) in params.iter().zip(args).zip(lins) {
+            let Some(key) = self.key(arg, env, 0) else {
+                return;
+            };
+            let expr = if !self.mentions_env(arg, env) && !env.callee {
+                Some(*arg)
+            } else {
+                match &arg.kind {
+                    ExprKind::Name(n) => env.vals.get(&n.norm).and_then(|v| v.expr),
+                    _ => None,
+                }
+            };
+            inner.vals.insert(
+                p.clone(),
+                Val {
+                    key,
+                    lin: lin.clone(),
+                    expr,
+                },
+            );
+        }
+        if let Some(r) = result {
+            inner.vals.insert(
+                r.clone(),
+                Val {
+                    key: self.keys[a as usize].clone(),
+                    lin: Some(Lin::atom(a)),
+                    expr: None,
+                },
+            );
+        }
+        self.instances += 1;
+        for line in lines {
+            if let Some(f) = self.fm(line, &inner, true, true, 0) {
+                self.side
+                    .push((f, format!("the `-- ensures` of `{callee}` at its call")));
+            }
+        }
+        self.instances -= 1;
+    }
+
+    /// A whole number or a character as a linear form over atoms.
+    fn tr(&mut self, e: &'a Expr, env: &Env<'a>, kind: Kind, d: u32) -> Option<Lin> {
+        if d > 48 || kind == Kind::Flag {
+            return None;
+        }
+        let whole = kind == Kind::Whole;
+        match &e.kind {
+            ExprKind::Int(s) if whole => s.parse::<i128>().ok().map(Lin::konst),
+            ExprKind::Str(s) if kind == Kind::Char && s.len() == 1 => {
+                Some(Lin::konst(i128::from(s.as_bytes()[0])))
+            }
+            ExprKind::Name(n) => {
+                if let Some(v) = env.vals.get(&n.norm) {
+                    return v.lin.clone();
+                }
+                if whole {
+                    if let Some(k) = self.konst(n, env) {
+                        return Some(Lin::konst(k));
+                    }
+                }
+                self.atom(e, env, kind)
+            }
+            ExprKind::First if whole => Some(Lin::konst(0)),
+            ExprKind::Last { length } if whole => {
+                self.tr(length, env, kind, d + 1)?.plus(&Lin::konst(-1), 1)
+            }
+            ExprKind::RangeCheck { value, .. } => self.tr(value, env, kind, d + 1),
+            ExprKind::Binary {
+                op: op @ (BinOp::Add | BinOp::Sub),
+                lhs,
+                rhs,
+            } if whole => {
+                let a = self.tr(lhs, env, kind, d + 1)?;
+                let b = self.tr(rhs, env, kind, d + 1)?;
+                a.plus(&b, if *op == BinOp::Add { 1 } else { -1 })
+            }
+            ExprKind::Binary {
+                op: BinOp::Mul,
+                lhs,
+                rhs,
+            } if whole => {
+                let a = self.tr(lhs, env, kind, d + 1);
+                let b = self.tr(rhs, env, kind, d + 1);
+                match (a, b) {
+                    (Some(a), Some(b)) if a.terms.is_empty() => b.scaled(a.k),
+                    (Some(a), Some(b)) if b.terms.is_empty() => a.scaled(b.k),
+                    _ => self.atom(e, env, kind),
+                }
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } if whole => self.tr(operand, env, kind, d + 1)?.scaled(-1),
+            ExprKind::Length { base, used } if whole => {
+                let (b, benv) = resolve(base, env);
+                match (&b.kind, used) {
+                    (
+                        ExprKind::View {
+                            length: Some(l),
+                            rest,
+                            ..
+                        },
+                        false,
+                    ) if rest.is_empty() => self.tr(l, &benv, kind, d + 1),
+                    (ExprKind::Str(s), true) if s.is_ascii() => {
+                        Some(Lin::konst(s.trim_end_matches(' ').len() as i128))
+                    }
+                    _ => self.atom(e, env, kind),
+                }
+            }
+            ExprKind::Call { callee, args }
+                if whole
+                    && args.len() == 2
+                    && matches!(callee.norm.as_str(), "minimum" | "maximum") =>
+            {
+                let x = self.tr(&args[0], env, kind, d + 1)?;
+                let y = self.tr(&args[1], env, kind, d + 1)?;
+                let key = self.key(e, env, 0)?;
+                let m = Lin::atom(self.keyed(key.clone(), None)?);
+                // minimum: m <= x, m <= y, and m is one of them.
+                let s = if callee.norm == "minimum" { 1 } else { -1 };
+                let below = |o: &Lin| m.plus(o, -1).and_then(|l| l.scaled(s));
+                let (bx, by) = (below(&x)?, below(&y)?);
+                self.side.push((
+                    Formula::And(vec![
+                        Formula::le(bx.clone()),
+                        Formula::le(by.clone()),
+                        Formula::Or(vec![
+                            Formula::le(bx.scaled(-1)?),
+                            Formula::le(by.scaled(-1)?),
+                        ]),
+                    ]),
+                    format!("what `{}` is", callee.norm),
+                ));
+                Some(m)
+            }
+            ExprKind::Call { callee, args }
+                if whole && args.len() == 1 && callee.norm == "absolute_value" =>
+            {
+                let x = self.tr(&args[0], env, kind, d + 1)?;
+                let key = self.key(e, env, 0)?;
+                let m = Lin::atom(self.keyed(key, None)?);
+                let up = x.plus(&m, -1)?;
+                let down = x.scaled(-1)?.plus(&m, -1)?;
+                self.side.push((
+                    Formula::And(vec![
+                        Formula::le(up.clone()),
+                        Formula::le(down.clone()),
+                        Formula::Or(vec![
+                            Formula::le(up.scaled(-1)?),
+                            Formula::le(down.scaled(-1)?),
+                        ]),
+                    ]),
+                    "what `absolute_value` is".into(),
+                ));
+                Some(m)
+            }
+            ExprKind::Call { callee, args }
+                if whole && args.len() == 1 && callee.norm == "character_code" =>
+            {
+                self.tr(&args[0], env, Kind::Char, d + 1)
+            }
+            _ => self.atom(e, env, kind),
+        }
+    }
+
+    /// A flag as 0 or 1.
+    fn flag(&mut self, e: &'a Expr, env: &Env<'a>) -> Option<Lin> {
+        match &e.kind {
+            ExprKind::Bool(b) => Some(Lin::konst(i128::from(*b))),
+            ExprKind::Name(n) if env.vals.contains_key(&n.norm) => {
+                if unit_of(&n.norm) != "flag" {
+                    return None;
+                }
+                env.vals[&n.norm].lin.clone()
+            }
+            _ => self.atom(e, env, Kind::Flag),
+        }
+    }
+
+    fn is_kind(&self, e: &Expr, env: &Env, kind: Kind) -> bool {
+        match &e.kind {
+            ExprKind::Bool(_) => kind == Kind::Flag,
+            ExprKind::Name(n) if env.vals.contains_key(&n.norm) => match kind {
+                Kind::Flag => unit_of(&n.norm) == "flag",
+                Kind::Char => unit_of(&n.norm) == "character",
+                Kind::Whole => super::holds_whole(&n.norm),
+            },
+            _ => self.typed(e, env, kind),
+        }
+    }
+
+    /// A condition as a formula, `pos` or denied. `weaken`: the formula
+    /// may say less than the condition (a fact: a part that can't be read
+    /// is left out where that only weakens it).
+    fn fm(
+        &mut self,
+        e: &'a Expr,
+        env: &Env<'a>,
+        pos: bool,
+        weaken: bool,
+        d: u32,
+    ) -> Option<Formula> {
+        if d > 48 {
+            return None;
+        }
+        match &e.kind {
+            ExprKind::Bool(b) => Some(if *b == pos {
+                Formula::True
+            } else {
+                Formula::False
+            }),
+            ExprKind::Binary {
+                op: op @ (BinOp::And | BinOp::Or),
+                ..
+            } => {
+                let conj = (*op == BinOp::And) == pos;
+                let mut parts = Vec::new();
+                for o in e.operands() {
+                    match self.fm(o, env, pos, weaken, d + 1) {
+                        Some(f) => parts.push(f),
+                        None if conj && weaken => {}
+                        None => return None,
+                    }
+                }
+                Some(if conj {
+                    Formula::And(parts)
+                } else {
+                    Formula::Or(parts)
+                })
+            }
+            ExprKind::Unary {
+                op: UnOp::Not,
+                operand,
+            } => self.fm(operand, env, !pos, weaken, d + 1),
+            ExprKind::Binary { op, lhs, rhs }
+                if matches!(
+                    op,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne
+                ) =>
+            {
+                let f = self.compare(*op, lhs, rhs, env, d)?;
+                if pos {
+                    Some(f)
+                } else {
+                    f.not()
+                }
+            }
+            _ => {
+                let b = self.flag(e, env)?;
+                Some(if pos {
+                    Formula::le(Lin::konst(1).plus(&b, -1)?)
+                } else {
+                    Formula::le(b)
+                })
+            }
+        }
+    }
+
+    fn compare(
+        &mut self,
+        op: BinOp,
+        lhs: &'a Expr,
+        rhs: &'a Expr,
+        env: &Env<'a>,
+        d: u32,
+    ) -> Option<Formula> {
+        let (l, r) = if self.is_kind(lhs, env, Kind::Flag) || self.is_kind(rhs, env, Kind::Flag) {
+            if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                return None;
+            }
+            (self.flag(lhs, env)?, self.flag(rhs, env)?)
+        } else if self.is_kind(lhs, env, Kind::Char) || self.is_kind(rhs, env, Kind::Char) {
+            (
+                self.tr(lhs, env, Kind::Char, d + 1)?,
+                self.tr(rhs, env, Kind::Char, d + 1)?,
+            )
+        } else {
+            (
+                self.tr(lhs, env, Kind::Whole, d + 1)?,
+                self.tr(rhs, env, Kind::Whole, d + 1)?,
+            )
+        };
+        let diff = l.plus(&r, -1)?;
+        let one = Lin::konst(1);
+        Some(match op {
+            BinOp::Lt => Formula::le(diff.plus(&one, 1)?),
+            BinOp::Le => Formula::le(diff),
+            BinOp::Gt => Formula::le(diff.scaled(-1)?.plus(&one, 1)?),
+            BinOp::Ge => Formula::le(diff.scaled(-1)?),
+            BinOp::Eq => Formula::eq(diff)?,
+            _ => Formula::ne(diff)?,
+        })
+    }
+
+    /// A relation's term as an atom.
+    fn term(&mut self, t: Term) -> Option<Atom> {
+        let fa = self.fa;
+        let key = match t {
+            Term::Var(v) => fa.vars[v].name.norm.clone(),
+            Term::Restarts(c) => format!("{}.restarts()", fa.ctxs[c].name.norm),
+            Term::Len(ARGUMENTS) => "argument_count()".into(),
+            Term::Len(v) => format!("{}.length", fa.vars[v].name.norm),
+            Term::Size(v) => format!("{}.size()", fa.vars[v].name.norm),
+            Term::ArgLen(v) => format!("argument({}).length", fa.vars[v].name.norm),
+        };
+        let iv = fa.term_iv(t, self.facts);
+        self.keyed(key, Some(iv))
+    }
+
+    /// A fact as a formula, with where it comes from.
+    fn fact(&mut self, f: &'a Fact<'p>) -> Option<(Formula, String)> {
+        if f.stale {
+            return None;
+        }
+        let here = Env::default();
+        let subject = match (&f.subject, &f.bound) {
+            (Subject::Rel, Bound::Lin(r)) => {
+                let mut lin = Lin::konst(r.lin.k);
+                for &(t, c) in &r.lin.terms {
+                    lin = lin.plus(&Lin::atom(self.term(t)?), c)?;
+                }
+                return Some((Formula::le(lin), r.why.clone()));
+            }
+            (Subject::Rel, Bound::Cond(e, pos, _)) => {
+                let f = self.fm(e, &here, *pos, true, 0)?;
+                let why = if *pos {
+                    format!("`{}`", super::shown(e))
+                } else {
+                    format!("not `{}`", super::shown(e))
+                };
+                return Some((f, why));
+            }
+            (Subject::Var(v), _) if self.fa.term_var(*v) => Term::Var(*v),
+            (Subject::Restarts(c), _) => Term::Restarts(*c),
+            _ => return None,
+        };
+        let (b, shift): (&'a Expr, i128) = match &f.bound {
+            Bound::Expr(b) => (*b, 0),
+            Bound::Shifted(b, k) => (*b, *k),
+            _ => return None,
+        };
+        let s = Lin::atom(self.term(subject)?);
+        let bl = self
+            .tr(b, &here, Kind::Whole, 0)?
+            .plus(&Lin::konst(shift), 1)?;
+        let diff = s.plus(&bl, -1)?;
+        let one = Lin::konst(1);
+        let (form, word) = match f.rel {
+            Rel::Lt => (Formula::le(diff.plus(&one, 1)?), "<"),
+            Rel::Le => (Formula::le(diff), "<="),
+            Rel::Gt => (Formula::le(diff.scaled(-1)?.plus(&one, 1)?), ">"),
+            Rel::Ge => (Formula::le(diff.scaled(-1)?), ">="),
+            Rel::Eq => (Formula::eq(diff)?, "=="),
+        };
+        let name = &self.keys[s.terms[0].0 as usize];
+        let off = match shift {
+            0 => String::new(),
+            k if k > 0 => format!(" + {k}"),
+            k => format!(" - {}", -k),
+        };
+        Some((form, format!("`{name} {word} {}{off}`", super::shown(b))))
+    }
+}
+
+/// A name put in for its caller's expression, read as that expression
+/// in the caller's scope; anything else as it is.
+fn resolve<'a>(e: &'a Expr, env: &Env<'a>) -> (&'a Expr, Env<'a>) {
+    if let ExprKind::Name(n) = &e.kind {
+        if let Some(Val { expr: Some(x), .. }) = env.vals.get(&n.norm) {
+            return (x, Env::default());
+        }
+    }
+    (e, env.clone())
+}
+
+impl<'p> Fa<'p, '_> {
+    /// Show `c` by the decision procedure, each name in `sub` standing
+    /// for its expression (`callee`: the line is another routine's, a
+    /// callee's `-- requires`). `Ok` with the reason and the certificate's
+    /// block, or `Err` with why not.
+    pub(super) fn decide_line(
+        &self,
+        c: &Expr,
+        sub: &HashMap<String, &Expr>,
+        facts: &[Fact<'p>],
+        callee: bool,
+    ) -> Result<(String, String), String> {
+        let mut t = Tr::new(self, facts);
+        let mut env = Env {
+            vals: HashMap::new(),
+            callee,
+        };
+        let mut names: Vec<&String> = sub.keys().collect();
+        names.sort();
+        for name in names {
+            let arg = sub[name];
+            let here = Env::default();
+            let key = t.key(arg, &here, 0).unwrap_or_else(|| format!("?{name}"));
+            let lin = t.value(arg, &here);
+            env.vals.insert(
+                name.clone(),
+                Val {
+                    key,
+                    lin,
+                    expr: Some(arg),
+                },
+            );
+        }
+        let goal = t
+            .fm(c, &env, true, false, 0)
+            .ok_or_else(|| "the decision procedure can't read it".to_string())?;
+        let mut forms: Vec<(Formula, String)> = Vec::new();
+        for f in facts {
+            if let Some(x) = t.fact(f) {
+                forms.push(x);
+            }
+        }
+        // Ackermann's clause for each pair of calls of one function.
+        let mut pairs = 0;
+        let calls = t.calls.clone();
+        for (i, (a, f, xs)) in calls.iter().enumerate() {
+            for (b, g, ys) in &calls[i + 1..] {
+                if f != g || xs.len() != ys.len() || pairs >= PAIRS {
+                    continue;
+                }
+                let args: Option<Vec<(Lin, Lin)>> = xs
+                    .iter()
+                    .zip(ys)
+                    .map(|(x, y)| Some((x.clone()?, y.clone()?)))
+                    .collect();
+                if let Some(cl) = args.and_then(|args| decide::congruence(*a, *b, &args)) {
+                    pairs += 1;
+                    for clause in cl {
+                        forms.push((
+                            Formula::Or(clause.into_iter().map(Formula::le).collect()),
+                            format!("`{f}` gives equal results for equal arguments"),
+                        ));
+                    }
+                }
+            }
+        }
+        forms.append(&mut t.side);
+        let mut hyps: Vec<Hyp> = Vec::new();
+        for (f, why) in forms {
+            let Some(clauses) = decide::cnf(&f, CLAUSES) else {
+                continue;
+            };
+            for clause in clauses {
+                hyps.push(Hyp {
+                    clause,
+                    why: why.clone(),
+                    goal: false,
+                });
+            }
+        }
+        let denied = goal
+            .not()
+            .and_then(|n| decide::cnf(&n, CLAUSES))
+            .ok_or_else(|| "the line is too large for the decision procedure".to_string())?;
+        for clause in denied {
+            hyps.push(Hyp {
+                clause,
+                why: "the line, denied".into(),
+                goal: true,
+            });
+        }
+        if std::env::var_os("LANE_DECIDE_TRACE").is_some() {
+            eprintln!("decide: {}", super::shown(c));
+            for (k, key) in t.keys.iter().enumerate() {
+                eprintln!("  atom a{k} {key}");
+            }
+            for h in &hyps {
+                let cl: Vec<String> = h.clause.iter().map(Lin::show).collect();
+                eprintln!(
+                    "  {} {}  ; {}",
+                    if h.goal { "goal" } else { "hyp" },
+                    cl.join(" or "),
+                    h.why
+                );
+            }
+        }
+        let proof = decide::refute(&hyps, &decide::LIMITS)?;
+        Ok(certificate(&t.keys, &hyps, &proof))
+    }
+}
+
+/// The reason for the report, and the certificate's block: only the
+/// hypotheses the proof uses, renumbered, with the atoms they name.
+fn certificate(keys: &[String], hyps: &[Hyp], proof: &Proof) -> (String, String) {
+    fn used(p: &Proof, out: &mut Vec<usize>) {
+        match p {
+            Proof::Split { hyp, cases } => {
+                out.push(*hyp);
+                for c in cases {
+                    used(c, out);
+                }
+            }
+            Proof::Leaf { steps, last } => {
+                let mut src = |s: &Src| match s {
+                    Src::Hyp(i) | Src::Case(i, _) => out.push(*i),
+                    Src::Step(_) => {}
+                };
+                src(last);
+                for s in steps {
+                    match s {
+                        decide::Step::Sum(parts) => parts.iter().for_each(|(s, _)| src(s)),
+                        decide::Step::Cut(s, _) => src(s),
+                    }
+                }
+            }
+        }
+    }
+    let mut ids = Vec::new();
+    used(proof, &mut ids);
+    ids.sort_unstable();
+    ids.dedup();
+    let new_of = |i: usize| ids.binary_search(&i).unwrap_or(0);
+    fn remap(p: &Proof, f: &dyn Fn(usize) -> usize) -> Proof {
+        let src = |s: Src| match s {
+            Src::Hyp(i) => Src::Hyp(f(i)),
+            Src::Case(i, j) => Src::Case(f(i), j),
+            other => other,
+        };
+        match p {
+            Proof::Split { hyp, cases } => Proof::Split {
+                hyp: f(*hyp),
+                cases: cases.iter().map(|c| remap(c, f)).collect(),
+            },
+            Proof::Leaf { steps, last } => Proof::Leaf {
+                steps: steps
+                    .iter()
+                    .map(|s| match s {
+                        decide::Step::Sum(parts) => {
+                            decide::Step::Sum(parts.iter().map(|(s, m)| (src(*s), *m)).collect())
+                        }
+                        decide::Step::Cut(s, d) => decide::Step::Cut(src(*s), *d),
+                    })
+                    .collect(),
+                last: src(*last),
+            },
+        }
+    }
+    let proof = remap(proof, &new_of);
+    let mut atoms: Vec<Atom> = ids
+        .iter()
+        .flat_map(|&i| {
+            hyps[i]
+                .clause
+                .iter()
+                .flat_map(|l| l.terms.iter().map(|(a, _)| *a))
+        })
+        .collect();
+    atoms.sort_unstable();
+    atoms.dedup();
+    let mut block = String::new();
+    for a in &atoms {
+        block.push_str(&format!("  atom a{a} {}\n", keys[*a as usize]));
+    }
+    let mut whys: Vec<&str> = Vec::new();
+    for (n, &i) in ids.iter().enumerate() {
+        let h = &hyps[i];
+        let clause: Vec<String> = h.clause.iter().map(Lin::show).collect();
+        let clause = if clause.is_empty() {
+            "false".to_string()
+        } else {
+            clause.join(" or ")
+        };
+        block.push_str(&format!(
+            "  {} h{} {clause}  ; {}\n",
+            if h.goal { "goal" } else { "hyp" },
+            n + 1,
+            h.why
+        ));
+        if !h.goal && !whys.contains(&h.why.as_str()) {
+            whys.push(&h.why);
+        }
+    }
+    decide::write_proof(&proof, "  ", &mut block);
+    let (leaves, steps) = decide::size(&proof);
+    let from = match whys.len() {
+        0 => "arithmetic alone".to_string(),
+        1..=4 => whys.join(", "),
+        n => format!("{}, and {} more", whys[..4].join(", "), n - 4),
+    };
+    let reason = format!(
+        "by the decision procedure ({leaves} case{}, {steps} step{}), from {from}",
+        if leaves == 1 { "" } else { "s" },
+        if steps == 1 { "" } else { "s" },
+    );
+    (reason, block)
+}

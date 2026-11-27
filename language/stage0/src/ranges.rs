@@ -79,6 +79,7 @@ use crate::units::show;
 
 mod congruence;
 mod relations;
+mod solve;
 
 /// The "array" `argument_count()` is the length of, in relational bounds.
 const ARGUMENTS: usize = usize::MAX;
@@ -429,6 +430,8 @@ struct FieldSig {
 
 #[derive(Debug, Clone)]
 struct GVar {
+    /// A constant: the same wherever it is read.
+    is_const: bool,
     whole: bool,
     iv: Option<Iv>,
     dims: Vec<Option<i128>>,
@@ -470,6 +473,9 @@ struct Globals {
     /// Each whole-number parameter's congruence from every call
     /// (`congruence.rs`), by function, then parameter.
     param_congs: HashMap<String, Vec<Option<congruence::Cong>>>,
+    /// The length of each function's array result, where every `return`
+    /// gives a local of one declared length (or a call of such a function).
+    result_lens: HashMap<String, i128>,
 }
 
 /// One side of a relation every call passes a function.
@@ -484,6 +490,11 @@ enum PTerm {
 }
 
 impl Globals {
+    /// A module-level variable (not a constant): a call may change it.
+    fn mutable(&self, norm: &str) -> bool {
+        self.vars.get(norm).is_some_and(|v| !v.is_const)
+    }
+
     fn field(&self, record: Option<&str>, field: &str) -> Option<&FieldSig> {
         if let Some(r) = record.and_then(|r| self.records.get(r)) {
             if let Some(f) = r.get(field) {
@@ -642,6 +653,9 @@ pub struct ContractEntry {
     pub proof: Option<String>,
     /// Why it couldn't be shown, in plain words.
     pub why: String,
+    /// Shown by the decision procedure (`solve.rs`): its atoms,
+    /// hypotheses, and proof, for the certificate (`lane proof`).
+    pub certificate: Option<String>,
 }
 
 impl Report {
@@ -975,6 +989,7 @@ impl Fact<'_> {
                 },
             ) => ctx == c && var == v && rel == r && std::ptr::eq(*bound, *b) && shift == s,
             (Bound::Lin(a), Bound::Lin(b)) => Rc::ptr_eq(a, b),
+            (Bound::Cond(a, p, _), Bound::Cond(b, q, _)) => std::ptr::eq(*a, *b) && p == q,
             _ => false,
         };
         bound && self.subject == other.subject && self.rel == other.rel && self.stale == other.stale
@@ -1001,6 +1016,11 @@ enum Bound<'p> {
     /// `Subject::Rel`), used only by the relational rules
     /// (`relations.rs`).
     Lin(Rc<relations::Relation>),
+    /// A condition known to hold (`true`) or not (`false`) here, as
+    /// written, with the variables it reads (subject `Subject::Rel`): what
+    /// the facts above can't hold (`or`, `!=`, a flag, a call, a field),
+    /// read only by the decision procedure (`solve.rs`, prover phase 3).
+    Cond(&'p Expr, bool, Rc<[usize]>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -1532,15 +1552,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 op: UnOp::Not,
                 operand,
             } => self.facts_of(operand, !positive, out),
+            ExprKind::Binary {
+                op: BinOp::And | BinOp::Or,
+                ..
+            } => self.cond_fact(cond, positive, out),
             ExprKind::Binary { op, lhs, rhs } => {
-                let Some(rel) = Rel::of(*op) else { return };
-                let rel = if positive {
-                    rel
-                } else {
-                    match rel.negate() {
-                        Some(r) => r,
-                        None => return,
-                    }
+                let rel =
+                    Rel::of(*op).and_then(|rel| if positive { Some(rel) } else { rel.negate() });
+                let Some(rel) = rel else {
+                    // `!=`, or `==` denied: for the decision procedure.
+                    self.cond_fact(cond, positive, out);
+                    return;
                 };
                 let before = out.len();
                 if let Some(s) = self.subject(lhs) {
@@ -1572,13 +1594,41 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                 }
                 // Anything else linear in terms (`first + 2 + 1 < length`)
-                // is a relation (`relations.rs`).
+                // is a relation (`relations.rs`); and what isn't, a
+                // condition for the decision procedure (a call, a field, a
+                // product, a character).
                 if out.len() == before {
                     self.cond_relations(lhs, rhs, rel, out);
+                    self.cond_fact(cond, positive, out);
                 }
             }
-            _ => {}
+            // A flag: a name, a field, a call, an element, `is null`.
+            _ => self.cond_fact(cond, positive, out),
         }
+    }
+
+    /// The condition `cond` (or its denial) as written, for the decision
+    /// procedure (`solve.rs`), when every name it reads is a local or a
+    /// constant: it ends when any of those locals is stored.
+    fn cond_fact(&self, cond: &'p Expr, positive: bool, out: &mut Vec<Fact<'p>>) {
+        let mut vars = Vec::new();
+        let mut known = true;
+        self.each_name(cond, &mut |n: &Name| match self.var_of(n) {
+            Some(v) => vars.push(v),
+            None if self.g.mutable(&n.norm) => known = false,
+            None => {}
+        });
+        if !known {
+            return;
+        }
+        vars.sort_unstable();
+        vars.dedup();
+        out.push(Fact {
+            subject: Subject::Rel,
+            rel: Rel::Le,
+            bound: Bound::Cond(cond, positive, vars.into()),
+            stale: false,
+        });
     }
 
     /// `x + k`, `k + x`, or `x - k`, with `x` a subject and `k` constant:
@@ -1696,6 +1746,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
             Subject::Rel => match &f.bound {
                 Bound::Lin(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
+                Bound::Cond(_, _, vars) => vars.iter().any(|&w| stored(w)),
                 _ => false,
             },
         });
@@ -2669,7 +2720,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 bound,
                 shift,
             } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound, *shift)),
-            Bound::Lin(_) => Iv::full(),
+            Bound::Lin(_) | Bound::Cond(..) => Iv::full(),
         }
     }
 
@@ -2960,6 +3011,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 Iv::new(0, crate::process::CHUNK as i128)
             }
             ExprKind::Holes { cap: Some(c), .. } => Iv::point(*c as i128),
+            ExprKind::Call { callee, .. } if self.g.result_lens.contains_key(&callee.norm) => {
+                Iv::point(self.g.result_lens[&callee.norm])
+            }
             ExprKind::Name(_)
             | ExprKind::Index { .. }
             | ExprKind::Field { .. }
@@ -3045,7 +3099,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let (b, shift) = match &f.bound {
                     Bound::Expr(b) => (*b, 0),
                     Bound::Shifted(b, k) => (*b, *k),
-                    Bound::Induction { .. } | Bound::Lin(_) => continue,
+                    Bound::Induction { .. } | Bound::Lin(_) | Bound::Cond(..) => continue,
                 };
                 let less = match f.rel {
                     Rel::Lt => 1,
@@ -4243,9 +4297,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                 .get(callee)
                 .map_or(callee.clone(), |f| f.text.clone());
             for c in requires {
-                let (proof, why) = match self.holds(c, &sub, facts) {
-                    Ok(p) => (Some(p), String::new()),
-                    Err(w) => (None, w),
+                let (proof, why, certificate) = match self.holds(c, &sub, facts) {
+                    Ok(p) => (Some(p), String::new(), None),
+                    // What the fixed rules leave open, the decision
+                    // procedure may show (prover phase 3).
+                    Err(w) => match self.decide_line(c, &sub, facts, true) {
+                        Ok((p, cert)) => (Some(p), String::new(), Some(cert)),
+                        Err(v) => (None, format!("{w}; {v}"), None),
+                    },
                 };
                 report.contracts.push(ContractEntry {
                     span: *span,
@@ -4254,6 +4313,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     text: shown(c),
                     proof,
                     why,
+                    certificate,
                 });
             }
         }
@@ -4264,12 +4324,24 @@ impl<'p, 'g> Fa<'p, 'g> {
             .map_or(self.title.clone(), |(_, n)| n.to_string());
         for c in ensures {
             let mut verdict: Result<Vec<String>, String> = Ok(Vec::new());
+            let mut certs: Vec<String> = Vec::new();
             for (v, facts) in &self.returns {
                 let mut sub: HashMap<String, &Expr> = HashMap::new();
                 if let Some(r) = result {
                     sub.insert(r.clone(), *v);
                 }
-                verdict = match (verdict, self.holds(c, &sub, facts)) {
+                // The fixed rules first, then the decision procedure
+                // (prover phase 3).
+                let here = self.holds(c, &sub, facts).or_else(|w| {
+                    match self.decide_line(c, &sub, facts, false) {
+                        Ok((p, cert)) => {
+                            certs.push(cert);
+                            Ok(p)
+                        }
+                        Err(v) => Err(format!("{w}; {v}")),
+                    }
+                });
+                verdict = match (verdict, here) {
                     (Ok(mut all), Ok(p)) => {
                         if !all.contains(&p) {
                             all.push(p);
@@ -4292,6 +4364,12 @@ impl<'p, 'g> Fa<'p, 'g> {
                 kind: ContractKind::Ensures,
                 function: fname.clone(),
                 text: shown(c),
+                certificate: (proof.is_some() && !certs.is_empty()).then(|| {
+                    certs.join(
+                        "  ; at the next `return`
+",
+                    )
+                }),
                 proof,
                 why,
             });
@@ -4335,6 +4413,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 text: format!("{} >= 0", shown(m)),
                 proof,
                 why,
+                certificate: None,
             });
         }
         for (callee, args, facts, span) in &self.rec_calls {
@@ -4401,6 +4480,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 text,
                 proof,
                 why,
+                certificate: None,
             });
         }
     }
@@ -5542,6 +5622,58 @@ impl Validator<'_> {
     }
 }
 
+/// The length of the array `f` returns, when every `return` gives a local
+/// declared with one constant length, or a call of a function in `known`
+/// of that length.
+fn result_len(
+    f: &Function,
+    consts: &HashMap<String, i128>,
+    known: &HashMap<String, i128>,
+) -> Option<i128> {
+    fn visit(
+        b: &Block,
+        lens: &mut HashMap<String, Option<i128>>,
+        consts: &HashMap<String, i128>,
+        known: &HashMap<String, i128>,
+        out: &mut Vec<Option<i128>>,
+    ) {
+        for s in &b.stmts {
+            match &s.kind {
+                StmtKind::Decl(d) => {
+                    let n = d
+                        .dims
+                        .first()
+                        .and_then(|x| fold(x, &|n: &Name| consts.get(&n.norm).copied()));
+                    lens.insert(d.name.norm.clone(), n);
+                }
+                StmtKind::Return { value: Some(e), .. } => out.push(match &e.kind {
+                    ExprKind::Name(n) => lens.get(&n.norm).copied().flatten(),
+                    ExprKind::Call { callee, .. } => known.get(&callee.norm).copied(),
+                    _ => None,
+                }),
+                StmtKind::Context { arms, default, .. } => {
+                    for a in arms {
+                        visit(&a.body, lens, consts, known, out);
+                    }
+                    if let Some(d) = default {
+                        visit(d, lens, consts, known, out);
+                    }
+                }
+                StmtKind::On { branches, .. } => {
+                    for br in branches {
+                        visit(&br.body, lens, consts, known, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(&f.body, &mut HashMap::new(), consts, known, &mut out);
+    let first = (*out.first()?)?;
+    out.iter().all(|&n| n == Some(first)).then_some(first)
+}
+
 fn returns_aggregate(f: &Function, array_fns: &HashSet<String>) -> bool {
     if is_coll(&f.name.norm) {
         return true;
@@ -5705,6 +5837,7 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                 gvars.insert(
                     d.name.norm.clone(),
                     GVar {
+                        is_const: d.is_const,
                         whole: holds_whole(&d.name.norm),
                         iv,
                         dims: d
@@ -5790,6 +5923,23 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     let quiet = quiet || !v.diags.is_empty();
     diags.append(&mut v.diags);
     g.records = records;
+    // The lengths of array results, to a fixed point (a function returning
+    // another's result).
+    loop {
+        let before = g.result_lens.len();
+        for item in &all {
+            if let Item::Function(f) = item {
+                if array_fns.contains(&f.name.norm) && !g.result_lens.contains_key(&f.name.norm) {
+                    if let Some(n) = result_len(f, &g.consts, &g.result_lens) {
+                        g.result_lens.insert(f.name.norm.clone(), n);
+                    }
+                }
+            }
+        }
+        if g.result_lens.len() == before {
+            break;
+        }
+    }
     g.fns = fns;
     g.vars = gvars;
     g.cycles = crate::recursion::of_program(program);
@@ -6050,6 +6200,7 @@ fn cycle_depths(
             text: format!("recursion <= {} ({})", shown(line), names.join(", ")),
             proof,
             why,
+            certificate: None,
         });
     }
 }
