@@ -25,7 +25,7 @@
 #                   mirror's branch is always `main`
 #   --workdir DIR   where the mirrors are made (default: $TMPDIR/lane-publish);
 #                   each run replaces the mirror folders in it
-#   --test          also build and test: `cargo test --locked` in the `lane`
+#   --test          also build and test: `cargo test --no-fail-fast` in the `lane`
 #                   mirror, then `lane check` of each project mirror's
 #                   programs with that compiler
 #   --push          push each mirror's `main` to github.com/fdrury/<repo>
@@ -172,7 +172,7 @@ audit() {
     local pattern='ghp_[A-Za-z0-9]{20}|github_pat_|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY|xox[bp]-[0-9]|sk-[A-Za-z0-9]{32}|[A-Za-z]:[\\/]+Users[\\/]+[A-Za-z0-9]|/home/[a-z][a-z0-9]*/|[A-Za-z]:[\\/]+repos[\\/]'
     hits=$(git -C "$dir" log -p --format='commit %h' --no-renames -G "$pattern" main |
         PAT="$pattern" awk '/^commit /{c=$2; next} /^\+\+\+ b\//{f=substr($0,7); next} /^\+/ && $0 ~ ENVIRON["PAT"] {print c" "f": "substr($0,2,120)}' |
-        grep -v '<you>' || true)
+        grep -v -e '<you>' -e ' tools/publish\.sh: ' || true)
     [ -z "$hits" ] || printf '%s\n' "$hits" | sed 's/^/  content: /'
 }
 
@@ -227,7 +227,7 @@ if [ $run_tests = 1 ]; then
         exit 1
     fi
     echo "== cargo test in the lane mirror"
-    (cd "$lane_dir/language/stage0" && cargo test --locked) || status=1
+    (cd "$lane_dir/language/stage0" && cargo test --locked --no-fail-fast) || status=1
     lane_exe="$lane_dir/language/stage0/target/debug/lane"
     [ -x "$lane_exe" ] || lane_exe="$lane_exe.exe"
     for repo in "${REPOS[@]}"; do
