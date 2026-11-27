@@ -1371,12 +1371,17 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A precondition not shown at a call",
         "At each call, the ranges (design notes 5.2a) try to show that the callee's \
       `-- requires` holds, with the arguments put in for the parameters and what is known \
-      at the call: declared ranges, constants, conditions and guards before it, and array \
-      sizes. A development build keeps the run-time check (L1013), and `lane ranges` \
-      lists the calls it couldn't show; a proven build refuses the call (R115). SPARK \
-      likewise proves every precondition at its call, and Frama-C's WP turns each into a \
-      goal at the call site. Fix: guard the call (`leave context_x if n > LIMIT;`), narrow \
-      the argument's declared range, or pass an array of a declared size.",
+      at the call: declared ranges, constants, conditions and guards before it, array \
+      sizes, and the relations between values; what those fixed rules leave open goes to \
+      the decision procedure (prover phase 3), which reads the conditions, calls, fields, \
+      and choices known there and the callees' `-- ensures`. A call it can't show is an \
+      error in every build (LN-601), and `lane ranges` says why. A development build \
+      still checks the line when the callee runs (L1013; R110: a proof changes no code). \
+      SPARK likewise proves every precondition at its call, but only when asked to prove; \
+      Ada and Eiffel check it when the program runs. Fix: guard the call (`leave \
+      context_x if n > LIMIT;`), narrow the argument's declared range, pass an array of a \
+      declared size, or write what the caller needs as its own `-- requires`, so its \
+      callers show it in turn.",
     ),
     (
         "L0910",

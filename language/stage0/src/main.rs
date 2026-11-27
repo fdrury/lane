@@ -1567,10 +1567,15 @@ procedure scan(void) {
     #[test]
     fn arms_flags_and_contracts() {
         let src = ARMS_FLAGS_AND_CONTRACTS;
+        // A precondition not shown is an error (LN-601); with the error
+        // off, the run-time check a development build keeps still fires.
+        assert!(codes(src).contains(&"L0909"));
+        crate::ranges::allow_unshown_here(true);
         let mut out = Vec::new();
         let result = super::run_source(src, "main", std::path::PathBuf::from("."), &mut out);
         assert_eq!(String::from_utf8(out).unwrap(), "-1\ntrue\n4\n");
         let codes: Vec<_> = result.unwrap_err().iter().map(|d| d.code).collect();
+        crate::ranges::allow_unshown_here(false);
         assert_eq!(codes, vec!["L1013"]);
     }
 
@@ -1869,8 +1874,14 @@ procedure main(void) {
     #[test]
     fn array_parameters_any_length_or_exact() {
         let src = ARRAY_PARAMETERS;
-        // Any length works; a required size is a precondition.
-        assert_eq!(run(src).unwrap_err(), vec!["L1013"]);
+        // Any length works; a required size is a precondition, refused
+        // where the call can't show it (LN-601), and checked when the
+        // callee runs.
+        assert!(codes(src).contains(&"L0909"));
+        crate::ranges::allow_unshown_here(true);
+        let ran = run(src).unwrap_err();
+        crate::ranges::allow_unshown_here(false);
+        assert_eq!(ran, vec!["L1013"]);
         let exact =
             "function f__count_i(values__count_i[3]) range -1_000_000_000 to 1_000_000_000 {
     return values__count_i[first];

@@ -458,7 +458,13 @@ fn a_frame_of_another_length_stops_at_the_call() {
 }}
 "
     );
+    // The frame's length is a precondition the call can't show (LN-601);
+    // with that error off, the run-time check still stops it.
+    let (_, refused) = run_shown(&types(), &src, "main", ".".into());
+    assert_eq!(refused.unwrap_err()[0].code, "L0909");
+    crate::ranges::allow_unshown_here(true);
     let (_, r) = run_shown(&types(), &src, "main", ".".into());
+    crate::ranges::allow_unshown_here(false);
     let d = r.unwrap_err();
     assert_eq!(d.len(), 1, "{d:?}");
     assert_eq!(d[0].code, "L1013");

@@ -14,7 +14,11 @@ fn run(src: &str) -> Result<String, Vec<&'static str>> {
 
 /// The ranges' verdicts on the contracts of `src`: (kind, line, shown).
 fn contracts(src: &str) -> Vec<(&'static str, u32, bool)> {
+    // A call not shown is an error (L0909, LN-601); the verdicts are
+    // what these tests read.
+    crate::ranges::allow_unshown_here(true);
     let (program, diags) = crate::front_end(src);
+    crate::ranges::allow_unshown_here(false);
     assert!(
         diags
             .iter()
@@ -92,12 +96,15 @@ fn requires_is_shown_at_each_call_by_the_ranges() {
             ("requires", 16, false),
         ]
     );
-    // A development build checks the call the ranges couldn't show.
+    // Every build refuses the call nothing shows (L0909, LN-601).
+    assert_eq!(run(CALLS), Err(vec!["L0909"]));
+    // With that error off, a development build still checks the line when
+    // the callee runs (R110); a proven build proves the postcondition, so
+    // no L0917.
+    crate::ranges::allow_unshown_here(true);
     assert_eq!(run(CALLS), Err(vec!["L1013"]));
-    // A proven build refuses it at the call (L0909); the postcondition is
-    // proved, so no L0917.
     let codes = proven_codes(CALLS);
-    assert!(codes.contains(&"L0909"), "{codes:?}");
+    crate::ranges::allow_unshown_here(false);
     assert!(!codes.contains(&"L0917"), "{codes:?}");
 }
 

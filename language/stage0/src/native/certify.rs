@@ -313,8 +313,8 @@ pub fn reached<'p>(program: &'p Program, entry: &str) -> Vec<&'p Function> {
 }
 
 /// The proof lines a proven build must prove and stage 0 can't yet, as
-/// errors (LN-552): each `-- requires` not shown at a call (L0909), each
-/// `-- ensures` not shown at every `return`, and every loop's and
+/// errors (LN-552): each `-- ensures` not shown at every `return`, and
+/// every loop's and
 /// variable's line (L0917); and each public routine of a module with no
 /// `-- derives` line (L0916, LN-544). Only for the routines the build
 /// compiles.
@@ -333,15 +333,8 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
             continue;
         }
         out.push(match c.kind {
-            ContractKind::Requires => Diagnostic::error(
-                "L0909",
-                c.span,
-                format!(
-                    "the precondition `{}` of `{}` isn't shown at this call: {}",
-                    c.text, c.function, c.why
-                ),
-            )
-            .with_help("guard the call, narrow the arguments' declared ranges, or pass arrays of declared sizes, so the ranges show it (R115)"),
+            // An error in every build already (L0909, LN-601).
+            ContractKind::Requires => continue,
             // A loop's measure: below, with the loop's other lines.
             ContractKind::Decreases => continue,
             ContractKind::Ensures => Diagnostic::error(

@@ -826,6 +826,19 @@ pub fn set_audit_here(on: bool) {
     AUDIT_HERE.with(|a| a.set(on));
 }
 
+thread_local! {
+    /// A precondition not shown is no error on this thread (a test's).
+    static UNSHOWN_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Let a precondition not shown at its call compile, on this thread only:
+/// for the tests of the run-time check a development build keeps (L1013,
+/// R110), which every other build makes unreachable by L0909 (LN-601).
+#[cfg(test)]
+pub fn allow_unshown_here(on: bool) {
+    UNSHOWN_HERE.with(|a| a.set(on));
+}
+
 /// A check the ranges proved never fails, failing when audited (L1090):
 /// a bug in the analysis.
 pub fn audit_error(kind: &str, proof: &str, failed: &Diagnostic) -> Diagnostic {
@@ -5191,7 +5204,28 @@ impl<'p, 'g> Fa<'p, 'g> {
         let past = self.decide_views(report);
         self.diags.extend(past);
         self.decide_proofs(report);
+        let before = report.contracts.len();
         self.decide_contracts(report);
+        // A precondition not shown at its call is an error in every build
+        // (LN-601, owner 2026-11-27): the caller guards the call, or states
+        // what it needs in its own `-- requires`.
+        if !self.quiet && !UNSHOWN_HERE.with(|a| a.get()) {
+            for c in &report.contracts[before..] {
+                if c.kind == ContractKind::Requires && c.proof.is_none() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0909",
+                            c.span,
+                            format!(
+                                "the precondition `{}` of `{}` isn't shown at this call: {}",
+                                c.text, c.function, c.why
+                            ),
+                        )
+                        .with_help("guard the call (`leave context_x if n > LIMIT;`), narrow the arguments' declared ranges, pass arrays of declared sizes, or write what the caller needs as its own `-- requires`, so the ranges or the decision procedure show it (LN-601)"),
+                    );
+                }
+            }
+        }
         self.decide_recursion(report);
         self.decide_loops(report);
         self.proving.set(false);

@@ -259,6 +259,9 @@ fn fails(name: &str, src: &str, files: &[(&str, &[u8])], code: &str, line: u32) 
 
 #[test]
 fn stage0_test_programs_match_the_vm() {
+    // Some programs call with a precondition that fails when they run, to
+    // test that check: L0909 off for them (LN-601).
+    crate::ranges::allow_unshown_here(true);
     ok(
         "contexts",
         shared::CONTEXTS_GUARDS_AND_CALLS,
@@ -1336,6 +1339,9 @@ fn records_of_every_shape_match_the_vm() {
 /// Run-time errors inside records and nullable values.
 #[test]
 fn record_errors_match_the_vm() {
+    // The contract below fails when it runs, to test that check (L0909
+    // off, LN-601).
+    crate::ranges::allow_unshown_here(true);
     let wheel = shared::main_with(
         "    constant PAST_HISTORY__COUNT_I := 3;
     variable my__car := Car {

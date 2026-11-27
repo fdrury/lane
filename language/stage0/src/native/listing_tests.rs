@@ -173,6 +173,9 @@ fn render(out: &Output, ranges: &crate::ranges::Report, json: bool) -> String {
 
 #[test]
 fn listings_match_the_code_section_on_both_targets() {
+    // The programs include calls whose precondition fails when they run,
+    // to test that check (L0909 off, LN-601).
+    crate::ranges::allow_unshown_here(true);
     let (mut checked, mut days) = (0, 0);
     for (name, src, recipes, entry) in programs() {
         for &target in ALL {
@@ -227,6 +230,7 @@ fn listings_match_the_code_section_on_both_targets() {
 
 #[test]
 fn listings_are_deterministic() {
+    crate::ranges::allow_unshown_here(true);
     for (name, src, recipes, entry) in programs() {
         for &target in ALL {
             let (a, ra) = build(&src, &recipes, entry, target);
