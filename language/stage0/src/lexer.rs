@@ -73,7 +73,7 @@ pub enum Kw {
     // An outside encoding of a choice (R80, R122, provisional):
     // `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
     Encoding,
-    // Bits a record's bit encoding leaves unused (LN-278): `reserved :=
+    // Bits a record's bit encoding leaves unused (LN-278): `unused :=
     // bits[first + 15 for all],`, written 0 and ignored when read.
     Unused,
     // Reserved for constructs not yet implemented in stage 0.
@@ -257,7 +257,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // provisional): `encoding exit_code of Head_Status {
     // SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`.
     current("encoding", KeywordKind::Declaration, Kw::Encoding),
-    // Unused bits in a record's bit encoding (LN-278): `reserved :=
+    // Unused bits in a record's bit encoding (LN-278): `unused :=
     // bits[first + 15 for all],`.
     current("unused", KeywordKind::Declaration, Kw::Unused),
     // Reserved, but the construct is not implemented in stage 0 yet.
