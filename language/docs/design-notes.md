@@ -3251,7 +3251,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   table keyed by node (4.8), which the range checker and the lowering
   to the Lane IR read; the typing rules of the operators, storing, and
   the built-ins are pure functions (`types.rs`), tested against the VM's
-  operators.
+  operators. Before any of it, `bitpack.rs` checks records' bit
+  encodings and writes each `encoded` and `decoded` call as an ordinary
+  Lane function (5.9), which everything after checks as the program's
+  own code.
 - **Lane IR (13.11) and VM (the reference engine):** the program is
   lowered once to one typed, linear IR that every engine consumes: the
   VM runs it, native code compiles it, Taster adds its probes to it, and
