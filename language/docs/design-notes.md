@@ -105,7 +105,7 @@ meaning.
 | R2 | Base (primitive) types such as `int` or `bool` cannot be used directly. Every value has a domain type. | Decided |
 | R3 | A value's unit is encoded in its name, after `__` (R29). | Decided; implemented (units checked, 4.3) |
 | R4 | Arithmetic between types must be declared (e.g. `distance / duration gives speed`). Undeclared operations are compile errors, and declarations are themselves checked for dimensional consistency. | Decided; dimensions checked in stage 0 (4.3), declared operations and quantity kinds not yet (LN-070) |
-| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (2^27, L0871) when checking (`limits.rs`, 13.7) |
+| R5 | All memory is statically allocated. No heap. No recursion (direct or indirect). | Decided; implemented (recursion check); stage 0 bounds what a program may nest (256 levels, L0120, a chain of one operator being one level), how many operators deep an expression is (10,000, L0121), array dimensions (8, L0870), and elements (the target's memory at 8 bytes each, 2^27 by default, L0871) when checking (`limits.rs`, 13.7); the bakery's `limits` block and the target's `memory__mebibytes` change them (13.2, LN-525) |
 | R6 | Retired, see R7. | Retired |
 | R7 | **Restartable contexts** replace loops and blocks. A named context runs top to bottom. Every path through it ends in `leave`, `restart`, or `return`. Iteration happens only through an explicit `restart`. | Decided; implemented |
 | R8 | Every context is named. Every `leave` and `restart` names its target, which may be any enclosing context. | Decided; implemented |
@@ -126,7 +126,7 @@ meaning.
 | R23 | No bit packing in the first version. | Deferred |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0 for `local` modules, on every engine and natively (L0840-L0849); pinned `lib` libraries not yet (LN-140) |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -145,7 +145,7 @@ meaning.
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
 | R43 | Modules have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures; an importer lists the constants by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, and shared constants implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
-| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented |
+| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's start (13.2, LN-527), and `--start` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is open (LN-009) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
@@ -219,7 +219,7 @@ meaning.
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
-| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
+| R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0881): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
 | R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
@@ -1597,16 +1597,19 @@ calls (L0626), the same on the VM and natively.
 
 ### 7.5 Entry points (R45)
 
-There is no `main`. The bakery names each program's entry procedure;
-libraries have none. Embedded programs' entry points are declared tasks
-and interrupt handlers. Stage 0: `lane run file.lane --start solve`. A
-start may give the program's status (R122, 13.10). Until the bakery names
-each start, a project that builds many programs names each start after
-its program, with the program's status as its result (`procedure
-head__head_status(void)` in `head.lane`), so a script derives the start
-from the program's name (LN-260); a start that can't fail gives its one
-status too (`true__true_status`), rather than a differently named
-`procedure true(void)`.
+There is no `main`. The bakery names each program's entry procedure
+(`program head {` with `start: head__head_status,`, 13.2, LN-527);
+packages have none. Embedded programs' entry points are declared tasks
+and interrupt handlers (not built, LN-663). `lane run head.lane` starts
+where the bakery says; `--start solve` chooses another, and runs a file
+the bakery doesn't name. A start may give the program's status (R122,
+13.10). A project that builds many programs names each start after its
+program, with the program's status as its result (`procedure
+head__head_status(void)` in `head.lane`, LN-260); a start that can't
+fail gives its one status too (`true__true_status`), rather than a
+differently named `procedure true(void)`. A file with two starts
+(`test.lane`'s `test` and `[`) has one program block; the second start
+is still chosen with `--start` (LN-665).
 
 ---
 
@@ -2185,8 +2188,9 @@ constant LABEL__TEXT := "volts";
     spaces are not data); and a float (`_f`) as its exact decimal value
     (5.1, LN-626), since showing it exactly rounds nothing. These are the
     only defaults (LN-253). A byte, a `_q` or `_r` number, a bit pattern,
-    a flag, a choice, and a record need a format, which will be declared in the bakery (LN-237,
-    whose syntax is being redesigned, LN-249); until then each is L0860,
+    a flag, a choice, and a record need a format, declared in the bakery
+    (`format money {`, LN-237, 13.2) and named in the hole (`{x:money}`,
+    LN-484), which is not built yet (LN-660); until then each is L0860,
     which says so. Flags and choices could have had a default (`true`,
     the member's name), but a flag's `true` rarely says what it means to
     a reader of the output, and a choice member's name is a source
@@ -2740,14 +2744,154 @@ interference need abstract cache models or measurement.
 
 - A project is a folder with a bakery (manifest) at its root, plus its
   `.recipe` files. `lane build` derives the module graph from explicit
-  imports. **Stage 0:** the bakery is a file named `lane.bakery`, found
-  by searching upward from the program's folder; for now its presence
-  only marks the project root, and it holds nothing but comments (L0841).
-  Pinned libraries, targets, and variants come later.
+  imports. The bakery is a file named `lane.bakery`, found by searching
+  upward from the program's folder. An empty bakery, or one of only
+  comments, is valid: every key has a default (zero configuration).
 - No build scripts and no code execution at build time. Builds are
   reproducible bit for bit, and input hashes feed the DO-178C
   configuration index.
-- Declarative escape hatches:
+- **Syntax (LN-520, implemented in stage 0, `bakery.rs`).** Blocks of
+  `key: value` pairs, read by Lane's own lexer: a block is its kind, its
+  name (none for `limits` and `lints`), and its pairs, one per line, each
+  with a comma, the closing `}` on its own line (L0603). A value is text
+  in quotes, a whole number, `true` or `false`, or a name. There are no
+  expressions and no constants, so the bakery holds data and can't
+  become a build script. A misspelt kind or key names the nearest
+  (L0880); each value is checked against its key (L0881). The grammar is
+  `grammar.md` 5.
+
+  ```
+  // lane.bakery: the root of flight_log.
+
+  project flight_log {
+      version: "1.4.0",
+      lane: "0.0.1",
+  }
+
+  // Great-circle distances.
+  dependency geodesy {
+      version: "2.1.0",
+      sha256: "5c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e48",
+      url: "file:../geodesy",
+  }
+
+  // Kept to compare with results certified on 1.9.3 (LN-470).
+  dependency geodesy_1_9 {
+      copy_of: geodesy,
+      version: "1.9.3",
+      sha256: "0e3b7712fa58c9d10e3b7712fa58c9d10e3b7712fa58c9d10e3b7712fa58c9d1",
+      directory: "vendor/geodesy_1_9",
+  }
+
+  format money {
+      base: 10,
+      places: 2,
+      grouped: true,
+  }
+
+  // A Linux server: an x86-64 processor, Linux, and ELF files.
+  target server {
+      system: "linux-x86-64",
+      memory__mebibytes: 1024,
+      stack__kibibytes: 8192,
+  }
+
+  program tools::compare_routes {
+      start: compare_routes__compare_status,
+  }
+
+  limits {
+      nesting: 64,
+      dimensions: 3,
+  }
+
+  lints {
+      cyclomatic: 10,
+  }
+  ```
+
+  Compared: Cargo and Alire write TOML, npm JSON (no comments, every key
+  quoted), Go `go.mod` with a tiny grammar of its own, and Zig
+  `build.zig.zon`, a subset of Zig read by Zig's own parser. Lane takes
+  Zig's one lexer for code and manifest and Go's one shape for
+  everything, and keeps Lane's layout rules.
+- **`project`** names the project, its `version` (three whole numbers,
+  what a dependency on it pins), and `lane`, the exact Lane version it
+  is built with (LN-523). Another Lane warns in a development build and
+  is refused in a proven one (L0885). Go's `go` line, Cargo's
+  `rust-version`, and Zig's `minimum_zig_version` are minimums; Lane's is
+  exact, for the configuration index.
+- **`dependency`** pins another project by its full, exact `version` and
+  its `sha256` (R119, LN-521, LN-522). Its files are copied into this
+  project and kept under version control: `dependencies/<name>/` unless
+  `directory` says otherwise. **`lane fetch`** is the only step that reads
+  from outside the project: it copies each dependency from its `url` (a
+  folder, or a `file:` URL, relative to the root; over the network is not
+  built yet, LN-661) and writes each hash into the bakery. Every build
+  reads the copy, never the network, and checks that its bakery names the
+  package and version pinned here (L0882) and that its files hash to the
+  pinned hash (L0883). The hash is SHA-256 over the files in the order of
+  their paths: each file's path, a zero byte, its length in 8 bytes, and
+  its contents, leaving out names that start with `.`, with line ends
+  hashed as line feeds so Windows and Linux checkouts agree. There is no
+  lock file. Compared: `go mod vendor` and `cargo vendor` copy
+  dependencies into the project, and keep hashes in `go.sum` and
+  `.cargo-checksum.json`; Zig keeps the hash in the manifest, as Lane
+  does, and `zig fetch --save` writes it.
+- **One version of each package (LN-470).** A build is flat: every
+  dependency of a dependency is pinned in the root bakery too, by the
+  name its dependent uses, at the same version; two versions of one
+  package are refused with both requirements named (L0847, 13.3). A
+  second copy has `copy_of`, the package it copies, and a name and
+  folder of its own; it may be edited, so its hash is its own.
+- **`format`** declares a named format (LN-236, LN-237): `unit`, `base`
+  (2, 8, 10, or 16), `places` (base 10 only), `rounding` (R25's five:
+  `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`,
+  `nearest_even`), `grouped`, `signed`, `width`, `align` (`left`,
+  `right`, `zeros`, with a `width`), and `labelled` (with a `unit`). A
+  project's formats apply only to its own packages; a dependency's holes
+  use its own bakery's (LN-526). Stage 0 reads and checks them; a hole
+  that names one (`{x:money}`, LN-484) is not built yet (LN-660).
+- **`target`** names a `system` (`windows-x86-64`, `linux-x86-64`), its
+  static `memory__mebibytes` (1024 by default, at most 1536, the native
+  back end's largest object), and its `stack__kibibytes` (LN-524,
+  LN-525). `--target server` picks a block by name; `--target
+  linux-x86-64` a system with its defaults; without `--target`, the
+  first block for the system the compiler runs on, or that system's
+  defaults (LN-671). Every array must fit in the target's memory, at 8
+  bytes an element (L0871; LN-667 for records and the whole program), and
+  `lane build` refuses a program whose computed stack doesn't fit
+  (L0886).
+- **Profiles (LN-524):** two only, development (the default) and proven
+  (`--proven`, R115). A profile never changes what a program means, so
+  there is no `profile` block. Cargo and Alire allow named profiles that
+  change compiler switches; Lane has none to change.
+- **`program`** is named by its file's path from the root, with `::`
+  between folders (`program tools::compare_routes` is
+  `tools/compare_routes.lane`, LN-527), and names its `start` (R45).
+  `lane run`, `check --proven`, and `build` start there unless `--start`
+  says otherwise; a block whose file doesn't exist is L0887. Packages
+  have no program block.
+- **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
+  the `operators` in one expression (10,000, up to 100,000), and an
+  array's `dimensions` (8, at most 8), for every file of the build
+  (LN-525, LN-582; L0120, L0121, L0870). The ceilings are what the
+  compiler's own stack holds; more than the defaults is for generated
+  code. A dependency's `limits` are ignored, as Cargo ignores a
+  dependency's profiles.
+- **`lints`** sets the HIS complexity thresholds: `cyclomatic` (10),
+  `statements` (50), `parameters` (5), and `context_depth` (4) (LN-528).
+  Stage 0 reads them; the lint itself is not built yet (LN-662).
+- **Not in the bakery:** recipes (they apply by folder), encodings and
+  commands (recipes), and default formats (a plain `{x}` always means
+  the same). Tasks and interrupts (the concurrency proposal) are not
+  built (LN-663); a `task` block says so.
+- **Migration.** `language/stage0/tools/migrate_bakery.sh` turned the
+  comment-only bakeries into this form: it keeps their comments and adds
+  a `project` block and, for coreutils, a `program` block per tool. The
+  Advent of Code bakery has no program blocks: its folders (`2015`) are
+  not names, and each day has several starts (LN-666).
+- Declarative escape hatches, not built yet:
   - variants, by module substitution at `.liner` boundaries;
   - workspaces;
   - target files (memory map, partitions, timing model).
@@ -2758,7 +2902,7 @@ interference need abstract cache models or measurement.
 ### 13.3 Modules and imports (R26, R43)
 
 ```
-use lib aerolib.atmosphere { density_at, sea_level_pressure };
+use lib geodesy.distance { great_circle__nautical_miles_q };
 use local flight.control.pid { update };
 ```
 - `use` lines come first in a file, before everything else (L0840), so
@@ -2768,10 +2912,20 @@ use local flight.control.pid { update };
   (the body) and `pid.liner` (the spec) from the project root, the
   folder holding the bakery (13.2; none found is L0841, a missing file
   L0842).
-- The bakery pins every package by version and content hash (the word
-  is package, LN-473; the keyword stays `use lib` for now). Stage 0
-  recognizes `use lib` and stops with L0847 until packages can be
-  pinned.
+- `use lib geodesy.distance` reads the module `distance` of the
+  dependency `geodesy`, which the root bakery pins by version and
+  content hash (13.2): `distance.lane` and `distance.liner` in its folder
+  (`dependencies/geodesy/`). The first word is the dependency's name in
+  the bakery, the rest the module's path in it; a name the bakery doesn't
+  pin is L0842. Inside a dependency, `use local` reads from the
+  dependency's own root, and `use lib` names the root bakery's
+  dependencies: a build is flat. A dependency's modules are named
+  `geodesy::distance` in messages and in the merged program. The word is
+  package (LN-473); the keyword stays `use lib` for now.
+- A type or unit that a dependency's signature names comes from the
+  dependency's own recipes, which an importer outside it doesn't read, so
+  importing it is L0849 (LN-664). A dependency's public items use
+  built-in types for now.
 - **One version of each package (LN-470, decided).** A program holds one
   version of a package. When two packages need different versions of a
   third, the build stops and names both requirements; nothing is chosen
@@ -2781,16 +2935,19 @@ use local flight.control.pid { update };
   2. in a pinch, open one of them and change the version it asks for,
      and check that it still builds and passes its tests;
   3. last, vendor a second copy of the third package under another
-     directory of the project and import that copy `as` another name, so
-     its types are visibly different from the first copy's and the two
-     can't be mixed.
+     name (`dependency geodesy_1_9 {` with `copy_of: geodesy,` and its
+     own `directory`), and import that copy by its own name (`use lib
+     geodesy_1_9.distance`), so its types are visibly different from the
+     first copy's and the two can't be mixed.
 
+  Stage 0 checks it in the bakery (L0847): every dependency a dependency
+  pins must be pinned in the root bakery by the same name at the same
+  version, and the error names both requirements and these steps.
   Compared: npm installs both versions side by side without saying so;
   Cargo links both and lets their types clash where they meet (`expected
   struct X, found struct X`); Go modules and Maven pick one version for
-  the developer. Lane picks none and hides nothing. Stage 0 can't meet
-  this yet: the bakery pins no package (LN-249), so `use lib` stops at
-  L0847, whose `lane explain` gives these steps.
+  the developer; Alire refuses, as Lane does. Lane picks none and hides
+  nothing.
 - Every imported item is listed: no wildcards (L0840). Each listed item
   must be public, and is imported once (L0843).
 - No cycles (L0844 names the cycle, `a.b -> c.d -> a.b`). Unused imports
@@ -3053,9 +3210,15 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   natively.
 - **Imports and modules** (R26, R43, section 13.3): `lane.bakery` marks
   the project root, recipes apply to their folder and below, `use local`
-  reads a module's `.liner` and `.lane`, each module is checked once on
-  its own, and the program and its modules are merged into one program
-  for the engines and the native back end (`project.rs`; L0840-L0849).
+  reads a module's `.liner` and `.lane`, `use lib` a dependency's, each
+  module is checked once on its own, and the program and its modules are
+  merged into one program for the engines and the native back end
+  (`project.rs`; L0840-L0849).
+- **The bakery** (R34, R48, section 13.2): read by Lane's lexer
+  (`bakery.rs`, L0880, L0881); dependencies' folders, versions, and
+  hashes checked on every build (L0882, L0883, L0847); `lane fetch`
+  (`fetch.rs`) copies from folders and writes the hashes; targets,
+  limits, and program starts feed the build (L0885 to L0887).
 - **Value model:** integers (128-bit), characters, flags, bit patterns,
   nested arrays, records, choice members, collections, and `null`.
   Arrays, records, and collections are shared when copied (`Rc`, copied
@@ -3066,8 +3229,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   column the element of each row (10.4, LN-272).
 
 - **Not yet:** quantity kinds and domain types in
-  recipes, fixed point, `compare`, pinned libraries (`use lib`), and the
-  prover (LN-070, LN-108, LN-008, LN-140, LN-080).
+  recipes, fixed point, `compare`, and the prover (LN-070, LN-108,
+  LN-008, LN-080).
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
@@ -3094,7 +3257,9 @@ Zephyr-in-VS-Code configuration. Proposed principles:
   which target to use for which job, and what happens if you pick wrong.
   It is backed by a beginner's guide in the docs.
 - **The bakery records the target with an explanatory comment**, written
-  by `lane new`'s guided setup, so a project is self-describing.
+  by `lane new`'s guided setup, so a project is self-describing. Stage 0
+  reads `target` blocks (13.2): `--target server` picks one by name, and
+  `--target linux-x86-64` a system with its defaults.
 - **Build, Run, Upload** are single commands (and buttons in the VS Code
   extension, with a status-bar target picker). Upload flashes boards
   directly over common debug probes later.
@@ -3144,7 +3309,7 @@ covers them).
 
 - **The start and its status (decided, LN-197, LN-238, LN-255, R37,
   R122):** a program starts with a procedure with no parameters
-  (`--start` in stage 0, the bakery later, R45). If it gives a result,
+  (the bakery's `program` block, or `--start`, R45). If it gives a result,
   that is the program's status when it ends normally: a member of a
   choice the program declares, saying what each status means, and a
   separate encoding gives each member its exit code (R80), both in a

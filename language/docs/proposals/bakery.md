@@ -1,10 +1,20 @@
 # Proposal: the bakery
 
-Status: **proposal for the owner to iterate on**, 2026-11-26. Nothing
-here is decided or built. It answers LN-249 (one bakery redesign
-session) and LN-473 (one word for module and library). The decisions it
-asks for are at the end. Each has an entry in the
-[findings register](../findings.md), LN-520 to LN-528.
+Status: **decided and built in stage 0** (owner, 2026-11-26). The owner
+chose option C (LN-520) and the recommended answers to LN-521 to LN-528,
+with these changes, so this proposal is kept as the record of the
+comparison: the one word is **package**, not module (LN-473), and the
+keyword stays `use lib`; a program's path is written with `::`
+(`program tools::compare_routes`, LN-527); `lane fetch` copies from a
+`url` in the bakery (LN-521); and there is no `profile` block, since the
+target is chosen with `--target` (LN-524). The bakery as built is
+described in the [design notes](../design-notes.md) 13.2 and its grammar
+in [grammar.md](../grammar.md) 5. What is left: holes that name a format
+(LN-660), fetching over the network (LN-661), the complexity lint
+(LN-662), and tasks and interrupts (LN-663). It answered LN-249 (one
+bakery redesign session) and LN-473 (one word for module and library);
+each decision has an entry in the [findings register](../findings.md),
+LN-520 to LN-528.
 
 The bakery is Lane's build and project file (R48), `lane.bakery`. The
 owner doesn't like its current syntax: the sketches in
