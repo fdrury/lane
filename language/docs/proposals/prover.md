@@ -1,13 +1,19 @@
 # Proposal: the prover
 
-Status: **proposal for the owner to review**, 2026-11-26. Nothing here
-is decided or built. It answers the owner's decisions of 2026-11-26:
-start the prover, with `depends` contracts (LN-016); checked narrowing
-with an outcome, and per-variable predicates, with no `assume` (LN-017,
-LN-018). It is the plan for LN-080 (the prover isn't built) and LN-321
-(certificates and independent re-checking). The decisions it asks for
-are at the end. Each has an entry in the
-[findings register](../findings.md) (LN-540 to LN-553).
+Status: **decided** (owner, 2026-11-26; LN-540 to LN-553, each in the
+[findings register](../findings.md)); **phase 1 built** in stage 0
+(section 6). It answers the owner's decisions of 2026-11-26: start the
+prover, with flow contracts (LN-016); checked narrowing with an
+outcome, and per-variable predicates, with no `assume` (LN-017,
+LN-018). It is the plan for LN-080 (the prover) and LN-321
+(certificates and independent re-checking).
+
+Two decisions changed the proposal, and the text below is written to
+them: the flow contract is SPARK 2005's `-- derives x from (a, b);`,
+with `(void)` for no inputs (LN-543); and the prover itself is to be
+qualified (LN-541, option (c)), so the separate certificate checker of
+section 5 is an interim aid while the prover grows, not the thing
+qualified. The decisions are listed at the end.
 
 It also touches these findings: LN-012 (`-- decreases`), LN-019 and R110
 (the prover never changes the code), LN-032 (room in a collection),
@@ -89,7 +95,7 @@ alone (modular proof, as SPARK does):
 | Recursion depth | `-- recursion <= N;` with `-- decreases e;` | at each recursive call | recursion is refused (R5) |
 | No run-time error | nothing: implied by every operation | at each operation | intervals (5.2a) |
 | A predicate on a value | `-- invariant c;` after a declaration | at every store | not written |
-| Information flow | `-- depends x on (a, b);` | over the whole body | not written |
+| Information flow | `-- derives x from (a, b);` | over the whole body | derived and checked (phase 1) |
 
 **No run-time error, beyond today's intervals.** The same checks as
 today (overflow, division by zero, ranges, indices, views, lengths,
@@ -150,9 +156,9 @@ queue's items in arrival order with rising time stamps). Section 4.7
 gives the syntax. A predicate is proved at every store, as a range is,
 and assumed at every read.
 
-### 1.4 Information flow (`depends`)
+### 1.4 Information flow (`derives`)
 
-A `depends` contract says which inputs a result may be computed from.
+A `derives` contract says which inputs a result may be computed from.
 The prover shows the body uses no other input. "Uses" counts both data
 (the input appears in the value) and control (the input decides a
 condition on the way to the value). SPARK calls these `Depends`
@@ -279,10 +285,11 @@ already has a bound.
 | Dafny | proof | yes | `reads`, `modifies` only | Boogie and Z3 | Dafny, Boogie, Z3 |
 | Ada | run-time checks | yes (checked) | no | none | the compiler |
 | Astrée | abstract interpretation | assertions only | no | its own domains | Astrée |
-| Lane (proposed) | abstract interpretation, then proof | yes | `depends` | its own domains and its own decision procedure | **only a small certificate checker** |
+| Lane | abstract interpretation, then proof | yes | `derives` | its own domains and its own decision procedure | the prover, qualified (LN-541); a small certificate checker as an interim second look |
 
 None of the five makes its proofs checkable by a separate small tool.
-That is what Lane adds (section 5).
+Lane adds one while the prover grows (section 5), though the prover
+itself is what gets qualified (LN-541).
 
 ---
 
@@ -437,7 +444,7 @@ executable; that sentence would change (section 7).
 A proof line starts with `-- ` (LN-206) and ends with `;`. It is not a
 statement and produces no code in a proven build (LN-150). It goes:
 - **after a signature**, before `{`: `-- requires`, `-- ensures`,
-  `-- depends`, `-- recursion`, and the function's `-- decreases`;
+  `-- derives`, `-- recursion`, and the function's `-- decreases`;
 - **first in a loop's body**, before its declarations: `-- decreases`
   and `-- invariant`;
 - **right after a declaration** (a variable, or a field in a record):
@@ -465,7 +472,7 @@ function limited__newtons_i(target__newtons_i range 0 .. 8000,
         old__newtons_i range 0 .. 8000) range 0 .. 8000
 -- ensures limited__newtons_i <= old__newtons_i + STEP__NEWTONS_I;
 -- ensures limited__newtons_i >= old__newtons_i - STEP__NEWTONS_I;
--- depends limited__newtons_i on (target__newtons_i, old__newtons_i);
+-- derives limited__newtons_i from (target__newtons_i, old__newtons_i);
 {
     return minimum(maximum(target__newtons_i, old__newtons_i - STEP__NEWTONS_I),
             old__newtons_i + STEP__NEWTONS_I);
@@ -588,13 +595,13 @@ function value__count_i(line__text, at__count_i range 0 .. 4_095,
 
 Proposed here: `-- recursion <= N;` (LN-550).
 
-### 4.6 Information flow: `-- depends`
+### 4.6 Information flow: `-- derives`
 
 ```
 function demand__newtons_i(travel__millimetres_i range 0 .. 120,
         speed__kilometres_per_hour_i range 0 .. 300,
         mode__drive_mode) range 0 .. 8000
--- depends demand__newtons_i on (travel__millimetres_i, mode__drive_mode);
+-- derives demand__newtons_i from (travel__millimetres_i, mode__drive_mode);
 {
     ...
 }
@@ -607,16 +614,16 @@ never used is a warning: the contract is wider than the code.
 A record result can say it field by field:
 ```
 function controlled__brake_state(old__brake_state, pedal__pedal_reading)
--- depends controlled__brake_state.force__newtons_i
---         on (old__brake_state.force__newtons_i, pedal__pedal_reading);
--- depends controlled__brake_state.lost__flag on (old__brake_state.lost__flag);
+-- derives controlled__brake_state.force__newtons_i
+--         from (old__brake_state.force__newtons_i, pedal__pedal_reading);
+-- derives controlled__brake_state.lost__flag from (old__brake_state.lost__flag);
 {
     ...
 }
 ```
 A long proof line continues on the next line, which also starts with
-`-- ` (proposed here). A result that depends on nothing is written
-`on (void)`, as an empty parameter list is.
+`-- ` (built, L0112). A result that depends on nothing is written
+`from (void)`, as an empty parameter list is.
 
 - **Derived everywhere.** The flow is computed for every function and
   procedure, written or not, and printed by the coupling report (F13).
@@ -627,7 +634,7 @@ A long proof line continues on the next line, which also starts with
   they go, rather than a `-- global` line coming in.
 - **The outside world.** For now, a procedure's reads and writes of the
   outside world (files, output) are reported, not written in
-  `depends`. Connections between tasks are parameters, so they are
+  `derives`. Connections between tasks are parameters, so they are
   covered (the concurrency proposal, 5.1).
 - **The word `on`.** `on` already means "act on a choice, outcome, or
   nullable value" (R81). `depends … on` gives it a second meaning,
@@ -635,7 +642,11 @@ A long proof line continues on the next line, which also starts with
   2005's `derives … from`. Recommended: `on`, for the owner's own
   words and plain English; the proof line's `-- ` sets it apart.
 
-Proposed here: `-- depends x on (a, b);` (LN-543, LN-544).
+Decided: `-- derives x from (a, b);` (LN-543, LN-544). Built in phase 1:
+`flow.rs` derives every routine's flow, `lane flow` prints it, a
+written line must list every input the flow finds (L0914), an input
+listed but unused is a warning (L0915), and a proven build needs the
+line on every public routine of a module (L0916).
 
 ### 4.7 Predicates: `-- invariant` on a declaration
 
@@ -744,14 +755,14 @@ A development build runs every `-- requires`, `-- ensures`, and
 `-- invariant` (on loops and values) as a run-time check, as stage 0
 runs contracts today (L1013, L1014). A failure stops the program with
 the line's text. `-- decreases` is checked at each `restart`, and
-`-- recursion` at each call. `-- depends` has no run-time form. The
+`-- recursion` at each call. `-- derives` has no run-time form. The
 audit (`--audit-checks`) also runs every proof line the prover proved,
 and reports a failure of one as a soundness failure (L1090). A proven
 build has none of this code (LN-150).
 
 ### 4.11 New reserved words
 
-`decreases` (decided, LN-012), `invariant`, `depends`, `recursion`,
+`decreases` (decided, LN-012), `invariant`, `derives`, `from`, `recursion`,
 `narrow`, and `into`. `on`, `for`, and `all` are reused. If LN-010
 retires `to` (ranges are now `..`), `narrow(x to y)` could reuse it
 instead of `into` (LN-547).
@@ -769,14 +780,33 @@ proof to drop robustness tests (certification.md, section 5). Qualifying
 an abstract interpreter and a decision procedure is costly; each change
 to either needs requalifying.
 
-LN-321 proposes the way out, CompCert's validator pattern: each proof
-produces a certificate, and a small separate checker re-verifies it.
-The prover's output is then verified, so the prover needs no
-qualification. Only the checker does, and it is small, stable, and
-simple. The prover can change and grow without touching the checker.
+LN-321 proposed the way out, CompCert's validator pattern: each proof
+produces a certificate, and a small separate checker re-verifies it, so
+that only the checker needs qualifying. The owner chose otherwise
+(LN-541, option (c)): **the prover itself is qualified**. A separate
+checker may still be used to get moving, as an interim aid: a second,
+independent look at what the prover claims while it grows, catching a
+wrong proof early. It is not part of the qualification argument, and
+the format and checker below describe that aid. (Compare: SPARK's
+GNATprove and Astrée are qualified themselves; CompCert's register
+allocator is checked by a verified validator instead; Lane follows the
+first for the record and borrows the second as a development aid.)
 
-This also answers LN-321 for today's interval analysis: its proofs get
-certificates first (phase 1).
+**Built in phase 1** (`proofcheck.rs`, `lane proof`, design notes
+5.2a): the certificate starts simpler than 5.2's, matched to today's
+interval proofs. It holds the header (format, IR hash, rules), a
+*claim* for each whole number's range as the IR declares it, and an
+*obligation* for each left-out check with the prover's reason as a
+comment. The checker shares no analysis with `ranges.rs`: it keeps a
+claim only if every store into its slot keeps it, by its own
+flow-insensitive intervals (dropping claims until the rest hold by
+induction), and re-verifies an obligation when its intervals show the
+check can't fail. On the 50 Advent of Code `solve` entry points it
+re-verifies 708 of 2,374 left-out checks; the rest need facts from
+conditions, lengths, and counters, which its domain doesn't have yet
+(LN-602). It reads the IR in memory, not yet the `lane ir` text
+(LN-603). The steps of 5.2 (`sum`, `cut`, `split`) come with the
+decision procedure in phase 3.
 
 ### 5.2 What a certificate holds
 
@@ -842,7 +872,7 @@ Each obligation names:
   - `read a i j`: an array element after a store, at the same or another
     position;
   - `mod x m r`: a congruence fact;
-- **depends**: for each output, the inputs that reach it, each with one
+- **derives**: for each output, the inputs that reach it, each with one
   path (data or control) through the IR, so a reviewer can see why.
 
 Hypotheses (`h1`, `h2`, ...) are numbered by the checker as it builds
@@ -866,7 +896,7 @@ compiler. It reads two files: the IR text (`lane ir`, design notes
 4. replays the proof steps in exact arithmetic;
 5. checks each invariant: it holds at entry, and each path from the
    loop head back to it keeps it;
-6. for `depends`, recomputes the flow from the IR (data and control
+6. for `derives`, recomputes the flow from the IR (data and control
    dependence) and compares it with the contract.
 
 It answers yes or no for each obligation, and a proven build needs yes
@@ -891,15 +921,16 @@ for the prover. It is a good early program to rewrite in Lane.
 
 ### 5.5 Qualification
 
+Decided (LN-541): the prover is qualified, as certification.md section
+5's prover rows say (TQL-5 as an analysis; TQL-4 if a project uses
+proof to reduce testing). The checker is a development aid only, so it
+needs no qualification of its own. The option weighed and not taken:
+
 | Tool | Output verified? | Level at A |
 |---|---|---|
 | prover (`ranges.rs` domains, decision procedure) | yes, by the checker | none needed |
 | checker, proof used as an analysis | no | TQL-5 |
 | checker, proof used to reduce testing | no | TQL-4, only if a project claims it |
-
-This replaces the two prover rows of certification.md section 5 with
-the checker. A small checker with a fixed input format is the cheapest
-thing in the chain to qualify, and it changes rarely.
 
 ---
 
@@ -909,24 +940,32 @@ Each phase is useful on its own and is measured with `lane check
 --proven` over the Advent of Code and coreutils (LN-221). Estimates are
 rough, in agent time and tokens.
 
-### Phase 1: proof lines, contracts at calls, certificates for today
+### Phase 1: proof lines, contracts at calls, certificates for today (built)
 
 | Piece | Agent time | Tokens |
 |---|---|---|
-| `-- ` proof lines in the grammar, lexer, parser, and editors (LN-206): `-- requires`, `-- ensures`, `-- decreases` | 2 to 3 hours | 5 to 8 million |
-| Contracts in the IR as obligations; `-- requires` proved at every call by the intervals, `-- ensures` assumed after it (LN-283, LN-284) | 3 to 5 hours | 8 to 12 million |
-| Certificate format, and the separate checker, for today's interval proofs (LN-321) | 8 to 12 hours | 20 to 30 million |
+| `-- ` proof lines in the grammar, lexer, parser, and editors (LN-206): all six kinds, lexed, parsed, and checked by every pass; a development build runs requires, ensures, loop invariants and measures, and predicates | 2 to 3 hours | 5 to 8 million |
+| `-- requires` shown at every call by the intervals, `-- ensures` at every `return`; a proven build has no code for proof lines and refuses those not proved (LN-283, LN-284, LN-552) | 3 to 5 hours | 8 to 12 million |
+| `-- derives`: the flow of every routine, the check of written lines, `lane flow` (LN-543, LN-544) | 2 to 3 hours | 5 to 8 million |
+| Certificate format, and the interim checker, for today's interval proofs (LN-321, LN-541) | 8 to 12 hours | 20 to 30 million |
 
-Useful first because it puts the trust in the right place before the
-prover grows, and contracts at calls clear checks with no new engine.
+Built (design notes 5.2a and 12.1), with these left for later: an
+`-- ensures` assumed after its call (LN-600); the checker's domain
+(conditions, lengths, counters) and reading the IR text (LN-602,
+LN-603); predicates in records (LN-546); loop lines in a context of
+several arms (LN-604).
 
-### Phase 2: relational bounds, narrowing, `depends`, loop bounds
+Useful first because it puts proof material where every compiler reads
+it before the prover grows, and contracts at calls clear checks with no
+new engine.
+
+### Phase 2: relational bounds, narrowing, loop bounds
 
 | Piece | Agent time | Tokens |
 |---|---|---|
 | Difference bounds, then octagons, and congruences in `ranges.rs`, with lengths and sizes as subjects, facts across loop heads, and thresholds (option (a)); certificates for them; audit | 10 to 16 hours | 25 to 40 million |
 | Checked narrowing: `narrow(x into y)`, the outcome, all engines, listing | 3 to 5 hours | 8 to 12 million |
-| `-- depends`: flow analysis on the IR, checking, the coupling report, certificates | 4 to 6 hours | 10 to 15 million |
+| Flow in certificates, and on the IR rather than the syntax tree | 2 to 3 hours | 5 to 8 million |
 | `-- decreases` proved, with the pass bound for WCET | 2 to 4 hours | 5 to 10 million |
 
 Useful because most of the 1,532 unproven checks need a relation
@@ -960,7 +999,8 @@ tokens.
 
 - **R5**: recursion allowed with `-- recursion <= N;` and a measure
   (LN-065), once native frames exist.
-- **R27**: `on` gets a second meaning in `-- depends`, if LN-543 (a).
+- **R27**: unchanged: `derives ... from` takes a new word, `from`, so
+  `on` keeps its one meaning (LN-543).
 - **R53**: module-level variables go, so `global` is never needed
   (LN-545).
 - **R93**: new reserved words (4.11).
@@ -991,24 +1031,24 @@ tokens.
 - tighter loop bounds than a measure's range (Euclid's is loose);
 - quantifiers beyond the array property fragment;
 - ghost code (design notes 12.1, level 3), if contracts need it;
-- `depends` on the outside world (files, output, registers);
+- `derives` on the outside world (files, output, registers);
 - proofs over a system of tasks (the concurrency proposal, 5.2);
 - an external solver beyond hints.
 
 ---
 
-## Decisions for the owner
+## Decisions (owner, 2026-11-26)
 
-Each has an entry in the findings register with status `decision
-needed`.
+Each has an entry in the findings register. The last column is what the
+owner decided; the options are kept as the record of what was weighed.
 
-| ID | Decision | Options | Recommended |
+| ID | Decision | Options | Decided |
 |---|---|---|---|
 | LN-540 | The engine | (a) relational domains only; (b) (a) plus Lane's own decision procedure; (c) (b) plus an external solver whose proofs a checker re-checks | (b) now; (c) later as a hint only |
-| LN-541 | Certificates and the checker | (a) a certificate per obligation, re-checked by a separate checker that rebuilds the conditions from the IR; (b) the checker takes the prover's conditions and checks only the arithmetic; (c) no checker; qualify the prover | (a) |
+| LN-541 | Certificates and the checker | (a) a certificate per obligation, re-checked by a separate checker that rebuilds the conditions from the IR; (b) the checker takes the prover's conditions and checks only the arithmetic; (c) no checker; qualify the prover | (c), with a checker as an interim aid |
 | LN-542 | What the prover may change | (a) relational domains join the fixed rules, the decision procedure only gates, a proven build has no checks; (b) only today's intervals are fixed rules; (c) a development build drops whatever the prover proves | (a) |
-| LN-543 | The form of `depends` | (a) `-- depends x on (a, b);`; (b) `-- depends x from (a, b);`; (c) `-- derives x from (a, b);` | (a) |
-| LN-544 | Where `depends` is required | (a) nowhere, always derived and reported; (b) on a module's public functions and procedures, in proven builds; (c) everywhere, in proven builds | (b) |
+| LN-543 | The form of the flow contract | (a) `-- depends x on (a, b);`; (b) `-- depends x from (a, b);`; (c) `-- derives x from (a, b);` | (c), `(void)` for no inputs |
+| LN-544 | Where `derives` is required | (a) nowhere, always derived and reported; (b) on a module's public functions and procedures, in proven builds; (c) everywhere, in proven builds | (b) |
 | LN-545 | `global` | (a) none: module-level variables go; (b) a `-- global` line for them | (a) |
 | LN-546 | Where predicates go, and their word | (a) on declarations only; (b) on declarations and on records; (c) (b) and on units; word `invariant` for values and loops, or `always` for values | (b), with `invariant` |
 | LN-547 | The form of checked narrowing | (a) `on narrow(x into y)`, the target is `y`'s declaration; (b) `on narrow(x, 0 .. 120)`, the value in the branch's payload; (c) a stored outcome, then `on` | (a) |
@@ -1017,7 +1057,7 @@ needed`.
 | LN-550 | The recursion line (LN-065) | (a) `-- recursion <= N;` with `-- decreases`; (b) `-- recursion at most N;`; (c) no line, the measure alone | (a) |
 | LN-551 | Quantifiers in proof lines | (a) `for all k in a .. b:` in proof lines only, decidable fragment; (b) none | (a), in phase 4 |
 | LN-552 | What a proven build proves | (a) every check and every written proof line; writing a contract is the opt-in; (b) levels per module in the bakery | (a) |
-| LN-553 | Order of work | (a) phases 1 to 4 as in section 6; (b) contracts first, relations later; (c) relations first, certificates later | (a) |
+| LN-553 | Order of work | (a) phases 1 to 4 as in section 6; (b) contracts first, relations later; (c) relations first, certificates later | no preference; all phases approved |
 
 ### LN-540. Which engine?
 
@@ -1037,6 +1077,9 @@ a source of hints whose results count once Lane's own procedure turns
 them into certificates.
 
 ### LN-541. Certificates and the checker?
+
+Decided: (c), the prover is qualified; a separate checker may be used
+temporarily to get moving (built as an interim aid, section 5).
 
 (a) **Each proof writes a certificate**; a separate small checker
 rebuilds each condition from the IR and replays the proof. Only the
@@ -1062,7 +1105,9 @@ R110. The cost of (a): a proven build may differ from the development
 build in the checks only the decision procedure proved, and in the
 proof lines a development build runs. The listing shows both.
 
-### LN-543. How is `depends` written?
+### LN-543. How is the flow contract written?
+
+Decided: (c), `-- derives x from (a, b);`, with `(void)` for no inputs.
 
 (a) `-- depends x on (a, b);`. Plain English; `on` gets a second
 meaning (R27).
@@ -1073,7 +1118,9 @@ word the owner chose.
 Recommended: (a). The `-- ` prefix keeps it apart from `on` in code.
 An empty list is `(void)`, and a record result may be split by field.
 
-### LN-544. Where must `depends` be written?
+### LN-544. Where must `derives` be written?
+
+Decided: (b). Built: L0916.
 
 (a) Nowhere: always derived and reported.
 (b) **On a module's public functions and procedures, in proven
@@ -1172,7 +1219,7 @@ contract left unproven.
 ### LN-553. In what order?
 
 (a) **Phases 1 to 4** as in section 6: certificates and contracts at
-calls, then relations, narrowing and `depends`, then the decision
+calls, then relations, narrowing and flow, then the decision
 procedure, then quantifiers and floats.
 (b) Contracts and the decision procedure first.
 (c) Relations first, certificates later.

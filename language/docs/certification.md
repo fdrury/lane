@@ -183,9 +183,12 @@ decision coverage, as a `switch` is in C practice:
   source decisions. DO-178C asks for extra verification of them at
   Level A (6.4.4.2.b, 4.4.2.b), which section 4 provides; Taster's
   source report lists them per line so a reviewer sees they exist.
-- **Contracts.** In a certified build `requires` and `ensures` are
-  proof obligations and produce no code (D8). In stage 0 they run as
-  checks (L1013, L1014) and are inserted code.
+- **Contracts.** In a certified build the proof lines (`-- requires`,
+  `-- ensures`, loop measures and invariants, predicates; notes 12.1)
+  are proof obligations and produce no code (D8, LN-150): stage 0's
+  proven build has none and refuses each one not proved. A development
+  build runs them as checks (L1013, L1014, L1023 to L1025), which are
+  inserted code.
 - **Ghost code** (notes 12.1, level 3): erased before code generation.
 - **Bit-pattern logic**: arithmetic, covered by statement coverage of
   its line and by requirements-based tests.
@@ -598,7 +601,7 @@ its function that calls `fail` or `fail_bounds`:
 | division by zero | L1002 | `/`, `rem`, `mod` |
 | overflow | L1009 | `+`, `-`, `*`, `/` (`MIN / -1`), negation, `absolute_value`, unit conversions, `to_count` |
 | length mismatch | L1011 | row copies, text fitted to a named text type |
-| contracts | L1013, L1014 | `requires` at entry, `ensures` at each return; plus a store of the calling line before each call to a function with contracts |
+| contracts | L1013, L1014, L1023, L1024, L1025 | development builds only: `-- requires` at entry, `-- ensures` at each return, a loop's invariant and measure as its block starts and its measure at each `restart`, a predicate after each store; plus a store of the calling line before each call to a function with contracts |
 | negative shift | L1015 | `<<`, `>>`, `<<%`, `>>%` |
 | bit-pattern range | L1017 | `to_bits8/16/32/64` (negative or too wide) |
 | full collection | L1018 | `add`, a new map key, copies into a smaller collection |

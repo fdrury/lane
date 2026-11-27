@@ -113,7 +113,7 @@ meaning.
 | R10 | Contexts, arms, and function bodies are delimited by braces, which are always required. | Decided |
 | R11 | Formatting has one canonical form (K&R braces), defined in the spec and enforced by the tooling. | Decided |
 | R12 | Accuracy is declared on types and enforced by the compiler from tracked error bounds. | Decided; redesign for feedback loops open (LN-001) |
-| R13 | Every statement ends with `;`. One statement per line. | Decided; implemented |
+| R13 | Every statement ends with `;`. One statement per line. A proof line (`-- requires ...;`, LN-206) ends with `;` too and is not a statement: it starts with `-- ` first on its line, and each line it goes on to starts with `-- ` (L0112). | Decided; implemented (proof lines: 12.1) |
 | R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. The operators work on whole arrays and views as on single values, with the same rule: `a + (b * c)`, never `a + b * c` (LN-590, 10.7). | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
@@ -166,7 +166,7 @@ meaning.
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
 | R64 | Remainder and modulo are Ada-style keywords: `a rem b` has the sign of `a` (pairs with `/`), `a mod b` has the sign of `b` (`-7 mod 3` is 2, for wrapping negative coordinates). There is no `%` operator (L0116); the `%` suffix means wrapping on bit patterns. | Decided; implemented |
 | R65 | `/` on whole numbers rounds as written after it (R104); `rem` gives the remainder of `(a / b).round_toward_zero()` (R64). Division by zero must be proven impossible. Proposed lint: warn on `(a / b).round_toward_zero() * c`, which loses precision ("divide last"). | Decided; implemented (LN-064, LN-186) |
-| R66 | A function's name carries its result's unit and stands for its result in `ensures`: `function ground_speed__knots_q(...)`. A procedure that gives a result carries its unit the same way (`procedure read_word__text(...)`, R37); one that gives nothing carries none. | Decided; implemented |
+| R66 | A function's name carries its result's unit and stands for its result in `-- ensures`: `function ground_speed__knots_q(...)`. A procedure that gives a result carries its unit the same way (`procedure read_word__text(...)`, R37); one that gives nothing carries none. | Decided; implemented |
 | R67 | The setup check is `lane preheat`; `lane help` explains everything for newcomers. | Decided; implemented |
 | R68 | Comments must not repeat what the code states; enforced by a lint for repeated values and by checked name references in doc comments. | Decided; tooling planned (LN-142) |
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
@@ -175,7 +175,7 @@ meaning.
 | R72 | Input/output and utilities such as `write_output` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet (LN-125) |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
-| R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
+| R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`-- requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
@@ -210,12 +210,12 @@ meaning.
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 | R108 | Number literals appear only in constant declarations, ranges, and sizes; inside other expressions only `0` and `1` are allowed (so `-1` too). Every other number is a named constant. Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0851), with the edge cases decided there; the Advent of Code, coreutils, and example programs named their 565 literals with about 344 constants (+560 lines, 3.4%), and the test programs theirs (LN-188) |
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
-| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided |
+| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains, when built, join the fixed rules; the decision procedure only accepts or rejects; the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
-| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
+| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853) and each call of a built-in that stops on an outside failure (L0872), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50) in the Advent of Code and the first 21 coreutils tools (5.2a; the 14 later tools add 1,456 and 278); no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0909, L0916, L0917), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50) in the Advent of Code and the first 21 coreutils tools (5.2a; the 14 later tools add 1,456 and 278); no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -885,10 +885,11 @@ Rust allow literals anywhere, with linters (Clippy, GNATcheck) flagging
 some. Lane takes JSF's rule into the compiler, with JSF's usual exemption
 of 0 and 1, so every other number in an expression has a name a reader
 and a reviewer can check. The edge cases, decided:
-- **Contracts** (`requires`, `ensures`) follow the rule: a bound in a
-  contract restates a limit the program declares elsewhere, and a name
-  keeps the two in step. In a module the `.liner`'s contracts are
-  checked too.
+- **Proof lines** (`-- requires`, `-- ensures`, `-- invariant`,
+  `-- decreases`) follow the rule: a bound in a contract restates a
+  limit the program declares elsewhere, and a name keeps the two in
+  step. In a module the `.liner`'s are checked too. The depth of
+  `-- recursion <= N;` is a bound, as a range's is, and may be written.
 - **Views** follow the rule in their start and their length: a view's
   length is a count read when the program runs, not a size the compiler
   allocates (`line__text[first + DATE__COUNT_I for DATE_LENGTH__COUNT_I]`).
@@ -974,7 +975,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   the store that makes the range unbounded, and the fix: declare the
   range, or bound the loop. The analysis is sound but simple, and its
   limits are deliberate: relations only against an array's length (5.2a),
-  `requires` used only as facts at the function's entry, a for-each over
+  `-- requires` used only as facts at the function's entry, a for-each over
   an array parameter bounded only when every call of its function passes
   an array of known size (a module's public function has callers outside
   it, so never), multiplicative growth (`x := (x * 10) + d`) is never
@@ -1040,8 +1041,9 @@ it can't prove stays, and `--proven` refuses it (R115).
   modular use of declarations: every declared range (variable,
   parameter, field, result) is an invariant, because every store into
   it is checked or proved (L1020), so a read assumes it, and loops need
-  no widening when a counter declares its range. `requires` is assumed
-  at a function's entry (it is checked before the body, L1013).
+  no widening when a counter declares its range. `-- requires` is assumed
+  at a function's entry: a development build checks it before the body
+  (L1013), and the same intervals show it at each call (below).
   Loops are bounded as in 5.2 (`restarts() < N`, a for-each, a
   counter), not by widening. Two small additions do most of the rest:
   the sizes of an array parameter come from every call of its function
@@ -1115,6 +1117,40 @@ it can't prove stays, and `--proven` refuses it (R115).
   are proved). Native code is the same with or without the audit. On
   every Advent of Code entry point and the whole test suite run with
   `LANE_AUDIT_CHECKS`, it reports none.
+- **Contracts at calls (LN-206, LN-283).** The same intervals show a
+  callee's `-- requires` at each call, with each parameter standing for
+  its argument as the caller knows it (declared ranges, constants,
+  conditions and guards before the call, array sizes), and an
+  `-- ensures` at every `return`, with the result standing for the
+  value returned. A condition is shown when it holds for every value the
+  intervals allow: `and`, `or`, `not`, and comparisons of whole numbers
+  (`.length` and `.size()` of an argument included). SPARK proves a
+  precondition at each call the same way, as a verification condition;
+  Frama-C's WP makes it a goal at the call. A development build keeps the
+  callee's check whatever the verdict (12.1); a proven build refuses a
+  call not shown (L0909). `lane ranges` lists each call and each
+  `-- ensures` with its verdict and reason. Not yet: an `-- ensures`
+  assumed after its call (LN-600).
+- **Certificates and the checker (LN-321; interim, LN-541).** `lane
+  proof <file> --start <procedure>` writes the build's certificate
+  (`proofcheck.rs`): the format's version, the SHA-256 of the `lane ir`
+  text, the proof rules' version, each whole number's range as the IR
+  declares it (a claim), and each left-out check with the prover's
+  reason (an obligation). A separate small checker then re-verifies
+  them, sharing no analysis with `ranges.rs`: its own intervals over the
+  IR's triples, the same everywhere in a function, from constants,
+  claims, and arithmetic. It keeps a claim only if every store into its
+  slot (declaration, assignment, element store, argument, returned
+  value) is checked when it runs or lies inside by its own intervals,
+  dropping claims until none fails (the greatest set that holds by
+  induction over a run). An obligation it can't show is "not
+  re-verified": its domain is smaller than the prover's (no facts from
+  conditions, no lengths, no counters, LN-602), which says nothing
+  against the proof. On the 50 Advent of Code `solve` entry points it
+  re-verifies 708 of 2,374 left-out checks. The owner chose to qualify
+  the prover itself (LN-541); the checker is a second look while the
+  prover grows, not part of that argument, and reads the IR in memory
+  rather than the IR text (LN-603).
 - **Reports.** `lane ranges` lists every overflow, division, bounds, and
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build
@@ -1626,8 +1662,9 @@ analyse statically. Users write ordinary functions.
 
 ```
 function ground_speed__knots_q(true_airspeed__knots_q, wind_speed__knots_q)
-requires wind_speed__knots_q <= 100;
-ensures ground_speed__knots_q >= true_airspeed__knots_q;
+-- requires wind_speed__knots_q <= MAX_WIND__KNOTS_Q;
+-- ensures ground_speed__knots_q >= true_airspeed__knots_q;
+-- derives ground_speed__knots_q from (true_airspeed__knots_q, wind_speed__knots_q);
 {
     return true_airspeed__knots_q + wind_speed__knots_q;
 }
@@ -2858,23 +2895,58 @@ Only reading the clock is built in. Timing budgets
 - **Level 0:** absence of runtime errors (overflow, division by zero,
   range, indexing) is proven from declared ranges. A program without
   that proof doesn't compile.
-- **Level 1:** `requires` (what the caller guarantees) and `ensures`
-  (what the function promises, naming its result).
-- **Level 2:** context variants and invariants.
+- **Level 1:** `-- requires` (what the caller guarantees) and
+  `-- ensures` (what the function promises, naming its result).
+- **Level 2:** loop measures (`-- decreases`) and invariants
+  (`-- invariant`), and predicates on variables.
 - **Level 3:** ghost code, which exists only for proofs and is erased.
-- Verification conditions go to SMT solvers (Z3, CVC5, Alt-Ergo,
-  possibly through Why3). Functional proof is opt-in per module, like
-  SPARK's levels.
-- **Stage 0** checks `requires`/`ensures` while running (L1013, L1014),
-  and assumes `requires` inside the function. It checks the bounds,
-  divisions, overflows, and stores into ranged whole numbers (L1020) its
-  intervals can't prove (5.2, 5.2a); a proved one has no check, and
-  `lane run --audit-checks` evaluates the left-out ones on the VM to
-  catch an unsound proof (L1090).
-- **Open (review):** code generation must not depend on proof results;
-  justified assumptions for cases the solver can't prove; a checked
-  narrowing outcome; per-variable subranges; `global`/`depends` effect
-  contracts; a construct for defensive code.
+- **The engine** (LN-540, prover proposal 3): relational domains in the
+  ranges, then Lane's own decision procedure in Rust, with step limits
+  so every machine gets the same answer; an external solver later only
+  as a source of hints. A proven build proves every check and every
+  proof line written (LN-552); writing a contract is the opt-in.
+- **Proof lines (LN-206, built in stage 0).** Formal-methods material
+  stands on lines of its own that start with `-- ` first on the line and
+  end with `;`, and each line one goes on to starts with `-- ` too (the
+  original SPARK's `--#` annotations look; SPARK 2014 and Ada 2012 moved
+  contracts into the code as aspects, ACSL puts them in `/*@ */`
+  comments, Dafny and Eiffel write them as plain clauses). They are not
+  comments: every compiler reads them. After a signature, before `{`:
+  `-- requires c;`, `-- ensures c;`, `-- derives x from (a, b);` (SPARK
+  2005's form, LN-543; `(void)` for no inputs, a field of a record
+  result or parameter as `x.f`), and `-- recursion <= N;` with a
+  `-- decreases e;` measure (LN-550). First in a loop's one block:
+  `-- decreases e;` and `-- invariant c;`. Right after a variable's
+  declaration: `-- invariant c;`, its predicate (LN-546). A routine's
+  lines name its parameters, constants, functions (never a procedure:
+  L0908), and in `-- ensures` the result; a loop's what is in scope
+  where its block starts.
+- **What stage 0 does with them.** A development build checks
+  `-- requires` on entry (L1013), `-- ensures` at each `return` (L1014),
+  a loop's invariant each time its block starts (L1023), its measure
+  there (at least 0) and at each `restart` (smaller, L1024), and a
+  predicate after every store into its variable (L1025), on the VM and
+  natively alike. The ranges show each `-- requires` at each call with
+  the arguments put in (5.2a; `lane ranges` lists every call), and each
+  `-- ensures` at every `return`. A proven build has no code for proof
+  lines and refuses each one not proved (L0909 at a call, L0917
+  otherwise: loop lines and predicates wait for prover phases 2 and 3).
+  Recursion lines are read and checked, then refused (L0912), since R5
+  still forbids recursion. `lane flow` derives every routine's flow
+  (`flow.rs`): which parameters reach its result, by data or by
+  control; a written `-- derives` line must list each (L0914), and one
+  it lists but the result doesn't use is a warning (L0915). A proven
+  build needs `-- derives` on every public routine of a module it
+  compiles (L0916, LN-544).
+- **Stage 0 also** checks the bounds, divisions, overflows, and stores
+  into ranged whole numbers (L1020) its intervals can't prove (5.2,
+  5.2a); a proved one has no check, and `lane run --audit-checks`
+  evaluates the left-out ones on the VM to catch an unsound proof
+  (L1090). `lane proof` writes the build's certificate and checks it
+  with a separate small checker (5.2a), an interim aid (LN-541).
+- **Open:** checked narrowing with an outcome (LN-547); predicates in
+  records (LN-546); quantifiers in proof lines (LN-551); a construct for
+  defensive code. Decided: no `assume` (LN-017), no `global` (LN-545).
 
 ### 12.2 Testing and MC/DC (proposed)
 
@@ -2982,8 +3054,13 @@ interference need abstract cache models or measurement.
   which handles it, so it counts as nothing, and a built-in that stops
   the program on one (`read_file`, `file_length`, `argument` past 65,536
   bytes) is refused once per call (L0872), naming the outcome to use
-  instead. A proven build that passes writes the same executable as a
-  development build (R110). Compared: Ada keeps its checks unless
+  instead. A proven build also proves every proof line written (LN-552,
+  12.1): each `-- requires` at each call it compiles (L0909), each
+  `-- ensures`, loop line, and predicate (L0917), and it needs
+  `-- derives` on each public routine of a module (L0916). It has no
+  code for proof lines (LN-150), so it differs from a development build
+  in exactly that: the checks of the proof lines, which a development
+  build runs (R110, LN-542); every other instruction is the same. Compared: Ada keeps its checks unless
   `pragma Suppress` removes them unproven, and SPARK proves the absence
   of run-time errors with GNATprove before they may go; Rust keeps
   overflow checks in debug builds and drops them silently in release
@@ -3221,13 +3298,13 @@ use local flight.control.pid { update };
 - Each module has a `.liner` spec and a `.lane` body. The spec lists the
   public items: constants with their values (declared only there; the
   body uses them) and the signatures of functions and procedures with
-  their `requires` and `ensures` lines, exactly as the body writes them.
-  A signature without contracts ends with `;`, otherwise its last
-  contract's `;` ends it:
+  their proof lines (`-- requires`, `-- ensures`, `-- derives`,
+  12.1), exactly as the body writes them. A signature without proof
+  lines ends with `;`, otherwise its last proof line's `;` ends it:
   ```
   constant LINE_CAPACITY__COUNT_I := 96;
   function digit_value__count_i(symbol__character)
-  requires (symbol__character >= "0") and (symbol__character <= "9");
+  -- requires (symbol__character >= "0") and (symbol__character <= "9");
   function line_length__count_i(text__text[]);
   ```
   The compiler checks that the body defines every listed function and
@@ -3742,14 +3819,18 @@ every lowering decision; the VM runs it (`vm.rs`), native code compiles
 it (`native/codegen.rs`), and Taster adds its probes to it
 (`ir/probes.rs`). `lane ir file.lane --start <procedure>` prints it
 (`ir/print.rs`), the text a listing checker would compare native code
-against (LN-323).
+against (LN-323), and whose SHA-256 a proof certificate names (5.2a).
 
 **Form.** A program is one flat list of instructions with side tables
 (constants, paths, view shapes, label sets, collection kinds,
 conversions, range checks, text holes, failures). Every name is a
 numbered slot, each carrying its declared name (whose unit gives its
-type, R1) and static type; control flow is jumps to instruction
-numbers. It is **stack code**: each instruction pops a fixed number of
+type, R1), static type, and a whole number's range as numbers, declared
+or calculated (a function's result's too), which `lane ir` prints and a
+certificate claims; control flow is jumps to instruction numbers. A
+development build's proof-line checks are `Check` instructions with
+their failures (L1013, L1014, L1023 to L1025), each in a statement of its
+own; a proven build has none (12.1). It is **stack code**: each instruction pops a fixed number of
 values, the ones the instructions before it pushed, and pushes at most
 one, and each value is used once. So the same list is also a list of
 **triples**: an instruction's operands are the instructions that pushed
@@ -3892,13 +3973,14 @@ design", to be addressed together):
 
 **Syntax and naming**
 
-0a. **Bounded recursion syntax (proposal)** (LN-065): a contract-style line, e.g.
-    `recursion at most 64;` between the signature and the body (beside
-    `requires`/`ensures`). The prover must show each recursive call
-    makes progress (a decreasing measure), and stack use is depth ×
-    frame size. Mutually recursive functions all declare it.
-0d. **Bounded recursion** (LN-065): part of the formal-methods contracts. Its
-    syntax is to be settled together with `requires`/`ensures`.
+0a. **Bounded recursion** (LN-065, LN-550): decided as proof lines,
+    `-- recursion <= MAX_DEPTH__COUNT_I;` with a `-- decreases e;`
+    measure, after the signature (12.1). The prover must show each
+    recursive call makes the measure smaller and keeps it at least 0;
+    stack use is depth × frame size. Mutually recursive functions all
+    declare it. Stage 0 reads and checks the lines, and refuses them
+    while R5 forbids recursion (L0912); native frames per call come
+    first.
 1. **Bounded fractions (`_r`, R70).** (LN-066) Fixed point and bounded fractions
    both exist (R70). The owner wants a value with "resolution 1/10" to
    still be able to hold 1/3 exactly, which fixed point (one fixed

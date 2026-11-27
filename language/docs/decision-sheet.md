@@ -703,7 +703,7 @@ decided. Items marked (C) are conditional on your answers in Part 1.
 | # | Item | Depends on | Agent hours | Tokens |
 |--:|------|-----------|------------:|-------:|
 | 14 | Migration tool: rewrites Lane source, shared by the items below (D) | none | 3 | 6M |
-| 15 | `-- ` proof lines for variants, `requires`, `ensures`; grammar and every compiler; editor colouring (LN-206, D) | 14 | 4 | 10M |
+| 15 | `-- ` proof lines for variants, `requires`, `ensures`; grammar and every compiler; editor colouring (LN-206, D). Done (prover phase 1) | 14 | 4 | 10M |
 | 16 | `loop_` names at the loop head (LN-311, D) | 15, LN-012 | 3 | 7M |
 | 17 | `count` built in as the one unitless unit; recipe lines removed (LN-471, D, `verify`) | 14 | 1.5 | 3M |
 | 18 | Case rule (LN-003, C) | 14 | 2 | 5M |
