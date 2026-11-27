@@ -5587,24 +5587,46 @@ Found while preparing the split into four published repositories
 (`tools/publish.sh`, 2026-11-27).
 
 #### LN-753: Array operations fail IR validation (`pops 1 of 0`)
-- Status: open
+- Status: fixed (e98109e): the IR check reads a failure as an expression
 - Source: publication prep, `cargo test` on `main` at 3b3aaf1
 
-Four tests fail on `main`: `tests_arrays::operators_work_element_by_element`,
+Four tests failed in a debug build: `tests_arrays::operators_work_element_by_element`,
 `tests_arrays::shapes_must_match`, `native::agree::tests::array_operations_run_natively`
-and `native::differential::array_operations_match_the_vm`. Each stops at the
-IR check in `main.rs` (`ir.validate()`): an instruction pops a value the
-stack doesn't hold (`329: pops 1 of 0`, `29: pops 1 of 0`). `main` must be
-green before the `lane` repository is first published (CONTRIBUTING.md).
+and `native::differential::array_operations_match_the_vm`. Each stopped at the
+IR check in `main.rs` (`ir.validate()`, a `debug_assert`, so release builds
+passed): an instruction popped a value the stack didn't hold
+(`329: pops 1 of 0`, `29: pops 1 of 0`).
+
+The instruction was the `pop` after an array operation's shape check
+(`start c if len != got { stop } end c`, L1011): `fail`, then `pop`. The
+lowering, `effect`, `operands`, the VM and native code all read `fail` as
+an expression that stands for a value it never gives, and native code
+compiles the check through the `pop`; only `validate` ended the block at
+`fail` and checked what follows against an empty stack. It now follows
+the same stack, so the dead code after a failure is still checked.
+`tests_arrays::array_operations_lower_to_well_formed_stack_code` checks
+the arrays' IR, with and without Taster's probes, in every build.
 
 #### LN-754: `limits_up_to_the_ceilings_hold` overflows the stack on Windows
-- Status: open
+- Status: fixed (a192c61): the compiler's stack is sized for the ceilings in each build
 - Source: publication prep, `cargo test` on `main` at 3b3aaf1 (Windows, debug build)
 
 `tests/bakery.rs`: `lane run` of 4090 nested parentheses and a
-99_990-term sum, the bakery's ceilings, overflows the compiler's own stack
-(`thread 'lane' has overflowed its stack`, exit 0xC00000FD) in the debug
-build on Windows, so the ceilings in `limits.rs` don't hold there.
+99_990-term sum, the bakery's ceilings, overflowed the compiler's own
+256 MiB stack (`thread 'lane' has overflowed its stack`, exit 0xC00000FD)
+in the debug build on Windows, so the ceilings in `limits.rs` didn't hold
+there.
+
+The sum overflowed, not the parentheses. Stage 0 holds a chain as a tree
+leaning left, and the checker and the unit checker recurse once per
+operator: about 2.5 KiB of stack a level in a release build and 13.6 KiB
+in a debug build. At the ceiling that is about 250 MiB (2% under the
+stack, so release builds barely held) and 1.3 GiB; 4096 parentheses need
+20 MiB and 140 MiB. The compiler's thread now reserves 1 GiB in a release
+build and 4 GiB in a debug build (`COMPILER_STACK`, main.rs), committed
+only as touched. Reading chains in a loop in every pass would remove the
+cost but touches some thirty passes; the self-hosted compiler does so
+(no recursion, R5).
 
 #### LN-755: The reference card still writes contracts without `-- `
 - Status: fixed (d4631d1): the card's contracts are proof lines
