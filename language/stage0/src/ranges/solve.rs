@@ -79,6 +79,8 @@ enum Kind {
     Whole,
     Char,
     Flag,
+    /// A choice's value: its member's position.
+    Choice,
 }
 
 struct Tr<'a, 'p, 'g> {
@@ -224,12 +226,39 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         PURE.contains(&callee) || self.fa.g.fns.contains_key(callee)
     }
 
+    /// The number of members of the choice a name's unit is, if it is one.
+    fn choice(&self, norm: &str) -> Option<usize> {
+        self.fa.g.choices.get(unit_of(norm)).map(Vec::len)
+    }
+
+    /// A choice member's position.
+    fn member(&self, n: &Name, env: &Env) -> Option<i128> {
+        if env.vals.contains_key(&n.norm) || self.fa.var_of(n).is_some() {
+            return None;
+        }
+        let members = self.fa.g.choices.get(unit_of(&n.norm))?;
+        members.iter().position(|m| *m == n.norm).map(|k| k as i128)
+    }
+
+    /// The unit of the value `e` is, by its name.
+    fn unit_name<'e>(e: &'e Expr) -> Option<&'e str> {
+        match &e.kind {
+            ExprKind::Name(n) => Some(&n.norm),
+            ExprKind::Field { field, .. } => Some(&field.norm),
+            ExprKind::Call { callee, .. } => Some(&callee.norm),
+            ExprKind::MethodCall { method, .. } => Some(&method.norm),
+            ExprKind::RangeCheck { value, .. } => Self::unit_name(value),
+            _ => None,
+        }
+    }
+
     /// Is `e` a value of this kind, by the unit its name carries?
     fn typed(&self, e: &Expr, env: &Env, kind: Kind) -> bool {
         let by_name = |norm: &str| match kind {
             Kind::Whole => super::holds_whole(norm),
             Kind::Char => unit_of(norm) == "character",
             Kind::Flag => unit_of(norm) == "flag",
+            Kind::Choice => self.choice(norm).is_some(),
         };
         let element = |norm: &str| match kind {
             Kind::Whole => super::holds_whole(norm),
@@ -238,6 +267,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 u == "text" || u == "character" || self.fa.g.text_sizes.contains_key(u)
             }
             Kind::Flag => unit_of(norm) == "flag",
+            Kind::Choice => self.choice(norm).is_some(),
         };
         match &e.kind {
             ExprKind::Name(n) => by_name(&n.norm),
@@ -278,6 +308,9 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             Kind::Whole => None,
             Kind::Char => Some(Iv::new(0, 255)),
             Kind::Flag => Some(Iv::new(0, 1)),
+            Kind::Choice => Self::unit_name(e)
+                .and_then(|u| self.choice(u))
+                .map(|n| Iv::new(0, n as i128 - 1)),
         };
         let found = if kind != Kind::Whole {
             None
@@ -383,7 +416,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
 
     /// An argument's value, whatever its kind.
     fn value(&mut self, e: &'a Expr, env: &Env<'a>) -> Option<Lin> {
-        [Kind::Whole, Kind::Char, Kind::Flag]
+        [Kind::Whole, Kind::Char, Kind::Flag, Kind::Choice]
             .into_iter()
             .find_map(|k| match k {
                 Kind::Flag => self.flag(e, env),
@@ -470,6 +503,11 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             ExprKind::Name(n) => {
                 if let Some(v) = env.vals.get(&n.norm) {
                     return v.lin.clone();
+                }
+                if kind == Kind::Choice {
+                    if let Some(k) = self.member(n, env) {
+                        return Some(Lin::konst(k));
+                    }
                 }
                 if whole {
                     if let Some(k) = self.konst(n, env) {
@@ -603,6 +641,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 Kind::Flag => unit_of(&n.norm) == "flag",
                 Kind::Char => unit_of(&n.norm) == "character",
                 Kind::Whole => super::holds_whole(&n.norm),
+                Kind::Choice => self.choice(&n.norm).is_some(),
             },
             _ => self.typed(e, env, kind),
         }
@@ -664,6 +703,18 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                     f.not()
                 }
             }
+            // A flag put in for a condition (a result returned as `a < b`):
+            // that condition, where the caller wrote it.
+            ExprKind::Name(n)
+                if env
+                    .vals
+                    .get(&n.norm)
+                    .is_some_and(|v| v.lin.is_none() && v.expr.is_some())
+                    && unit_of(&n.norm) == "flag" =>
+            {
+                let x = env.vals[&n.norm].expr?;
+                self.fm(x, &Env::default(), pos, weaken, d + 1)
+            }
             _ => {
                 let b = self.flag(e, env)?;
                 Some(if pos {
@@ -688,6 +739,14 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 return None;
             }
             (self.flag(lhs, env)?, self.flag(rhs, env)?)
+        } else if self.is_kind(lhs, env, Kind::Choice) || self.is_kind(rhs, env, Kind::Choice) {
+            if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                return None;
+            }
+            (
+                self.tr(lhs, env, Kind::Choice, d + 1)?,
+                self.tr(rhs, env, Kind::Choice, d + 1)?,
+            )
         } else if self.is_kind(lhs, env, Kind::Char) || self.is_kind(rhs, env, Kind::Char) {
             (
                 self.tr(lhs, env, Kind::Char, d + 1)?,
@@ -726,6 +785,48 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         self.keyed(key, Some(iv))
     }
 
+    /// `x := e`, read as `x == e`.
+    fn def(&mut self, v: usize, e: &'a Expr) -> Option<(Formula, String)> {
+        let here = Env::default();
+        let var = &self.fa.vars[v];
+        let name = var.name.norm.clone();
+        let why = format!("`{} = {}`", var.name.text, super::shown(e));
+        let unit = unit_of(&name);
+        let kind = if super::holds_whole(&name) {
+            Kind::Whole
+        } else if unit == "character" {
+            Kind::Char
+        } else if unit == "flag" {
+            Kind::Flag
+        } else if self.choice(&name).is_some() {
+            Kind::Choice
+        } else {
+            return None;
+        };
+        let iv = match kind {
+            Kind::Whole if self.fa.term_var(v) => Some(self.fa.term_iv(Term::Var(v), self.facts)),
+            Kind::Whole => None,
+            Kind::Char => Some(Iv::new(0, 255)),
+            Kind::Flag => Some(Iv::new(0, 1)),
+            Kind::Choice => self.choice(&name).map(|n| Iv::new(0, n as i128 - 1)),
+        };
+        let x = Lin::atom(self.keyed(name, iv)?);
+        if kind == Kind::Flag {
+            let yes = self.fm(e, &here, true, false, 0)?;
+            let no = self.fm(e, &here, false, false, 0)?;
+            let one = Lin::konst(1).plus(&x, -1)?;
+            return Some((
+                Formula::Or(vec![
+                    Formula::And(vec![Formula::le(one), yes]),
+                    Formula::And(vec![Formula::le(x), no]),
+                ]),
+                why,
+            ));
+        }
+        let value = self.tr(e, &here, kind, 0)?;
+        Some((Formula::eq(x.plus(&value, -1)?)?, why))
+    }
+
     /// A fact as a formula, with where it comes from.
     fn fact(&mut self, f: &'a Fact<'p>) -> Option<(Formula, String)> {
         if f.stale {
@@ -749,6 +850,18 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 };
                 return Some((f, why));
             }
+            (Subject::Rel, Bound::OneOf(value, members, _)) => {
+                let x = self.tr(value, &here, Kind::Choice, 0)?;
+                let mut parts = Vec::new();
+                for m in members.iter() {
+                    let all = self.fa.g.choices.get(unit_of(m))?;
+                    let k = all.iter().position(|a| a == m)? as i128;
+                    parts.push(Formula::eq(x.plus(&Lin::konst(k), -1)?)?);
+                }
+                let why = format!("`{}` is {}", super::shown(value), members.join(" or "));
+                return Some((Formula::Or(parts), why));
+            }
+            (Subject::Var(v), Bound::Def(e)) => return self.def(*v, e),
             (Subject::Var(v), _) if self.fa.term_var(*v) => Term::Var(*v),
             (Subject::Restarts(c), _) => Term::Restarts(*c),
             _ => return None,

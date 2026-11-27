@@ -473,9 +473,12 @@ struct Globals {
     /// Each whole-number parameter's congruence from every call
     /// (`congruence.rs`), by function, then parameter.
     param_congs: HashMap<String, Vec<Option<congruence::Cong>>>,
-    /// The length of each function's array result, where every `return`
-    /// gives a local of one declared length (or a call of such a function).
+    /// The length of each function's array result, where it is known when
+    /// compiling (`Function::result_dims`).
     result_lens: HashMap<String, i128>,
+    /// Each choice (by its lowercased name) and its members' names in order,
+    /// for the decision procedure: a member is its position.
+    choices: HashMap<String, Vec<String>>,
 }
 
 /// One side of a relation every call passes a function.
@@ -990,6 +993,8 @@ impl Fact<'_> {
             ) => ctx == c && var == v && rel == r && std::ptr::eq(*bound, *b) && shift == s,
             (Bound::Lin(a), Bound::Lin(b)) => Rc::ptr_eq(a, b),
             (Bound::Cond(a, p, _), Bound::Cond(b, q, _)) => std::ptr::eq(*a, *b) && p == q,
+            (Bound::Def(a), Bound::Def(b)) => std::ptr::eq(*a, *b),
+            (Bound::OneOf(a, x, _), Bound::OneOf(b, y, _)) => std::ptr::eq(*a, *b) && x == y,
             _ => false,
         };
         bound && self.subject == other.subject && self.rel == other.rel && self.stale == other.stale
@@ -1021,6 +1026,14 @@ enum Bound<'p> {
     /// the facts above can't hold (`or`, `!=`, a flag, a call, a field),
     /// read only by the decision procedure (`solve.rs`, prover phase 3).
     Cond(&'p Expr, bool, Rc<[usize]>),
+    /// The subject (a local) was given this value, and nothing it reads
+    /// was stored since (stale otherwise): `FULL := groups(kind)`, read
+    /// only by the decision procedure.
+    Def(&'p Expr),
+    /// The value is one of these choice members (an `on` branch's labels),
+    /// with the variables it reads (subject `Subject::Rel`), read only by
+    /// the decision procedure.
+    OneOf(&'p Expr, Rc<[String]>, Rc<[usize]>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -1607,6 +1620,55 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// After `x := e`: for the decision procedure, `x` is `e` (a whole
+    /// number, a character, a flag, or a choice, as long as `e` doesn't
+    /// read `x`); a text given a literal has the literal's used size.
+    fn def_facts(&self, v: usize, e: &'p Expr, facts: &mut Vec<Fact<'p>>) {
+        let var = &self.vars[v];
+        if var.coll || self.mentions(e, v) {
+            return;
+        }
+        if var.rank == 0 {
+            let unit = names::unit(&var.name.norm).unwrap_or("");
+            let fits = holds_whole(&var.name.norm)
+                || matches!(unit, "character" | "flag")
+                || self.g.choices.contains_key(unit);
+            let mut known = true;
+            self.each_name(e, &mut |n: &Name| {
+                if self.var_of(n).is_none() && self.g.mutable(&n.norm) {
+                    known = false;
+                }
+            });
+            if fits && known {
+                facts.push(Fact {
+                    subject: Subject::Var(v),
+                    rel: Rel::Eq,
+                    bound: Bound::Def(e),
+                    stale: false,
+                });
+            }
+        } else if let ExprKind::Str(text) = &e.kind {
+            if var.rank == 1 && text.is_ascii() {
+                let n = text.trim_end_matches(' ').len() as i128;
+                let size = relations::Lin::term(relations::Term::Size(v));
+                let why = format!("`{}.size()` is {n}", var.name.text);
+                self.add_relations(
+                    vec![
+                        relations::Relation {
+                            lin: size.plus(&relations::Lin::konst(-n), 1),
+                            why: why.clone(),
+                        },
+                        relations::Relation {
+                            lin: size.scaled(-1).plus(&relations::Lin::konst(n), 1),
+                            why,
+                        },
+                    ],
+                    facts,
+                );
+            }
+        }
+    }
+
     /// The condition `cond` (or its denial) as written, for the decision
     /// procedure (`solve.rs`), when every name it reads is a local or a
     /// constant: it ends when any of those locals is stored.
@@ -1746,7 +1808,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
             Subject::Rel => match &f.bound {
                 Bound::Lin(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
-                Bound::Cond(_, _, vars) => vars.iter().any(|&w| stored(w)),
+                Bound::Cond(_, _, vars) | Bound::OneOf(_, _, vars) => {
+                    vars.iter().any(|&w| stored(w))
+                }
                 _ => false,
             },
         });
@@ -1755,7 +1819,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 continue;
             }
             let b = match &f.bound {
-                Bound::Expr(b) | Bound::Shifted(b, _) => *b,
+                Bound::Expr(b) | Bound::Shifted(b, _) | Bound::Def(b) => *b,
                 _ => continue,
             };
             let mut read = false;
@@ -1941,6 +2005,9 @@ impl<'p, 'g> Fa<'p, 'g> {
         if let (true, Some(Init::Expr(e))) = (whole, &d.init) {
             self.value_facts(id, e, facts);
         }
+        if let Some(Init::Expr(e)) = &d.init {
+            self.def_facts(id, e, facts);
+        }
         if d.is_const && d.dims.is_empty() {
             if let (Some(Init::Expr(e)), Some(s)) = (&d.init, sym) {
                 if let Some(v) = self.fold(e) {
@@ -2023,6 +2090,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     self.kill(v, facts);
                     if matches!(target.kind, ExprKind::Name(_)) {
                         self.value_facts(v, value, facts);
+                        self.def_facts(v, value, facts);
                     }
                 }
             }
@@ -2120,7 +2188,15 @@ impl<'p, 'g> Fa<'p, 'g> {
             } => {
                 self.scan(value, facts);
                 let blocks: Vec<&'p Block> = branches.iter().map(|b| &b.body).collect();
-                self.context(name, None, &[], None, blocks, Some(branches), facts);
+                self.context(
+                    name,
+                    None,
+                    &[],
+                    None,
+                    blocks,
+                    Some((value, branches)),
+                    facts,
+                );
             }
         }
     }
@@ -2133,7 +2209,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         arms: &'p [Branch],
         default: Option<&'p Block>,
         blocks: Vec<&'p Block>,
-        branches: Option<&'p [OnBranch]>,
+        branches: Option<(&'p Expr, &'p [OnBranch])>,
         facts: &mut Vec<Fact<'p>>,
     ) {
         let mut stored = HashSet::new();
@@ -2204,9 +2280,36 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.assume_invariants(b, &mut f);
                 self.block(b, &mut f);
             }
-        } else if let Some(branches) = branches {
+        } else if let Some((value, branches)) = branches {
             for b in branches {
                 let mut f = entry.clone();
+                // The value is one of the branch's members, for the
+                // decision procedure.
+                let members: Vec<String> = b
+                    .labels
+                    .iter()
+                    .filter_map(|l| match l {
+                        OnLabel::Member(m) => Some(m.norm.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if !members.is_empty() && members.len() == b.labels.len() {
+                    let mut vars = Vec::new();
+                    let mut known = true;
+                    self.each_name(value, &mut |n: &Name| match self.var_of(n) {
+                        Some(v) => vars.push(v),
+                        None if self.g.mutable(&n.norm) => known = false,
+                        None => {}
+                    });
+                    if known {
+                        f.push(Fact {
+                            subject: Subject::Rel,
+                            rel: Rel::Le,
+                            bound: Bound::OneOf(value, members.into(), vars.into()),
+                            stale: false,
+                        });
+                    }
+                }
                 self.block(&b.body, &mut f);
             }
         } else {
@@ -2720,7 +2823,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 bound,
                 shift,
             } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound, *shift)),
-            Bound::Lin(_) | Bound::Cond(..) => Iv::full(),
+            Bound::Lin(_) | Bound::Cond(..) | Bound::Def(_) | Bound::OneOf(..) => Iv::full(),
         }
     }
 
@@ -3099,7 +3202,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let (b, shift) = match &f.bound {
                     Bound::Expr(b) => (*b, 0),
                     Bound::Shifted(b, k) => (*b, *k),
-                    Bound::Induction { .. } | Bound::Lin(_) | Bound::Cond(..) => continue,
+                    Bound::Induction { .. }
+                    | Bound::Lin(_)
+                    | Bound::Cond(..)
+                    | Bound::Def(_)
+                    | Bound::OneOf(..) => continue,
                 };
                 let less = match f.rel {
                     Rel::Lt => 1,
@@ -5622,58 +5729,6 @@ impl Validator<'_> {
     }
 }
 
-/// The length of the array `f` returns, when every `return` gives a local
-/// declared with one constant length, or a call of a function in `known`
-/// of that length.
-fn result_len(
-    f: &Function,
-    consts: &HashMap<String, i128>,
-    known: &HashMap<String, i128>,
-) -> Option<i128> {
-    fn visit(
-        b: &Block,
-        lens: &mut HashMap<String, Option<i128>>,
-        consts: &HashMap<String, i128>,
-        known: &HashMap<String, i128>,
-        out: &mut Vec<Option<i128>>,
-    ) {
-        for s in &b.stmts {
-            match &s.kind {
-                StmtKind::Decl(d) => {
-                    let n = d
-                        .dims
-                        .first()
-                        .and_then(|x| fold(x, &|n: &Name| consts.get(&n.norm).copied()));
-                    lens.insert(d.name.norm.clone(), n);
-                }
-                StmtKind::Return { value: Some(e), .. } => out.push(match &e.kind {
-                    ExprKind::Name(n) => lens.get(&n.norm).copied().flatten(),
-                    ExprKind::Call { callee, .. } => known.get(&callee.norm).copied(),
-                    _ => None,
-                }),
-                StmtKind::Context { arms, default, .. } => {
-                    for a in arms {
-                        visit(&a.body, lens, consts, known, out);
-                    }
-                    if let Some(d) = default {
-                        visit(d, lens, consts, known, out);
-                    }
-                }
-                StmtKind::On { branches, .. } => {
-                    for br in branches {
-                        visit(&br.body, lens, consts, known, out);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut out = Vec::new();
-    visit(&f.body, &mut HashMap::new(), consts, known, &mut out);
-    let first = (*out.first()?)?;
-    out.iter().all(|&n| n == Some(first)).then_some(first)
-}
-
 fn returns_aggregate(f: &Function, array_fns: &HashSet<String>) -> bool {
     if is_coll(&f.name.norm) {
         return true;
@@ -5753,6 +5808,12 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     let own = |item: &Item| program.items.iter().any(|i| std::ptr::eq(i, item));
 
     for item in &all {
+        if let Item::Choice(c) = item {
+            g.choices.insert(
+                c.name.norm.clone(),
+                c.members.iter().map(|m| m.norm.clone()).collect(),
+            );
+        }
         if let Item::TextType(t) = item {
             if let Some(size) = fold(&t.size, &|_: &Name| None) {
                 g.text_sizes.insert(t.name.norm.clone(), size);
@@ -5923,21 +5984,18 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     let quiet = quiet || !v.diags.is_empty();
     diags.append(&mut v.diags);
     g.records = records;
-    // The lengths of array results, to a fixed point (a function returning
-    // another's result).
-    loop {
-        let before = g.result_lens.len();
-        for item in &all {
-            if let Item::Function(f) = item {
-                if array_fns.contains(&f.name.norm) && !g.result_lens.contains_key(&f.name.norm) {
-                    if let Some(n) = result_len(f, &g.consts, &g.result_lens) {
-                        g.result_lens.insert(f.name.norm.clone(), n);
-                    }
-                }
+    // The lengths of array results known when compiling (`sizes.rs`,
+    // R109; an imported function carries its module's).
+    for item in &all {
+        if let Item::Function(f) = item {
+            let n = f
+                .result_dims
+                .as_ref()
+                .and_then(|d| d.first())
+                .and_then(|x| fold(x, &|n: &Name| g.consts.get(&n.norm).copied()));
+            if let Some(n) = n {
+                g.result_lens.insert(f.name.norm.clone(), n);
             }
-        }
-        if g.result_lens.len() == before {
-            break;
         }
     }
     g.fns = fns;
@@ -6650,12 +6708,41 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             number(high);
         }
     };
+    // The module's constants in its contracts too, which the importer
+    // may not import: `-- requires size <= KEYED_LIMIT` is read at each
+    // call with the number in its place.
+    struct Consts<'c> {
+        consts: &'c HashMap<String, i128>,
+        own: HashSet<String>,
+    }
+    impl crate::walk::VisitMut for Consts<'_> {
+        fn expr(&mut self, e: &mut Expr) {
+            if let ExprKind::Name(n) = &e.kind {
+                if !self.own.contains(&n.norm) {
+                    if let Some(v) = self.consts.get(&n.norm) {
+                        e.kind = ExprKind::Int(v.to_string());
+                        return;
+                    }
+                }
+            }
+            crate::walk::walk_expr(self, e);
+        }
+    }
     for item in &mut items {
         if let Item::Function(f) = item {
             for p in &mut f.params {
                 fold_spec(&mut p.range);
             }
             fold_spec(&mut f.result_range);
+            let mut own: HashSet<String> = f.params.iter().map(|p| p.name.norm.clone()).collect();
+            own.insert(f.name.norm.clone());
+            let mut v = Consts {
+                consts: &consts,
+                own,
+            };
+            for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                crate::walk::VisitMut::expr(&mut v, c);
+            }
         }
     }
     items

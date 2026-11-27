@@ -365,7 +365,8 @@ pub enum Proof {
 pub struct Limits {
     /// Combinations and tightenings, over the whole search.
     pub steps: u32,
-    /// Branches of the case split.
+    /// Eliminations tried by the case split (each node, and each case
+    /// tried against a node).
     pub leaves: u32,
     /// Constraints kept at once by an elimination.
     pub rows: usize,
@@ -375,10 +376,13 @@ pub struct Limits {
 /// (a few atoms, a few clauses), small enough to keep every problem in
 /// milliseconds.
 pub const LIMITS: Limits = Limits {
-    steps: 20_000,
-    leaves: 64,
+    steps: 40_000,
+    leaves: 600,
     rows: 400,
 };
+
+/// How many pending clauses a node of the case split tries.
+const TRIED: usize = 24;
 
 /// Refute the hypotheses (the goal denied among them): a proof, or why
 /// not. Hypotheses that share no atom with the goal, directly or through
@@ -465,6 +469,11 @@ fn refuted(l: &Lin) -> bool {
 }
 
 impl Search<'_> {
+    /// The case split, as DPLL does it with the arithmetic as its theory:
+    /// at each node, each pending clause's constraints are tried against
+    /// the branch; a clause all of whose cases are refuted refutes the
+    /// node, and otherwise the clause with fewest cases left is split
+    /// (one left: it holds, unit propagation).
     fn search(&mut self, units: &[(Lin, Src)], pending: &[usize]) -> Option<Proof> {
         self.leaves += 1;
         if self.leaves > self.lim.leaves || self.steps > self.lim.steps {
@@ -473,14 +482,55 @@ impl Search<'_> {
         if let Some(leaf) = self.eliminate(units) {
             return Some(leaf);
         }
-        let (&i, rest) = pending.split_first()?;
-        let mut cases = Vec::new();
-        for (j, lit) in self.hyps[i].clause.iter().enumerate() {
-            let mut next = units.to_vec();
-            next.push((lit.clone(), Src::Case(i, j)));
-            cases.push(self.search(&next, rest)?);
+        let mut best: Option<(usize, Vec<Option<Proof>>, usize)> = None;
+        for (pi, &i) in pending.iter().enumerate().take(TRIED) {
+            let mut cases = Vec::new();
+            for (j, lit) in self.hyps[i].clause.iter().enumerate() {
+                let mut next = units.to_vec();
+                next.push((lit.clone(), Src::Case(i, j)));
+                self.leaves += 1;
+                if self.leaves > self.lim.leaves {
+                    return None;
+                }
+                cases.push(self.eliminate(&next));
+            }
+            let open = cases.iter().filter(|c| c.is_none()).count();
+            if open == 0 {
+                return Some(Proof::Split {
+                    hyp: i,
+                    cases: cases.into_iter().flatten().collect(),
+                });
+            }
+            if best.as_ref().map_or(true, |b| open < b.2) {
+                best = Some((pi, cases, open));
+            }
+            if open == 1 {
+                break;
+            }
         }
-        Some(Proof::Split { hyp: i, cases })
+        let (pi, cases, _) = best?;
+        let i = pending[pi];
+        let rest: Vec<usize> = pending
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != pi)
+            .map(|(_, &h)| h)
+            .collect();
+        let mut done = Vec::new();
+        for (j, case) in cases.into_iter().enumerate() {
+            done.push(match case {
+                Some(p) => p,
+                None => {
+                    let mut next = units.to_vec();
+                    next.push((self.hyps[i].clause[j].clone(), Src::Case(i, j)));
+                    self.search(&next, &rest)?
+                }
+            });
+        }
+        Some(Proof::Split {
+            hyp: i,
+            cases: done,
+        })
     }
 
     /// Fourier–Motzkin with tightening over one branch's constraints.
