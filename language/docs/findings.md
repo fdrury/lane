@@ -3344,19 +3344,58 @@ prover itself is what gets qualified (LN-541).
 - Rules: R100, R115; related LN-601
 
 LN-601 asked for phase 2 first, then an unshown precondition as a
-compile error in every build if few were left. After phase 2 the ranges
-show 34 of the 82 calls with a `-- requires` in the Advent of Code and
-the showcase examples (the coreutils write none): 48 are left, so a
-development build keeps R115's split (the callee checks it when it
-runs; a proven build refuses the call, L0909). What is left, by kind:
-the used size of a text passed on, `password.size() > 0` and the like
-(21, day 21 alone 18), a text's `.size()` known only in a caller; a sum
-with a call, `key.size() + decimal_digits(n) <= LIMIT` (10), which needs
-the callee's result related to its argument by a written `-- ensures`;
-characters compared with `"0"` or `"a"` (9), which have no range; record
-fields (4); a product of two values (2); a flag (1); and a relation
-between two values read from the input (1). Proposed: `-- ensures` on
-the text helpers of `common`, and character ranges, then measure again.
+compile error in every build if few were left. Measured again before
+prover phase 3 (`lane ranges` on every file of the Advent of Code, its
+`common` modules, the coreutils and their `common` modules, and the
+showcase examples): 109 calls pass a function with a `-- requires`
+(the coreutils' `common` modules write some now), 38 shown and 71 not:
+54 of 90 in the Advent of Code and the examples, 17 of 19 in the
+coreutils. A development build keeps R115's split (the callee checks it
+when it runs; a proven build refuses the call, L0909).
+
+The 71, sorted by what each needs:
+
+| Needs | Advent of Code and examples | coreutils | Total |
+|---|---:|---:|---:|
+| a guard or contract written in the caller | 7 | 7 | 14 |
+| a relation the phase 2 rules don't make | 31 | 6 | 37 |
+| the decision procedure | 13 | 4 | 17 |
+| a quantifier (phase 4) | 3 | 0 | 3 |
+
+- **A guard or contract in the caller (14).** Nothing in the caller
+  implies the line: the key's size passed to the MD5 helpers with no
+  `-- requires` on the function that passes it (2015 day 4; 2016 days 5
+  and 14), `md5_digest`'s words with no length line, a reversal's `x <=
+  y` read from the input (2016 day 21), a block whose length depends on
+  the digest's kind (`compressed`, 5), a group cut short whose size
+  needs a loop invariant (`encodings`), and a digest's size against its
+  kind (`sums`).
+- **A relation the rules don't make (37).** The facts are there but
+  the rules don't read them: `.size()` of a parameter of a named text
+  type (`password.size() > 0` under the same `-- requires`, 2016 day 21,
+  13), the used size of a literal (`"abcde"`, 5) or of a local holding
+  one, characters compared with literals (`"i" >= "a"`, 3), a module's
+  constant the caller doesn't import (`KEYED_LIMIT`, 5), a record's
+  field under a guard or the same `-- requires` (`Ring.held < CAPACITY`,
+  4), an array parameter's length fixed by a `-- requires` with `and`
+  (`block.length == 64`, 5), and the length of a function's array
+  result (1).
+- **The decision procedure (17).** The facts are there, but showing the
+  line needs a call, a product, or a flag treated as a value equal to
+  itself wherever it appears with equal arguments, or a callee's
+  `-- ensures` read where its call is a condition: the same
+  `key.size() + decimal_digits(n) <= LIMIT` as the caller's own line
+  (2), `width * height <= CAPACITY` under the same line or a guard (2),
+  `characters.length <= characters_per_group(kind)` with `FULL :=
+  characters_per_group(kind)` (4), a flag `not Route.last` tested before
+  the call (1), and calls under a flag function whose body implies the
+  line (`is_digit`, `passcode`, `row`, `running`, 8).
+- **A quantifier (3).** Every character of a text is a letter or a hex
+  digit (2015 day 11, 2016 day 14): "for all k" (LN-551).
+
+Proposed (prover phase 3): the decision procedure, the missing
+relations, and guards and contracts written in the callers, then
+measure again.
 
 #### LN-804: Loops with no bound and no measure
 - Status: open
