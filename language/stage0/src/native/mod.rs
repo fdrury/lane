@@ -220,7 +220,7 @@ pub fn certify_output(
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
+            "usage: lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -229,7 +229,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
     };
     let mut entry = None;
     let mut output = None;
-    let mut target = target::Target::host();
+    let mut target_name = None;
     let mut listing_path = None;
     let mut listing_json = false;
     let mut proven = false;
@@ -258,22 +258,11 @@ pub fn build_command(args: &[String]) -> ExitCode {
                     return ExitCode::from(crate::diag::exit::USAGE);
                 }
             },
-            ("--target", Some(t)) => match target::Target::parse(t) {
-                Some(t) => target = t,
-                None => {
-                    let names: Vec<&str> = target::ALL.iter().map(|t| t.name()).collect();
-                    eprintln!("unknown target `{t}`: the targets are {}", names.join(", "));
-                    return ExitCode::from(crate::diag::exit::USAGE);
-                }
-            },
+            ("--target", Some(t)) => target_name = Some(t.clone()),
             _ => return usage(),
         }
         k += 2;
     }
-    let Some(entry) = entry else {
-        eprintln!("lane build needs `--start <procedure>` (there is no implicit `main`)");
-        return ExitCode::from(crate::diag::exit::USAGE);
-    };
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => {
@@ -281,20 +270,32 @@ pub fn build_command(args: &[String]) -> ExitCode {
             return ExitCode::from(crate::diag::exit::NO_INPUT);
         }
     };
+    // The program and every module it imports, merged into one program
+    // and so into one executable, for the target `--target` names (a
+    // bakery `target` block, or a system, LN-524).
+    let options = crate::project::Options {
+        target: target_name,
+        proven,
+    };
+    let loaded = match crate::project::load_with(std::path::Path::new(file), &source, &options) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(e.exit_code());
+        }
+    };
+    let target = loaded.target.system;
+    // R45: the start is the bakery's for this program, unless `--start`
+    // names another.
+    let Some(entry) = entry.or(loaded.start.clone()) else {
+        eprintln!("{}", crate::no_start("lane build"));
+        return ExitCode::from(crate::diag::exit::USAGE);
+    };
     // By default the executable goes next to the source, where the files
     // it reads are (paths are relative to the executable's folder).
     let output = output.unwrap_or_else(|| {
         std::path::Path::new(file).with_extension(target.extension().unwrap_or(""))
     });
-    // The program and every module it imports, merged into one program
-    // and so into one executable.
-    let loaded = match crate::project::load(std::path::Path::new(file), &source) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(crate::diag::exit::NO_INPUT);
-        }
-    };
     let failed = loaded
         .diags
         .iter()
@@ -322,6 +323,25 @@ pub fn build_command(args: &[String]) -> ExitCode {
             return ExitCode::from(crate::diag::exit::COMPILE);
         }
     };
+    // LN-525: the computed stack fits in the target's.
+    let stack_limit = loaded.target.stack_kibibytes.saturating_mul(1024);
+    if built.stack_bytes > stack_limit {
+        let (span, file) = loaded.target.at.clone().unzip();
+        let mut d = crate::diag::Diagnostic::error(
+            "L0886",
+            span.unwrap_or_default(),
+            format!(
+                "the program needs {} KiB of stack, and target `{}` has {} KiB",
+                built.stack_bytes.div_ceil(1024),
+                loaded.target.name,
+                loaded.target.stack_kibibytes
+            ),
+        )
+        .with_help("give the target more stack (`stack__kibibytes` in its bakery `target` block), or keep less in each procedure's locals (large arrays belong at the top level, in static memory)");
+        d.file = file;
+        report(&loaded.sources, &[d], json && proven);
+        return ExitCode::from(crate::diag::exit::COMPILE);
+    }
     // R115: a proven build refuses to build while a run-time check
     // remains unproven; one that passes writes the same executable.
     if proven {

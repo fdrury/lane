@@ -236,6 +236,8 @@ struct OutcomeTy {
 }
 
 pub struct Checker {
+    /// The build's limits: the bakery's, or the defaults (LN-525).
+    pub limits: crate::limits::Limits,
     globals: HashMap<String, Sym>,
     scopes: Vec<HashMap<String, Sym>>,
     contexts: Vec<String>,
@@ -283,6 +285,7 @@ impl Checker {
             );
         }
         Checker {
+            limits: crate::limits::Limits::default(),
             globals,
             scopes: Vec::new(),
             contexts: Vec::new(),
@@ -2606,27 +2609,38 @@ impl Checker {
     }
 
     /// An array's sizes against the limits every engine shares
-    /// (`limits.rs`): at most `MAX_DIMENSIONS` dimensions (L0870) and
-    /// `MAX_ELEMENTS` elements in all (L0871).
+    /// (`limits.rs`), as the bakery sets them (LN-525): at most
+    /// `limits.dimensions` dimensions (L0870), and as many elements in all
+    /// as the target's memory holds (L0871).
     fn within_limits(&mut self, name: &Name, sizes: &[usize]) -> bool {
-        use crate::limits::{MAX_DIMENSIONS, MAX_ELEMENTS};
-        if sizes.len() > MAX_DIMENSIONS {
+        let limits = self.limits;
+        let max_dimensions = limits.dimensions;
+        if sizes.len() > max_dimensions {
+            let (set, help) = if max_dimensions == crate::limits::MAX_DIMENSIONS {
+                (String::new(), "index fewer dimensions, for example by combining two into one of their product")
+            } else {
+                (
+                    " (the bakery's `limits` block)".to_string(),
+                    "index fewer dimensions, for example by combining two into one of their product, or raise `dimensions` in the bakery's `limits` block (at most 8)",
+                )
+            };
             self.err_help(
                 "L0870",
                 name.span,
                 format!(
-                    "`{}` has {} dimensions; an array has at most {MAX_DIMENSIONS}",
+                    "`{}` has {} dimensions; an array has at most {max_dimensions}{set}",
                     name.text,
                     sizes.len()
                 ),
-                "index fewer dimensions, for example by combining two into one of their product",
+                help,
             );
             return false;
         }
         let total = sizes
             .iter()
             .try_fold(1u64, |acc, &n| acc.checked_mul(n as u64));
-        if total.is_none_or(|t| t > MAX_ELEMENTS) {
+        let max_elements = limits.elements();
+        if total.is_none_or(|t| t > max_elements) {
             let shown = sizes
                 .iter()
                 .map(|n| n.to_string())
@@ -2636,14 +2650,20 @@ impl Checker {
                 Some(t) => format!("{t} elements"),
                 None => "more than 2^64 elements".to_string(),
             };
+            let memory = limits.memory_mebibytes;
+            let help = if memory < crate::limits::MAX_MEMORY_MEBIBYTES {
+                format!("make it smaller, or give the target more memory: `memory__mebibytes` in its bakery `target` block, at most {}", crate::limits::MAX_MEMORY_MEBIBYTES)
+            } else {
+                "make it smaller: no engine could hold it".to_string()
+            };
             self.err_help(
                 "L0871",
                 name.span,
                 format!(
-                    "`{}` has {count} ({shown}); an array holds at most {MAX_ELEMENTS} (2^27)",
+                    "`{}` has {count} ({shown}); an array holds at most {max_elements} (8 bytes each in the target's {memory} MiB)",
                     name.text
                 ),
-                "make it smaller: no engine could hold it",
+                help,
             );
             return false;
         }

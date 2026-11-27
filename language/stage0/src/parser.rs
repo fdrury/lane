@@ -33,11 +33,13 @@ pub struct Parser<'a> {
     /// allowed where `last` is.
     last_of: Vec<Option<Expr>>,
     /// The level being parsed, the deepest the tree reached in the part
-    /// being measured, the nesting limit (`MAX_NESTING`), and whether
+    /// being measured, the nesting limit (`MAX_NESTING`) and the operator
+    /// limit (`MAX_CHAIN`), or the bakery's (LN-525, LN-582), and whether
     /// L0120 or L0121 was reported (once per file).
     depth: Height,
     peak: Height,
     max_nesting: usize,
+    max_operators: usize,
     too_deep: bool,
     pub diags: Vec<Diagnostic>,
 }
@@ -106,17 +108,31 @@ impl<'a> Parser<'a> {
             depth: Height::default(),
             peak: Height::default(),
             max_nesting: MAX_NESTING,
+            max_operators: MAX_CHAIN,
             too_deep: false,
             diags: Vec::new(),
         }
     }
 
-    /// Allow nesting `levels` deep instead of `MAX_NESTING` (for a project
-    /// that raises the limit, once the bakery can say so).
-    #[allow(dead_code)]
+    /// Allow nesting `levels` deep instead of `MAX_NESTING`: the bakery's
+    /// `limits` block (`nesting: 64,`, LN-525).
     pub fn with_max_nesting(mut self, levels: usize) -> Self {
         self.max_nesting = levels;
         self
+    }
+
+    /// Allow `operators` operators in one expression instead of
+    /// `MAX_CHAIN`: the bakery's `limits` block (`operators: 20_000,`,
+    /// LN-582).
+    pub fn with_max_operators(mut self, operators: usize) -> Self {
+        self.max_operators = operators;
+        self
+    }
+
+    /// The bakery's nesting and operator limits.
+    pub fn with_limits(self, limits: &crate::limits::Limits) -> Self {
+        self.with_max_nesting(limits.nesting)
+            .with_max_operators(limits.operators)
     }
 
     /// The tree reaches `level` here: past a limit, L0120 or L0121
@@ -124,7 +140,7 @@ impl<'a> Parser<'a> {
     /// recurses deeper.
     fn reach(&mut self, level: Height) -> PResult<()> {
         self.peak = self.peak.max(level);
-        if level.nest <= self.max_nesting && level.tree <= MAX_CHAIN {
+        if level.nest <= self.max_nesting && level.tree <= self.max_operators {
             return Ok(());
         }
         if !self.too_deep {
@@ -146,7 +162,10 @@ impl<'a> Parser<'a> {
                 Diagnostic::error(
                     "L0121",
                     span,
-                    format!("this expression is more than {MAX_CHAIN} operators deep"),
+                    format!(
+                        "this expression is more than {} operators deep",
+                        self.max_operators
+                    ),
                 )
                 .with_help(
                     "a chain of one operator nests one level, but its operators still count here, with those of the chains inside it: split a long chain into named partial results (local constants)",

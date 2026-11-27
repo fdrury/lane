@@ -19,9 +19,15 @@
 /// implementation's limits. Lane takes Clang's and Annex B's 256: far
 /// above what a person writes, and a number every tool can rely on.
 ///
-/// A project could raise it later from its bakery (the build file's
-/// syntax is being redesigned): `Parser::with_max_nesting` is the hook.
+/// A project changes it in its bakery's `limits` block (`nesting: 64,`,
+/// LN-525), up to `NESTING_CEILING`; more than 256 is for generated code.
 pub const MAX_NESTING: usize = 256;
+
+/// The most the bakery may raise the nesting limit to: what the
+/// compiler's own stack (main.rs) holds with room to spare, tested in
+/// `tests_limits.rs`. Clang's `-fbracket-depth` has no ceiling, so a large
+/// enough value overflows its stack; Lane's bakery refuses one (L0881).
+pub const NESTING_CEILING: usize = 4096;
 
 /// How many operators deep an expression may be when each operator of a
 /// chain counts (L0121). A chain of one associative operator, `a + b + c
@@ -38,22 +44,77 @@ pub const MAX_NESTING: usize = 256;
 /// left-leaning tree (`javac`, CPython's compiler) can run out of stack,
 /// or stop with a `RecursionError`, on a long enough generated sum; Go's
 /// parser reads a chain in a loop. Lane reads a chain in a loop, as Go
-/// does, and gives the backstop a number and a message of its own.
+/// does, and gives the backstop a number and a message of its own. A
+/// project changes it in its bakery's `limits` block (`operators:
+/// 20_000,`, LN-582), up to `OPERATORS_CEILING`.
 pub const MAX_CHAIN: usize = 10_000;
+
+/// The most the bakery may raise the operator limit to, tested in
+/// `tests_limits.rs` as `NESTING_CEILING` is.
+pub const OPERATORS_CEILING: usize = 100_000;
 
 /// The most dimensions an array may have (L0870), a named text type's
 /// characters included. The VM indexes through a fixed buffer of this
 /// size. C11 requires at least 12 declarators modifying a type (C89: 12),
 /// C++ recommends 256, Fortran 2008 allows 15 ranks (Fortran 90: 7), Ada
 /// and Java set none. Lane takes 8: more than any program here uses (3),
-/// and few enough for a fixed buffer.
+/// and few enough for a fixed buffer. A project may lower it in its
+/// bakery's `limits` block (`dimensions: 3,`, LN-525), never raise it.
 pub const MAX_DIMENSIONS: usize = 8;
 
-/// The most elements an array may have in all, the product of its sizes
-/// (L0871), and the largest capacity of a queue, set, or map. 2^27 is
-/// 1 GiB of 8-byte elements, inside the native back end's largest object
-/// (1.5 GiB). C requires objects of at least 65,535 bytes and allows up to
-/// `PTRDIFF_MAX`; Rust allows `isize::MAX` bytes; Java arrays hold at most
-/// 2^31 - 1 elements; GNAT raises `Storage_Error` when one can't be
-/// allocated. Lane checks it when compiling, so every engine agrees.
-pub const MAX_ELEMENTS: u64 = 1 << 27;
+/// The bytes stage 0 counts for each element of an array: the largest
+/// scalar, so an array that fits by this count fits on every engine.
+pub const ELEMENT_BYTES: u64 = 8;
+
+/// A target's memory when its bakery block doesn't give it, and when there
+/// is no bakery: 1 GiB, so 2^27 elements.
+pub const DEFAULT_MEMORY_MEBIBYTES: u64 = 1024;
+
+/// The most memory an x86-64 target may give: the native back end's
+/// largest object (`MAX_OBJECT` in `native/codegen.rs`, 1.5 GiB).
+pub const MAX_MEMORY_MEBIBYTES: u64 = 1536;
+
+/// A target's stack when its bakery block doesn't give it: 1 GiB, more
+/// than the native back end ever computes for a frame it accepts.
+pub const DEFAULT_STACK_KIBIBYTES: u64 = 1024 * 1024;
+
+/// The limits one build checks against: the defaults above, or the
+/// bakery's `limits` block and the chosen target's memory (LN-525,
+/// LN-582). Every package of a build is checked against its root's, as
+/// Cargo applies only the root's profile settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// L0120.
+    pub nesting: usize,
+    /// L0121.
+    pub operators: usize,
+    /// L0870.
+    pub dimensions: usize,
+    /// The target's memory, which gives L0871's element limit.
+    pub memory_mebibytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            nesting: MAX_NESTING,
+            operators: MAX_CHAIN,
+            dimensions: MAX_DIMENSIONS,
+            memory_mebibytes: DEFAULT_MEMORY_MEBIBYTES,
+        }
+    }
+}
+
+impl Limits {
+    /// The most elements an array may have in all, the product of its
+    /// sizes (L0871), and the largest capacity of a queue, set, or map:
+    /// as many 8-byte elements as the target's memory holds, 2^27 (1 GiB)
+    /// by default, inside the native back end's largest object (1.5 GiB).
+    /// C requires objects of at least 65,535 bytes and allows up to
+    /// `PTRDIFF_MAX`; Rust allows `isize::MAX` bytes; Java arrays hold at
+    /// most 2^31 - 1 elements; GNAT raises `Storage_Error` when one can't
+    /// be allocated. Lane checks it when compiling, so every engine agrees.
+    pub fn elements(&self) -> u64 {
+        self.memory_mebibytes * 1024 * 1024 / ELEMENT_BYTES
+    }
+}

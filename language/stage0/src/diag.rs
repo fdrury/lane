@@ -419,7 +419,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       so no program can make it run out of stack, and gives the self-hosted compiler, \
       which has no recursion (R5), a fixed size for its work stacks. C11 requires \
       compilers to accept at least 63 levels of parentheses and 127 of blocks; C++ \
-      recommends 256; Clang stops at 256 brackets.\n\
+      recommends 256; Clang stops at 256 brackets. A project may change the limit in its \
+      bakery, `limits {` with `nesting: 64,` (LN-525), from 1 to 4096; more than 256 is \
+      for generated code.\n\
       Fix: give an inner part its own name (a local constant or variable), or move a \
       deeply nested block into a procedure.",
     ),
@@ -432,7 +434,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       it as a tree leaning left, one level per operator, and its passes recurse into it; \
       the operators of the chains inside its operands add to it. C sets no limit on an \
       expression's length, and compilers that recurse into such a tree (javac, CPython) \
-      can run out of stack on a long enough one; Go reads a chain in a loop, as Lane does.\n\
+      can run out of stack on a long enough one; Go reads a chain in a loop, as Lane does. \
+      A project may change the limit in its bakery, `limits {` with `operators: 20_000,` \
+      (LN-582), from 1 to 100_000, for generated code.\n\
       Fix: split the chain into named partial results (local constants), each a chain of \
       its own, and add them up.",
     ),
@@ -1794,15 +1798,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0841",
         "Project root",
         "`use` reads modules from the project root: the nearest folder at or above the program's \
-      that holds a `lane.bakery` file (R34, R48). For now the bakery only marks the root, so it \
-      may be empty or hold comments, nothing else. Create one in the project's top folder. \
+      that holds a `lane.bakery` file (R34, R48). An empty bakery, or one of only comments, \
+      means every default (L0880 gives its form). Create one in the project's top folder. \
       Recipes apply to their folder and every folder below it, up to the root.",
     ),
     (
         "L0842",
         "Module not found",
         "`use local common.parsing` reads `common/parsing.lane` (the module's body) and \
-      `common/parsing.liner` (its spec, R43) from the project root. Both files must exist.",
+      `common/parsing.liner` (its spec, R43) from the project root. Both files must exist. \
+      `use lib geodesy.distance` reads `distance.lane` and `distance.liner` from the folder \
+      of the dependency `geodesy`, which the root bakery pins (`dependency geodesy {`, \
+      `dependencies/geodesy/` unless its `directory` says otherwise); the first word is the \
+      dependency and the rest the module.",
     ),
     (
         "L0843",
@@ -1833,19 +1841,109 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0847",
-        "Pinned packages",
-        "`use lib aerolib.atmosphere { ... }` imports a package that the bakery pins by version \
-      and content hash (R26, 13.3; the word is package, LN-473). Pinned packages are not \
-      supported yet; put shared code in the project and import it with `use local`.\n\
-      When they are, a program holds one version of each package (LN-470). If two packages \
-      need different versions of a third, the build stops and names both, and you resolve it \
-      yourself, in this order: find versions of the two whose dependencies agree; or, in a \
-      pinch, open one of them and change the version it asks for; or, last, vendor a second \
-      copy of the third package under another directory of the project and import that copy \
-      `as` another name, so its types are visibly not the first copy's and can't be mixed \
-      with them. npm installs both versions silently, side by side; Cargo links both and \
-      lets their types clash at compile time; Go modules and Maven pick one version for you. \
-      Lane picks none and hides nothing.",
+        "Two versions of one package",
+        "A build holds one version of each package (LN-470). Every dependency of a build is \
+      pinned in the root bakery, once, and every dependency a dependency pins must be pinned \
+      there at the same version. If two packages need different versions of a third, the \
+      build stops and names both, and you resolve it yourself, in this order: find versions \
+      of the two whose dependencies agree (often a newer release of the one that asks for the \
+      older version); or, in a pinch, open one of them and change the version it asks for, \
+      and check that it still builds and passes its tests; or, last, vendor a second copy of \
+      the third package under another name, a dependency with `copy_of` (`dependency \
+      geodesy_1_9 {` with `copy_of: geodesy,` and `directory: \"vendor/geodesy_1_9\",`), and \
+      import that copy by its own name (`use lib geodesy_1_9.distance`), so its types are \
+      visibly not the first copy's and can't be mixed with them. A copy may be edited, so \
+      its hash is its own. npm installs both versions silently, side by side; Cargo links \
+      both and lets their types clash at compile time; Go modules and Maven pick one version \
+      for you; Alire refuses, as Lane does. Lane picks none and hides nothing.",
+    ),
+    (
+        "L0880",
+        "The bakery's form",
+        "The bakery, `lane.bakery`, is blocks of `key: value` pairs (LN-520), read by Lane's \
+      own lexer: a block is its kind, its name, and its pairs in braces, one pair per line, \
+      each with a comma, the closing `}` on its own line:\n\
+      \n    project flight_log {\n        version: \"1.4.0\",\n        lane: \"0.0.1\",\n    }\n\n\
+      The kinds are `project` (its name, `version`, and the exact `lane` version), \
+      `dependency` (`version`, `sha256`, and `copy_of`, `directory`, `url`), `format` \
+      (`unit`, `base`, `places`, `rounding`, `grouped`, `signed`, `width`, `align`, \
+      `labelled`), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
+      (named by its file's path with `::`, `program tools::compare_routes`, and its `start`), \
+      `limits` (`nesting`, `operators`, `dimensions`), and `lints` (`cyclomatic`, \
+      `statements`, `parameters`, `context_depth`). `limits` and `lints` have no name. A \
+      value is text in quotes, a whole number, `true` or `false`, or a name. There are no \
+      expressions and no constants: the bakery holds data, never a build script (R34). \
+      Every key has a default, so an empty bakery is valid. Each kind and key is written \
+      once; a misspelt one names the nearest. There are two profiles only, development and \
+      proven (`--proven`), so there is no `profile` block (LN-524).",
+    ),
+    (
+        "L0881",
+        "A bakery value out of its range",
+        "Each bakery value is checked against its key: a version is three whole numbers, \
+      `2.1.0`, exact (R119: no ranges, no `^` or `~`, no `latest`); a hash is 64 lowercase hex \
+      digits, written by `lane fetch`; a `directory` is a relative path inside the project; \
+      a `system` is one Lane builds for (`windows-x86-64`, `linux-x86-64`); \
+      `memory__mebibytes` is 1 to 1536; `dimensions` 1 to 8, `nesting` 1 to 4096, and \
+      `operators` 1 to 100_000; a format's `base` is 2, 8, 10, or 16, its `places` need base \
+      10, its `align` needs a `width`, and `labelled` needs a `unit`.",
+    ),
+    (
+        "L0882",
+        "A dependency that doesn't match its pin",
+        "Each dependency is a copy of another project, kept in this one (LN-521): in \
+      `dependencies/<name>/` unless its `directory` says otherwise, under version control. \
+      Its folder holds its own bakery, whose `project` block names the package (the \
+      dependency's name, or the package its `copy_of` names) and the version pinned here. \
+      Every dependency a dependency pins is pinned in the root bakery too, by the same name: \
+      a build is flat, one copy of each package, as with Go and Alire. A build never uses \
+      the network: `lane fetch` fills the folders.\n\
+      Fix: run `lane fetch` to copy the pinned version from its `url`, or change the pin to \
+      the version the copy is.",
+    ),
+    (
+        "L0883",
+        "A dependency's content hash",
+        "The bakery pins each dependency by its version and its content hash, `sha256`, \
+      beside it (LN-522; no lock file). Every build hashes the dependency's folder and \
+      compares: SHA-256 over its files in the order of their paths, each file's path, a zero \
+      byte, its length in 8 bytes, and its contents, leaving out names that start with `.`, \
+      with line ends hashed as line feeds. A mismatch means a file changed since `lane \
+      fetch` wrote the hash. Cargo, Go, Alire, and npm keep hashes in a second file; Zig \
+      keeps them in the manifest, as Lane does.\n\
+      Fix: restore the dependency (`lane fetch` copies it again from its `url`); or, if the \
+      change is meant, make it a second copy under another name (`copy_of`) and run `lane \
+      fetch` to write its own hash.",
+    ),
+    (
+        "L0885",
+        "Another Lane version",
+        "The bakery's `project` block names the exact Lane version the project is built with \
+      (`lane: \"0.0.1\",`, LN-523), for bit-for-bit builds and the configuration index. With \
+      another compiler, a development build warns and goes on; a proven build (`--proven`) \
+      refuses. Go's `go` line, Cargo's `rust-version`, and Zig's `minimum_zig_version` are \
+      minimums; Lane's is exact.\n\
+      Fix: build with the version the bakery names, or change `lane` once the project builds \
+      and passes its tests with this one.",
+    ),
+    (
+        "L0886",
+        "The target's stack",
+        "A target's `stack__kibibytes` (LN-525) is the stack it gives a program. The native \
+      back end computes the most stack the program can use (Lane has no recursion, R5), and \
+      `lane build` refuses a program that needs more than its target has.\n\
+      Fix: give the target more stack, or keep less in each procedure's locals: a large \
+      array belongs at the top level, in static memory.",
+    ),
+    (
+        "L0887",
+        "A program's file",
+        "A `program` block is named by its file's path from the project root, with `::` \
+      between folders (LN-527): `program tools::compare_routes` is \
+      `tools/compare_routes.lane`. Its `start` names the procedure it starts at (R45), so \
+      `lane run tools/compare_routes.lane` needs no `--start` (and `--start` still chooses \
+      another).\n\
+      Fix: name the program by its file, or create the file.",
     ),
     (
         "L0848",
@@ -2035,20 +2133,24 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (LN-352). The checker, the VM, and native code share the limit (`limits.rs`), so \
       a program the checker accepts runs on the VM and natively. C requires \
       compilers to accept at least 12 declarators on a type, Fortran 2008 allows 15 ranks; \
-      no program here uses more than 3.\n\
+      no program here uses more than 3. A project may lower the limit in its bakery, \
+      `limits {` with `dimensions: 3,` (LN-525), never raise it past 8: the VM indexes \
+      through a buffer of 8.\n\
       Fix: combine two dimensions into one of their product, or keep part of the data in \
       a record.",
     ),
     (
         "L0871",
         "Array too large",
-        "An array holds at most 134_217_728 (2^27) elements in all, the product of its sizes, \
-      and a queue, set, or map at most that many items (LN-353): 1 GiB of 8-byte elements, \
-      within what the native back end can place, and checked when compiling so no engine \
-      fails later (the VM by running out of memory, native code with a different \
-      message). The message gives the element count and the sizes it came from.\n\
+        "An array must fit in the target's memory (LN-353, LN-525): its elements in all, the \
+      product of its sizes, at 8 bytes each, and a queue, set, or map's items the same. The \
+      memory is the bakery's `target` block's `memory__mebibytes` for the target `--target` \
+      chose, 1024 MiB by default, so 134_217_728 (2^27) elements; at most 1536 MiB, the \
+      native back end's largest object. It is checked when compiling so no engine fails \
+      later (the VM by running out of memory, native code with a different message). The \
+      message gives the element count and the sizes it came from.\n\
       Fix: make it smaller, for example by keeping only the part of the data the program \
-      needs at once.",
+      needs at once, or give the target more memory.",
     ),
     (
         "L0818",

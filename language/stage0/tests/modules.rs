@@ -207,7 +207,8 @@ fn a_problem_in_a_module_names_the_module() {
 fn use_needs_a_bakery() {
     let p = Project::new("no_bakery", &[TYPES, SPEC, BODY, ("app/main.lane", MAIN)]);
     assert!(p.check("app").contains("[L0841]"));
-    // A bakery holds only comments for now.
+    // A bakery that isn't blocks of `key: value` pairs is refused, in its
+    // own file.
     let p = Project::new(
         "bad_bakery",
         &[
@@ -220,7 +221,7 @@ fn use_needs_a_bakery() {
     );
     let err = p.check("app");
     assert!(
-        err.contains("[L0841]") && err.contains("lane.bakery"),
+        err.contains("[L0880]") && err.contains("lane.bakery:1:"),
         "{err}"
     );
 }
@@ -236,12 +237,15 @@ fn use_lines_are_written_one_way() {
         .contains("[L0840]"));
     let late = format!("constant X__COUNT_I := 1;\n{MAIN}");
     assert!(project("late", &late).check("app").contains("[L0840]"));
+    // `use lib` names a dependency the bakery pins (LN-521).
     let lib = MAIN.replace("use local", "use lib");
     let err = project("lib", &lib).check("app");
-    assert!(err.contains("[L0847]") && err.contains("pinned"), "{err}");
+    assert!(
+        err.contains("[L0842]") && err.contains("no dependency `common` is pinned"),
+        "{err}"
+    );
     // The word is package (LN-473); `lane explain` walks through two
     // versions of one package (LN-470).
-    assert!(err.contains("packages need a bakery"), "{err}");
     let explained = std::process::Command::new(env!("CARGO_BIN_EXE_lane"))
         .args(["explain", "L0847"])
         .output()
@@ -252,7 +256,7 @@ fn use_lines_are_written_one_way() {
         "find versions of the two whose dependencies agree",
         "change the version it asks for",
         "vendor a second copy",
-        "`as` another name",
+        "import that copy by its own name",
     ] {
         assert!(text.contains(step), "{step}:\n{text}");
     }

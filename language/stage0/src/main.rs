@@ -1,9 +1,10 @@
 //! `lane`: Stage 0 bootstrap compiler for the Lane language.
 //!
 //! Usage (see `lane help` for the full explanation):
-//!   lane check <file.lane>... [--format human|json]
-//!   lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]
-//!   lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+//!   lane check <file.lane>... [--format human|json] [--target <target>]
+//!   lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
+//!   lane build <file.lane> [--start <procedure>] [--target <target>] [-o out]
+//!   lane fetch [<folder>]
 //!   lane ir <file.lane> --start <procedure>
 //!   lane units <file.lane>
 //!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
@@ -12,12 +13,14 @@
 //!   lane help
 
 mod ast;
+mod bakery;
 mod builtins;
 mod check;
 mod collections;
 mod definite;
 mod diag;
 mod dims;
+mod fetch;
 mod floats;
 #[cfg(test)]
 mod fuzz;
@@ -36,6 +39,7 @@ mod project;
 mod ranges;
 mod scalars;
 mod semantics;
+mod sha256;
 mod sizes;
 mod span;
 mod start;
@@ -147,10 +151,17 @@ pub struct Parsed {
 /// Lex and parse a `.lane` file. `file` numbers it among the program's
 /// files (0 for the program itself), so every span says where it is.
 pub fn parse_file(source: &str, file: u16) -> Parsed {
+    parse_file_with(source, file, &limits::Limits::default())
+}
+
+/// `parse_file`, with the bakery's nesting and operator limits (LN-525).
+pub fn parse_file_with(source: &str, file: u16, limits: &limits::Limits) -> Parsed {
     let mut diags = Vec::new();
     let mut comment_lines = Vec::new();
     let tokens = lex_file(source, file, &mut diags, &mut comment_lines);
-    let mut p = parser::Parser::new(&tokens).with_source(source);
+    let mut p = parser::Parser::new(&tokens)
+        .with_source(source)
+        .with_limits(limits);
     let program = p.parse_program();
     diags.extend(p.diags);
     Parsed {
@@ -200,6 +211,16 @@ pub fn check_parsed(
     recipes: &[Recipe],
     imported: Vec<ast::Imported>,
 ) -> (ast::Program, Vec<Diagnostic>) {
+    check_parsed_with(parsed, recipes, imported, &limits::Limits::default())
+}
+
+/// `check_parsed`, against the bakery's limits (LN-525).
+pub fn check_parsed_with(
+    parsed: Parsed,
+    recipes: &[Recipe],
+    imported: Vec<ast::Imported>,
+    limits: &limits::Limits,
+) -> (ast::Program, Vec<Diagnostic>) {
     let Parsed {
         program: mut parsed_program,
         comment_lines,
@@ -216,7 +237,7 @@ pub fn check_parsed(
     for r in std::iter::once(&language).chain(recipes) {
         let mut rdiags = Vec::new();
         let tokens = lexer::lex(&r.source, &mut rdiags, &mut Vec::new());
-        let mut p = parser::Parser::new(&tokens);
+        let mut p = parser::Parser::new(&tokens).with_limits(limits);
         for mut item in p.parse_recipe() {
             match &mut item {
                 ast::Item::Record(d) => d.file = Some(r.file.clone()),
@@ -248,6 +269,7 @@ pub fn check_parsed(
     // R108: numbers in expressions are named constants.
     diags.extend(literals::check(&program.items));
     let mut c = check::Checker::new(comment_lines);
+    c.limits = *limits;
     c.check_program(&program);
     // R112: a variable declared with no value is assigned before any read.
     c.diags.extend(definite::check(&program));
@@ -447,9 +469,15 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
     arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
 }
 
+/// The error when a command has no start: none on the command line, and
+/// no bakery `program` block for the file (R45).
+pub fn no_start(command: &str) -> String {
+    format!("{command} needs a start: write `--start <procedure>`, or give the program a block in the bakery, `program head {{` with `start: head__head_status,` (there is no implicit `main`)")
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--proven --start <procedure>]\n  lane run <file.lane> --start <procedure> [--audit-checks] [-- arguments...]\n  lane build <file.lane> --start <procedure> [--target windows-x86-64|linux-x86-64] [-o out] [--proven]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -513,10 +541,12 @@ fn command() -> ExitCode {
                 Some(at) => (&args[..at], &args[at + 1..]),
                 None => (&args[..], &[][..]),
             };
+            let mut target = None;
             let mut k = 2;
             while k < args.len() {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
                     ("--start", Some(e)) => entry = Some(e.to_string()),
+                    ("--target", Some(t)) => target = Some(t.to_string()),
                     ("--audit-checks", _) => {
                         // Every check the ranges left out is evaluated
                         // anyway; one that fails is a soundness failure.
@@ -528,10 +558,6 @@ fn command() -> ExitCode {
                 }
                 k += 2;
             }
-            let Some(entry) = entry else {
-                eprintln!("lane run needs `--start <procedure>` (there is no implicit `main`)");
-                return ExitCode::from(diag::exit::USAGE);
-            };
             let source = match std::fs::read_to_string(file) {
                 Ok(s) => s,
                 Err(e) => {
@@ -543,12 +569,22 @@ fn command() -> ExitCode {
                 .parent()
                 .map(|p| p.to_path_buf())
                 .unwrap_or_default();
-            let loaded = match project::load(std::path::Path::new(file), &source) {
+            let options = project::Options {
+                target,
+                proven: false,
+            };
+            let loaded = match project::load_with(std::path::Path::new(file), &source, &options) {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
-                    return ExitCode::from(diag::exit::NO_INPUT);
+                    return ExitCode::from(e.exit_code());
                 }
+            };
+            // R45: the start is the bakery's for this program, unless
+            // `--start` names another.
+            let Some(entry) = entry.or(loaded.start.clone()) else {
+                eprintln!("{}", no_start("lane run"));
+                return ExitCode::from(diag::exit::USAGE);
             };
             let stdout = std::io::stdout();
             let mut out = std::io::BufWriter::new(stdout.lock());
@@ -585,6 +621,7 @@ fn command() -> ExitCode {
             let mut json = false;
             let mut proven = false;
             let mut entry: Option<String> = None;
+            let mut target: Option<String> = None;
             let mut files = Vec::new();
             let mut i = 1;
             while i < args.len() {
@@ -605,6 +642,13 @@ fn command() -> ExitCode {
                         entry = Some(e.clone());
                         i += 1;
                     }
+                    "--target" => {
+                        let Some(t) = args.get(i + 1) else {
+                            return usage();
+                        };
+                        target = Some(t.clone());
+                        i += 1;
+                    }
                     f => files.push(f.to_string()),
                 }
                 i += 1;
@@ -612,12 +656,7 @@ fn command() -> ExitCode {
             if files.is_empty() {
                 return usage();
             }
-            if proven && entry.is_none() {
-                eprintln!(
-                    "lane check --proven needs `--start <procedure>`: a proven build compiles what that procedure reaches"
-                );
-                return ExitCode::from(diag::exit::USAGE);
-            }
+            let options = project::Options { target, proven };
             let mut all: Vec<(String, Diagnostic)> = Vec::new();
             let mut failed = false;
             for f in &files {
@@ -628,22 +667,33 @@ fn command() -> ExitCode {
                         return ExitCode::from(diag::exit::NO_INPUT);
                     }
                 };
-                let mut loaded = match project::load(std::path::Path::new(f), &source) {
-                    Ok(l) => l,
-                    Err(e) => {
-                        eprintln!("{e}");
-                        return ExitCode::from(diag::exit::NO_INPUT);
-                    }
-                };
+                let mut loaded =
+                    match project::load_with(std::path::Path::new(f), &source, &options) {
+                        Ok(l) => l,
+                        Err(e) => {
+                            eprintln!("{e}");
+                            return ExitCode::from(e.exit_code());
+                        }
+                    };
+                // R45: the start is the bakery's for this program, unless
+                // `--start` names another.
+                let start = entry.clone().or(loaded.start.clone());
+                if proven && start.is_none() {
+                    eprintln!(
+                        "{}: a proven build compiles what the program's start reaches",
+                        no_start("lane check --proven")
+                    );
+                    return ExitCode::from(diag::exit::USAGE);
+                }
                 // R115: compile it as a proven build would, and report
                 // every run-time check that remains unproven (L0853).
                 let clean = !loaded.diags.iter().any(|d| d.severity == Severity::Error);
-                if let (true, true, Some(entry)) = (proven, clean, &entry) {
+                if let (true, true, Some(entry)) = (proven, clean, &start) {
                     match native::codegen::build_files_for(
                         &loaded.program,
                         entry,
                         loaded.sources.file_table(),
-                        native::target::Target::host(),
+                        loaded.target.system,
                     ) {
                         Ok(built) => {
                             if let Some((diags, summary)) =
@@ -689,6 +739,7 @@ fn command() -> ExitCode {
             }
         }
         "build" => native::build_command(&args[1..]),
+        "fetch" => fetch::command(&args[1..]),
         "ir" => ir_command(&args[1..]),
         "taste" => taster::command(&args[1..]),
         "native-selftest" => native::selftest_command(&args[1..]),

@@ -184,7 +184,7 @@ fn proven_builds_refuse_unproven_checks() {
     assert!(exe.exists());
     // Without `--start` there is nothing to certify.
     let missing = stderr_of(&["check", &p.file(), "--proven"]);
-    assert!(missing.contains("needs `--start <procedure>`"), "{missing}");
+    assert!(missing.contains("write `--start <procedure>`"), "{missing}");
 }
 
 /// Exit status of `lane <args>`.

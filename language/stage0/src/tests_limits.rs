@@ -158,7 +158,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
         d[0].message,
-        "`g__count_i` has 4294967296 elements (65536 x 65536); an array holds at most 134217728 (2^27)"
+        "`g__count_i` has 4294967296 elements (65536 x 65536); an array holds at most 134217728 (8 bytes each in the target's 1024 MiB)"
     );
     // The largest allowed is accepted.
     let fits = big.replace("65_536;", "11_585;");

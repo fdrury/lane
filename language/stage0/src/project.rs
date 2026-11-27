@@ -3,9 +3,15 @@
 //! (R26, R43).
 //!
 //! - **Project root.** The nearest folder at or above the program's that
-//!   holds `lane.bakery`. For now the bakery only marks the root: it may be
-//!   empty or hold comments. Without one, a program has no project, and a
-//!   `use` line is an error (L0841).
+//!   holds `lane.bakery`, the bakery (`bakery.rs`). Without one, a program
+//!   has no project, and a `use` line is an error (L0841). An empty bakery,
+//!   or one of only comments, means every default.
+//! - **The bakery's checks** that need the file system: the Lane version
+//!   (L0885, LN-523); each dependency's folder, version, and content hash
+//!   (L0882, L0883, LN-521, LN-522); one version of each package (L0847,
+//!   LN-470); each program's file (L0887, LN-527). The target (`--target`,
+//!   LN-524) and the `limits` block give the limits the program is parsed
+//!   and checked against (LN-525).
 //! - **Recipes** apply to their folder and every folder below it: a file
 //!   reads the recipes of its own folder and of each folder above it up to
 //!   the root (without a root, only its own folder's).
@@ -18,8 +24,13 @@
 //!   imports. An importer checks against the imported signatures only.
 //! - **Rules.** Every imported item is listed and must be public (L0843);
 //!   no cycles (L0844, naming the cycle); no unused imports (L0845); an
-//!   imported name may not clash with a local one, in any case (L0846);
-//!   `use lib` needs pinned libraries, which are not supported yet (L0847).
+//!   imported name may not clash with a local one, in any case (L0846).
+//! - **Packages.** `use lib geodesy.distance { a };` reads the module
+//!   `distance` of the dependency `geodesy`, from its folder in the project
+//!   (`dependencies/geodesy/distance.lane`). Inside a dependency, `use
+//!   local` reads from the dependency's own root, and `use lib` names the
+//!   root bakery's dependencies: every dependency of a build is pinned in
+//!   the root bakery, once, as Go and Alire flatten them.
 //!   A record, choice, outcome, named text type, or unit that an imported
 //!   signature names must come from a recipe the importer reads too, so
 //!   both sides mean the same type (L0849).
@@ -36,11 +47,14 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::bakery::{self, Bakery};
 use crate::diag::Diagnostic;
+use crate::limits::Limits;
 use crate::names;
+use crate::native::target::Target;
 use crate::span::Span;
 use crate::walk::{self, VisitMut};
-use crate::{check_parsed, lex_file, parse_file, parser, Parsed, Recipe};
+use crate::{check_parsed_with, lex_file, parse_file_with, parser, Parsed, Recipe};
 
 /// The file whose presence marks a project's root folder.
 pub const BAKERY: &str = "lane.bakery";
@@ -99,7 +113,92 @@ pub struct Loaded {
     pub program: Program,
     pub diags: Vec<Diagnostic>,
     pub sources: Sources,
+    /// The target the build is for (LN-524).
+    pub target: Selected,
+    /// The program's start, from its bakery `program` block (R45), if it
+    /// has one.
+    pub start: Option<String>,
 }
+
+/// How a program is loaded: the target chosen with `--target`, and
+/// whether the build is proven (`--proven`, R115).
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub target: Option<String>,
+    pub proven: bool,
+}
+
+/// The target of a build: a bakery `target` block, or a system's
+/// defaults.
+#[derive(Debug, Clone)]
+pub struct Selected {
+    /// The block's name, or the system's.
+    pub name: String,
+    pub system: Target,
+    pub memory_mebibytes: u64,
+    pub stack_kibibytes: u64,
+    /// Its block's name in the bakery, and the bakery's file.
+    pub at: Option<(Span, String)>,
+}
+
+impl Selected {
+    fn defaults(system: Target) -> Selected {
+        Selected {
+            name: system.name().to_string(),
+            system,
+            memory_mebibytes: crate::limits::DEFAULT_MEMORY_MEBIBYTES,
+            stack_kibibytes: crate::limits::DEFAULT_STACK_KIBIBYTES,
+            at: None,
+        }
+    }
+
+    fn of(block: &bakery::TargetBlock, file: &str) -> Selected {
+        Selected {
+            name: block.name.value.clone(),
+            system: block.system,
+            memory_mebibytes: block.memory_mebibytes,
+            stack_kibibytes: block.stack_kibibytes,
+            at: Some((block.name.span, file.to_string())),
+        }
+    }
+}
+
+/// Why a program couldn't be loaded: a file that can't be read, or a
+/// command line that names no target (a usage error).
+#[derive(Debug)]
+pub struct LoadError {
+    pub message: String,
+    pub usage: bool,
+}
+
+impl LoadError {
+    /// The exit status `lane` gives for it.
+    pub fn exit_code(&self) -> u8 {
+        if self.usage {
+            crate::diag::exit::USAGE
+        } else {
+            crate::diag::exit::NO_INPUT
+        }
+    }
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> LoadError {
+        LoadError {
+            message,
+            usage: false,
+        }
+    }
+}
+
+/// The Lane version this compiler is (LN-523).
+pub const LANE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// L0841: a `use` line in a program without a project root.
 /// The number of the next source file: spans hold it in 16 bits (LN-356).
@@ -132,10 +231,22 @@ struct Module {
     declared: HashMap<String, String>,
 }
 
+/// A dependency the root bakery pins, ready to import from.
+struct Package {
+    /// Its root folder: as shown in messages, and its canonical path.
+    root: (PathBuf, PathBuf),
+}
+
 struct Loader {
     sources: Sources,
     /// The root folder: as shown in messages, and its canonical path.
     root: Option<(PathBuf, PathBuf)>,
+    /// The root's bakery, checked, and the file it is in.
+    bakery: Option<(Rc<Bakery>, String)>,
+    /// The dependencies that can be imported from, by local name.
+    packages: HashMap<String, Package>,
+    /// The limits every file of the build is checked against.
+    limits: Limits,
     /// The canonical path of each recipe file, by the name shown.
     canonical: HashMap<String, PathBuf>,
     /// Modules by path (`common.parsing`); `None` if it failed to load.
@@ -152,6 +263,11 @@ struct Loader {
 /// imports, check the program, and merge everything into one program.
 /// `Err` is a file that can't be read.
 pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
+    load_with(path, source, &Options::default()).map_err(|e| e.message)
+}
+
+/// `load`, for a chosen target and profile.
+pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded, LoadError> {
     let shown_dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     let dir = canonical_dir(&shown_dir)?;
     let mut ld = Loader {
@@ -163,6 +279,9 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
             recipes: Vec::new(),
         },
         root: None,
+        bakery: None,
+        packages: HashMap::new(),
+        limits: Limits::default(),
         canonical: HashMap::new(),
         modules: HashMap::new(),
         order: Vec::new(),
@@ -170,8 +289,20 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
         diags: Vec::new(),
     };
     ld.find_root(&shown_dir, &dir)?;
-    let recipes = ld.recipes_for(&shown_dir, &dir)?;
-    let mut parsed = parse_file(source, 0);
+    let target = ld.select_target(options)?;
+    ld.limits.memory_mebibytes = target.memory_mebibytes;
+    let mut start = None;
+    if let Some((b, file)) = ld.bakery.clone() {
+        ld.limits.nesting = b.limits.nesting;
+        ld.limits.operators = b.limits.operators;
+        ld.limits.dimensions = b.limits.dimensions;
+        ld.check_lane_version(&b, &file, options.proven);
+        ld.check_programs(&b, &file);
+        ld.check_dependencies(&b, &file)?;
+        start = ld.start_of(&b, path);
+    }
+    let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
+    let mut parsed = parse_file_with(source, 0, &ld.limits);
     // A module's body checked on its own (`lane check common/parsing.lane`)
     // is checked with its spec, as its importers see it.
     let spec_path = path.with_extension("liner");
@@ -183,7 +314,7 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
             path: spec_path.display().to_string(),
             source: spec_text.clone(),
         });
-        let spec = parse_spec(&spec_text, spec_id, &mut ld.diags);
+        let spec = parse_spec(&spec_text, spec_id, &ld.limits, &mut ld.diags);
         ld.match_spec(&spec, &parsed);
         let mut items: Vec<Item> = spec
             .into_iter()
@@ -193,8 +324,8 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
         parsed.program.items = items;
     }
     let uses = parsed.program.uses.clone();
-    let (imported, resolved) = ld.resolve(&uses, &recipes)?;
-    let (program, mut diags) = check_parsed(parsed, &recipes, imported);
+    let (imported, resolved) = ld.resolve(&uses, &recipes, None)?;
+    let (program, mut diags) = check_parsed_with(parsed, &recipes, imported, &ld.limits);
     diags.extend(unused(&program, &resolved));
     let root_imports: HashSet<(String, String)> = resolved
         .iter()
@@ -211,7 +342,70 @@ pub fn load(path: &Path, source: &str) -> Result<Loaded, String> {
         program,
         diags: all,
         sources: ld.sources,
+        target,
+        start,
     })
+}
+
+/// The content hash of a dependency's folder (LN-522): SHA-256 over its
+/// files in a fixed order. Each file adds its path from the folder (parts
+/// joined by `/`), a zero byte, its length as 8 bytes (most significant
+/// first), and its contents, in the order of the paths' bytes. A file or
+/// folder whose name starts with `.` is left out (version control's own
+/// folders). Line ends are hashed as line feeds, so a checkout that writes
+/// carriage returns and line feeds (on Windows) hashes the same as one
+/// that doesn't.
+///
+/// Compared: Go's `dirhash` hashes a list of each file's SHA-256 and path,
+/// raw bytes; Zig hashes each file's path and contents (and whether it is
+/// executable) in path order; Cargo checks each file's SHA-256 against
+/// the `.cargo-checksum.json` beside a vendored crate.
+pub fn content_hash(dir: &Path) -> Result<String, String> {
+    let mut files = Vec::new();
+    list_files(dir, "", &mut files)?;
+    files.sort();
+    let mut h = crate::sha256::Sha256::new();
+    for rel in files {
+        let p = dir.join(&rel);
+        let bytes = std::fs::read(&p).map_err(|e| format!("cannot read `{}`: {e}", p.display()))?;
+        let mut text = Vec::with_capacity(bytes.len());
+        let mut k = 0;
+        while k < bytes.len() {
+            if !(bytes[k] == b'\r' && bytes.get(k + 1) == Some(&b'\n')) {
+                text.push(bytes[k]);
+            }
+            k += 1;
+        }
+        h.update(rel.as_bytes());
+        h.update(&[0]);
+        h.update(&(text.len() as u64).to_be_bytes());
+        h.update(&text);
+    }
+    Ok(h.hex())
+}
+
+fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("cannot list `{}`: {e}", dir.display()))?;
+    for e in entries {
+        let e = e.map_err(|e| format!("cannot list `{}`: {e}", dir.display()))?;
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = e.path();
+        if path.is_dir() {
+            list_files(&path, &rel, out)?;
+        } else if path.is_file() {
+            out.push(rel);
+        }
+    }
+    Ok(())
 }
 
 fn canonical_dir(shown: &Path) -> Result<PathBuf, String> {
@@ -239,7 +433,8 @@ struct Resolved {
 }
 
 impl Loader {
-    /// The nearest folder at or above `dir` that holds the bakery.
+    /// The nearest folder at or above `dir` that holds the bakery, and the
+    /// bakery, read and checked.
     fn find_root(&mut self, shown_dir: &Path, dir: &Path) -> Result<(), String> {
         let (mut shown, mut at) = (shown_dir.to_path_buf(), dir.to_path_buf());
         loop {
@@ -248,8 +443,12 @@ impl Loader {
                 let text = std::fs::read_to_string(&bakery)
                     .map_err(|e| format!("cannot read `{}`: {e}", bakery.display()))?;
                 let file = shown.join(BAKERY).display().to_string();
-                self.check_bakery(&file, &text);
-                self.sources.recipes.push(Recipe { file, source: text });
+                let b = self.read_bakery(&file, &text);
+                self.sources.recipes.push(Recipe {
+                    file: file.clone(),
+                    source: text,
+                });
+                self.bakery = Some((Rc::new(b), file));
                 self.root = Some((shown, at));
                 return Ok(());
             }
@@ -263,32 +462,362 @@ impl Loader {
         }
     }
 
-    /// For now a bakery only marks the root: comments, nothing else.
-    fn check_bakery(&mut self, file: &str, text: &str) {
-        let mut diags = Vec::new();
-        let tokens = crate::lexer::lex(text, &mut diags, &mut Vec::new());
-        if let Some(t) = tokens.iter().find(|t| t.tok != crate::lexer::Tok::Eof) {
-            diags.push(
-                Diagnostic::error(
-                    "L0841",
-                    t.span,
-                    format!("`{BAKERY}` holds only comments for now"),
-                )
-                .with_help("it marks the project's root folder; pinned libraries, targets, and variants come later (R34)"),
-            );
-        }
+    /// Read and check a bakery (`bakery.rs`), reporting in its file.
+    fn read_bakery(&mut self, file: &str, text: &str) -> Bakery {
+        let (b, diags) = bakery::parse(text);
         for mut d in diags {
             d.file = Some(file.to_string());
             self.diags.push(d);
         }
+        b
+    }
+
+    /// The target `--target` names: a bakery `target` block by its name,
+    /// or else a system by its name, with that system's defaults (LN-524).
+    /// Without `--target`, the bakery's first target for the system the
+    /// compiler runs on, or else that system's defaults.
+    fn select_target(&self, options: &Options) -> Result<Selected, LoadError> {
+        let (blocks, file): (&[bakery::TargetBlock], &str) = match &self.bakery {
+            Some((b, f)) => (&b.targets, f),
+            None => (&[], ""),
+        };
+        let Some(name) = &options.target else {
+            let host = Target::host();
+            return Ok(blocks
+                .iter()
+                .find(|t| t.system == host)
+                .map_or_else(|| Selected::defaults(host), |t| Selected::of(t, file)));
+        };
+        if let Some(t) = blocks
+            .iter()
+            .find(|t| t.name.value == name.to_ascii_lowercase())
+        {
+            return Ok(Selected::of(t, file));
+        }
+        if let Some(system) = Target::parse(name) {
+            return Ok(Selected::defaults(system));
+        }
+        let mut names: Vec<String> = blocks
+            .iter()
+            .map(|t| format!("`{}`", t.name.value))
+            .collect();
+        let where_ = if names.is_empty() {
+            "the systems are"
+        } else {
+            "the bakery's targets are"
+        };
+        if names.is_empty() {
+            names = crate::native::target::ALL
+                .iter()
+                .map(|t| format!("`{}`", t.name()))
+                .collect();
+        } else {
+            names.extend(
+                crate::native::target::ALL
+                    .iter()
+                    .map(|t| format!("`{}`", t.name())),
+            );
+        }
+        let rest = if where_ == "the systems are" {
+            String::new()
+        } else {
+            ", and the systems".to_string()
+        };
+        Err(LoadError {
+            message: format!(
+                "unknown target `{name}`: {where_} {}{rest}",
+                names.join(", ")
+            ),
+            usage: true,
+        })
+    }
+
+    /// L0885 (LN-523): the bakery's `lane` version is this compiler's. A
+    /// development build warns; a proven build refuses.
+    fn check_lane_version(&mut self, b: &Bakery, file: &str, proven: bool) {
+        let Some(lane) = b.project.as_ref().and_then(|p| p.lane.as_ref()) else {
+            return;
+        };
+        if lane.value == LANE_VERSION || !bakery::is_version(&lane.value) {
+            return;
+        }
+        let message = format!(
+            "this project is built with Lane {}, and this is Lane {LANE_VERSION}",
+            lane.value
+        );
+        let mut d = if proven {
+            Diagnostic::error("L0885", lane.span, message)
+                .with_help("a proven build uses the exact Lane its bakery names (LN-523): build with that compiler, or change `lane` once the project builds and passes with this one")
+        } else {
+            Diagnostic::warning("L0885", lane.span, message)
+                .with_help("a development build goes on; a proven build will refuse (LN-523). Change `lane` once the project builds and passes with this compiler")
+        };
+        d.file = Some(file.to_string());
+        self.diags.push(d);
+    }
+
+    /// L0887 (LN-527): each program block names a file that exists.
+    fn check_programs(&mut self, b: &Bakery, file: &str) {
+        let Some((root_shown, root)) = self.root.clone() else {
+            return;
+        };
+        for p in &b.programs {
+            let path = root.join(p.file());
+            if !path.is_file() {
+                let shown = root_shown.join(p.file()).display().to_string();
+                let mut d = Diagnostic::error(
+                    "L0887",
+                    p.path.span,
+                    format!("program `{}` has no file `{shown}`", p.shown()),
+                )
+                .with_help("a program is named by its file's path from the project root, with `::` between folders: `program tools::compare_routes` is `tools/compare_routes.lane` (LN-527)");
+                d.file = Some(file.to_string());
+                self.diags.push(d);
+            }
+        }
+    }
+
+    /// The start of the program in `path`, from its bakery block.
+    fn start_of(&self, b: &Bakery, path: &Path) -> Option<String> {
+        let (_, root) = self.root.as_ref()?;
+        let me = std::fs::canonicalize(path).ok()?;
+        b.programs
+            .iter()
+            .find(|p| std::fs::canonicalize(root.join(p.file())).is_ok_and(|c| c == me))
+            .and_then(|p| p.start.as_ref())
+            .map(|s| s.value.clone())
+    }
+
+    /// The dependencies (LN-521, LN-522, LN-470): each one's folder holds a
+    /// bakery naming the package and version pinned here, its files hash
+    /// to the pinned hash, and every dependency it pins in turn is pinned
+    /// here, at the same version. A build reads only the project's own
+    /// folders: it never uses the network.
+    fn check_dependencies(&mut self, b: &Bakery, file: &str) -> Result<(), String> {
+        let Some((root_shown, root)) = self.root.clone() else {
+            return Ok(());
+        };
+        let report =
+            |ld: &mut Loader, code: &'static str, span: Span, msg: String, help: String| {
+                let mut d = Diagnostic::error(code, span, msg).with_help(help);
+                d.file = Some(file.to_string());
+                ld.diags.push(d);
+            };
+        // Each dependency's own bakery, once read.
+        let mut theirs: Vec<(usize, Rc<Bakery>, String)> = Vec::new();
+        for (k, dep) in b.dependencies.iter().enumerate() {
+            let rel = dep.directory();
+            let dir = root.join(&rel);
+            let shown_dir = root_shown.join(&rel);
+            let name = &dep.name.value;
+            if !dir.is_dir() {
+                let help = if dep.url.is_some() {
+                    "run `lane fetch` to copy it into the project from its `url` (LN-521)"
+                        .to_string()
+                } else {
+                    format!(
+                        "copy the package into `{}`, or add a `url` and run `lane fetch` (LN-521)",
+                        shown_dir.display()
+                    )
+                };
+                report(
+                    self,
+                    "L0882",
+                    dep.name.span,
+                    format!(
+                        "dependency `{name}` has no folder `{}`",
+                        shown_dir.display()
+                    ),
+                    help,
+                );
+                continue;
+            }
+            let their_file = shown_dir.join(BAKERY).display().to_string();
+            let bakery_path = dir.join(BAKERY);
+            let Ok(text) = std::fs::read_to_string(&bakery_path) else {
+                report(self, "L0882", dep.name.span, format!("dependency `{name}` has no `{their_file}`"), "a dependency is a project: its folder holds its bakery, whose `project` block names the package and its version".to_string());
+                continue;
+            };
+            let their = self.read_bakery(&their_file, &text);
+            if !self.sources.recipes.iter().any(|r| r.file == their_file) {
+                self.sources.recipes.push(Recipe {
+                    file: their_file.clone(),
+                    source: text,
+                });
+            }
+            let package = dep.package();
+            let (their_name, their_version) = match &their.project {
+                Some(p) => (
+                    Some(p.name.value.clone()),
+                    p.version.as_ref().map(|v| v.value.clone()),
+                ),
+                None => (None, None),
+            };
+            if their_name.as_deref() != Some(package) {
+                let found = match &their_name {
+                    Some(n) => format!("names the package `{n}`"),
+                    None => "has no `project` block".to_string(),
+                };
+                let help = if dep.copy_of.is_some() {
+                    "`copy_of` names the package this is a copy of, as its bakery's `project` block names it (LN-470)".to_string()
+                } else {
+                    format!("name the dependency as its package is named, or, for a second copy under another name, add `copy_of: {}` (LN-470)", their_name.as_deref().unwrap_or("its_package"))
+                };
+                report(self, "L0882", dep.name.span, format!("dependency `{name}` is the package `{package}`, but `{their_file}` {found}"), help);
+                continue;
+            }
+            if let Some(v) = &dep.version {
+                if their_version.as_deref() != Some(v.value.as_str()) {
+                    let found =
+                        their_version.map_or("no version".to_string(), |t| format!("version {t}"));
+                    report(self, "L0882", v.span, format!("dependency `{name}` is pinned at {}, and `{their_file}` gives {found}", v.value), "the copy in the project is another version: fetch the version pinned here (`lane fetch`), or pin the one the copy is".to_string());
+                    continue;
+                }
+            }
+            // LN-522: the hash, on every build.
+            let hash = content_hash(&dir)?;
+            match &dep.sha256 {
+                None => {
+                    report(
+                        self,
+                        "L0883",
+                        dep.name.span,
+                        format!("dependency `{name}` has no `sha256`"),
+                        format!(
+                            "run `lane fetch`: it writes the hash of `{}` into the bakery (LN-522)",
+                            shown_dir.display()
+                        ),
+                    );
+                    continue;
+                }
+                Some(h) if h.value != hash && bakery::is_sha256(&h.value) => {
+                    let help = if dep.copy_of.is_some() {
+                        "a second copy may be edited, so its hash is its own: if the change is meant, run `lane fetch` to write the new hash (LN-470, LN-522)"
+                    } else {
+                        "a file of the dependency changed since `lane fetch` wrote the hash: restore it (`lane fetch` copies it again from its `url`), or, if the change is meant, make the package a second copy (`copy_of`) and run `lane fetch` (LN-522)"
+                    };
+                    report(
+                        self,
+                        "L0883",
+                        h.span,
+                        format!(
+                            "the files of `{}` don't match this hash: they hash to {hash}",
+                            shown_dir.display()
+                        ),
+                        help.to_string(),
+                    );
+                    continue;
+                }
+                Some(_) => {}
+            }
+            theirs.push((k, Rc::new(their), their_file));
+            self.packages.insert(
+                name.clone(),
+                Package {
+                    root: (shown_dir, dir),
+                },
+            );
+        }
+        // LN-470: one version of each package. Every dependency a
+        // dependency pins is pinned here too, by the same local name, at
+        // the same version.
+        for (k, their, their_file) in &theirs {
+            let dep = &b.dependencies[*k];
+            for need in &their.dependencies {
+                let want = need.version.as_ref().map_or("", |v| v.value.as_str());
+                let mine = b
+                    .dependencies
+                    .iter()
+                    .find(|d| d.name.value == need.name.value);
+                let same_package = b
+                    .dependencies
+                    .iter()
+                    .find(|d| d.copy_of.is_none() && d.package() == need.package());
+                match mine {
+                    Some(m) if m.package() == need.package() => {
+                        let have = m.version.as_ref().map_or("", |v| v.value.as_str());
+                        if have != want {
+                            self.two_versions(
+                                file,
+                                m,
+                                have,
+                                &dep.name.value,
+                                their_file,
+                                need.package(),
+                                want,
+                            );
+                        }
+                    }
+                    Some(m) => {
+                        report(self, "L0882", dep.name.span, format!("`{}` names `{}` the package `{}`, and this bakery names it the package `{}`", dep.name.value, need.name.value, need.package(), m.package()), "every dependency of a build is pinned in the root bakery under one name, as its dependencies name it".to_string());
+                    }
+                    None => match same_package {
+                        Some(m) if m.version.as_ref().is_some_and(|v| v.value != want) => {
+                            let have = m.version.as_ref().map_or("", |v| v.value.as_str());
+                            self.two_versions(
+                                file,
+                                m,
+                                have,
+                                &dep.name.value,
+                                their_file,
+                                need.package(),
+                                want,
+                            );
+                        }
+                        _ => {
+                            report(self, "L0882", dep.name.span, format!("`{}` needs `{}` {want}, which this bakery doesn't pin", dep.name.value, need.name.value), format!("every dependency of a build is pinned in the root bakery: add `dependency {} {{` with `version: \"{want}\",` and run `lane fetch`", need.name.value));
+                        }
+                    },
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// L0847 (LN-470): two versions of one package, named, with the three
+    /// ways out.
+    #[allow(clippy::too_many_arguments)]
+    fn two_versions(
+        &mut self,
+        file: &str,
+        mine: &bakery::Dependency,
+        have: &str,
+        who: &str,
+        their_file: &str,
+        package: &str,
+        want: &str,
+    ) {
+        let span = mine.version.as_ref().map_or(mine.name.span, |v| v.span);
+        let mut d = Diagnostic::error(
+            "L0847",
+            span,
+            format!(
+                "two versions of `{package}`: this bakery pins {have}, and `{who}` needs {want} (`{their_file}`)"
+            ),
+        )
+        .with_help(format!(
+            "a build holds one version of each package (LN-470). In this order: find a version of `{who}` that needs {have}; or, in a pinch, change the version `{who}`'s bakery asks for and check it still builds and passes its tests; or, last, keep a second copy of `{package}` {want} under another name (`dependency {package}_copy {{ copy_of: {package}, ... }}`) and import that copy by its own name"
+        ));
+        d.file = Some(file.to_string());
+        self.diags.push(d);
     }
 
     /// The recipes that apply to files in `dir`: its own, then those of
-    /// each folder above it up to the root, each folder's in file-name
-    /// order. Without a root, only its own folder's.
-    fn recipes_for(&mut self, shown_dir: &Path, dir: &Path) -> Result<Vec<Recipe>, String> {
+    /// each folder above it up to the root (`root`, or the project's),
+    /// each folder's in file-name order. Without a root, only its own
+    /// folder's.
+    fn recipes_for(
+        &mut self,
+        shown_dir: &Path,
+        dir: &Path,
+        root: Option<&Path>,
+    ) -> Result<Vec<Recipe>, String> {
         let mut folders = vec![(shown_dir.to_path_buf(), dir.to_path_buf())];
-        if let Some((_, root)) = &self.root {
+        let root = match root {
+            Some(r) => Some(r.to_path_buf()),
+            None => self.root.as_ref().map(|(_, r)| r.clone()),
+        };
+        if let Some(root) = &root {
             let (mut shown, mut at) = (shown_dir.to_path_buf(), dir.to_path_buf());
             while at != *root && at.starts_with(root) {
                 let Some(p) = at.parent() else { break };
@@ -337,35 +866,65 @@ impl Loader {
 
     /// Load the modules of `uses`, and find each listed item. Returns the
     /// imported items and what each `use` line named.
+    /// `package` is the dependency the importing file belongs to, if it
+    /// isn't the root project.
     fn resolve(
         &mut self,
         uses: &[Use],
         recipes: &[Recipe],
+        package: Option<&str>,
     ) -> Result<(Vec<Imported>, Vec<Resolved>), String> {
         let mut imported: Vec<Imported> = Vec::new();
         let mut resolved: Vec<Resolved> = Vec::new();
         let mine = self.canonical_set(recipes);
         for u in uses {
-            if u.kind == UseKind::Lib {
-                self.diags.push(
-                    Diagnostic::error(
-                        "L0847",
-                        u.span,
-                        format!(
-                            "`use lib {}`: packages need a bakery with pinned versions, which is not supported yet",
-                            u.module()
-                        ),
-                    )
-                    .with_help("for now, put shared code in this project and import it with `use local`"),
-                );
-                continue;
-            }
             if self.root.is_none() {
                 self.diags.push(no_root(u.span));
                 continue;
             }
-            let module = u.module();
-            let Some(m) = self.module(&module, u.span)? else {
+            // Which package, and which module of it.
+            let (pkg, path) = match u.kind {
+                UseKind::Local => (package.map(str::to_string), u.module()),
+                UseKind::Lib => {
+                    let parts: Vec<&str> = u.path.iter().map(|n| n.norm.as_str()).collect();
+                    let pkg = parts[0].to_string();
+                    if parts.len() < 2 {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0842",
+                                u.span,
+                                format!("`use lib {pkg}` names a package but no module of it"),
+                            )
+                            .with_help(format!("name the module after the package: `use lib {pkg}.distance {{ ... }}` reads `distance.lane` and `distance.liner` from the dependency's folder")),
+                        );
+                        continue;
+                    }
+                    if !self.packages.contains_key(&pkg) {
+                        let pinned = self.bakery.as_ref().is_some_and(|(b, _)| {
+                            b.dependencies.iter().any(|d| d.name.value == pkg)
+                        });
+                        // A pinned dependency that failed its checks was
+                        // reported in the bakery.
+                        if !pinned {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "L0842",
+                                    u.path[0].span,
+                                    format!("no dependency `{pkg}` is pinned in the bakery"),
+                                )
+                                .with_help(format!("`use lib` imports from a dependency the root bakery pins: add `dependency {pkg} {{` with its `version` and `url`, and run `lane fetch` (LN-521); for this project's own modules, write `use local`")),
+                            );
+                        }
+                        continue;
+                    }
+                    (Some(pkg), parts[1..].join("."))
+                }
+            };
+            let module = match &pkg {
+                Some(p) => format!("{p}::{path}"),
+                None => path.clone(),
+            };
+            let Some(m) = self.module(pkg.as_deref(), &path, &module, u.span)? else {
                 continue;
             };
             for item in &u.items {
@@ -485,9 +1044,17 @@ impl Loader {
         }
     }
 
-    /// Load, check, and remember the module `module` (`common.parsing`),
-    /// imported at `at`. `None` if it can't be used.
-    fn module(&mut self, module: &str, at: Span) -> Result<Option<Rc<Module>>, String> {
+    /// Load, check, and remember the module `path` (`common.parsing`) of
+    /// `package` (or the root project), known as `module`
+    /// (`geodesy::distance` for a dependency's), imported at `at`. `None`
+    /// if it can't be used.
+    fn module(
+        &mut self,
+        package: Option<&str>,
+        path: &str,
+        module: &str,
+        at: Span,
+    ) -> Result<Option<Rc<Module>>, String> {
         if let Some(k) = self.stack.iter().position(|m| m == module) {
             let mut cycle: Vec<String> = self.stack[k..].to_vec();
             cycle.push(module.to_string());
@@ -504,8 +1071,11 @@ impl Loader {
         if let Some(done) = self.modules.get(module) {
             return Ok(done.clone());
         }
-        let (root_shown, root) = self.root.clone().expect("checked by the caller");
-        let parts: Vec<&str> = module.split('.').collect();
+        let (root_shown, root) = match package {
+            Some(p) => self.packages[p].root.clone(),
+            None => self.root.clone().expect("checked by the caller"),
+        };
+        let parts: Vec<&str> = path.split('.').collect();
         let (mut shown_dir, mut dir) = (root_shown.clone(), root.clone());
         for p in &parts[..parts.len() - 1] {
             shown_dir = shown_dir.join(p);
@@ -533,9 +1103,14 @@ impl Loader {
                     at,
                     format!("module `{module}` is missing {}", missing.join(" and ")),
                 )
-                .with_help(format!(
-                    "`use local {module}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the project root, the folder holding `{BAKERY}`"
-                )),
+                .with_help(match package {
+                    None => format!(
+                        "`use local {module}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the project root, the folder holding `{BAKERY}`"
+                    ),
+                    Some(p) => format!(
+                        "`use lib {p}.{path}` reads `{body_shown}` (the body) and `{spec_shown}` (the public signatures), from the dependency's folder"
+                    ),
+                }),
             );
             self.modules.insert(module.to_string(), None);
             return Ok(None);
@@ -556,14 +1131,14 @@ impl Loader {
             source: spec_text.clone(),
         });
         self.stack.push(module.to_string());
-        let mut parsed = parse_file(&body_text, body_id);
-        let spec = parse_spec(&spec_text, spec_id, &mut self.diags);
+        let mut parsed = parse_file_with(&body_text, body_id, &self.limits);
+        let spec = parse_spec(&spec_text, spec_id, &self.limits, &mut self.diags);
         // R108 holds in a module's contracts too.
         self.diags.extend(crate::literals::check(&spec));
         let dir = canonical_dir(&dir)?;
-        let recipes = self.recipes_for(&shown_dir, &dir)?;
+        let recipes = self.recipes_for(&shown_dir, &dir, Some(&root))?;
         let uses = parsed.program.uses.clone();
-        let (imported, resolved) = self.resolve(&uses, &recipes)?;
+        let (imported, resolved) = self.resolve(&uses, &recipes, package)?;
         self.match_spec(&spec, &parsed);
         // The spec's constants belong to the module: the body uses them,
         // and importers see them.
@@ -577,7 +1152,7 @@ impl Loader {
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
         parsed.program.public = Some(public_names.clone());
-        let (program, diags) = check_parsed(parsed, &recipes, imported);
+        let (program, diags) = check_parsed_with(parsed, &recipes, imported, &self.limits);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));
         self.stack.pop();
@@ -837,9 +1412,11 @@ impl Loader {
 }
 
 /// Parse a `.liner` as file number `file`.
-fn parse_spec(source: &str, file: u16, diags: &mut Vec<Diagnostic>) -> Vec<Item> {
+fn parse_spec(source: &str, file: u16, limits: &Limits, diags: &mut Vec<Diagnostic>) -> Vec<Item> {
     let tokens = lex_file(source, file, diags, &mut Vec::new());
-    let mut p = parser::Parser::new(&tokens).with_source(source);
+    let mut p = parser::Parser::new(&tokens)
+        .with_source(source)
+        .with_limits(limits);
     let items = p.parse_spec();
     diags.extend(p.diags);
     items

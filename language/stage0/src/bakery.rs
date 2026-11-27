@@ -1,0 +1,1512 @@
+//! The bakery, `lane.bakery`: a project's build file (R34, R48), read by
+//! Lane's own lexer (LN-520, option C of the bakery proposal).
+//!
+//! A bakery is blocks of `key: value` pairs, one pair per line, each with a
+//! comma:
+//!
+//! ```text
+//! project flight_log {
+//!     version: "1.4.0",
+//!     lane: "0.0.1",
+//! }
+//! ```
+//!
+//! A block is its kind, its name (a path written with `::` for a program,
+//! none for `limits` and `lints`), and its pairs. A value is a text
+//! literal, a whole number, `true` or `false`, or a name. Nothing is
+//! computed: there are no expressions, constants, or references to code
+//! but a program's start, so the bakery can't become a build script (R34).
+//!
+//! This module reads and checks one bakery on its own (its form, L0880,
+//! and its values, L0881). What needs the file system or the program (a
+//! dependency's directory, version and hash, two versions of one
+//! package, a program's file) is `project.rs`.
+//!
+//! How others do it: Cargo and Alire write TOML, npm JSON, Zig a subset
+//! of Zig (ZON, read by Zig's own parser), and Go its own one-line-per-
+//! dependency grammar. Lane takes Zig's idea of one lexer for code and
+//! manifest, and Go's plainness: one shape, `kind name { key: value, }`,
+//! and no quoting rules beyond Lane's text literals.
+
+use crate::diag::Diagnostic;
+use crate::lexer::{self, Kw, Tok, Token};
+use crate::limits;
+use crate::native::target::Target;
+use crate::span::Span;
+
+/// A value as written, with where it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written<T> {
+    pub value: T,
+    pub span: Span,
+}
+
+/// A whole bakery, checked. Every key has a default, so an empty bakery
+/// (or one with only comments) is valid and means the defaults (R34).
+#[derive(Debug, Clone, Default)]
+pub struct Bakery {
+    pub project: Option<Project>,
+    pub dependencies: Vec<Dependency>,
+    pub formats: Vec<Format>,
+    pub targets: Vec<TargetBlock>,
+    pub programs: Vec<Program>,
+    pub limits: Limits,
+    pub lints: Lints,
+}
+
+/// `project flight_log { version: "1.4.0", lane: "0.0.1", }`.
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub name: Written<String>,
+    /// The project's own version: what a dependency on it pins.
+    pub version: Option<Written<String>>,
+    /// The exact Lane version it is built with (LN-523).
+    pub lane: Option<Written<String>>,
+}
+
+/// `dependency geodesy { version: "2.1.0", sha256: "...", }` (LN-521,
+/// LN-522), or a second copy of one (`copy_of`, LN-470).
+#[derive(Debug, Clone)]
+pub struct Dependency {
+    /// Its local name: what `use lib geodesy.distance` names.
+    pub name: Written<String>,
+    pub version: Option<Written<String>>,
+    pub sha256: Option<Written<String>>,
+    /// The package this is a second copy of, under its own name.
+    pub copy_of: Option<Written<String>>,
+    /// Where its files are, from the project root.
+    pub directory: Option<Written<String>>,
+    /// Where `lane fetch` copies it from.
+    pub url: Option<Written<String>>,
+    /// The block's closing brace, where `lane fetch` adds a hash.
+    pub close: Span,
+}
+
+impl Dependency {
+    /// The package it is: its own name, or the one it is a copy of.
+    pub fn package(&self) -> &str {
+        self.copy_of
+            .as_ref()
+            .map_or(self.name.value.as_str(), |c| c.value.as_str())
+    }
+
+    /// Its directory, from the project root: `dependencies/<name>` unless
+    /// `directory` says otherwise (LN-521).
+    pub fn directory(&self) -> String {
+        match &self.directory {
+            Some(d) => d.value.clone(),
+            None => format!("dependencies/{}", self.name.value),
+        }
+    }
+}
+
+/// How a format rounds: R25's five methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rounding {
+    TowardNegative,
+    TowardPositive,
+    TowardZero,
+    AwayFromZero,
+    NearestEven,
+}
+
+const ROUNDINGS: &[(&str, Rounding)] = &[
+    ("toward_negative", Rounding::TowardNegative),
+    ("toward_positive", Rounding::TowardPositive),
+    ("toward_zero", Rounding::TowardZero),
+    ("away_from_zero", Rounding::AwayFromZero),
+    ("nearest_even", Rounding::NearestEven),
+];
+
+/// Where a value sits in its width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Right,
+    Zeros,
+}
+
+const ALIGNS: &[(&str, Align)] = &[
+    ("left", Align::Left),
+    ("right", Align::Right),
+    ("zeros", Align::Zeros),
+];
+
+/// A named format (LN-236, LN-237), used in a hole as `{x:money}`
+/// (LN-484). It applies only to its own project's packages (LN-526).
+/// Stage 0 reads and checks formats; holes that name one are not built
+/// yet (LN-660), so nothing reads them.
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct Format {
+    pub name: Written<String>,
+    pub unit: Option<Written<String>>,
+    pub base: u32,
+    pub places: u32,
+    pub rounding: Option<Rounding>,
+    pub grouped: bool,
+    pub signed: bool,
+    pub width: Option<u32>,
+    pub align: Option<Align>,
+    pub labelled: bool,
+}
+
+/// `target server { system: "linux-x86-64", memory__mebibytes: 1024, }`:
+/// a system, chosen by `--target server`, and its memory (LN-524,
+/// LN-525).
+#[derive(Debug, Clone)]
+pub struct TargetBlock {
+    pub name: Written<String>,
+    pub system: Target,
+    pub memory_mebibytes: u64,
+    pub stack_kibibytes: u64,
+}
+
+/// `program tools::compare_routes { start: compare__compare_status, }`:
+/// a program, named by its file's path from the project root (LN-527),
+/// and its start procedure (R45).
+#[derive(Debug, Clone)]
+pub struct Program {
+    /// The path's parts: `tools::compare_routes` is `tools/compare_routes.lane`.
+    pub path: Written<Vec<String>>,
+    pub start: Option<Written<String>>,
+}
+
+impl Program {
+    /// Its file, from the project root.
+    pub fn file(&self) -> String {
+        format!("{}.lane", self.path.value.join("/"))
+    }
+
+    pub fn shown(&self) -> String {
+        self.path.value.join("::")
+    }
+}
+
+/// The `limits` block (LN-525, LN-582): the parser's nesting, the
+/// operators in one expression, and an array's dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub nesting: usize,
+    pub operators: usize,
+    pub dimensions: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            nesting: limits::MAX_NESTING,
+            operators: limits::MAX_CHAIN,
+            dimensions: limits::MAX_DIMENSIONS,
+        }
+    }
+}
+
+/// The `lints` block (LN-528): the HIS thresholds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lints {
+    pub cyclomatic: u64,
+    pub statements: u64,
+    pub parameters: u64,
+    pub context_depth: u64,
+}
+
+impl Default for Lints {
+    fn default() -> Self {
+        Lints {
+            cyclomatic: 10,
+            statements: 50,
+            parameters: 5,
+            context_depth: 4,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading: blocks of pairs
+// ---------------------------------------------------------------------------
+
+/// A value as the lexer gave it.
+#[derive(Debug, Clone)]
+enum Value {
+    Text(String),
+    Number(u64),
+    Flag(bool),
+    Name(String),
+}
+
+impl Value {
+    fn kind(&self) -> &'static str {
+        match self {
+            Value::Text(_) => "text",
+            Value::Number(_) => "a whole number",
+            Value::Flag(_) => "a flag",
+            Value::Name(_) => "a name",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Pair {
+    key: Written<String>,
+    value: Written<Value>,
+}
+
+#[derive(Debug, Clone)]
+struct Block {
+    kind: Written<String>,
+    name: Option<Written<Vec<String>>>,
+    pairs: Vec<Pair>,
+    close: Span,
+}
+
+struct Reader<'a> {
+    toks: &'a [Token],
+    pos: usize,
+    diags: Vec<Diagnostic>,
+}
+
+const FORM_HELP: &str = "a bakery is blocks of `key: value` pairs, one per line, each with a comma: `format money {` on one line, then `    places: 2,`, then `}`";
+
+impl Reader<'_> {
+    fn peek(&self) -> &Token {
+        &self.toks[self.pos.min(self.toks.len() - 1)]
+    }
+
+    fn next(&mut self) -> Token {
+        let t = self.peek().clone();
+        if self.pos < self.toks.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn error(&mut self, span: Span, message: String, help: &str) {
+        self.diags
+            .push(Diagnostic::error("L0880", span, message).with_help(help));
+    }
+
+    /// Skip to the end of the pair or block that went wrong: past the next
+    /// `,`, or to the next `}`.
+    fn skip_pair(&mut self) {
+        loop {
+            match self.peek().tok {
+                Tok::Comma => {
+                    self.next();
+                    return;
+                }
+                Tok::RBrace | Tok::Eof => return,
+                _ => {
+                    self.next();
+                }
+            }
+        }
+    }
+
+    /// Skip past the next `}` (a block that can't be read).
+    fn skip_block(&mut self) {
+        loop {
+            match self.next().tok {
+                Tok::RBrace | Tok::Eof => return,
+                _ => {}
+            }
+        }
+    }
+
+    fn blocks(&mut self) -> Vec<Block> {
+        let mut blocks = Vec::new();
+        loop {
+            let t = self.next();
+            let kind = match &t.tok {
+                Tok::Eof => return blocks,
+                Tok::Ident(s) => Written {
+                    value: s.to_ascii_lowercase(),
+                    span: t.span,
+                },
+                // One bad character is one error (LN-358).
+                Tok::Error => {
+                    self.skip_block();
+                    continue;
+                }
+                other => {
+                    self.error(
+                        t.span,
+                        format!(
+                            "a bakery block starts with its kind, such as `project` or `dependency`, not {}",
+                            other.describe()
+                        ),
+                        FORM_HELP,
+                    );
+                    self.skip_block();
+                    continue;
+                }
+            };
+            let name = self.block_name();
+            let open = self.next();
+            if open.tok != Tok::LBrace {
+                if open.tok != Tok::Error {
+                    self.error(
+                        open.span,
+                        format!(
+                            "expected `{{` to open the `{}` block, found {}",
+                            kind.value,
+                            open.tok.describe()
+                        ),
+                        FORM_HELP,
+                    );
+                }
+                self.skip_block();
+                continue;
+            }
+            let mut pairs: Vec<Pair> = Vec::new();
+            // The line the last pair (or the `{`) ended on.
+            let mut last_line = open.span.line;
+            let close = loop {
+                let t = self.peek().clone();
+                match &t.tok {
+                    Tok::RBrace => {
+                        self.next();
+                        if !pairs.is_empty() && t.span.line == last_line {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "L0603",
+                                    t.span,
+                                    "the closing `}` of a bakery block goes on its own line",
+                                )
+                                .with_help(FORM_HELP),
+                            );
+                        }
+                        break t.span;
+                    }
+                    Tok::Eof => {
+                        self.error(
+                            t.span,
+                            format!("the `{}` block has no closing `}}`", kind.value),
+                            FORM_HELP,
+                        );
+                        break t.span;
+                    }
+                    _ => {}
+                }
+                if let Some(pair) = self.pair(&kind.value) {
+                    if pair.key.span.line == last_line {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0603",
+                                pair.key.span,
+                                format!("`{}` goes on a line of its own", pair.key.value),
+                            )
+                            .with_help(FORM_HELP),
+                        );
+                    }
+                    last_line = self.toks[self.pos.saturating_sub(1)].span.line;
+                    pairs.push(pair);
+                } else {
+                    last_line = self.toks[self.pos.saturating_sub(1)].span.line;
+                }
+            };
+            blocks.push(Block {
+                kind,
+                name,
+                pairs,
+                close,
+            });
+        }
+    }
+
+    /// A block's name: a name, or a program's path, `tools::compare_routes`
+    /// (LN-527). `true` and `false` are words too, so `true.lane` can be a
+    /// program.
+    fn block_name(&mut self) -> Option<Written<Vec<String>>> {
+        let first = self.peek().clone();
+        let word = |t: &Tok| match t {
+            Tok::Ident(s) => Some(s.to_ascii_lowercase()),
+            Tok::Keyword(Kw::True) => Some("true".to_string()),
+            Tok::Keyword(Kw::False) => Some("false".to_string()),
+            _ => None,
+        };
+        let w = word(&first.tok)?;
+        self.next();
+        let mut parts = vec![w];
+        let mut span = first.span;
+        while self.peek().tok == Tok::Colon {
+            let a = self.next();
+            let b = self.next();
+            let adjacent =
+                b.tok == Tok::Colon && b.span.line == a.span.line && b.span.col == a.span.col + 1;
+            if !adjacent {
+                self.error(
+                    a.span,
+                    "a program's path joins its folders and file with `::`, written with no space: `tools::compare_routes`".to_string(),
+                    FORM_HELP,
+                );
+                if b.tok != Tok::Colon {
+                    return Some(Written { value: parts, span });
+                }
+            }
+            let seg = self.next();
+            match word(&seg.tok) {
+                Some(w) => {
+                    parts.push(w);
+                    span = span.to(seg.span);
+                }
+                None => {
+                    self.error(
+                        seg.span,
+                        format!(
+                            "expected a folder or file name after `::`, found {}",
+                            seg.tok.describe()
+                        ),
+                        FORM_HELP,
+                    );
+                    return Some(Written { value: parts, span });
+                }
+            }
+        }
+        Some(Written { value: parts, span })
+    }
+
+    /// One `key: value,` pair; `None` (reported, and skipped) if it can't
+    /// be read.
+    fn pair(&mut self, kind: &str) -> Option<Pair> {
+        let k = self.next();
+        let key = match &k.tok {
+            Tok::Ident(s) => s.to_ascii_lowercase(),
+            // A program's start procedure (R45) and a format's unit: the
+            // two keywords that are keys.
+            Tok::Keyword(Kw::Start) => "start".to_string(),
+            Tok::Keyword(Kw::Unit) => "unit".to_string(),
+            Tok::Error => {
+                self.skip_pair();
+                return None;
+            }
+            other => {
+                self.error(
+                    k.span,
+                    format!(
+                        "expected a key in the `{kind}` block, found {}",
+                        other.describe()
+                    ),
+                    FORM_HELP,
+                );
+                self.skip_pair();
+                return None;
+            }
+        };
+        let key = Written {
+            value: key,
+            span: k.span,
+        };
+        let colon = self.next();
+        if colon.tok != Tok::Colon {
+            let help = if colon.tok == Tok::Assign {
+                "the bakery writes `key: value`, not `:=`: it holds settings, not assignments"
+            } else {
+                FORM_HELP
+            };
+            self.error(
+                colon.span,
+                format!(
+                    "expected `:` after `{}`, found {}",
+                    key.value,
+                    colon.tok.describe()
+                ),
+                help,
+            );
+            self.skip_pair();
+            return None;
+        }
+        let v = self.next();
+        let value = match &v.tok {
+            Tok::Str(s) => Value::Text(s.clone()),
+            Tok::Int(s) => match s.replace('_', "").parse::<u64>() {
+                Ok(n) => Value::Number(n),
+                Err(_) => {
+                    self.error(
+                        v.span,
+                        format!("`{s}` is too large for a bakery number"),
+                        FORM_HELP,
+                    );
+                    self.skip_pair();
+                    return None;
+                }
+            },
+            Tok::Keyword(Kw::True) => Value::Flag(true),
+            Tok::Keyword(Kw::False) => Value::Flag(false),
+            Tok::Ident(s) => Value::Name(s.to_ascii_lowercase()),
+            Tok::Error => {
+                self.skip_pair();
+                return None;
+            }
+            other => {
+                let why = match other {
+                    Tok::Holes(_) => {
+                        "a bakery text has no holes: write a brace twice, `{{` or `}}`".to_string()
+                    }
+                    Tok::Decimal(_) => "bakery numbers are whole numbers".to_string(),
+                    Tok::Minus => "bakery numbers are never negative".to_string(),
+                    _ => format!(
+                        "a value is text, a whole number, `true` or `false`, or a name, not {}",
+                        other.describe()
+                    ),
+                };
+                self.error(
+                    v.span,
+                    format!("`{}` has no value it can take: {why}", key.value),
+                    "values are data: there are no expressions or constants in the bakery (R34)",
+                );
+                self.skip_pair();
+                return None;
+            }
+        };
+        let value = Written {
+            value,
+            span: v.span,
+        };
+        let comma = self.peek().clone();
+        if comma.tok == Tok::Comma {
+            self.next();
+        } else {
+            self.error(
+                comma.span,
+                format!(
+                    "expected `,` after the value of `{}`, found {}",
+                    key.value,
+                    comma.tok.describe()
+                ),
+                "every pair ends with a comma, the last one too, as every record's and choice's members do (L0602)",
+            );
+            self.skip_pair();
+            // More on the value's line is an expression, which the bakery
+            // never holds: the value is dropped, with one error.
+            if comma.span.line == value.span.line {
+                return None;
+            }
+        }
+        Some(Pair { key, value })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Checking: kinds, keys, and values
+// ---------------------------------------------------------------------------
+
+/// What a key's value must be.
+#[derive(Clone, Copy)]
+enum Want {
+    Text,
+    Name,
+    Flag,
+    /// A whole number in this range.
+    Number(u64, u64),
+}
+
+/// One key a block may hold.
+struct Key {
+    name: &'static str,
+    want: Want,
+    required: bool,
+}
+
+const fn key(name: &'static str, want: Want) -> Key {
+    Key {
+        name,
+        want,
+        required: false,
+    }
+}
+
+const fn required(name: &'static str, want: Want) -> Key {
+    Key {
+        name,
+        want,
+        required: true,
+    }
+}
+
+/// How a kind is named.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Naming {
+    None,
+    Name,
+    Path,
+}
+
+struct Kind {
+    name: &'static str,
+    naming: Naming,
+    /// Whether a bakery may hold more than one.
+    many: bool,
+    keys: &'static [Key],
+}
+
+const LIMIT_MAX: u64 = 10_000;
+
+const KINDS: &[Kind] = &[
+    Kind {
+        name: "project",
+        naming: Naming::Name,
+        many: false,
+        keys: &[key("version", Want::Text), key("lane", Want::Text)],
+    },
+    Kind {
+        name: "dependency",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("version", Want::Text),
+            key("sha256", Want::Text),
+            key("copy_of", Want::Name),
+            key("directory", Want::Text),
+            key("url", Want::Text),
+        ],
+    },
+    Kind {
+        name: "format",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            key("unit", Want::Name),
+            key("base", Want::Number(2, 16)),
+            key("places", Want::Number(0, 18)),
+            key("rounding", Want::Name),
+            key("grouped", Want::Flag),
+            key("signed", Want::Flag),
+            key("width", Want::Number(1, 1000)),
+            key("align", Want::Name),
+            key("labelled", Want::Flag),
+        ],
+    },
+    Kind {
+        name: "target",
+        naming: Naming::Name,
+        many: true,
+        keys: &[
+            required("system", Want::Text),
+            key(
+                "memory__mebibytes",
+                Want::Number(1, limits::MAX_MEMORY_MEBIBYTES),
+            ),
+            key(
+                "stack__kibibytes",
+                Want::Number(64, limits::MAX_MEMORY_MEBIBYTES * 1024),
+            ),
+        ],
+    },
+    Kind {
+        name: "program",
+        naming: Naming::Path,
+        many: true,
+        keys: &[required("start", Want::Name)],
+    },
+    Kind {
+        name: "limits",
+        naming: Naming::None,
+        many: false,
+        keys: &[
+            key("nesting", Want::Number(1, limits::NESTING_CEILING as u64)),
+            key(
+                "operators",
+                Want::Number(1, limits::OPERATORS_CEILING as u64),
+            ),
+            key("dimensions", Want::Number(1, limits::MAX_DIMENSIONS as u64)),
+        ],
+    },
+    Kind {
+        name: "lints",
+        naming: Naming::None,
+        many: false,
+        keys: &[
+            key("cyclomatic", Want::Number(1, LIMIT_MAX)),
+            key("statements", Want::Number(1, LIMIT_MAX)),
+            key("parameters", Want::Number(1, LIMIT_MAX)),
+            key("context_depth", Want::Number(1, LIMIT_MAX)),
+        ],
+    },
+];
+
+/// Kinds that are not blocks, and why.
+fn not_a_kind(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "profile" => "there are two profiles only, development and proven, chosen by `--proven`; the target is chosen by `--target` from the `target` blocks (LN-524)",
+        "task" | "interrupt" | "channel" | "partition" | "schedule" => "tasks, interrupts, and their timing (the concurrency proposal) are not built yet (LN-663)",
+        "variant" | "workspace" | "double" => "variants, test doubles, and workspaces come later (R34)",
+        "recipe" => "recipes apply by folder (4.3); the bakery doesn't list them",
+        "encoding" | "command" => "encodings and commands are declared in recipes",
+        _ => return None,
+    })
+}
+
+/// The edit distance between two words (for "did you mean").
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let here = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(here + 1);
+            prev = here;
+        }
+    }
+    row[b.len()]
+}
+
+/// The nearest of `options` to `word`, if it is near enough to be a
+/// misspelling.
+fn nearest<'a>(word: &str, options: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    options
+        .map(|o| (distance(word, o), o))
+        .filter(|(d, o)| *d <= 2.max(o.len() / 3))
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, o)| o)
+}
+
+/// A version written in full: `1.4.0`, three whole numbers (R119: no
+/// ranges and no `latest`).
+pub fn is_version(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A SHA-256 hash: 64 lowercase hex digits.
+pub fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// A directory inside the project: relative, with `/` between its parts,
+/// and no `.` or `..` part.
+fn is_inside_path(text: &str) -> bool {
+    !text.is_empty()
+        && !text.contains('\\')
+        && !text.contains(':')
+        && !text.starts_with('/')
+        && text
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// Read and check a bakery. Diagnostics carry no file: the caller names
+/// the bakery's.
+pub fn parse(source: &str) -> (Bakery, Vec<Diagnostic>) {
+    let mut diags = Vec::new();
+    let toks = lexer::lex(source, &mut diags, &mut Vec::new());
+    let mut r = Reader {
+        toks: &toks,
+        pos: 0,
+        diags,
+    };
+    let blocks = r.blocks();
+    let mut c = Checker {
+        diags: r.diags,
+        bakery: Bakery::default(),
+    };
+    c.blocks(blocks);
+    (c.bakery, c.diags)
+}
+
+struct Checker {
+    diags: Vec<Diagnostic>,
+    bakery: Bakery,
+}
+
+/// The values of one block, by key, once each was checked.
+struct Values {
+    pairs: Vec<Pair>,
+}
+
+impl Values {
+    fn get(&self, key: &str) -> Option<&Written<Value>> {
+        self.pairs
+            .iter()
+            .find(|p| p.key.value == key)
+            .map(|p| &p.value)
+    }
+
+    fn text(&self, key: &str) -> Option<Written<String>> {
+        self.get(key).and_then(|v| match &v.value {
+            Value::Text(s) | Value::Name(s) => Some(Written {
+                value: s.clone(),
+                span: v.span,
+            }),
+            _ => None,
+        })
+    }
+
+    fn number(&self, key: &str) -> Option<u64> {
+        self.get(key).and_then(|v| match v.value {
+            Value::Number(n) => Some(n),
+            _ => None,
+        })
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        self.get(key)
+            .is_some_and(|v| matches!(v.value, Value::Flag(true)))
+    }
+}
+
+impl Checker {
+    fn form(&mut self, span: Span, message: String, help: impl Into<String>) {
+        self.diags
+            .push(Diagnostic::error("L0880", span, message).with_help(help));
+    }
+
+    fn value(&mut self, span: Span, message: String, help: impl Into<String>) {
+        self.diags
+            .push(Diagnostic::error("L0881", span, message).with_help(help));
+    }
+
+    fn blocks(&mut self, blocks: Vec<Block>) {
+        let mut seen: Vec<(String, String, Span)> = Vec::new();
+        for b in blocks {
+            let Some(kind) = KINDS.iter().find(|k| k.name == b.kind.value) else {
+                let help = match not_a_kind(&b.kind.value) {
+                    Some(why) => why.to_string(),
+                    None => match nearest(&b.kind.value, KINDS.iter().map(|k| k.name)) {
+                        Some(n) => format!("did you mean `{n}`?"),
+                        None => "the kinds are project, dependency, format, target, program, limits, and lints".to_string(),
+                    },
+                };
+                self.form(
+                    b.kind.span,
+                    format!("`{}` is not a kind of bakery block", b.kind.value),
+                    help,
+                );
+                continue;
+            };
+            // The name, as the kind wants it.
+            let name_text = b.name.as_ref().map(|n| n.value.join("::"));
+            match (kind.naming, &b.name) {
+                (Naming::None, Some(n)) => {
+                    self.form(
+                        n.span,
+                        format!("a `{}` block has no name", kind.name),
+                        format!("write `{} {{`: a bakery has one", kind.name),
+                    );
+                    continue;
+                }
+                (Naming::Name | Naming::Path, None) => {
+                    let example = match kind.name {
+                        "program" => {
+                            "`program tools::compare_routes {`, for `tools/compare_routes.lane`"
+                        }
+                        "dependency" => "`dependency geodesy {`",
+                        "format" => "`format money {`",
+                        "target" => "`target server {`",
+                        _ => "`project flight_log {`",
+                    };
+                    self.form(
+                        b.kind.span,
+                        format!("a `{}` block needs a name", kind.name),
+                        format!("write {example}"),
+                    );
+                    continue;
+                }
+                (Naming::Name, Some(n)) if n.value.len() > 1 => {
+                    self.form(
+                        n.span,
+                        format!("a `{}` block's name is one word, not a path", kind.name),
+                        "only a program is named by a path (`tools::compare_routes`)",
+                    );
+                    continue;
+                }
+                _ => {}
+            }
+            let id = name_text.clone().unwrap_or_default();
+            if let Some((_, _, first)) = seen.iter().find(|(k, n, _)| *k == kind.name && *n == id) {
+                let what = match &name_text {
+                    Some(n) => format!("`{} {n}` is written twice", kind.name),
+                    None => format!("the `{}` block is written twice", kind.name),
+                };
+                let first = first.line;
+                self.form(
+                    b.kind.span,
+                    what,
+                    format!("it is first written on line {first}: keep one"),
+                );
+                continue;
+            }
+            if !kind.many {
+                if let Some((_, _, first)) = seen.iter().find(|(k, _, _)| *k == kind.name) {
+                    let first = first.line;
+                    self.form(
+                        b.kind.span,
+                        format!("a bakery has one `{}` block", kind.name),
+                        format!("the first is on line {first}: keep one"),
+                    );
+                    continue;
+                }
+            }
+            seen.push((kind.name.to_string(), id, b.kind.span));
+            let values = self.keys(kind, &b);
+            self.fill(kind, b, values);
+        }
+    }
+
+    /// Check each pair's key and value kind; keep those that pass.
+    fn keys(&mut self, kind: &Kind, b: &Block) -> Values {
+        let mut kept: Vec<Pair> = Vec::new();
+        for p in &b.pairs {
+            let Some(k) = kind.keys.iter().find(|k| k.name == p.key.value) else {
+                let help = match nearest(&p.key.value, kind.keys.iter().map(|k| k.name)) {
+                    Some(n) => format!("did you mean `{n}`?"),
+                    None => {
+                        let all: Vec<String> =
+                            kind.keys.iter().map(|k| format!("`{}`", k.name)).collect();
+                        format!("a `{}` block's keys are {}", kind.name, all.join(", "))
+                    }
+                };
+                self.form(
+                    p.key.span,
+                    format!("a `{}` block has no key `{}`", kind.name, p.key.value),
+                    help,
+                );
+                continue;
+            };
+            if let Some(first) = kept.iter().find(|q| q.key.value == p.key.value) {
+                let first = first.key.span.line;
+                self.form(
+                    p.key.span,
+                    format!("`{}` is written twice", p.key.value),
+                    format!("it is first written on line {first}: keep one"),
+                );
+                continue;
+            }
+            let ok = match (k.want, &p.value.value) {
+                (Want::Text, Value::Text(_)) => true,
+                (Want::Name, Value::Name(_)) => true,
+                (Want::Flag, Value::Flag(_)) => true,
+                (Want::Number(lo, hi), Value::Number(n)) => {
+                    if *n < lo || *n > hi {
+                        self.value(
+                            p.value.span,
+                            format!("`{}` is {n}, outside {lo} to {hi}", p.key.value),
+                            range_help(kind.name, k.name),
+                        );
+                        continue;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if !ok {
+                let want = match k.want {
+                    Want::Text => "text, in quotes",
+                    Want::Name => "a name, with no quotes",
+                    Want::Flag => "`true` or `false`",
+                    Want::Number(..) => "a whole number",
+                };
+                self.form(
+                    p.value.span,
+                    format!(
+                        "`{}` takes {want}, not {}",
+                        p.key.value,
+                        p.value.value.kind()
+                    ),
+                    example(kind.name, k.name),
+                );
+                continue;
+            }
+            kept.push(p.clone());
+        }
+        for k in kind.keys.iter().filter(|k| k.required) {
+            if !b.pairs.iter().any(|p| p.key.value == k.name) {
+                self.form(
+                    b.kind.span,
+                    format!("this `{}` block needs `{}`", kind.name, k.name),
+                    example(kind.name, k.name),
+                );
+            }
+        }
+        Values { pairs: kept }
+    }
+
+    fn fill(&mut self, kind: &Kind, b: Block, v: Values) {
+        let name = b.name.clone().map(|n| Written {
+            value: n.value.join("::"),
+            span: n.span,
+        });
+        match kind.name {
+            "project" => {
+                let version = v.text("version");
+                let lane = v.text("lane");
+                for w in [&version, &lane].into_iter().flatten() {
+                    if !is_version(&w.value) {
+                        self.value(
+                            w.span,
+                            format!("`{}` is not a full version", w.value),
+                            "a version is three whole numbers, `1.4.0`: exact, with no ranges and no `latest` (R119)",
+                        );
+                    }
+                }
+                self.bakery.project = Some(Project {
+                    name: name.expect("named"),
+                    version,
+                    lane,
+                });
+            }
+            "dependency" => {
+                let version = v.text("version");
+                if let Some(w) = &version {
+                    if !is_version(&w.value) {
+                        self.value(
+                            w.span,
+                            format!("`{}` is not a full, exact version", w.value),
+                            "a dependency is pinned at one exact version, three whole numbers such as `2.1.0`: no ranges, no `^` or `~`, and no `latest` (R119)",
+                        );
+                    }
+                }
+                let sha256 = v.text("sha256");
+                if let Some(w) = &sha256 {
+                    if !is_sha256(&w.value) {
+                        self.value(
+                            w.span,
+                            "this is not a SHA-256 hash: 64 lowercase hex digits".to_string(),
+                            "`lane fetch` writes the hash; no one types it (LN-522)",
+                        );
+                    }
+                }
+                let directory = v.text("directory");
+                if let Some(w) = &directory {
+                    if !is_inside_path(&w.value) {
+                        self.value(
+                            w.span,
+                            format!("`{}` is not a folder inside the project", w.value),
+                            "write a relative path with `/` between its parts and no `.` or `..` part, such as `vendor/geodesy_1_9`: a dependency is copied into the project (LN-521)",
+                        );
+                    }
+                }
+                let copy_of = v.text("copy_of");
+                let name = name.expect("named");
+                if let Some(c) = &copy_of {
+                    if c.value == name.value {
+                        self.value(
+                            c.span,
+                            format!("`{}` can't be a copy of itself", name.value),
+                            "`copy_of` names the package this is a second copy of, under another name (LN-470)",
+                        );
+                    }
+                }
+                self.bakery.dependencies.push(Dependency {
+                    name,
+                    version,
+                    sha256,
+                    copy_of,
+                    directory,
+                    url: v.text("url"),
+                    close: b.close,
+                });
+            }
+            "format" => self.format(name.expect("named"), &v),
+            "target" => {
+                let system = v.text("system").and_then(|s| {
+                    let found = Target::parse(&s.value);
+                    if found.is_none() {
+                        let names: Vec<String> = crate::native::target::ALL
+                            .iter()
+                            .map(|t| format!("`{}`", t.name()))
+                            .collect();
+                        self.value(
+                            s.span,
+                            format!("`{}` is not a system Lane builds for", s.value),
+                            format!("the systems are {}", names.join(" and ")),
+                        );
+                    }
+                    found
+                });
+                let Some(system) = system else { return };
+                self.bakery.targets.push(TargetBlock {
+                    name: name.expect("named"),
+                    system,
+                    memory_mebibytes: v
+                        .number("memory__mebibytes")
+                        .unwrap_or(limits::DEFAULT_MEMORY_MEBIBYTES),
+                    stack_kibibytes: v
+                        .number("stack__kibibytes")
+                        .unwrap_or(limits::DEFAULT_STACK_KIBIBYTES),
+                });
+            }
+            "program" => {
+                self.bakery.programs.push(Program {
+                    path: b.name.expect("named"),
+                    start: v.text("start"),
+                });
+            }
+            "limits" => {
+                let d = Limits::default();
+                self.bakery.limits = Limits {
+                    nesting: v.number("nesting").map_or(d.nesting, |n| n as usize),
+                    operators: v.number("operators").map_or(d.operators, |n| n as usize),
+                    dimensions: v.number("dimensions").map_or(d.dimensions, |n| n as usize),
+                };
+            }
+            "lints" => {
+                let d = Lints::default();
+                self.bakery.lints = Lints {
+                    cyclomatic: v.number("cyclomatic").unwrap_or(d.cyclomatic),
+                    statements: v.number("statements").unwrap_or(d.statements),
+                    parameters: v.number("parameters").unwrap_or(d.parameters),
+                    context_depth: v.number("context_depth").unwrap_or(d.context_depth),
+                };
+            }
+            _ => unreachable!("every kind is filled"),
+        }
+    }
+
+    /// A format's options, and whether they suit each other (LN-236).
+    fn format(&mut self, name: Written<String>, v: &Values) {
+        let mut word = |key: &str, options: &[(&str, ())]| -> Option<String> {
+            let w = v.text(key)?;
+            if options.iter().any(|(o, _)| *o == w.value) {
+                return Some(w.value);
+            }
+            let all: Vec<String> = options.iter().map(|(o, _)| format!("`{o}`")).collect();
+            self.value(
+                w.span,
+                format!("`{}` is not a `{key}` a format can take", w.value),
+                format!("the options are {}", all.join(", ")),
+            );
+            None
+        };
+        let roundings: Vec<(&str, ())> = ROUNDINGS.iter().map(|(n, _)| (*n, ())).collect();
+        let aligns: Vec<(&str, ())> = ALIGNS.iter().map(|(n, _)| (*n, ())).collect();
+        let rounding = word("rounding", &roundings)
+            .and_then(|w| ROUNDINGS.iter().find(|(n, _)| *n == w).map(|(_, r)| *r));
+        let align = word("align", &aligns)
+            .and_then(|w| ALIGNS.iter().find(|(n, _)| *n == w).map(|(_, a)| *a));
+        let base = v.number("base").unwrap_or(10) as u32;
+        if let Some(b) = v.get("base") {
+            if ![2, 8, 10, 16].contains(&base) {
+                self.value(
+                    b.span,
+                    format!("a format's base is 2, 8, 10, or 16, not {base}"),
+                    "binary, octal, decimal, or hex (LN-236)",
+                );
+            }
+        }
+        let places = v.number("places").unwrap_or(0) as u32;
+        if places > 0 && base != 10 {
+            let span = v.get("places").map_or(name.span, |p| p.span);
+            self.value(
+                span,
+                format!(
+                    "`places` needs base 10, and `{}` is base {base}",
+                    name.value
+                ),
+                "decimal places are written in decimal; a hex or binary format shows whole numbers",
+            );
+        }
+        if align.is_some() && v.number("width").is_none() {
+            let span = v.get("align").map_or(name.span, |a| a.span);
+            self.value(
+                span,
+                "`align` places a value in its `width`, and this format has none".to_string(),
+                "add `width: N`, or remove `align`",
+            );
+        }
+        if v.get("labelled").is_some() && v.get("unit").is_none() && v.flag("labelled") {
+            let span = v.get("labelled").map_or(name.span, |a| a.span);
+            self.value(
+                span,
+                "`labelled` shows the unit's label, and this format names no `unit`".to_string(),
+                "add `unit: feet`, for example, or remove `labelled`",
+            );
+        }
+        self.bakery.formats.push(Format {
+            name,
+            unit: v.text("unit"),
+            base,
+            places,
+            rounding,
+            grouped: v.flag("grouped"),
+            signed: v.flag("signed"),
+            width: v.number("width").map(|n| n as u32),
+            align,
+            labelled: v.flag("labelled"),
+        });
+    }
+}
+
+/// An example of a key, for a message.
+fn example(kind: &str, key: &str) -> String {
+    let e = match (kind, key) {
+        (_, "version") => "version: \"2.1.0\",",
+        (_, "lane") => "lane: \"0.0.1\",",
+        (_, "sha256") => "sha256: \"...\", (written by `lane fetch`)",
+        (_, "copy_of") => "copy_of: geodesy,",
+        (_, "directory") => "directory: \"vendor/geodesy_1_9\",",
+        (_, "url") => "url: \"file:../geodesy\",",
+        (_, "system") => "system: \"linux-x86-64\",",
+        (_, "start") => "start: head__head_status,",
+        (_, "unit") => "unit: feet,",
+        (_, "rounding") => "rounding: nearest_even,",
+        (_, "align") => "align: left,",
+        (_, "grouped") | (_, "signed") | (_, "labelled") => "grouped: true,",
+        _ => "places: 2,",
+    };
+    format!("write `{e}`")
+}
+
+fn range_help(kind: &str, key: &str) -> String {
+    match (kind, key) {
+        ("limits", "dimensions") => "an array has at most 8 dimensions: the VM indexes through a buffer of that size (LN-352)".into(),
+        ("limits", "nesting") => format!(
+            "the default is {}; more is for generated code, up to what the compiler's own stack holds (LN-474)",
+            limits::MAX_NESTING
+        ),
+        ("limits", "operators") => format!(
+            "the default is {}; more is for generated code, up to what the compiler's own stack holds (LN-582)",
+            limits::MAX_CHAIN
+        ),
+        ("target", "memory__mebibytes") => format!(
+            "an x86-64 target's data is at most {} MiB, the native back end's largest object",
+            limits::MAX_MEMORY_MEBIBYTES
+        ),
+        ("format", "base") => "a format's base is 2, 8, 10, or 16".into(),
+        _ => "write a number in the range".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn codes(src: &str) -> Vec<&'static str> {
+        parse(src).1.iter().map(|d| d.code).collect()
+    }
+
+    const FULL: &str = r#"// lane.bakery: the root of flight_log.
+
+project flight_log {
+    version: "1.4.0",
+    lane: "0.0.1",
+}
+
+// Great-circle distances.
+dependency geodesy {
+    version: "2.1.0",
+    sha256: "5c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e48",
+    url: "file:../geodesy",
+}
+
+dependency geodesy_1_9 {
+    copy_of: geodesy,
+    version: "1.9.3",
+    directory: "vendor/geodesy_1_9",
+}
+
+format money {
+    base: 10,
+    places: 2,
+    grouped: true,
+}
+
+format distance {
+    unit: nautical_miles,
+    places: 1,
+    rounding: nearest_even,
+    width: 8,
+    align: zeros,
+    labelled: true,
+}
+
+target pc {
+    system: "windows-x86-64",
+    memory__mebibytes: 1536,
+    stack__kibibytes: 1024,
+}
+
+target server {
+    system: "linux-x86-64",
+}
+
+program flight_log {
+    start: flight_log__flight_status,
+}
+
+program tools::compare_routes {
+    start: compare_routes__compare_status,
+}
+
+program true {
+    start: true__true_status,
+}
+
+lints {
+    cyclomatic: 12,
+}
+
+limits {
+    nesting: 64,
+    operators: 20_000,
+    dimensions: 3,
+}
+"#;
+
+    #[test]
+    fn a_full_bakery_reads() {
+        let (b, d) = parse(FULL);
+        assert!(d.is_empty(), "{d:#?}");
+        let p = b.project.unwrap();
+        assert_eq!(p.name.value, "flight_log");
+        assert_eq!(p.version.unwrap().value, "1.4.0");
+        assert_eq!(b.dependencies.len(), 2);
+        assert_eq!(b.dependencies[0].directory(), "dependencies/geodesy");
+        assert_eq!(b.dependencies[1].directory(), "vendor/geodesy_1_9");
+        assert_eq!(b.dependencies[1].package(), "geodesy");
+        assert_eq!(b.formats[0].places, 2);
+        assert!(b.formats[0].grouped);
+        assert_eq!(b.formats[1].rounding, Some(Rounding::NearestEven));
+        assert_eq!(b.formats[1].align, Some(Align::Zeros));
+        assert_eq!(b.targets[0].system, Target::WindowsX64);
+        assert_eq!(b.targets[0].memory_mebibytes, 1536);
+        assert_eq!(
+            b.targets[1].memory_mebibytes,
+            limits::DEFAULT_MEMORY_MEBIBYTES
+        );
+        assert_eq!(b.programs[1].file(), "tools/compare_routes.lane");
+        assert_eq!(b.programs[1].shown(), "tools::compare_routes");
+        assert_eq!(b.programs[2].file(), "true.lane");
+        assert_eq!(b.lints.cyclomatic, 12);
+        assert_eq!(b.lints.statements, 50);
+        assert_eq!(
+            b.limits,
+            Limits {
+                nesting: 64,
+                operators: 20_000,
+                dimensions: 3
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_bakery_means_the_defaults() {
+        let (b, d) = parse("// The project root.\n");
+        assert!(d.is_empty());
+        assert!(b.project.is_none());
+        assert_eq!(b.limits, Limits::default());
+        assert_eq!(b.lints, Lints::default());
+    }
+
+    #[test]
+    fn form_errors_name_the_fix() {
+        let one = |src: &str| {
+            let d = parse(src).1;
+            assert_eq!(d.len(), 1, "{src}\n{d:#?}");
+            (
+                d[0].code,
+                d[0].message.clone(),
+                d[0].help.clone().unwrap_or_default(),
+            )
+        };
+        let (c, m, h) = one("dependecy geodesy {\n    version: \"1.0.0\",\n}\n");
+        assert_eq!(c, "L0880");
+        assert!(m.contains("`dependecy` is not a kind"), "{m}");
+        assert_eq!(h, "did you mean `dependency`?");
+        let (_, m, h) = one("format money {\n    plcaes: 2,\n}\n");
+        assert!(m.contains("no key `plcaes`"), "{m}");
+        assert_eq!(h, "did you mean `places`?");
+        let (_, m, h) = one("profile proven {\n    lints: error,\n}\n");
+        assert!(m.contains("`profile` is not a kind"), "{m}");
+        assert!(h.contains("LN-524"), "{h}");
+        let (_, _, h) = one("task control {\n    period: 10,\n}\n");
+        assert!(h.contains("LN-663"), "{h}");
+        let (_, m, h) = one("format money {\n    places := 2,\n}\n");
+        assert!(m.contains("expected `:`"), "{m}");
+        assert!(h.contains("not `:=`"), "{h}");
+        let (_, m, _) = one("format money {\n    places: 2\n}\n");
+        assert!(m.contains("expected `,`"), "{m}");
+        let (_, m, _) = one("format money {\n    places: \"2\",\n}\n");
+        assert_eq!(m, "`places` takes a whole number, not text");
+        let (_, m, _) = one("program tools.report {\n    start: s,\n}\n");
+        assert!(m.contains("expected `{`"), "{m}");
+        let (_, m, _) = one("program tools: :report {\n    start: s,\n}\n");
+        assert!(m.contains("written with no space"), "{m}");
+        let (_, m, _) = one("target pc {\n    memory__mebibytes: 1,\n}\n");
+        assert_eq!(m, "this `target` block needs `system`");
+        let (_, m, _) = one("limits x {\n    nesting: 9,\n}\n");
+        assert_eq!(m, "a `limits` block has no name");
+        let (_, m, _) = one("format {\n    places: 2,\n}\n");
+        assert_eq!(m, "a `format` block needs a name");
+        let (_, m, _) = one("format a {\n    places: 2,\n}\nformat a {\n    places: 1,\n}\n");
+        assert_eq!(m, "`format a` is written twice");
+        let (_, m, _) = one("limits {\n    nesting: 9,\n}\nlimits {\n    nesting: 8,\n}\n");
+        assert_eq!(m, "the `limits` block is written twice");
+        let (_, m, _) = one("format a {\n    places: 2,\n    places: 3,\n}\n");
+        assert_eq!(m, "`places` is written twice");
+        let (_, m, _) = one("format a {\n    places: 1.5,\n}\n");
+        assert!(m.contains("whole numbers"), "{m}");
+        let (_, m, _) = one("format a {\n    places: PLACES__COUNT_I + 1,\n}\n");
+        assert!(m.contains("expected `,`"), "{m}");
+    }
+
+    #[test]
+    fn one_pair_per_line() {
+        assert_eq!(codes("format a { places: 2, }\n"), vec!["L0603", "L0603"]);
+        assert_eq!(
+            codes("format a {\n    places: 2, base: 10,\n}\n"),
+            vec!["L0603"]
+        );
+        assert!(codes("lints {}\n").is_empty());
+    }
+
+    #[test]
+    fn values_are_checked() {
+        let one = |src: &str| {
+            let d = parse(src).1;
+            assert_eq!(d.len(), 1, "{src}\n{d:#?}");
+            assert_eq!(d[0].code, "L0881", "{d:#?}");
+            d[0].message.clone()
+        };
+        assert_eq!(
+            one("dependency a {\n    version: \"^2.1\",\n}\n"),
+            "`^2.1` is not a full, exact version"
+        );
+        assert!(
+            one("dependency a {\n    version: \"2.1.0\",\n    sha256: \"abc\",\n}\n")
+                .contains("SHA-256")
+        );
+        assert!(
+            one("dependency a {\n    version: \"2.1.0\",\n    directory: \"../x\",\n}\n")
+                .contains("not a folder inside the project")
+        );
+        assert!(
+            one("dependency a {\n    version: \"2.1.0\",\n    copy_of: a,\n}\n")
+                .contains("a copy of itself")
+        );
+        assert_eq!(
+            one("limits {\n    dimensions: 9,\n}\n"),
+            "`dimensions` is 9, outside 1 to 8"
+        );
+        assert!(one("target pc {\n    system: \"windows\",\n}\n")
+            .contains("not a system Lane builds for"));
+        assert!(one(
+            "target pc {\n    system: \"linux-x86-64\",\n    memory__mebibytes: 4096,\n}\n"
+        )
+        .contains("outside 1 to 1536"));
+        assert!(one("format a {\n    base: 3,\n}\n").contains("2, 8, 10, or 16"));
+        assert!(one("format a {\n    base: 16,\n    places: 2,\n}\n").contains("needs base 10"));
+        assert!(one("format a {\n    rounding: up,\n}\n").contains("not a `rounding`"));
+        assert!(one("format a {\n    align: left,\n}\n").contains("has none"));
+        assert!(one("format a {\n    labelled: true,\n}\n").contains("no `unit`"));
+        assert!(one("project p {\n    lane: \"latest\",\n}\n").contains("not a full version"));
+    }
+
+    #[test]
+    fn nearest_words() {
+        assert_eq!(distance("kitten", "sitting"), 3);
+        assert_eq!(
+            nearest("tagret", ["target", "project"].into_iter()),
+            Some("target")
+        );
+        assert_eq!(nearest("zzzz", ["target", "project"].into_iter()), None);
+    }
+}
