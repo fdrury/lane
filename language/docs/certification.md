@@ -365,18 +365,23 @@ The target design:
   Stage 0's back end computes every condition into `rax` as 0 or 1 (a
   compare and a set, or a load), jumps after each operand of `and`/`or`
   to stop early, and then either jumps on the decision's value (an arm,
-  a guard) or stores it (rule 2). So the listing (4.3) can mark, for
-  each source condition, the one instruction after which its value is in
-  `rax`, and for each decision the jump or store that uses it.
+  a guard) or stores it (rule 2). The one exception is fixed (notes
+  13.1a, rule 4): an arm's or a guard's condition that is a single
+  comparison of two single values jumps on the compare's flags, never
+  making the 0 or 1. So the listing (4.3) can mark, for each source
+  condition, the one instruction after which its value is in `rax`, or
+  the compare whose flags hold it, and for each decision the jump or
+  store that uses it.
 - On the host, single-stepping the executable reads those values
   directly, so the flight executable itself is measured. On a target,
   a jump trace gives every decision that branches; conditions, and
   decisions that are only stored, need a data trace or a test build
   with probes, whose difference from the flight build is stated and
   justified (6.2).
-- This works because there is one fixed template per operation and no
-  optimisation (notes 13.1). The listing checker (4.4) confirms on every
-  build that each source condition has exactly one value point.
+- This works because there is one fixed template per operation, shaped
+  only by the fixed rules of notes 13.1a, and no other optimisation
+  (notes 13.1). The listing checker (4.4) confirms on every build that
+  each source condition has exactly one value point.
 - **Only requirements-based tests count.** Taster refuses coverage from
   a test with no requirement ID (6.4.4.1.d), which needs F04's ID
   annotation.
@@ -470,7 +475,7 @@ add, and what stays with the project.
 | fixed-point overflow and resolution | `_q` designed (R70), not built; overflow ruled out by proof (notes 5.3, 12.1); stage 0 checks at run time (L1009) |
 | floating point | allowed but discouraged (R59); rules open (open question 9) |
 | resource contention | tasks share data only through channels or protected objects (R53; notes 11.1, proposed) |
-| worst-case execution time | fixed templates, no optimisation (notes 13.1); every loop bounded (R7, R76, R77); sorted collection inserts are O(n) and data-dependent (notes 10.5) |
+| worst-case execution time | fixed templates and the fixed rules of notes 13.1a, no other optimisation (notes 13.1); every loop bounded (R7, R76, R77); sorted collection inserts are O(n) and data-dependent (notes 10.5) |
 | exception handling | no exceptions; failures are outcomes handled with `on` (R38, L0829-L0832) |
 | uninitialized variables | a starting value is mandatory (notes 4.7), arrays fully initialized (R42), declarations first (R97, L0627); module-level values initialized in order (L0626) |
 | cache management | DMA buffers do it inside the built-in (R62, proposed) |
@@ -679,7 +684,14 @@ over every way it can be instantiated, and each build then only has to
 show that its object code consists of verified instances. That is the
 "additional verification" of 6.4.4.2.b done per toolchain release
 instead of per program, which only works because the back end has one
-fixed template per operation and no optimisation (notes 13.1).
+fixed template per operation and no optimisation beyond the fixed rules
+of notes 13.1a (notes 13.1). Each rule is a variant of a template chosen
+by what the IR says, not by searching: which locals live in registers
+(rule 1) is part of a function's frame (class F, `FRAME-ENTER` saves
+and loads them), and the other rules choose the instructions of a
+template from its operands (a literal or a variable read in place, a
+compare that jumps, a scaled index), so they are verified with the
+template, as its forms.
 
 ### 4.3 Listing format
 
@@ -1107,11 +1119,12 @@ takes about 1.35 times as long under Taster.
 **What this establishes about object code, and what it doesn't.**
 Native code is generated from the same instructions, one fixed template
 per instruction kind and machine type (the template ID, LN-154), with no
-optimisation, and every instruction of the executable is traced to its
-source line or to a catalogued routine (4.3). So a statement Taster saw
-run is one whose templates exist in the executable and would run on the
-same inputs, and a decision Taster saw go both ways is one whose
-compiled jump (or stored value) would go both ways: the source-level
+optimisation beyond the fixed rules of notes 13.1a, and every
+instruction of the executable is traced to its source line or to a
+catalogued routine (4.3). So a statement Taster saw run is one whose
+templates exist in the executable and would run on the same inputs, and
+a decision Taster saw go both ways is one whose compiled jump (or
+stored value) would go both ways: the source-level
 measure is taken on exactly what was compiled, not on a second
 translation of the source (as it was when the VM had its own compiler).
 It does not establish object-code coverage (DO-178C 6.4.4.2.b): the VM

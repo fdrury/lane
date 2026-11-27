@@ -3086,7 +3086,8 @@ interference need abstract cache models or measurement.
   traceability: every machine instruction traces to a source line
   (DO-178C 6.4.4.2 for Level A). Optimisations are allowed only when they
   keep that tracing and are documented and verified; the compiler reports
-  other opportunities for the programmer to apply in source.
+  other opportunities for the programmer to apply in source. Stage 0's
+  are the six fixed rules of 13.1a.
 - A trace map links each source line to object addresses and
   requirement IDs, plus DWARF debug info. Stage 0 writes the first part:
   `lane build ... --listing <file>` (text or JSON) lists every
@@ -3134,6 +3135,94 @@ interference need abstract cache models or measurement.
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
   Stage 2 must reproduce Stage 1's output byte for byte. Diverse
   double-compiling addresses "trusting trust".
+
+### 13.1a Native optimisation rules (implemented in stage 0)
+
+Native code is the templates of the IR's instructions (13.11) shaped by
+six fixed rules, and nothing else (LN-831). Each rule is decided from
+the IR and the slots' types alone, the same way for every program, so
+the same input gives the same bytes. None changes what a program
+computes, the order it evaluates and stores in, or which run-time checks
+it keeps: a check is left out only where the IR says so (R100, R110),
+and every check the IR keeps is still compiled, in its place. Floats are
+not touched: each float operation is the template's SSE2 instruction,
+in the source's order (no fused multiply-add, no reassociation). Every
+instruction is still listed under the source line it was compiled for
+(`lane build --listing`); the rules change which instructions a
+template is made of, never where they come from. The VM and native code
+must agree on every test program, every Advent of Code day and the
+random programs (`native/agree.rs`, `fuzz/`), and the disassembler
+(`native/disasm.rs`) decodes every form the rules use.
+
+1. **Scalar locals in registers.** A local slot whose every instruction
+   is a `load`, a `store`, a scalar `declare`, or its restart counter's
+   reset and step, and whose type is a single value (a whole number,
+   float, flag, character, bit pattern, byte or choice), may live in a
+   register instead of the frame. Each such slot weighs 16^d for every
+   instruction that names it, d being the number of loops (backward
+   jumps) around that instruction; the four heaviest get r12, r13, r14
+   and r15 in that order, ties going to the lower slot. A function saves
+   the ones it uses in its frame on entry and puts them back before it
+   returns (`FRAME-ENTER`, `FRAME-EXIT`); a scalar parameter given one
+   is loaded into it on entry. No template and no runtime routine uses
+   these registers, except a collection's search routine, which saves
+   them first. `low__count_i := low__count_i + 1;` is then `mov rax,
+   r12`, `mov rcx, 0x1`, `add rax, rcx`, `mov r12, rax`, with no memory.
+2. **Operands read where they are.** The right operand of a binary
+   operator that is a literal, `first`, a module-level constant given by
+   a literal (rule 3), or a variable's single value is read straight
+   into rcx after the left operand, instead of the left operand waiting
+   in a temporary while the right one is evaluated. The order of
+   evaluation is unchanged: nothing is evaluated in between. A
+   variable's value as an index, or as the value stored into an
+   element, is read where it is when the bounds are checked, when it is
+   a literal or a local variable: an expression never assigns a local
+   variable, so nothing evaluated meanwhile can change it (a procedure
+   may assign a module-level variable, which is therefore not read
+   late).
+3. **Module-level constants given by a literal.** A module-level value
+   declared once, with a single literal (a whole number, float, bit
+   pattern, flag or character), before the module initialization's
+   first call, and stored into nowhere else, is used inside functions as
+   the literal itself (`mov rcx, 0x8`), not loaded from static memory.
+   The initialization still stores it.
+4. **Comparisons jump on their flags.** An arm's condition, a guard, or
+   `leave`/`restart ... if` whose condition is a comparison of two
+   single values (not floats, records or arrays) jumps on the compare's
+   own flags (`cmp rax, rcx` then `jge`), instead of making the flag 0
+   or 1 in rax and testing it. For MC/DC on object code
+   (certification.md 1), the condition's value point is then the
+   compare, and its decision's use the jump right after it.
+5. **Array indexing.** When the bytes per step of an indexed dimension
+   are known when compiling and are 1, 2, 4 or 8, the element's address
+   is one `lea` with that scale (`lea rax, [rbp+rdx*8-0x170]` for an
+   array in the frame), not a multiply and an add. When the bounds are
+   checked straight after the indices are evaluated (a read, or a store
+   whose value is read where it is), the last index stays in rax
+   instead of a temporary. A stored element's address waits in r9 while
+   the value is checked, not in a temporary.
+6. **A shift by a literal.** `x >> 1` and `x << 4`, whose amount is a
+   literal, shift by that amount in one instruction (`shr rax, 1`, then
+   the width's mask); an amount of the width or more gives 0 with no
+   shift. The negative-amount check is still compiled when the IR keeps
+   it (LN-832).
+
+What the rules don't do: keep a value in a register across a call (the
+caller's are saved by the callee), keep temporaries other than these in
+registers, reorder, combine or remove operations, move code out of
+loops, unroll, inline, or change the frame's layout beyond the saved
+registers. Each would make the listing harder to read against the
+source, and none is needed yet (LN-834). Compared: GCC and Clang at
+`-O1` already do all six and much more (global register allocation,
+common subexpressions, loop transformations), which is why object-code
+verification of their output is a project of its own; Ada projects at
+DO-178C Level A commonly build with GNAT at `-O0` or `-O1` and verify
+the object code against the source by review. CompCert allocates
+registers with a verified (translation-validated) allocator. Lane's
+rules are closer to `-O0` with a register for each hot variable: small
+enough to be reviewed as templates, and each shows in the listing. A
+project that wants the templates with none of the rules is a question
+for the owner (LN-833).
 
 ### 13.2 Build: the bakery (R34, R45)
 
@@ -3529,7 +3618,9 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   are left out, copies, counters); machine types come from the IR's
   static types and its slots' names (whole numbers are 64-bit with
   overflow checks; see 14x), one
-  fixed template per operation, run-time checks with the VM's exact
+  fixed template per operation shaped by the fixed rules of 13.1a
+  (hot scalar locals in registers, compares that jump on their flags,
+  scaled indexing), run-time checks with the VM's exact
   error reports, and a stack sized from the call graph. Differential
   tests require identical output, errors, and exit codes to the VM on
   every test program and AoC 2015 day (days 6, 7, and 9 also in their
@@ -3921,8 +4012,9 @@ ch. 5): three-address code names every intermediate value, which an
 optimiser and a register allocator need; stack code is denser, simpler
 to produce from a tree and to interpret, but hides the expression
 structure a code generator selects instructions over. Lane has no
-optimiser and no register allocator (13.1: one fixed template per
-operation): its consumers are an interpreter, which wants stack code
+optimiser and no general register allocator (13.1: one fixed template
+per operation, shaped only by the fixed rules of 13.1a, whose register
+rule needs nothing but the slots): its consumers are an interpreter, which wants stack code
 (the VM's own IR was one, and keeps its speed), and a template
 selector, which wants trees. Stack code in which each value is used
 once is a postfix tree, so it serves both: the VM runs it as it is, and

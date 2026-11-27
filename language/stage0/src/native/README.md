@@ -394,16 +394,37 @@ divisor of at least 2 in size, so the step can't overflow.
 
 ## Code generation
 
-One fixed template per operation, no optimisation (13.1):
+One fixed template per operation, shaped only by the six fixed rules of
+design notes 13.1a (13.1):
 
-- Values are computed in rax; every intermediate goes to a frame slot.
-  Nothing lives in a register across a call or a statement.
-- Locals and temporaries are in the stack frame (`[rbp - n]`), module-level
-  values in `.bss`, literals and error records in `.rdata`.
+- Values are computed in rax, with a right operand in rcx. A right
+  operand that is a literal, `first`, a module-level constant given by a
+  literal, or a variable's single value is read straight into rcx
+  (rule 2); any other right operand is evaluated while the left one
+  waits in a frame slot. A module-level constant given by a literal is
+  an immediate inside functions (rule 3).
+- Up to four scalar locals of each function live in r12 to r15 (rule 1,
+  `stmts.rs`: `choose_homes`, by how often each is named, weighted by
+  the loops around it); every other local and temporary is in the stack
+  frame (`[rbp - n]`), module-level values in `.bss`, literals and error
+  records in `.rdata`. A value in a register is `Loc::Reg`, which only
+  `load_loc` and `store_loc` read and write: it has no address.
 - Functions use an internal convention: argument words at `[rsp + 8k]`
   (callee: `[rbp + 16 + 8k]`), scalar results in rax, every register
-  except rsp and rbp clobbered. Runtime routines use the Windows x64
-  convention.
+  except rsp, rbp and r12 to r15 clobbered. A function saves the home
+  registers it uses in its frame on entry and restores them before
+  `ret`. Runtime routines use the Windows x64 convention, which keeps
+  r12 to r15; the one generated routine that uses them (a collection's
+  binary search) pushes and pops them.
+- An arm's condition, a guard, and `leave`/`restart ... if` that compare
+  two single values (not floats) jump on the compare's flags (rule 4);
+  other conditions are 0 or 1 in rax, then a test and a jump.
+- An element's address with a step of 1, 2, 4 or 8 bytes known when
+  compiling is one scaled `lea` (rule 5); an index that is a literal or
+  a local is read at the bounds check, and the last index stays in rax
+  when nothing is evaluated before the check. A shift by a literal is
+  one shift instruction (rule 6); its negative-amount check stays when
+  the IR keeps it.
 - Contexts are jumps in the IR, laid out by the lowering for every
   engine: `restart` re-checks the arms, `leave` jumps past the end. A
   for-each counts its position, and a context whose `.restarts()` is
