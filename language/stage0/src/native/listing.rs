@@ -215,10 +215,13 @@ impl Item {
         match self {
             Item::FrameEnter => "Function prologue: push rbp; mov rbp, rsp; sub rsp, N. N is the \
                 frame (locals and temporaries, rounded to 16) plus the outgoing argument words \
-                (at least 32 bytes, the shadow space of runtime calls)."
+                (at least 32 bytes, the shadow space of runtime calls). Then each of r12 to r15 \
+                that holds a local (design notes 13.1a, rule 1) is saved in the frame, and a \
+                parameter held in one is loaded into it."
                 .into(),
-            Item::FrameExit => "Function epilogue at each `return`: mov rsp, rbp; pop rbp; ret. \
-                A scalar result is in rax; others are already in the caller's result slot."
+            Item::FrameExit => "Function epilogue at each `return`: the saved r12 to r15 \
+                loaded back; mov rsp, rbp; pop rbp; ret. A scalar result is in rax; others are \
+                already in the caller's result slot."
                 .into(),
             Item::RecursionExit => "Before the epilogue of a recursive routine in a development \
                 build (R5, LN-065): one call of its cycle fewer is running, and the measure its \
@@ -232,8 +235,8 @@ impl Item {
             Item::CallLineSet => "Before calling a function with contracts: store the call's \
                 line in static memory (read by CALL-LINE-SAVE)."
                 .into(),
-            Item::ContextCounter => "A context's restart counter: zeroed on entry, incremented \
-                by `restart`. Emitted only for a for-each (it is the item's position) and for a \
+            Item::ContextCounter => "A context's restart counter (in the frame, or in a \
+                register, design notes 13.1a): zeroed on entry, incremented by `restart`. Emitted only for a for-each (it is the item's position) and for a \
                 context whose `.restarts()` is read (R77, D7 (b))."
                 .into(),
             Item::SkipNested => "A jump over a function compiled in the middle of another (a \
@@ -263,7 +266,8 @@ impl Item {
                 sign differs from it."
                 .into(),
             Item::ShiftAmount => "Shift and rotate amounts (R63): a shift by the width or more \
-                gives 0; a rotation takes the amount modulo the width."
+                gives 0; a rotation takes the amount modulo the width. A shift by a literal is \
+                one shift by that amount, or 0 (design notes 13.1a, rule 6)."
                 .into(),
             Item::MinMax => "`minimum`, `maximum` (a compare and a jump) and `absolute_value` \
                 (a negation when negative, checked for overflow)."
@@ -278,7 +282,8 @@ impl Item {
                 declaration order, a null field first; a descending key negates."
                 .into(),
             Item::SearchRoutine => "Generated binary search for one key type: finds a key's \
-                position in a sorted set or map (the slots from head on), or where it would go."
+                position in a sorted set or map (the slots from head on), or where it would go. \
+                Saves and restores r12 to r15, which hold the caller's locals."
                 .into(),
             Item::Runtime => "Runtime routine (`runtime.rs`, with the system's part from \
                 `windows.rs` or `linux.rs`): buffered output, number formatting, text helpers, \
