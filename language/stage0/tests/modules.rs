@@ -96,6 +96,9 @@ function point_of__parsed_point(line__text[]) {
     constant COMMA__COUNT_NI := line__text.find(\",\");
     return EMPTY__PARSED_POINT if line__text.size() == 0;
     return BAD__PARSED_POINT(0) if COMMA__COUNT_NI is null;
+    return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
+    return BAD__PARSED_POINT(COMMA__COUNT_NI + 1)
+            if character_code(line__text[first + COMMA__COUNT_NI + 1]) < ZERO_CODE__COUNT_I;
     return POINT__PARSED_POINT(Point {
         x__count_i := digit_value__count_i(line__text[first]),
         y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_NI + 1]),
@@ -144,7 +147,7 @@ procedure main(void) {
     show(\"3,4\");
     show(\"\");
     show(\"34\");
-    write_output(digit_value__count_i(\" \"));
+    show(\"3,\");
     return;
 }
 ";
@@ -161,8 +164,9 @@ fn a_program_with_a_module_runs_on_every_engine() {
     let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
     assert_eq!(vm.2, 70);
-    assert!(vm.1.contains("[L1013]"), "{}", vm.1);
-    let module = format!("common{}parsing.lane:7:13", std::path::MAIN_SEPARATOR);
+    // `show("3,")` reads past the text, in the module's code.
+    assert!(vm.1.contains("[L1001]"), "{}", vm.1);
+    let module = format!("common{}parsing.lane:23:31", std::path::MAIN_SEPARATOR);
     assert!(vm.1.contains(&module), "{}", vm.1);
     if cfg!(windows) {
         let built = p.lane(
