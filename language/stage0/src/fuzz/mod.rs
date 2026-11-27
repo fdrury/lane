@@ -402,7 +402,7 @@ fn the_generator_writes_bit_encodings() {
         "MOST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_MOST",
         "TWOS_COMPLEMENT__SIGNEDNESS",
         " offset ",
-        "reserved := ",
+        "unused := ",
     ] {
         assert!(with(pair) >= 3, "{pair}: {}", with(pair));
     }

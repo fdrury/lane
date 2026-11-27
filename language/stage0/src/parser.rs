@@ -760,7 +760,7 @@ impl<'a> Parser<'a> {
     /// decodes to `null`. Of a record, a bit layout (LN-207): `byte[8],`,
     /// the byte order and bit numbering as bare names, then
     /// `speed__count_i := bits[first + 3 for 12],` per field (with an
-    /// optional signedness and `offset`), and `reserved := bits[...],`.
+    /// optional signedness and `offset`), and `unused := bits[...],`.
     /// The checker decides what each line may say (`check.rs`,
     /// `bitpack.rs`); the parser only reads them.
     fn encoding_decl(&mut self) -> PResult<Item> {
@@ -867,8 +867,8 @@ impl<'a> Parser<'a> {
             });
             return Ok(());
         }
-        if self.eat_kw(Kw::Reserved) {
-            self.encoding_assign("reserved := bits[first + 15 for all],")?;
+        if self.eat_kw(Kw::Unused) {
+            self.encoding_assign("unused := bits[first + 15 for all],")?;
             let place = self.bit_place()?;
             enc.fields.push(PlacedField {
                 name: None,
@@ -880,7 +880,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let name = self.name(
-            "a member, a field, `null`, `reserved`, or a word about the frame such as `byte[8]`",
+            "a member, a field, `null`, `unused`, or a word about the frame such as `byte[8]`",
         )?;
         if self.eat(&Tok::LBracket) {
             let size = self.encoding_number("the frame's size in bytes, such as `8`")?;

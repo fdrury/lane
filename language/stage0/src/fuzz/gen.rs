@@ -3219,7 +3219,7 @@ impl Gen {
         for k in 0..1 + rng.below(4) {
             if rng.chance(30) {
                 let gap = 1 + rng.below(5);
-                lines.push(format!("    reserved := bits[{} for {gap}],", at(pos)));
+                lines.push(format!("    unused := bits[{} for {gap}],", at(pos)));
                 pos += gap;
             }
             if rng.chance(25) {
@@ -3256,7 +3256,7 @@ impl Gen {
         }
         let bytes = pos.div_ceil(8) + rng.below(2);
         if bytes * 8 > pos {
-            lines.push(format!("    reserved := bits[{} for all],", at(pos)));
+            lines.push(format!("    unused := bits[{} for all],", at(pos)));
         }
         let mut out = String::from("record Frame_Data {\n");
         for (f, t) in &fields {

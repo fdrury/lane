@@ -75,7 +75,7 @@ pub enum Kw {
     Encoding,
     // Bits a record's bit encoding leaves unused (LN-278): `reserved :=
     // bits[first + 15 for all],`, written 0 and ignored when read.
-    Reserved,
+    Unused,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
     // Proof lines (LN-206, LN-012, LN-543, LN-546, LN-550): `-- decreases
@@ -259,7 +259,7 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("encoding", KeywordKind::Declaration, Kw::Encoding),
     // Unused bits in a record's bit encoding (LN-278): `reserved :=
     // bits[first + 15 for all],`.
-    current("reserved", KeywordKind::Declaration, Kw::Reserved),
+    current("unused", KeywordKind::Declaration, Kw::Unused),
     // Reserved, but the construct is not implemented in stage 0 yet.
     current("compare", KeywordKind::Control, Kw::Compare),
 ];
@@ -1227,7 +1227,7 @@ mod tests {
         Kw::Of,
         Kw::Offset,
         Kw::Encoding,
-        Kw::Reserved,
+        Kw::Unused,
         Kw::Decreases,
         Kw::Invariant,
         Kw::Recursion,
@@ -1291,7 +1291,7 @@ mod tests {
             Kw::Of => 51,
             Kw::Offset => 52,
             Kw::Encoding => 53,
-            Kw::Reserved => 54,
+            Kw::Unused => 54,
             Kw::Decreases => 55,
             Kw::Invariant => 56,
             Kw::Recursion => 57,

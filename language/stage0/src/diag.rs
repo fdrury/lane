@@ -1750,7 +1750,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    \
       braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    \
       speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    \
-      reserved := bits[first + 15 for all],\n}\n\n\
+      unused := bits[first + 15 for all],\n}\n\n\
       The numbering says where each position is: position p is in byte p / 8, at bit p mod \
       8 counted from the byte's least significant bit or from its most significant. The \
       byte order says which end of a field's run is its most significant bit: with \
@@ -1775,7 +1775,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       Numbers are written out, since recipes have no constants. Every run lies inside the \
       frame (a `byte[8]` frame has positions 0 to 63); no two lines share a bit, as no two \
       branches of an `on` share a member; and every bit belongs to a field or to a \
-      `reserved` line (LN-278), so nothing about the frame is left to guess. Reserved bits \
+      `unused` line (LN-278), so nothing about the frame is left to guess. Unused bits \
       are written 0 by `encoded` and ignored by `decoded`, as DBC's unused bits and SVD's \
       reserved bits want: a receiver that refused a frame with a 1 there would break when \
       the sender adds a signal. A bit that must be checked is a field the program compares. \
@@ -1811,7 +1811,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0893",
         "A bit encoding lists every field once",
         "A record's bit encoding has one line for each field of the record, in any order, \
-      and nothing else but its frame lines (L0890) and `reserved` lines: an encoding can't \
+      and nothing else but its frame lines (L0890) and `unused` lines: an encoding can't \
       drop a field, or name one the record doesn't have, or give a member a value (that is \
       a choice's encoding, L0836). A choice field needs the choice's own encoding at the \
       same boundary, which gives each member its code. One record may have an encoding at \

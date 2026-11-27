@@ -1,12 +1,12 @@
 //! Bit encodings of records (LN-207, LN-273 to LN-279): `encoding
 //! chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 //! ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first +
-//! 3 for 12], reserved := bits[first + 15 for all], }` in a recipe, and the
+//! 3 for 12], unused := bits[first + 15 for all], }` in a recipe, and the
 //! built-ins `encoded(value, boundary)` and `decoded(frame, boundary)`.
 //!
 //! **Checks** (`check`), all when compiling, each with its code: the frame
 //! lines (L0890), where each field's bits are (L0891: inside the frame, no
-//! bit claimed twice, every bit a field's or `reserved`), every field once
+//! bit claimed twice, every bit a field's or `unused`), every field once
 //! (L0893), and each field's values against its bits (L0892: a value
 //! always fits, and every raw value decodes, LN-276).
 //!
@@ -323,8 +323,7 @@ impl Context<'_> {
                                 line_name(&e.fields[j]),
                                 e.fields[j].span.line
                             ),
-                            "each bit belongs to one field or to `reserved`: move one of them"
-                                .into(),
+                            "each bit belongs to one field or to `unused`: move one of them".into(),
                         ));
                     }
                 } else {
@@ -346,7 +345,7 @@ impl Context<'_> {
                 let shown: Vec<String> = gaps
                     .iter()
                     .take(3)
-                    .map(|&(s, w)| format!("`reserved := {},`", place_text(s, w)))
+                    .map(|&(s, w)| format!("`unused := {},`", place_text(s, w)))
                     .collect();
                 let more = if gaps.len() > 3 {
                     format!(" (and {} more)", gaps.len() - 3)
@@ -363,7 +362,7 @@ impl Context<'_> {
                         gaps.iter().map(|g| g.1).sum::<u32>()
                     ),
                     format!(
-                        "every bit is a field's or reserved, so nothing about the frame is guessed (LN-278): if they are unused, write {}{more}",
+                        "every bit is a field's or `unused`, so nothing about the frame is guessed (LN-278): if they are unused, write {}{more}",
                         shown.join(", ")
                     ),
                 ));
@@ -1056,11 +1055,11 @@ impl Context<'_> {
     }
 }
 
-/// A line as messages name it: its field, or `reserved`.
+/// A line as messages name it: its field, or `unused`.
 fn line_name(f: &PlacedField) -> String {
     match &f.name {
         Some(n) => format!("`{}`", n.text),
-        None => "`reserved`".to_string(),
+        None => "`unused`".to_string(),
     }
 }
 

@@ -173,8 +173,6 @@ function rounded__kilometres_i(d__metres_i range 0 to 50_000, h__kilometres_f)
 - No precedence. A chain may repeat one of `+ * and or xor +% *%`; anything else takes
   parentheses: `(a * b) - c`, `(x > 0) and p` (L0301). `-`, `/`, and comparisons never
   chain: `(a - b) - c` (L0302). `not x` and `-x` apply to the one operand after them.
-- `xor` is for bit patterns only; for two flags write `(p and (not q)) or ((not p) and q)`
-  (LN-732).
 - Whole-number `/` names its rounding (L0717): `.round_toward_zero()`,
   `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or
   `.round_nearest_even()`. `rem` and `mod` need none. Overflow stops the program.
@@ -183,7 +181,7 @@ function rounded__kilometres_i(d__metres_i range 0 to 50_000, h__kilometres_f)
   names its rounding if it can round (`D__KILOMETRES_I` above). `+` never converts.
 - `and` and `or` stop early. Built-ins: `minimum`, `maximum`, `absolute_value`,
   `character_code`, `character_from_code`; no `clamp` yet (LN-734).
-- Bit patterns (`bits8` to `bits64`): `and or xor not`, `<< >>` (bits fall off), `<<% >>%`
+- Bit patterns (`bits8` to `bits64`): `and or xor not` (`xor` is not for flags, LN-732), `<< >>` (bits fall off), `<<% >>%`
   (rotate), `+% -% *%` (wrap). `to_bits32(n)` and `to_count(b)` convert.
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==` (L0881).
   A float meets a whole number only through `to_float(n)` and a rounding method
@@ -237,7 +235,9 @@ constant LIMIT__METRES_F := 250.5f;
 procedure control(input__text[], height__metres_f) {
     constant NUMBER__COUNT_NI := input__text.parse_integer();
     variable i__count_i range 0 to 100 := 0;
+    -- invariant i__count_i <= ROUNDS__COUNT_I;
     start context_count if context_count.restarts() < ROUNDS__COUNT_I {
+        -- decreases ROUNDS__COUNT_I - context_count.restarts();
         i__count_i := i__count_i + 1;
         restart context_count;
     } end context_count
@@ -301,8 +301,9 @@ procedure control(input__text[], height__metres_f) {
 constant MAX__METRES_I := 1000;
 
 function clamped__metres_i(d__metres_i range -5000 to 5000) range 0 to 1000
-requires d__metres_i > -MAX__METRES_I;
-ensures clamped__metres_i <= MAX__METRES_I;
+-- requires d__metres_i > -MAX__METRES_I;
+-- ensures clamped__metres_i <= MAX__METRES_I;
+-- derives clamped__metres_i from (d__metres_i);
 {
     return minimum(maximum(d__metres_i, 0), MAX__METRES_I);
 }
@@ -323,6 +324,11 @@ function moved__point(At__Point, facing__heading) {
 }
 ```
 
+- **Proof lines** start with `-- ` and end at `;`. After a signature: `requires`, `ensures`,
+  `derives r from (a, b)` (`void`: no inputs). First in a loop block: `decreases` (shrinks
+  at each `restart`) and `invariant` (section 6); `invariant` also follows a variable's
+  declaration. A development build checks them as it runs; `--proven` builds only if the
+  prover shows each holds, and emits no code for them.
 - A **function** is pure: no input, output, or procedure calls (L0622). Its name gives its
   result's unit and stands for the result in `ensures`.
 - A **procedure** may read and write. One that gives a result has a unit in its name, and
@@ -393,13 +399,13 @@ encoding chassis_can of Wheel_Speed {
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     braking__flag := bits[first],
     speed__kilometres_per_hour_i := bits[first + 1 for 12],
-    reserved := bits[first + 13 for all],
+    unused := bits[first + 13 for all],
 }
 ```
 
 - An encoding starts with its frame `byte[N]`, its byte order (`LEAST_SIGNIFICANT_FIRST` or
   `MOST_SIGNIFICANT_FIRST`), and its bit numbering (`ZERO_IS_LEAST_SIGNIFICANT` or
-  `ZERO_IS_MOST_SIGNIFICANT`). Then every field once; every other bit is `reserved`. A
+  `ZERO_IS_MOST_SIGNIFICANT`). Then every field once; every other bit is `unused`. A
   choice field needs the choice's own encoding at the same boundary.
 - `constant WHEEL__WHEEL_SPEED := decoded(frame__byte, chassis_can);` takes its record type
   from its name; `encoded(WHEEL__WHEEL_SPEED, chassis_can)` gives the `byte` frame.

@@ -2386,7 +2386,7 @@ nowhere); (b) `scale` and `offset` clauses on each field line, as DBC
 writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
-#### LN-278: Reserved and fixed bits
+#### LN-278: Unused and fixed bits
 - Status: decided (owner, 2026-11-27): unused bits are written `unused` (K1); 0 when encoding, ignored when decoding
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100

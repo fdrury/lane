@@ -989,7 +989,7 @@ pub struct ChoiceDecl {
 /// LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 /// ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
 /// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
-/// reserved := bits[first + 15 for all], }`. `bitpack.rs` checks it and
+/// unused := bits[first + 15 for all], }`. `bitpack.rs` checks it and
 /// writes the functions that `encoded` and `decoded` call.
 #[derive(Debug, Clone)]
 pub struct EncodingDecl {
@@ -1041,7 +1041,7 @@ pub struct FrameWord {
 }
 
 /// `speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],` or
-/// `reserved := bits[first + 15 for all],` in a record's bit encoding.
+/// `unused := bits[first + 15 for all],` in a record's bit encoding.
 #[derive(Debug, Clone)]
 pub struct PlacedField {
     /// The record's field, or `None` for reserved bits (LN-278).

@@ -40,7 +40,7 @@ or **MANY**.
 | `outcome` | Declares an outcome in a recipe. |
 | `gives` | An outcome member's payload: `WIRE__X gives (...)`. |
 | `encoding` | Declares a choice's outside values, or a record's bit layout, at a boundary. |
-| `reserved` | Bits of a bit layout that are no field's: written 0, ignored when read (LN-278; the word is K1). |
+| `unused` | Bits of a bit layout that are no field's: written 0, ignored when read (LN-278; the word is K1). |
 | `use` | Imports items from another module. |
 | `local` | Names a module of this project in `use`. |
 | `lib` | Names a pinned library in `use` (not implemented yet). |
@@ -127,7 +127,7 @@ this review.
 
 ### Bit packing (LN-278)
 
-- `reserved`, for bits that are not a field: built (design notes 5.9), so it is a keyword now; K1 may still rename it.
+- `unused`, for bits that are not a field: built (design notes 5.9); renamed from `reserved` (K1, decided).
 
 ### Prover (proposal section 4.11)
 

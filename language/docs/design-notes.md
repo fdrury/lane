@@ -123,7 +123,7 @@ meaning.
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117) |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
-| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], reserved := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `reserved`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
@@ -1388,7 +1388,7 @@ encoding chassis_can of Wheel_Speed {
     braking__flag := bits[first],
     direction__wheel_direction_n := bits[first + 1 for 2],
     speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
-    reserved := bits[first + 15 for all],
+    unused := bits[first + 15 for all],
 }
 
 encoding chassis_can of Wheel_Direction {
@@ -1443,9 +1443,9 @@ convert (LN-640); a frame mixing Intel and Motorola signals is refused
 until a real one needs it.
 
 **Place (L0891).** Every run lies inside the frame; no two lines share a
-bit; and every bit is a field's or `reserved` (LN-278). `reserved` bits
+bit; and every bit is a field's or `unused` (LN-278). `unused` bits
 are written 0 by `encoded` and ignored by `decoded`, as DBC's unused bits
-and SVD's reserved bits want: a receiver that refused a 1 there would
+and SVD's unused bits want: a receiver that refused a 1 there would
 break when the sender adds a signal. A bit that must be checked is a
 field the program compares.
 
@@ -2831,7 +2831,7 @@ Typed register interfaces (agreed direction). A register's layout is a
 bit encoding of an ordinary record (5.9; a frame that is one `bits32`
 is LN-645), and explicit layouts are generated from vendor descriptions
 (CMSIS-SVD, as `svd2rust` does).
-Read-only and write-only fields are enforced, and reserved bits are
+Read-only and write-only fields are enforced, and unused bits are
 untouchable. Still to design: read-to-clear and write-1-to-clear fields,
 access width, barriers, and unlock sequences. Startup code, vector
 tables, and interrupt controllers are provided in Lane.

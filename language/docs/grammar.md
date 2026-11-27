@@ -147,8 +147,8 @@ keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
         | "is" | "last" | "leave" | "lib" | "local" | "mod" | "not"
         | "null" | "of" | "offset" | "on" | "or" | "order" | "outcome"
         | "procedure" | "range" | "reading" | "record" | "recursion"
-        | "rem" | "requires" | "reserved" | "restart" | "return" | "start" | "to"
-        | "true" | "type" | "unit" | "use" | "variable" | "void"
+        | "rem" | "requires" | "restart" | "return" | "start" | "to"
+        | "true" | "type" | "unit" | "unused" | "use" | "variable" | "void"
         | "xor" | reserved_word .
 
 (* Keywords no syntax uses: `queue`, `set`, and `map` are only ever the last
@@ -752,12 +752,12 @@ EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
    0,`; a code that means `null`, `null := 3,`; a word about the whole
    frame, `byte[8],` or `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`; a field's
    place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
-   uses, `reserved := bits[first + 15 for all],` (LN-278). Checked: a
+   uses, `unused := bits[first + 15 for all],` (LN-278). Checked: a
    record's encoding starts with its shape, byte order, and bit numbering
    (L0890); `is` for `:=` is L0836. *)
 EncodingLine = ( name [ FrameSize | ":=" EncodedValue ]
                | "null" ":=" whole_number
-               | "reserved" ":=" BitPlace ) "," .
+               | "unused" ":=" BitPlace ) "," .
 
 (* A frame of bytes: `byte[8]` (L0890). *)
 FrameSize = "[" whole_number "]" .

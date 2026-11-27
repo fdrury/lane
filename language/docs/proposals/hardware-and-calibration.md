@@ -11,7 +11,7 @@ asks for are at the end, and each one has an entry in the
 It builds on two proposals:
 - [bit-packing.md](bit-packing.md), decided as option C: an
   `encoding <boundary> of <Record> { … }` maps an ordinary record to
-  bits, with byte order and bit numbering both stated, `reserved` for
+  bits, with byte order and bit numbering both stated, `unused` for
   unused bits, and `decoded(frame, boundary)` and
   `encoded(value, boundary)`. A register's layout is one of these
   encodings.
@@ -415,9 +415,9 @@ encoding timer_control of Timer_Control {
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     enabled__flag := bits[first],
     mode__timer_mode_n := bits[first + 1 .. first + 2],
-    reserved := bits[first + 3 .. first + 7],
+    unused := bits[first + 3 .. first + 7],
     divider__count_i := bits[first + 8 .. first + 15] offset 1,
-    reserved := bits[first + 16 .. last - 1],
+    unused := bits[first + 16 .. last - 1],
     pending__flag := bits[last],
 }
 
@@ -427,9 +427,9 @@ encoding timer_control of Timer_Setting {
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
     enabled__flag := bits[first],
     mode__timer_mode_n := bits[first + 1 .. first + 2],
-    reserved := bits[first + 3 .. first + 7],
+    unused := bits[first + 3 .. first + 7],
     divider__count_i := bits[first + 8 .. first + 15] offset 1,
-    reserved := bits[first + 16 .. last - 1],
+    unused := bits[first + 16 .. last - 1],
     clear_pending__flag := bits[last],
 }
 
@@ -648,9 +648,9 @@ Options:
   differ, as `Timer_Control` and `Timer_Setting` do. Access modes
   follow from which records a field is in:
   - read-write: in both;
-  - read-only: only in the read record (`reserved` in the write
+  - read-only: only in the read record (`unused` in the write
     encoding, written as 0, which the device ignores);
-  - write-only: only in the write record (`reserved` in the read
+  - write-only: only in the write record (`unused` in the read
     encoding);
   - write 1 to clear: a different field in each
     (`pending__flag` and `clear_pending__flag`);
@@ -1479,7 +1479,7 @@ keys such as `address`, `at`, `encoding`, `reads`, `writes`, `reset`,
 `receiver`, `mode`, `check`, `points`, and `working_region`.
 
 Already pending review from the bit-packing decision, used here:
-`reserved` (LN-278; alternatives `unused`, `unassigned`).
+`unused` (LN-278; decided in K1, over `reserved` and `unassigned`).
 
 ---
 

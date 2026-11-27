@@ -3,7 +3,7 @@
 Status: **decided and built** (option C, LN-273 to LN-279, 2026-11-25
 and 26; built 2026-11-27). The language as built is in the design
 notes, 5.9, which differ from this text in four places: field lines
-are written `:=` (LN-301), unused bits are `reserved := bits[...]`
+are written `:=` (LN-301), unused bits are `unused := bits[...]`
 rather than `0 is bits[...]` (LN-278), all four byte-order and
 numbering pairs are allowed (LN-274, LN-644), and frames are bytes only
 for now (`bits32` is LN-645). It answers LN-207 (and the bit-packing
@@ -47,7 +47,7 @@ lists the open questions.
   on it bit for bit. LIN, FlexRay, and ARINC 429 words have the same
   shape.
 - **Memory-mapped hardware registers.** A 32-bit control register holds
-  an enable bit, a 2-bit mode, an 8-bit prescaler, reserved bits, and a
+  an enable bit, a 2-bit mode, an 8-bit prescaler, unused bits, and a
   status bit that is cleared by writing 1. The layout comes from the
   datasheet or an SVD file.
 - **Network headers.** IPv4, UDP, and many field-bus protocols pack
@@ -76,7 +76,7 @@ For the whole frame or register:
 - **bit numbering:** whether bit 0 is the least significant bit of its
   byte or the most significant. DBC files, datasheets, and RFCs differ
   here (section 4);
-- **reserved bits:** bits that must be written as 0, may be ignored
+- **unused bits:** bits that must be written as 0, may be ignored
   when read, or must be checked;
 - **for registers:** volatile access, access width, order of accesses,
   read-modify-write, and fields that clear on read or on writing 1.
@@ -360,7 +360,7 @@ variable control__bits32 := read_register(TIMER_CONTROL);   // 11.3, not designe
 control__bits32.bits(TIMER__BYTE_ORDER, TIMER__BIT_NUMBERING)[first + PRESCALE_AT__COUNT_I
         for PRESCALE_WIDTH__COUNT_I] := to_bits(divider__count_i - 1);
 ```
-The reserved bits are whatever the program leaves in them.
+The unused bits are whatever the program leaves in them.
 
 **Units and scale.** A view holds bits, not a quantity. `to_count`
 strips the unit, and multiplying by `ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I`
@@ -680,7 +680,7 @@ register storage class (11.3):
 - **side effects of access:** fields that clear on read, clear on writing
   1 (`PENDING`), or are read-only or write-only.
 
-The layout part (positions, widths, choices, reserved bits) is the same
+The layout part (positions, widths, choices, unused bits) is the same
 in all three options. Access modes per field would extend an encoding's
 lines later, perhaps from SVD.
 
@@ -688,11 +688,11 @@ lines later, perhaps from SVD.
 
 In options B and C, every bit is a field or a fixed value. `0 is
 bits[...]` means: write 0, and ignore the bits when reading. That is
-what DBC unused bits and SVD reserved bits want: a receiver that
+what DBC unused bits and SVD unused bits want: a receiver that
 refused a frame with a 1 in an unused bit would break when the sender
 adds a signal. A bit that must be checked when read (a protocol's
 must-be-zero bit, a fixed marker) is a field of the record, a bit
-pattern such as `reserved__bits8` placed on those bits, which the
+pattern such as `unused__bits8` placed on those bits, which the
 program compares where it validates the frame (R100). Some OEMs fill
 unused CAN bits with 1: `0b111 is bits[first + 13 for 3]` would say so.
 LN-278 asks whether this is enough.
@@ -886,7 +886,7 @@ needed`.
 | LN-275 | DBC Motorola start bits and mixed frames | (a) Lane's positions only, an importer converts and `lane layout` shows DBC's; (b) also accept DBC's numbering in an encoding; mixed frames: refuse, or allow a per-field order with its own numbering | (a); refuse mixed frames until a real one needs them |
 | LN-276 | Decoding raw values with no meaning | (a) every raw pattern must decode (a value, a member, or `null` in a nullable field), so decoding never fails; (b) `decoded` gives an outcome; plus how a number's "not available" code is written | (a) |
 | LN-277 | Signedness, scale, and offset | (a) scale only through units, a reading's offset through its unit, `offset` on a field line for a bias, and two's complement named on the line when the range has negatives; (b) `scale` and `offset` clauses on each line, as DBC writes them | (a) |
-| LN-278 | Reserved and fixed bits | (a) every bit is a field or a fixed value; `0 is bits[...]` writes 0 and ignores the bits when read; bits to check are fields; (b) unlisted bits are reserved; (c) a separate checked form for must-be-zero bits | (a) |
+| LN-278 | Unused and fixed bits | (a) every bit is a field or a fixed value; `0 is bits[...]` writes 0 and ignores the bits when read; bits to check are fields; (b) unlisted bits are unused; (c) a separate checked form for must-be-zero bits | (a) |
 | LN-279 | Conversions, frame shape, and arrays | (a) `encoded(value, boundary)` and `decoded(frame, boundary)`, the shape on the encoding's first line, array fields split evenly; (b) a boundary declared once (in the bakery or an interface, LN-301) with its shape and order; and whether a choice's codes can be shared between boundaries | (a) for now, (b) when LN-301 is settled |
 
 Register access (volatile, width, order, read-modify-write, fields that
