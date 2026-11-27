@@ -3023,18 +3023,27 @@ fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../projects/advent-of-code/2015")
         .join(format!("day{day}.lane"));
-    let source = std::fs::read_to_string(&path).unwrap();
-    let loaded = crate::project::load(&path, &source).unwrap();
+    let name = format!("day{day}_{entry}_disk");
+    let file = format!("input_day{day}.txt");
+    on_disk(&path, &name, &[(file.as_str(), input.as_bytes())], entry, stdout);
+}
+
+/// Run the program at `path` as it is on disk, loaded with its project
+/// (its folders' recipes and the modules it imports), on the VM,
+/// natively, and on Linux where WSL is present, in a folder holding
+/// `files`; every engine must print `stdout` and exit with 0.
+fn on_disk(path: &Path, name: &str, files: &[(&str, &[u8])], entry: &str, stdout: &str) {
+    let shown = path.display();
+    let source = std::fs::read_to_string(path).unwrap();
+    let loaded = crate::project::load(path, &source).unwrap();
     let errors: Vec<String> = loaded
         .diags
         .iter()
         .filter(|d| d.severity == crate::diag::Severity::Error)
         .map(|d| loaded.sources.render(d))
         .collect();
-    assert!(errors.is_empty(), "day {day}: {}", errors.concat());
-    let name = format!("day{day}_{entry}_disk");
-    let file = format!("input_day{day}.txt");
-    let dir = Dir::new(&name, &[(file.as_str(), input.as_bytes())]);
+    assert!(errors.is_empty(), "{shown}: {}", errors.concat());
+    let dir = Dir::new(name, files);
     let mut out = Vec::new();
     let result = crate::run_checked(
         loaded.program.clone(),
@@ -3202,6 +3211,37 @@ fn aoc_days_7_to_10() {
     let day09 = include_str!("testdata/aoc2015_day09_flat.lane");
     aoc("09", day09, "solve", routes, "[AoC example removed]\n");
     aoc_day("10", "example", "1", "[AoC example removed]\n6\n6\n");
+}
+
+// ----- The showcase programs of `projects/examples` (LN-472).
+
+/// Run `<folder>/<program>.lane` of `projects/examples` from `entry` on
+/// every engine; each must print what `<program>.expected` beside it
+/// holds, and exit with 0 (every program checks its own answers against
+/// published values and fails otherwise).
+fn showcase(folder: &str, program: &str, entry: &str) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../projects/examples")
+        .join(folder);
+    let expected = std::fs::read_to_string(dir.join(format!("{program}.expected")))
+        .unwrap()
+        .replace("\r\n", "\n");
+    on_disk(
+        &dir.join(format!("{program}.lane")),
+        &format!("showcase_{program}"),
+        &[],
+        entry,
+        &expected,
+    );
+}
+
+#[test]
+fn showcase_programs_print_their_expected_output() {
+    showcase(
+        "ring-buffer-crc",
+        "ring_buffer_crc",
+        "ring_buffer_crc__ring_buffer_crc_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
