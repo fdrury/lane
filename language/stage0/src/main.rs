@@ -19,6 +19,7 @@ mod bitpack;
 mod builtins;
 mod check;
 mod collections;
+mod decide;
 mod definite;
 mod diag;
 mod dims;
