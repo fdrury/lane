@@ -153,7 +153,15 @@ filter_args() {
                 --path language/stage0/src/native/testdata/aoc2015_records.recipe                 --path tools/publish-scrub.txt \
                 --replace-text "$here/tools/publish-scrub.txt"
             ;;
-        lane-coreutils) echo --subdirectory-filter projects/coreutils ;;
+        lane-coreutils)
+            # Before publication the project briefly carried an Apache-2.0
+            # LICENSE and an "independent reimplementation" README; it is
+            # GPL-3.0-or-later as a GNU derivative (LN-756). The callback
+            # rewrites those versions to the GPL text (see its header).
+            echo --subdirectory-filter projects/coreutils \
+                --file-info-callback "$here/tools/publish-coreutils-callback.py" \
+                --message-callback "$here/tools/publish-coreutils-message.py"
+            ;;
         lane-examples) echo --subdirectory-filter projects/examples ;;
         lane-advent-of-code) echo --subdirectory-filter projects/advent-of-code ;;
     esac
@@ -196,16 +204,34 @@ audit() {
     [ -z "$hits" ] || printf '%s\n' "$hits" | sed 's/^/  content: /'
 }
 
+# The coreutils callback reads the current LICENSE and README from here,
+# with a path Windows Python can open.
+if command -v cygpath >/dev/null 2>&1; then
+    LANE_MONOREPO=$(cygpath -m "$here")
+else
+    LANE_MONOREPO=$here
+fi
+export LANE_MONOREPO
+
 mkdir -p "$workdir"
 status=0
+unsafe=()
 for repo in "${REPOS[@]}"; do
     dir="$workdir/$repo"
     echo "== $repo ($(visibility_of "$repo" | tr 'A-Z' 'a-z'))"
     rm -rf "$dir"
     git clone --quiet --no-local --single-branch --branch "$branch" "$source_git" "$dir"
     # shellcheck disable=SC2046
-    (cd "$dir" && "${filter_repo[@]}" --quiet $(filter_args "$repo")) 2>&1 |
-        grep -v '^Parsed \|^New history written\|^Completely finished\|^HEAD is now' || true
+    # A mirror whose filter fails, misses a root file, or has audit hits is
+    # never pushed: an unfiltered clone is the whole monorepo.
+    if ! (cd "$dir" && "${filter_repo[@]}" --quiet $(filter_args "$repo")) >"$dir.filter.log" 2>&1; then
+        grep -v '^Parsed \|^New history written\|^Completely finished\|^HEAD is now' "$dir.filter.log" || true
+        echo "  FILTER FAILED: $repo will not be pushed"
+        unsafe+=("$repo")
+        status=1
+        continue
+    fi
+    grep -v '^Parsed \|^New history written\|^Completely finished\|^HEAD is now' "$dir.filter.log" || true
     current=$(git -C "$dir" symbolic-ref --short HEAD)
     [ "$current" = main ] || git -C "$dir" branch -m "$current" main
     git -C "$dir" remote remove origin 2>/dev/null || true
@@ -225,12 +251,15 @@ for repo in "${REPOS[@]}"; do
     done
     if [ ${#missing[@]} -gt 0 ]; then
         echo "  MISSING at the root: ${missing[*]}"
+        unsafe+=("$repo")
         status=1
     fi
     found=$(audit "$dir")
     if [ -n "$found" ]; then
         echo "  audit hits (history):"
         echo "$found"
+        unsafe+=("$repo")
+        status=1
     else
         echo "  audit:   no private paths, input files, secrets, or local paths in history"
     fi
@@ -272,6 +301,10 @@ fi
 if [ $push = 1 ]; then
     for repo in "${REPOS[@]}"; do
         dir="$workdir/$repo"
+        if [[ " ${unsafe[*]} " == *" $repo "* ]]; then
+            echo "publish.sh: $repo failed its filter or checks above: not pushed" >&2
+            continue
+        fi
         want=$(visibility_of "$repo")
         if command -v gh >/dev/null 2>&1; then
             have=$(gh repo view "$OWNER/$repo" --json visibility --jq .visibility)
