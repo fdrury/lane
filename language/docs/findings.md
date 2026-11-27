@@ -3579,16 +3579,38 @@ language's library, so Lane would ship its own, with a documented error
 bound (as CORE-MATH and CRlibm do).
 
 #### LN-758: Checker passes recurse once per operator in a chain
-- Status: open
+- Status: fixed (6aec0c6, f62c1f9): every pass reads a chain of one operator in a loop, and the compiler's stack is 64 MiB (release) and 256 MiB (debug)
 - Source: LN-754 fix review, 2026-11-27
-- Rules: R5; related LN-474, LN-582, LN-754
+- Rules: R5; related LN-474, LN-582, LN-754, LN-835
 
-The checker and unit checker recurse once per operator in a long chain
-(`a + b + ...`), so a 100,000-term chain needs about 250 MiB of stack in
-release and 1.3 GiB in debug. LN-754 reserved 1 GiB (release) and 4 GiB
-(debug) of thread stack; a 4 GiB debug stack may fail to start on small
-Linux machines. The lasting fix is to walk chains iteratively in each
-pass, as the parser already does.
+Stage 0 holds a chain (`a + b + ...`) as a tree leaning left, and the
+checker, the unit checker, and some thirty other passes recursed once per
+operator, so a 100,000-term chain needed about 250 MiB of stack in release
+and 1.3 GiB in debug (LN-754 reserved 1 GiB and 4 GiB; a 4 GiB stack may
+fail to start on a small Linux machine). The parser already read a chain in
+a loop.
+
+Now `Expr::chain`, `operands` and `chain_mut` (`ast.rs`) give a pass a
+chain's left operand and its operators from the bottom up, and each pass
+that recursed down the left side reads a chain that way: the checker
+(array operations too), the unit checker, the typer and its numbering, the
+range prover (`eval` goes up from the highest operator it already worked
+out, so its memo still holds) and its congruences, the dimension, size,
+literal, scalar, definite-assignment, flow and array-lowering passes, the
+IR, native code (compiling an operator on the value of the one below it),
+and the text of an expression in a message. The tree walker (`walk.rs`)
+takes a chain apart and puts it back from the left end, each operator
+keeping its allocation; `Expr`'s `Clone` and `Drop` are loops too. Each
+pass visits the same operators in the same order as before, so the
+diagnostics, the IR, and the native code are unchanged (a program with
+100,000 or 20,000 operators of each kind builds to the same bytes as
+before). A 100,000-term chain needs under 256 KiB in both builds, run or
+built; `tests_limits.rs` checks 9,000 operators of each chaining kind on
+4 MiB, where the old recursion overflowed.
+
+Not changed: the taster's decision shapes (`ir/probes.rs`) and the fuzzer
+build trees from a chain and still recurse. What the stack must hold now
+is nesting, not chains: LN-835.
 
 ## Compiler and checker
 
@@ -5612,6 +5634,26 @@ registers; for-each counters in registers; literal operands as
 immediates (`cmp rax, 8`). Branch-free arms would change the code's
 shape against the source and are not suggested.
 
+#### LN-835: A debug build needs 80 to 128 MiB of stack for 4096 levels of nesting
+- Status: open
+- Source: LN-758 (measuring what the compiler's stack must hold)
+- Rules: R5; related LN-351, LN-754, LN-758
+
+With chains read in a loop (LN-758), the bakery's nesting ceiling (4096,
+`limits::NESTING_CEILING`) decides the compiler's stack. Each level of
+parentheses or calls recurses through the parser: `chain`, `operand`,
+`unary`, `primary`, `primary_base`, `inner_expr`, `expr`, `nested`, about
+17 KiB a level in a debug build (no inlining, every local in a slot of its
+own) after LN-758 split the largest arms out of `primary` and
+`primary_base`, 34 KiB before. 4096 parentheses need about 80 MiB in a
+debug build and under 32 MiB in release; 4096 nested calls, which every
+pass recurses into too, need 128 MiB in debug and under 32 MiB in release.
+`COMPILER_STACK` is 64 MiB (release) and 256 MiB (debug). Options: split
+more of the parser's and the passes' functions so a level costs a small
+frame (one function per arm); grow the stack in chunks as rustc (`stacker`) and Clang
+do, which stage 0, with no dependencies, would write itself; or leave it,
+since only `cargo test` runs a debug build.
+
 ---
 
 ## Reference card
@@ -5891,9 +5933,8 @@ in a debug build. At the ceiling that is about 250 MiB (2% under the
 stack, so release builds barely held) and 1.3 GiB; 4096 parentheses need
 20 MiB and 140 MiB. The compiler's thread now reserves 1 GiB in a release
 build and 4 GiB in a debug build (`COMPILER_STACK`, main.rs), committed
-only as touched. Reading chains in a loop in every pass would remove the
-cost but touches some thirty passes; the self-hosted compiler does so
-(no recursion, R5).
+only as touched. LN-758 then read chains in a loop in every pass, and the
+stack came down to 64 MiB (release) and 256 MiB (debug).
 
 #### LN-755: The reference card still writes contracts without `-- `
 - Status: fixed (d4631d1): the card's contracts are proof lines
