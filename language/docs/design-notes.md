@@ -215,7 +215,7 @@ meaning.
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0909, L0916, L0917), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50) in the Advent of Code and the first 21 coreutils tools (5.2a; the 14 later tools add 1,456 and 278); no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0909, L0916, L0917), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -1256,23 +1256,23 @@ it can't prove stays, and `--proven` refuses it (R115).
   callers are merged, not per call (no context sensitivity). `range ?`
   is calculated before the 64-bit assumption about lengths, so a value
   built from an unknown length still needs a declared range (L0723).
-- **Result** (the Advent of Code solutions' 50 `solve` entry points and
-  the 21 coreutils tools, by `lane check --proven`): 1,532 checks remain
-  unproven: overflow 54 of 2,251, bounds 727 of 1,415 (argument
-  positions included), range 526 of 593, and division 7 of 131; the
-  length, collection, text, contract, bit-width, and shift checks (218)
-  are outside the ranges. A failure from outside the program is not a
-  check (LN-223): the file checks of `read_file` (350) and the long
-  argument checks of `argument` (256) are gone, and instead each call
-  of a built-in that stops on such a failure is refused once (L0872):
-  306 calls, `argument` 256 (all in the coreutils, LN-360) and
-  `read_file` 50 (one per `solve`). In all: Advent of Code 872 checks
-  and 50 calls, coreutils 660 checks and 256 calls. No `solve` passes
-  yet (LN-221); the reasons left are LN-280 to LN-284. The coreutils'
-  third chunk (14 more tools, `sort` to `md5sum`) isn't in these
-  numbers: by the same command, summed over its tools, it keeps 1,456
-  checks and makes 278 `argument` calls, so none of its tools passes
-  either (LN-360).
+- **Result** (by `lane check --proven`, summed over the Advent of Code
+  solutions' 50 `solve` entry points and over all 35 coreutils tools,
+  before and after prover phase 2): Advent of Code 703 checks remain
+  unproven (887 before): bounds 170 (297), range 316 (373), overflow 53,
+  division 2, and outside the ranges' reach, a collection's room 65,
+  text that fits 52, lengths compared at run time 22, shifts 12, bit
+  widths 8, and character codes 3. The coreutils keep 4,094 (4,618):
+  bounds 2,234 (2,568), range 1,038 (1,205), overflow 325 (348), division
+  9, and shifts 289, bit widths 114, and lengths 85. By `lane ranges`,
+  which lists each file's own checks, the Advent of Code files keep 148
+  of 1,852 overflow, division, and bounds checks (256 before) and 191 of
+  1,039 range checks (245); the coreutils files 1,169 of 5,330 (1,336)
+  and 513 of 3,400 (610). A failure from outside the program is not a
+  check (LN-223): each call of a built-in that stops on one is refused
+  once instead (L0872), `argument` in the coreutils (LN-360) and
+  `read_file` once per `solve`. No `solve` passes yet (LN-221); the
+  reasons left are LN-280 to LN-284 and LN-803 to LN-807.
 
 ### 5.3 Exact expressions and overflow (R14)
 
