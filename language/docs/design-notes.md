@@ -210,7 +210,7 @@ meaning.
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 | R108 | Number literals appear only in constant declarations, ranges, and sizes; inside other expressions only `0` and `1` are allowed (so `-1` too). Every other number is a named constant. Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0851), with the edge cases decided there; the Advent of Code, coreutils, and example programs named their 565 literals with about 344 constants (+560 lines, 3.4%), and the test programs theirs (LN-188) |
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
-| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains, when built, join the fixed rules; the decision procedure only accepts or rejects; the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
+| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains join the fixed rules (built, prover phase 2: relations, congruences, loop exits, inferred loop bounds, 5.2a); the decision procedure only accepts or rejects; the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
@@ -974,7 +974,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   the step. Otherwise the compiler reports L0723, naming the variable,
   the store that makes the range unbounded, and the fix: declare the
   range, or bound the loop. The analysis is sound but simple, and its
-  limits are deliberate: relations only against an array's length (5.2a),
+  limits are deliberate: relations only as 5.2a's rules find them,
   `-- requires` used only as facts at the function's entry, a for-each over
   an array parameter bounded only when every call of its function passes
   an array of known size (a module's public function has callers outside
@@ -1017,7 +1017,8 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
 ### 5.2a Proving run-time checks absent (R86, R100, R115)
 
 Stage 0 leaves out every run-time check it can prove never fails, by
-fixed rules from the source and the declared ranges (R110): range checks
+fixed rules from the source and the declared ranges (R110), the
+intervals and, since prover phase 2, the relations below: range checks
 (L1020, 5.2), and natively the overflow (L1009), division (L1002), and
 bounds checks (L1001: indices, views, and `argument(k)` positions). What
 it can't prove stays, and `--proven` refuses it (R115).
@@ -1045,19 +1046,22 @@ it can't prove stays, and `--proven` refuses it (R115).
   at a function's entry: a development build checks it before the body
   (L1013), and the same intervals show it at each call (below).
   Loops are bounded as in 5.2 (`restarts() < N`, a for-each, a
-  counter), not by widening. Two small additions do most of the rest:
-  the sizes of an array parameter come from every call of its function
-  (EVA's whole-program view, merged over calls), and one relational form,
-  a value at most an array's length plus a constant, proves the common
-  `i < xs.length` and `x + 4 <= xs.length` indices. No SMT solver, no
-  octagons, no loop invariants: the analysis runs in milliseconds and
-  every proof is a sentence a reader can check.
+  counter), not by widening. The sizes of an array parameter come from
+  every call of its function (EVA's whole-program view, merged over
+  calls). Beside the intervals, relations between values (prover phase
+  2, below): `i < n` and `n <= line.length` prove `line[first + i]`, as
+  Miné's octagons do in Astrée and EVA, and as SPARK's provers do through
+  their verification conditions. No SMT solver: every rule is fixed and
+  deterministic (R110), the analysis runs in milliseconds, and every
+  proof is a sentence a reader can check.
 - **Domain.** An interval `[lo, hi]` of whole numbers, exact (the
   analysis computes in 128 bits, saturating at an "unbounded" bound
   beyond any 64-bit value). At each point a set of facts `subject rel
   bound`, where the subject is a local whole number, an element of a
   local array, or `context_x.restarts()`, and the bound an expression
-  (or an expression plus a constant). Each array dimension has an
+  (or an expression plus a constant), and relations `Σ cᵢ·tᵢ + k <= 0`
+  between terms (below). Each variable has a congruence. Each array
+  dimension has an
   interval of sizes. A relational bound `e <= length(a) + c` is kept as
   `(a, c)`.
 - **Transfer functions.** `+ - *` are the interval operations; `/`
@@ -1096,6 +1100,78 @@ it can't prove stays, and `--proven` refuses it (R115).
   the same two ways. `argument(k)`: `k` at least 0 and below
   `argument_count()`. An expression analysed more than once (a
   copy of the same expression) is proved only if every copy is.
+- **Relations (prover phase 2, `ranges/relations.rs`).** A relation is
+  a linear form over *terms* that is at most 0; a term is a local whole
+  number, parameter, or constant, a context's `restarts()`, a local
+  array's `.length` or `.size()`, `argument(v).length`, or
+  `argument_count()`. Difference bounds (`x - y <= c`) are the common
+  case, octagons (`±x ± y <= c`) a special one, and three terms are kept
+  too (`start + length <= input.length`). Relations come from a
+  condition or guard linear in terms (`first + 2 + 1 < length`); a
+  declaration or assignment `x := e` with `e` linear (`x = e`); a
+  callee's `-- ensures` after its call, with the arguments put in
+  (LN-600: a development build checks it at the callee's `return`, a
+  proven build proves it there; SPARK and Frama-C's WP assume a
+  postcondition at its call the same way); `t.find(p)` (the match ends
+  inside `t`); a for-each's pass number (below its array's length, when
+  the loop stores nothing the length reads); a loop's written
+  `-- invariant` (checked where its block starts, L1023); and the
+  relations every call passes a function. For the last, as for sizes,
+  each relation between two of a function's whole-number parameters, a
+  parameter and an array parameter's length, or a parameter and
+  `argument_count()` that holds at every call (shown there by these same
+  rules) holds at its entry, for a function every call of which is seen
+  (not a module's public one, not one named as a value), over the same
+  three rounds. A store ends every relation that reads what it stores;
+  a fact whose bound reads it becomes stale, still bounding an interval
+  but no longer a relation. To show `g <= m`, the search eliminates a
+  term of `g` with a relation that has it (same sign, a whole multiple):
+  `g = (g - λr) + λr <= g - λr`, since `λ >= 0` and `r <= 0`, up to a
+  depth of 4 and 600 steps per goal (R110: counts, not time, as SPARK's
+  `--steps`), and bounds what is left by intervals. The proof is a sum
+  of relations with whole multipliers, Farkas's form; the listing names
+  the relations used. DBMs and octagons close their relations instead
+  (Floyd-Warshall); the bounded search finds the short chains programs
+  write and follows three-term relations octagons can't hold (LN-805).
+  The relations prove indices, views (start, end, and a length at least
+  0), argument positions, stores into ranges, and contracts at calls and
+  at `return`s.
+- **Congruences (`ranges/congruence.rs`).** Each whole number also has
+  a congruence, `x ≡ r (mod m)` (Granger's domain, which EVA keeps beside
+  its intervals): a local's is the join of its stores' to a fixed point
+  (`i := 0`, then `i := i + 2`: even), a parameter's the join of every
+  call's argument (when every call is seen), a constant's its value. A
+  `rem` or `mod` by a constant that divides the stride is then exact:
+  `length rem 2` of an even `length` at least 0 is 0.
+- **The exit condition.** A context ends only when no arm is taken, when
+  each of its arms restarts it, leaves for an outer one, or returns: then
+  after it, each arm's condition is false (the facts of its negation),
+  as after a `while` loop, since nothing is stored between the last test
+  and the end. A guard written as a context (`start context_long if n >
+  LIMIT { return; } end context_long`) bounds what follows it.
+- **Loop invariants inferred (LN-549).** A variable with a declared
+  range whose stores, by the closed form `range ?` uses (each step times
+  the passes it can run), all stay inside that range needs no check at
+  any store: a running sum or a counter bounded by its loop. Where that
+  fails for a store kept, the listing and `--proven` say which loop
+  invariant to write.
+- **Loop measures (LN-012, LN-548).** A loop of one block that restarts,
+  with no bound the ranges find (no for-each, `restarts() < N`, or
+  counter), needs `-- decreases`: a warning in a development build, an
+  error in a proven one (L0955); a loop of several blocks can't carry the
+  line yet (LN-809). A measure is proved when it is a sum of variables
+  each of whose stores in the loop moves it down or not at all, one of
+  them a counter that moves it on every pass, and it is at least 0
+  where the block starts; the listing gives the pass bound for timing
+  analysis. Otherwise a development build checks it when it runs (L1024)
+  and a proven build refuses it (L0917).
+- **Checked narrowing (LN-547, `narrow.rs`).** `start context_x on
+  narrow(raw to dest) { FITS__NARROWED { ... } TOO_LOW__NARROWED,
+  TOO_HIGH__NARROWED { ... } } end context_x` becomes, before the checks
+  are decided, `if raw < LOW { ... } else if raw > HIGH { ... } else {
+  dest := raw; ... }` with `dest`'s declared bounds: the compares are the
+  validation where an outside value enters (R100), and the store needs no
+  check. L0950 to L0954 refuse what can't work.
 - **Why it is sound.** Every declared range holds wherever it is read
   (each store is checked or proved; a parameter's at the call; a value
   from outside is checked where it is stored, R100). Each fact holds at
@@ -1106,7 +1182,13 @@ it can't prove stays, and `--proven` refuses it (R115).
   the VM makes (bounds, division, ranges) fires with the same error on
   every engine. Every engine computes in 64 bits by the same rules
   (`semantics.rs`, LN-350), so an overflow check native code leaves out
-  is one the VM would never fire either.
+  is one the VM would never fire either. Each relation holds at its
+  point: it is made from a condition just tested, a value just stored,
+  a check that has just passed (a callee's `-- ensures`, a loop's
+  `-- invariant`, a view's length), or every call's arguments, and it
+  ends when anything it reads is stored; each elimination step adds a
+  non-negative multiple of a relation `<= 0`, which can only raise the
+  bound.
 - **Audit (`lane run --audit-checks`, or the environment variable
   `LANE_AUDIT_CHECKS`).** The VM evaluates every check the analysis left
   out: range checks are wrapped as audited checks, and an overflow,
@@ -1128,9 +1210,14 @@ it can't prove stays, and `--proven` refuses it (R115).
   precondition at each call the same way, as a verification condition;
   Frama-C's WP makes it a goal at the call. A development build keeps the
   callee's check whatever the verdict (12.1); a proven build refuses a
-  call not shown (L0909). `lane ranges` lists each call and each
-  `-- ensures` with its verdict and reason. Not yet: an `-- ensures`
-  assumed after its call (LN-600).
+  call not shown (L0909). The relations show what intervals can't (`x
+  <= y`, `used <= items.length`), and congruences a remainder. `lane
+  ranges` lists each call and each `-- ensures` with its verdict and
+  reason. After phase 2 the ranges show 34 of the 82 calls with a
+  `-- requires` in the Advent of Code and the showcase examples: too few
+  left unshown for an unshown precondition to be an error in a
+  development build (LN-601), so R115's split stays and the 48 left are
+  LN-803.
 - **Certificates and the checker (LN-321; interim, LN-541).** `lane
   proof <file> --start <procedure>` writes the build's certificate
   (`proofcheck.rs`): the format's version, the SHA-256 of the `lane ir`
@@ -1150,22 +1237,24 @@ it can't prove stays, and `--proven` refuses it (R115).
   re-verifies 708 of 2,374 left-out checks. The owner chose to qualify
   the prover itself (LN-541); the checker is a second look while the
   prover grows, not part of that argument, and reads the IR in memory
-  rather than the IR text (LN-603).
+  rather than the IR text (LN-603). The relational proofs aren't in the
+  certificate yet, so the checker re-verifies the checks they leave out
+  only where its intervals can (LN-802).
 - **Reports.** `lane ranges` lists every overflow, division, bounds, and
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build
   --listing`) gives the same reason for each check it keeps, and
   `--proven` gives it for each it refuses.
-- **Limits (deliberate).** Relations only against an array's length
-  (or `argument_count()`) and only with constant offsets: `i < n` with
-  `n` a variable bounds `i` by `n`'s range, not `n`; no relation between
-  two arrays (`for x in xs` doesn't bound an index into `ys`), and none
-  for `argument(k)`'s own length, since `k` may change between. A view
-  whose start and length both vary is proved only by intervals. Facts
-  don't survive a loop head for what the loop stores, and a store in an
-  arm that may fall through ends them. The sizes from callers are
-  merged, not per call (no context sensitivity). `range ?` is
-  calculated before the 64-bit assumption about lengths, so a value
+- **Limits (deliberate).** Relations are linear, with whole
+  coefficients: no product of two values, and no relation between the
+  elements of an array ("sorted" needs quantifiers, LN-551). The search
+  is bounded, not closed, and relations made on one path end where two
+  paths meet, with no join (LN-805). A result relates to its arguments
+  only through a written `-- ensures` (LN-806). Facts don't survive a
+  loop head for what the loop stores, and a store in an arm that may
+  fall through ends them. The sizes, relations, and congruences from
+  callers are merged, not per call (no context sensitivity). `range ?`
+  is calculated before the 64-bit assumption about lengths, so a value
   built from an unknown length still needs a declared range (L0723).
 - **Result** (the Advent of Code solutions' 50 `solve` entry points and
   the 21 coreutils tools, by `lane check --proven`): 1,532 checks remain
@@ -2981,10 +3070,12 @@ Only reading the clock is built in. Timing budgets
   the arguments put in (5.2a; `lane ranges` lists every call), and each
   `-- ensures` at every `return`. A proven build has no code for proof
   lines and refuses each one not proved (L0909 at a call, L0917
-  otherwise: loop lines and predicates wait for prover phases 2 and 3).
-  A recursive routine's measure is checked as each routine of its cycle
-  is called (L1040), and its depth too (L1041); the ranges prove both
-  for a proven build, which refuses what they can't show (L0917, 6.1b).
+  otherwise: a loop measure is proved when it is a sum of stepped
+  variables, 5.2a; loop invariants and predicates wait for phase 3). A
+  loop with no bound and no measure is L0955. A recursive routine's
+  measure is checked as each routine of its cycle is called (L1040),
+  and its depth too (L1041); the ranges prove both for a proven build,
+  which refuses what they can't show (L0917, 6.1b).
   `lane flow` derives every routine's flow
   (`flow.rs`): which parameters reach its result, by data or by
   control; a written `-- derives` line must list each (L0914), and one
@@ -2997,8 +3088,8 @@ Only reading the clock is built in. Timing budgets
   evaluates the left-out ones on the VM to catch an unsound proof
   (L1090). `lane proof` writes the build's certificate and checks it
   with a separate small checker (5.2a), an interim aid (LN-541).
-- **Open:** checked narrowing with an outcome (LN-547); predicates in
-  records (LN-546); quantifiers in proof lines (LN-551); a construct for
+- **Checked narrowing** (LN-547): `on narrow(raw to dest)`, 5.2a.
+- **Open:** predicates in records (LN-546); quantifiers in proof lines (LN-551); a construct for
   defensive code. Decided: no `assume` (LN-017), no `global` (LN-545).
 
 ### 12.2 Testing and MC/DC (proposed)

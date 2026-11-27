@@ -1,8 +1,8 @@
 # Proposal: the prover
 
 Status: **decided** (owner, 2026-11-26; LN-540 to LN-553, each in the
-[findings register](../findings.md)); **phase 1 built** in stage 0
-(section 6). It answers the owner's decisions of 2026-11-26: start the
+[findings register](../findings.md)); **phases 1 and 2 built** in stage 0
+(section 6; what phase 2 leaves is LN-800 to LN-809). It answers the owner's decisions of 2026-11-26: start the
 prover, with flow contracts (LN-016); checked narrowing with an
 outcome, and per-variable predicates, with no `assume` (LN-017,
 LN-018). It is the plan for LN-080 (the prover) and LN-321
@@ -550,8 +550,16 @@ bound, which is left for later. The store `x__count_i := y__count_i`
 is proved in range by the arm's condition, `y > 0`.
 
 A for-each, and `if loop_x.restarts() < N`, show their bound in their
-head. LN-548 asks whether they need the line too. Recommended: no. The
-listing shows the bound the compiler derives, so it is still visible.
+head, and need no line (LN-548); nor does a counter the ranges find
+(design notes 5.2). Built in phase 2: a loop of one block that restarts
+with none of these needs `-- decreases`, a warning in a development
+build and an error in a proven one (L0955, `lane ranges` lists each). A
+measure written is proved when it is a sum of variables each of whose
+stores in the loop moves it down or not at all, one of them on every
+pass, and it is at least 0 where the block starts; the listing then
+gives the pass bound for timing analysis (WCET). Euclid's measure above
+isn't a step (`x rem y`), so a development build checks it when it runs
+(L1024) and a proven build refuses it until phase 3.
 
 ### 4.4 Loop invariants: `-- invariant`
 
@@ -562,6 +570,14 @@ infers what option (a)'s domains can hold, so most loops need none.
 When a proof fails for lack of one, the message names the loop and
 shows what the prover did infer, so the writer adds only the missing
 part (LN-549). `total__count_i` above shows one.
+
+Built in phase 2: the bound of a running sum or a counter with a
+declared range is inferred from its stores, each step times the passes
+the loops around it can make (the closed form `range ?` uses), and a
+store it proves in range keeps no check; where inference fails, the
+listing and `--proven` say which invariant to write. A written
+`-- invariant` is a fact where the block starts (a development build
+checks it there, L1023); proving it is phase 3 (LN-807).
 
 ### 4.5 Recursion: `-- recursion`
 
@@ -703,7 +719,7 @@ LN-018):
 function pedal__pedal_reading(raw__millimetres_i range -32_768 .. 32_767) {
     variable travel__millimetres_i range 0 .. 120;
     variable valid__flag;
-    start context_raw on narrow(raw__millimetres_i into travel__millimetres_i) {
+    start context_raw on narrow(raw__millimetres_i to travel__millimetres_i) {
         FITS__NARROWED {
             valid__flag := true;
             leave context_raw;
@@ -729,8 +745,9 @@ function pedal__pedal_reading(raw__millimetres_i range -32_768 .. 32_767) {
   definite assignment does the rest).
 - `Narrowed` is a built-in outcome: `FITS__NARROWED`,
   `TOO_LOW__NARROWED`, `TOO_HIGH__NARROWED`, and `INVALID__NARROWED`,
-  which is present only when the destination has an `-- invariant`.
-  Every member present is handled (R81).
+  which is present only when the destination has an `-- invariant`
+  (not built: L0951, LN-800). Every member present is handled (R81),
+  `FITS__NARROWED` in a branch of its own (L0954).
 - The compare is live code, not a check: nothing to prove, nothing
   for `--proven` to refuse. It counts as validation where the value
   enters (R100), and the listing marks it so.
@@ -738,7 +755,14 @@ function pedal__pedal_reading(raw__millimetres_i range -32_768 .. 32_767) {
   120;`) before an ordinary store is proved too. Narrowing is the form
   that names every failure, and that reports list as validation.
 
-Proposed here: `narrow(x into y)` and the outcome `Narrowed` (LN-547).
+Decided (LN-547, K9): `narrow(raw to dest)`, `to` freed by `..` ranges.
+Built in phase 2 (`narrow.rs`): the narrowing becomes the compares and
+the store it stands for, which every engine runs, and the store needs no
+check. The value is a name or a field that isn't nullable (L0952), of
+the destination's unit (L0953, LN-801); the destination a local
+variable with a declared range (L0950). Ada writes the same check as a
+membership test (`if Raw in Travel_Range then`), and Rust's `try_from`
+returns an error the caller must handle, as the branches are here.
 
 ### 4.9 Quantifiers (later)
 
@@ -769,9 +793,9 @@ build has none of this code (LN-150).
 ### 4.11 New reserved words
 
 `decreases` (decided, LN-012), `invariant`, `derives`, `from`, `recursion`,
-`narrow`, and `into`. `on`, `for`, and `all` are reused. If LN-010
-retires `to` (ranges are now `..`), `narrow(x to y)` could reuse it
-instead of `into` (LN-547).
+and `narrow`, all reserved now. `on`, `for`, and `all` are reused, and
+`to`, which ranges written `..` free, joins `narrow` (K9), so `into` is
+not needed.
 
 ---
 
@@ -977,6 +1001,22 @@ new engine.
 Useful because most of the 1,532 unproven checks need a relation
 between two values (LN-281, LN-282) or validation of an outside value
 (LN-018).
+
+Built (design notes 5.2a): relations of linear forms over values,
+lengths, and pass numbers (difference bounds the common case, octagons
+and three-term relations too), found by a bounded search rather than a
+closure (LN-805); relations every call passes a function; a callee's
+`-- ensures` after its call (LN-600); congruences; the exit condition
+after a loop; bounds inferred for running sums and counters; loop
+measures required (L0955) and proved where they are steps; and checked
+narrowing. On the Advent of Code, `lane ranges` keeps 148 of 1,852
+overflow, division, and bounds checks (256 before) and 191 of 1,039
+range checks (245); on the coreutils 1,169 of 5,330 (1,336) and 513 of
+3,400 (610). Left for later: the relational proofs in the certificate
+(LN-802), preconditions the relations still can't show (LN-803), the
+171 loops in the corpus that need a measure (LN-804), result summaries
+without a written `-- ensures` (LN-806), proving written loop
+invariants (LN-807), and flow on the IR (LN-605).
 
 ### Phase 3: contracts proper
 

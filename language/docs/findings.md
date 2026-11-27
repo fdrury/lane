@@ -64,8 +64,9 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
 | Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
 | Bounded recursion | 770-777 | 5 | 2 | 0 | 1 | 0 | 8 |
+| Prover phase 2 | 800-809 | 10 | 0 | 0 | 0 | 0 | 10 |
 | Native optimisation | 830-834 | 2 | 1 | 0 | 2 | 0 | 5 |
-| **Total** | | **200** | **61** | **90** | **161** | **7** | **519** |
+| **Total** | | **208** | **61** | **89** | **164** | **7** | **529** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -261,7 +262,7 @@ need a stride.
 results instead of sentinels.
 
 #### LN-012: A bound on restarting contexts
-- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built in part (33bffa6): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); a proven build refuses it until phase 2 proves it (L0917); requiring it on loops not bounded by construction is LN-606
+- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built (33bffa6, d96616b): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); it is required on loops not bounded by construction (L0955, LN-606), and proved when it is a sum of stepped variables; a proven build refuses one not proved (L0917)
 - Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
 - Rules: R7, R77
 
@@ -3125,7 +3126,7 @@ predicates already: a set is sorted by construction (R88), a range
 bounds, a choice enumerates.
 
 #### LN-547: How checked narrowing is written
-- Status: decided (owner, 2026-11-27): `on narrow(raw to dest)` (K9), range from the destination's declaration
+- Status: fixed (d96616b): `start context_x on narrow(raw to dest) { FITS__NARROWED ... TOO_LOW__NARROWED, TOO_HIGH__NARROWED ... }` becomes the compares and the store it stands for on every engine, the store with no check (`narrow.rs`, L0950 to L0954, notes 5.2a); `INVALID__NARROWED` is LN-800, converting units LN-801, the listing's mark LN-808. Decided by the owner, 2026-11-27: (a) with `to` (K9), range from the destination's declaration
 - Source: [proposal](proposals/prover.md) 4.8; related LN-017, LN-018
 - Rules: R38, R81, R100, R112
 
@@ -3147,7 +3148,7 @@ for-each and `if loop_x.restarts() < N` show their bound). Recommended:
 (b), with the listing showing every loop's derived bound.
 
 #### LN-549: Loop invariants
-- Status: decided (owner, 2026-11-26): (a) loop invariants inferred; written only where the prover asks
+- Status: decided (owner, 2026-11-26): (a) loop invariants inferred; written only where the prover asks. Built in part (d96616b): the bound of a running sum or counter with a declared range is inferred from its stores and the passes around them, and the listing and `--proven` ask for an invariant where that fails; a written one is a fact where its block starts; proving written ones is LN-807
 - Source: [proposal](proposals/prover.md) 4.4
 - Rules: R7
 
@@ -3197,7 +3198,7 @@ relations first, certificates later. Recommended: (a). Phases 1 to 3:
 about 60 to 95 agent hours and 150 to 235 million tokens.
 
 #### LN-600: An `-- ensures` isn't assumed after its call
-- Status: open
+- Status: fixed (d96616b): after `x := f(args)`, each `-- ensures` that compares `f`'s result with an expression of its parameters is a relation of `x` and the arguments (notes 5.2a); `common.parsing`'s `line_length` ensures its result is at most the text's length
 - Source: prover phase 1, 2026-11-27; [proposal](proposals/prover.md) 1.2
 - Rules: R110, R115; related LN-283
 
@@ -3210,7 +3211,7 @@ each `-- ensures` that compares the result with an expression of the
 arguments.
 
 #### LN-601: A call whose precondition isn't shown, in a development build
-- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build
+- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build. Measured after phase 2 (d96616b): 34 of 82 calls shown, 48 not, too many for the error, so R115's split stays; the 48 are LN-803
 - Source: prover phase 1, 2026-11-27
 - Rules: R100, R115; related LN-206
 
@@ -3249,7 +3250,7 @@ says. Lower priority since the owner chose to qualify the prover
 (LN-541): the checker is a development aid.
 
 #### LN-604: A loop's proof lines need a loop of one block
-- Status: open
+- Status: open; L0955 asks for a measure only on loops of one block (LN-809)
 - Source: prover phase 1, 2026-11-27
 - Rules: R7, R47; related LN-012, LN-549
 
@@ -3275,7 +3276,7 @@ list an input the reviewer would not expect. Proposed: control
 dependence by post-dominators on the IR, with the certificates' flow.
 
 #### LN-606: `-- decreases` not yet required where loops aren't bounded
-- Status: open
+- Status: fixed (d96616b): a loop of one block that restarts with no bound the ranges find and no measure is a warning in a development build and an error in a proven one (L0955); a measure that is a sum of stepped variables is proved, with its pass bound; the 171 loops of the corpus that need one are LN-804
 - Source: prover phase 1, 2026-11-27
 - Rules: R77; related LN-012, LN-548
 
@@ -3294,6 +3295,150 @@ it compiles (L0916), and none of the Advent of Code or coreutils common
 modules writes one, so each build that imports one gets L0916 too. They
 add to the reasons no build passes yet (LN-221). `lane flow` prints the
 lines to write.
+
+#### LN-800: Narrowing into a variable with a predicate
+- Status: open
+- Source: prover phase 2, 2026-11-27; [proposal](proposals/prover.md) 4.8
+- Rules: R81, R100; related LN-546, LN-547
+
+`on narrow(raw to dest)` is built for a destination with a declared
+range. A destination with an `-- invariant` line needs a fourth outcome,
+`INVALID__NARROWED`, for a value in range that breaks the predicate, and
+that waits for predicates to be proved (phase 3). Until then such a
+narrowing is refused (L0951). Ada's `Dynamic_Predicate` subtypes give the
+same split: a membership test checks the range and the predicate
+together.
+
+#### LN-801: Narrowing that converts units
+- Status: open
+- Source: prover phase 2, 2026-11-27
+- Rules: R25, R101; related LN-547
+
+The value and the destination must be whole numbers of one unit (L0953):
+the destination's bounds are compared with the value as it is. A
+narrowing from `raw__millimetres_i` into `travel__metres_i` would compare
+after converting (R25), which needs the conversion's rounding to be part
+of the outcome (a value that rounds into range). Proposed: narrow into a
+destination of the value's own unit, then store it into the other, as
+now, until a program needs more.
+
+#### LN-802: The relational proofs aren't in the certificate
+- Status: open
+- Source: prover phase 2, 2026-11-27; notes 5.2a
+- Rules: R110; related LN-541, LN-602
+
+The relational rules (difference bounds and longer linear relations,
+relations from callers, a callee's `-- ensures` after its call,
+congruences, the exit condition after a loop, inferred loop invariants,
+loop measures) leave out checks in every build, but the certificate
+still holds only claims and obligations with the prover's reason as a
+comment, and the interim checker re-verifies an obligation only by its
+own intervals. Each relational proof is a sum of relations with whole
+multipliers, Farkas's form, so it maps onto the certificate's `sum(...)`
+step (prover proposal 5.2); the relations themselves need the checker to
+rebuild facts from conditions, which is LN-602. Lower priority while the
+prover itself is what gets qualified (LN-541).
+
+#### LN-803: Preconditions still not shown after the relations
+- Status: open
+- Source: prover phase 2, 2026-11-27 (LN-601's measurement)
+- Rules: R100, R115; related LN-601
+
+LN-601 asked for phase 2 first, then an unshown precondition as a
+compile error in every build if few were left. After phase 2 the ranges
+show 34 of the 82 calls with a `-- requires` in the Advent of Code and
+the showcase examples (the coreutils write none): 48 are left, so a
+development build keeps R115's split (the callee checks it when it
+runs; a proven build refuses the call, L0909). What is left, by kind:
+the used size of a text passed on, `password.size() > 0` and the like
+(21, day 21 alone 18), a text's `.size()` known only in a caller; a sum
+with a call, `key.size() + decimal_digits(n) <= LIMIT` (10), which needs
+the callee's result related to its argument by a written `-- ensures`;
+characters compared with `"0"` or `"a"` (9), which have no range; record
+fields (4); a product of two values (2); a flag (1); and a relation
+between two values read from the input (1). Proposed: `-- ensures` on
+the text helpers of `common`, and character ranges, then measure again.
+
+#### LN-804: Loops with no bound and no measure
+- Status: open
+- Source: prover phase 2, 2026-11-27 (L0955)
+- Rules: R77; related LN-012, LN-548, LN-606
+
+A development build now warns of each loop of one block that restarts
+with no bound the ranges find and no `-- decreases` line (L0955), and a
+proven build refuses it. The Advent of Code, its common modules, the
+coreutils and the showcase examples have 171 such loops: reading until
+the input ends, searches until a queue empties, digit loops (`n := n /
+10`), Euclid's algorithm. Each needs its measure written, or its loop
+bounded (a for-each, `restarts() < N`, a counter). Proposed: write them
+program by program, as LN-607 does for `-- derives`.
+
+#### LN-805: The relational search is bounded, not closed
+- Status: open
+- Source: prover phase 2, 2026-11-27; notes 5.2a
+- Rules: R110
+
+The relations are used by a search that eliminates one term at a time,
+up to 4 deep and 600 steps per goal. Difference-bound matrices and Miné's
+octagons close their relations instead (Floyd-Warshall, cubic in the
+number of values), which finds every chain of differences; Astrée keeps
+the cost down by packing variables. The search also follows relations
+of three terms (`start + length <= input.length`), which octagons can't
+hold. Relations are kept along a path only: where two paths meet (after
+a context), a relation one of them made is dropped, with no join, so
+`if a < b { m := a } else { m := b }` doesn't give `m <= b`. Proposed:
+a join of relations at the end of a context, when a program needs it.
+
+#### LN-806: Results relate to arguments only through written `-- ensures`
+- Status: open
+- Source: prover phase 2, 2026-11-27
+- Rules: R37; related LN-600, LN-803
+
+A caller learns how a result relates to the arguments only from the
+callee's `-- ensures` (LN-600), as with SPARK and Frama-C's WP. Frama-C's
+EVA instead analyses each call with the caller's values, with no
+contract. The relations a function's body shows at every `return`
+(`line_length <= text.length`) could be inferred as a summary for
+callers in the same program, as the relations from callers are inferred
+for its parameters. Proposed: keep writing `-- ensures` (it documents
+the function, and crosses modules), and infer summaries only if writing
+them proves a burden.
+
+#### LN-807: Written loop invariants are assumed, not yet proved
+- Status: open
+- Source: prover phase 2, 2026-11-27
+- Rules: R110, R115; related LN-549, LN-552
+
+A loop's `-- invariant` is a fact where its block starts: a development
+build checks it there (L1023), so the ranges may use it. A proven build
+still refuses it (L0917): proving it is kept at every `restart` needs
+the values before and after a pass (verification conditions, phase 3).
+Running sums and counters need no written invariant: their bound is
+inferred (LN-549), and the listing asks for one only where inference
+fails.
+
+#### LN-808: The listing doesn't mark a narrowing as validation
+- Status: open
+- Source: prover phase 2, 2026-11-27; [proposal](proposals/prover.md) 4.8
+- Rules: R100; related LN-018
+
+A narrowing becomes two compares and a store before the checks are
+decided, so `lane build --listing` shows ordinary branches where the
+proposal wants "validation of a value from outside" marked, for the
+reports R100 asks for. Proposed: keep the narrowing's span on the
+compares and name it in the listing.
+
+#### LN-809: A loop of several blocks can't carry a measure
+- Status: open
+- Source: prover phase 2, 2026-11-27
+- Rules: R77; related LN-604, LN-804
+
+`-- decreases` goes in a loop of one block (L0910, LN-604), so a context
+`on` a value that restarts, or one of several arms, can't take one, and
+L0955 doesn't ask for it there. The coreutils' read loops (`on
+read_chunk(...) { DATA__READ_RESULT { ... restart } ... }`) are of this
+kind. LN-604's option (b), lines before the first arm for the context
+as a whole, would let them carry one.
 
 #### LN-582: The operators-per-expression limit is a bakery setting
 - Status: fixed (c5ed8b8): `limits { operators: 20_000, }`, from 1 to 100,000 (L0121, LN-525)

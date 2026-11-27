@@ -135,8 +135,8 @@ this review.
   spelling K3), `invariant` (LN-546), `derives` (LN-543; replaces
   `depends`), `from` (needed by `derives x from (a, b)`), `recursion`
   (LN-550).
-- Still to come: `narrow` (decided, LN-547), `into` (decided, LN-547;
-  K9).
+- Now reserved (prover phase 2): `narrow` (LN-547), with `to` (K9), so
+  `into` is not needed.
 - Reused: `on`, `for`, `all` (LN-551: `for all k in a .. b: c`).
 - Dropped: `depends`, `global`, `assume`.
 
@@ -169,10 +169,10 @@ this review.
 
 ### Totals
 
-- Source words: 14 still to add (`channel`, `shared`, `device`,
-  `decreases`, `invariant`, `derives`, `from`, `recursion`, `narrow`,
-  `into`, `package`, `command`, `positional`, `option`); `reserved` is
-  built.
+- Source words: 7 still to add (`channel`, `shared`, `device`,
+  `package`, `command`, `positional`, `option`);
+  `reserved`, `decreases`, `invariant`, `derives`, `from`, `recursion`,
+  and `narrow` are built, and `into` is not needed (K9).
 - Bakery-only words: about 42.
 - Helper names: 7.
 - Command words still to confirm: 14.
