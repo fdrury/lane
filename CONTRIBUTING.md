@@ -65,7 +65,11 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`,
 - **Licensed standards.** DO-178C, ISO 26262, and the like are licensed
   texts. Cite them by section or table number and say what Lane does in
   your own words; never quote them.
-- **Advent of Code puzzle text and inputs.** Link to the puzzle instead.
+- **Advent of Code puzzle text, inputs, examples, and answers.** Link to
+  the puzzle instead. A compiler test that needs one reads it from
+  `projects/advent-of-code/testdata` (private; the test skips when it is
+  absent), and `tools/publish-scrub.txt` strips any older copy from the
+  `lane` mirror's history.
 - **Secrets and local paths**: tokens, keys, and paths such as
   `C:\Users\<name>\...`.
 

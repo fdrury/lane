@@ -127,11 +127,25 @@ filter_args() {
         lane)
             # Everything but the three projects. `private/` is gitignored and
             # has never been committed; dropping it anyway costs nothing.
+            # The compiler's old tests also held Advent of Code puzzle
+            # examples (LN-757): the paths they were in are dropped from all
+            # history, and the examples written inline in older versions of
+            # the .rs and .md files are scrubbed by tools/publish-scrub.txt.
+            # (Their current home, projects/advent-of-code/testdata, is part
+            # of the project, so it is dropped too.) The scrub list names the
+            # examples it removes, so it stays in the monorepo only.
             echo --invert-paths \
                 --path projects/advent-of-code/ \
                 --path projects/coreutils/ \
                 --path projects/examples/ \
-                --path private/
+                --path private/ \
+                --path language/stage0/src/native/testdata/aoc2015_day06_flat.lane \
+                --path language/stage0/src/native/testdata/aoc2015_day07_flat.lane \
+                --path language/stage0/src/native/testdata/aoc2015_day07_records.lane \
+                --path language/stage0/src/native/testdata/aoc2015_day09_flat.lane \
+                --path language/stage0/src/native/testdata/aoc2015_day09_records.lane \
+                --path language/stage0/src/native/testdata/aoc2015_records.recipe                 --path tools/publish-scrub.txt \
+                --replace-text "$here/tools/publish-scrub.txt"
             ;;
         lane-coreutils) echo --subdirectory-filter projects/coreutils ;;
         lane-examples) echo --subdirectory-filter projects/examples ;;
