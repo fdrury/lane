@@ -513,8 +513,8 @@ EXIT STATUS
 LEARN MORE
   - The design notes describe every rule and why it exists:
     language/docs/design-notes.md
-  - Example programs: projects/advent-of-code/ (2015/, 2016/, and the
-    shared module common/parsing.lane)
+  - Example programs: language/examples/, and the showcase programs at
+    https://github.com/fdrury/lane-examples
 "#;
 
 /// Run the installation checks, explaining each result.
