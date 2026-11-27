@@ -739,8 +739,8 @@ Batch 3 total: about 16.5 hours, 41M tokens.
 | # | Item | Depends on | Agent hours | Tokens |
 |--:|------|-----------|------------:|-------:|
 | 31 | Regular expressions: non-backtracking POSIX matcher, patterns checked when compiling, budgeted backtracking function (LN-476, D) | batch 3 | 6 | 15M |
-| 32 | Bit encodings: parse and check, `encoded`, `decoded`, `lane layout`, DBC start bits (LN-273 to 279, D for the syntax) | 274 to 279 answers, batch 2 | 9 | 20M |
-| 33 | DBC importer that writes recipes | 32 | 2.5 | 5M |
+| 32 | Bit encodings: parse and check, `encoded`, `decoded` (LN-273 to 279; built, design notes 5.9), `lane layout` and DBC start bits (LN-641, not yet) | 274 to 279 answers, batch 2 | 9 | 20M |
+| 33 | DBC importer that writes recipes (LN-640) | 32 | 2.5 | 5M |
 | 34 | Declared commands: declaration, runtime parser, `--help`, messages (LN-198, D) | 240 to 243, LN-249, batch 3 | 8 | 20M |
 | 35 | Rewrite the 48 coreutils on commands (paused; optional) | 34 | 8 | 20M |
 | 36 | Checked `narrow` (LN-017, 018, C) | none | 3 | 7M |

@@ -61,7 +61,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **165** | **53** | **116** | **126** | **7** | **467** |
+| **Total** | | **176** | **55** | **107** | **135** | **7** | **480** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -2307,7 +2307,7 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
 #### LN-207: Bit packing for interface records
-- Status: decided (owner, 2026-11-25): option C with LN-274 to LN-279
+- Status: fixed (f4e90ee): option C built as decided (LN-273 to LN-279); design notes 5.9, L0880 to L0884; what is left is LN-640 to LN-652
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
 - Proposal: [bit-packing.md](proposals/bit-packing.md); decisions LN-273 to LN-279
@@ -2318,7 +2318,7 @@ consistent with Lane's views. Byte order (most or least significant byte
 first) and bit numbering must be explicit. To iterate a few times.
 
 #### LN-273: Bit packing: which syntax
-- Status: decided (owner, 2026-11-21): option C, a bit encoding of an ordinary record; IDE autocomplete for the wordy constants is wanted
+- Status: fixed (f4e90ee): option C, a bit encoding of an ordinary record, built (design notes 5.9); the wordy constants as declared values for autocomplete is LN-648
 - Source: [proposal](proposals/bit-packing.md) 3, 5.1; related LN-207, LN-301
 - Rules: R23, R80, R84, R122
 
@@ -2332,7 +2332,7 @@ later for layouts that depend on values (IPv4 options). Recommended:
 (c), with views deferred.
 
 #### LN-274: How byte order and bit numbering are spelled and paired
-- Status: decided (owner, 2026-11-25): byte order and bit numbering both stated on every layout; all four combinations allowed
+- Status: fixed (f4e90ee): byte order and bit numbering are the first lines of every layout (L0880), all four pairs allowed; the meaning of the two mixed pairs is LN-644
 - Source: [proposal](proposals/bit-packing.md) 4.1, 4.2, 4.4; related LN-207
 - Rules: R27, R93, R96
 
@@ -2346,7 +2346,7 @@ keywords; (d) one word per pair. No project default and never the
 target's order. Recommended: (a).
 
 #### LN-275: DBC Motorola start bits and mixed-order frames
-- Status: decided (owner, 2026-11-25): Lane's own positions; a DBC importer converts; `lane layout` shows DBC numbering; mixed-order frames refused until needed
+- Status: fixed (f4e90ee): Lane's own positions, mixed-order frames refused (one byte order per layout); the DBC importer is LN-640 and `lane layout` LN-641
 - Source: [proposal](proposals/bit-packing.md) 4.3, 4.4; related LN-207
 - Rules: R84, R99
 
@@ -2360,7 +2360,7 @@ allow a per-field order whose positions count in its own numbering.
 Recommended: (a), and refuse mixed frames until a real one needs them.
 
 #### LN-276: Raw values with no meaning when decoding
-- Status: decided (owner, 2026-11-25): every raw pattern must decode (a value, a member, or `null`), checked when compiling
+- Status: fixed (f4e90ee): every raw value of every field decodes, checked when compiling (L0882), with `null := 3,` in a choice's encoding; a number's "not available" code is LN-647
 - Source: [proposal](proposals/bit-packing.md) 3.3 (cover check); related LN-207, LN-018
 - Rules: R38, R82, R100
 
@@ -2372,7 +2372,7 @@ outcome naming the field that failed. Also: how a number's "not
 available" code (DBC's 0xFFF) is written on its line. Recommended: (a).
 
 #### LN-277: Signedness, scale and offset of packed fields
-- Status: decided (owner, 2026-11-25): scale through the unit; `offset` only for a bias; two's complement named on a signed field
+- Status: fixed (f4e90ee): scale through the unit, `offset` for a bias, `TWOS_COMPLEMENT__SIGNEDNESS` after a signed field's place, `UNSIGNED__SIGNEDNESS` never written (L0882)
 - Source: [proposal](proposals/bit-packing.md) 3.1, 3.3; related LN-207, LN-070
 - Rules: R25, R27, R101, R103
 
@@ -2386,7 +2386,7 @@ writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
 #### LN-278: Reserved and fixed bits
-- Status: decided (owner, 2026-11-26): unused bits are written `reserved` (0 when encoding, ignored when decoding); the word goes to the keyword review (`unused`, `unassigned`)
+- Status: fixed (f4e90ee): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0881); the word still goes to the keyword review (`unused`, `unassigned`)
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100
 
@@ -2398,7 +2398,7 @@ separate form for must-be-zero bits that `decoded` checks. Also: SVD's
 "preserve when written" for registers. Recommended: (a).
 
 #### LN-279: The conversion built-ins, the frame's shape, and arrays
-- Status: decided (owner, 2026-11-25): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use
+- Status: fixed (f4e90ee): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use, the shape on the first line (L0884); array fields are LN-646, and a choice's codes shared between boundaries LN-652
 - Source: [proposal](proposals/bit-packing.md) 3.4, 3.5; related LN-207, LN-301, LN-035
 - Rules: R16, R56, R80, R122
 
@@ -2411,6 +2411,179 @@ codes can be shared between boundaries rather than repeated per bus.
 Register access (volatile, width, order, read-modify-write, fields that
 clear) stays with LN-035. Recommended: (a) for now, (b) once LN-301 is
 settled.
+
+#### LN-640: A DBC importer that writes recipes
+- Status: open
+- Source: track C build (bit encodings); decision sheet build list 33; related LN-275
+- Rules: R23, R80
+
+A CAN database (`.dbc`) lists each frame's signals with their start
+bit, length, order (`@1` Intel, `@0` Motorola), sign, factor, offset,
+and value tables. An importer would write the matching recipe: a record
+per frame, a unit per factor (`unit sixteenth_kilometres_per_hour
+equals 1/16 * kilometres_per_hour;`), a choice and its encoding per
+value table, and the bit encoding, converting Motorola start bits to
+Lane's positions (`8 * (s / 8) + 7 - s mod 8`). Out of scope for the
+compiler: a separate tool package, as `svd2rust` is for SVD.
+
+#### LN-641: No `lane layout` to draw a bit encoding
+- Status: open
+- Source: track C build; decided in LN-275
+- Rules: R23
+
+LN-275 decided that `lane layout <recipe>` draws each bit encoding as a
+table of bytes and bits, with the field in each bit, both numberings,
+and the DBC start bit beside each field, so a reviewer can compare it
+with the DBC file. Not built yet; the encoding itself is the only view.
+
+#### LN-642: `to_byte` always keeps its check, even when the value is proved in 0 to 255
+- Status: open
+- Source: track C build (`encoded`'s listing)
+- Rules: R100, R115
+
+`to_byte(x)` stops the program when `x` is outside 0 to 255 (L1017),
+and the check is kept even when the ranges prove `x` fits: the IR
+records it as kept without asking them (`ir/lower.rs`, `site_kind`).
+Every byte `encoded` writes is a sum of fields' bits proved to fit, yet
+each keeps a check, so `lane build --proven` refuses any program that
+calls `encoded`. The same holds for `to_bits8` and its kin. Suggested
+fix: ask the ranges for an `Obligation::Fits` on the argument, as an
+overflow check does.
+
+#### LN-643: `decoded`'s frame length is checked when the program runs
+- Status: open
+- Source: track C build
+- Rules: R75, R100; related LN-150
+
+`decoded(frame, boundary)` requires a frame of exactly the encoding's
+size; the function written for it states this as a precondition, which
+stage 0 checks when the program runs (L1013, reported at the call).
+When the frame's size is known when compiling (`variable
+frame__byte[8]`, a view `[first + k for 8]`), the check could be proved
+and left out; contracts aren't proved yet (LN-150), so `lane build
+--proven` refuses every `decoded`.
+
+#### LN-644: What the two mixed byte-order and numbering pairs mean
+- Status: decision needed
+- Source: track C build; LN-274 allowed all four pairs
+- Rules: R23
+
+LN-274 allows all four pairs; the proposal only defined the two
+matching ones (Intel, Motorola). Built: one rule for all four. The
+numbering says where each position is in its byte; the byte order says
+which end of a field's run is its most significant bit. So with
+`LEAST_SIGNIFICANT_FIRST` and `ZERO_IS_MOST_SIGNIFICANT`, a 3-bit field
+at `bits[first for 3]` holding 0b001 sets byte 0's top bit (0x80): its
+bits run against the byte's own order, as in a bit stream sent least
+significant bit first. Compared: Ada keeps a mixed field's bits in the
+byte's own order and moves only whole bytes ("machine scalars"), and
+`packed_struct` reverses only bytes too; Erlang reverses only whole
+bytes (`little`). Options: (a) keep the built rule, one rule for four
+pairs; (b) Ada's: in a mixed pair a field keeps each byte's own bit
+order, and the byte order only orders bytes, so a field within one byte
+reads the same in all four pairs; (c) refuse the mixed pairs again.
+Recommended: (a), unless a real format needs (b).
+
+#### LN-645: A frame that is one bit pattern (`bits32`, a register) isn't built
+- Status: open
+- Source: track C build; proposal 3.4 (c), LN-279
+- Rules: R23, R63; related LN-035
+
+The proposal's register example is `encoding timer_register of
+Timer_Control { bits32, ... }`: `encoded` gives a `bits32` and
+`decoded` takes one. Only frames of bytes (`byte[N]`) are built, and
+`bits32` as a shape is L0880 with the fix `byte[4]`. Open: whether a
+word's positions count from its least significant bit whatever the byte
+order (the register reading), and how a register declaration binds an
+address to the encoding (LN-035).
+
+#### LN-646: Array fields can't be placed in bits
+- Status: open
+- Source: track C build; LN-279
+- Rules: R23, R56
+
+LN-279's option (a) splits an array field evenly over its run, in the
+order of its named dimensions (four wheel speeds of 12 bits in 48).
+Not built: an array field is L0882.
+
+#### LN-647: A number's "not available" code, fixed-point numbers, and readings in bits
+- Status: decision needed
+- Source: track C build; LN-276 left the spelling open
+- Rules: R23, R82, R101
+
+DBC signals often reserve their top code for "not available" (0xFFF in
+12 bits). A nullable choice field has `null := 3,` in its choice's
+encoding, but a whole number has no place to say which raw value means
+`null`, so nullable numbers (`_ni`) can't be placed (L0882), and a
+number's range must cover every raw value exactly. Options: (a) a word
+on the field's line, `speed__x_ni := bits[first + 3 for 12] null
+4_095,`; (b) every raw value outside the declared range decodes to
+`null`, and `null` encodes as the largest raw value; (c) keep refusing.
+Fixed-point fields (`_q`, a scale that isn't a unit) and readings (a
+temperature with an offset, R101) are refused too, until their raw form
+is settled. Recommended: (a), explicit and checked.
+
+#### LN-648: The order, numbering, and signedness words aren't declared choices
+- Status: open
+- Source: track C build; LN-273 (autocomplete wanted), LN-274
+- Rules: R93, R96
+
+`LEAST_SIGNIFICANT_FIRST__BYTE_ORDER`, the two numberings, and
+`TWOS_COMPLEMENT__SIGNEDNESS` are words an encoding reads, spelled as
+members of choices `Byte_Order`, `Bit_Numbering`, and `Signedness`
+would be; those choices aren't declared in the language's recipe, so
+an editor can't offer them and a program can't hold one. Declaring
+them is cheap; it waits for a use in code.
+
+#### LN-649: Whole numbers wider than 62 bits can't be placed
+- Status: open
+- Source: track C build; related LN-459
+- Rules: R22, R86
+
+A whole-number field takes at most 62 bits (L0882), so the powers of
+two that pick its bytes apart stay inside 64-bit whole numbers. CAN
+allows 64-bit signals; they need unsigned or wide arithmetic (LN-459),
+or a `bits64` field (refused for now: `to_count` of a `bits64` may not
+fit).
+
+#### LN-650: `decoded` is only the whole value of a declaration, an assignment, or a `return`
+- Status: open
+- Source: track C build
+- Rules: R1, R37; related LN-279
+
+`decoded` takes its record's type from where its value goes, so it is
+written only where a name says that type (L0884). A record literal's
+field (`Gateway { wheel__wheel_speed := decoded(...), }`) and an
+argument also name it, and could be allowed; so could a type written at
+the call, which LN-279 rejected for naming the boundary only.
+
+#### LN-651: Code written for `encoded` and `decoded` shares the call's position
+- Status: open
+- Source: track C build
+- Rules: R100; certification 4.1
+
+Each call's conversion is a Lane function the compiler writes
+(`bitpack.rs`), every token at the call's span, so a stop points at the
+call. In turn, `lane build --listing`, `lane taste` coverage, and the
+ranges' proofs see one position for the whole function: proofs at one
+position merge (a check is left out only if every one there is proved),
+and coverage of its branches is reported on the call's line. A
+traceability rule for compiler-written code (certification 4.1) would
+say how it is shown.
+
+#### LN-652: A choice's codes are written again at every boundary
+- Status: open
+- Source: track C build; LN-279's open question
+- Rules: R80
+
+A record placed on two buses needs its choices' encodings at both
+(`encoding chassis_can of Wheel_Direction { ... }` and `encoding body_can
+of Wheel_Direction { ... }`), even when the codes are the same, and
+nothing keeps them in step. Options: (a) keep one per boundary; (b)
+name another boundary's encoding (`encoding body_can of Wheel_Direction
+is chassis_can;`); (c) codes on the record's line. LN-301 left the word
+order and boundary declarations open too.
+
 #### LN-360: `argument` stops on a long argument, and has no outcome form
 - Status: open
 - Source: LN-223 build (`lane check --proven` on the coreutils)
@@ -3177,7 +3350,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: decided (owner, 2026-11-26): keep `encoding <boundary> of <Type>`; its lines use `:=` like keyed literals (`SUCCESS__HEAD_STATUS := 0,`)
+- Status: fixed (f4e90ee): `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's
 - Source: LN-255 build
 - Rules: R80, R96, R122
 

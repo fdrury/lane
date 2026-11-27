@@ -1,9 +1,15 @@
 # Proposal: bit packing
 
-Status: **proposal for the owner to iterate on**, 2026-11-20. Nothing
-here is decided or built. It answers LN-207 (and the bit-packing part of
-LN-318). The decisions it asks for are at the end, and each one has an
-entry in the [findings register](../findings.md) (LN-273 to LN-279).
+Status: **decided and built** (option C, LN-273 to LN-279, 2026-11-25
+and 26; built 2026-11-27). The language as built is in the design
+notes, 5.9, which differ from this text in four places: field lines
+are written `:=` (LN-301), unused bits are `reserved := bits[...]`
+rather than `0 is bits[...]` (LN-278), all four byte-order and
+numbering pairs are allowed (LN-274, LN-644), and frames are bytes only
+for now (`bits32` is LN-645). It answers LN-207 (and the bit-packing
+part of LN-318). What remains is LN-640 to LN-652 in the [findings
+register](../findings.md). The text below keeps the options as they
+were weighed.
 
 The owner's direction so far:
 - No new kind of record and no extra keyword just for this. Saying

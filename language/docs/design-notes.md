@@ -122,8 +122,8 @@ meaning.
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117) |
-| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
-| R23 | No bit packing in the first version. | Deferred |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], reserved := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `reserved`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0880-L0884) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
@@ -180,7 +180,7 @@ meaning.
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is open (question 20) (LN-012) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }` (provisional syntax; `exit_code` is the one boundary so far, R122; L0836). | Decided; implemented in stage 0, natively too |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code decodes to one member and `null := 3,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -222,7 +222,7 @@ meaning.
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
-| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, FAILED__HEAD_STATUS is 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
+| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836) |
 
 ---
 
@@ -301,10 +301,12 @@ A recipe declares:
 - **Domain types:** a quantity kind plus range, resolution, and accuracy.
 - **Declared operations** (R4).
 - **Records and choices** (section 8).
-- **Encodings** of choices (R80, R122; provisional syntax): the value
-  each member has at a boundary, apart from the choice
-  (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`,
-  13.10).
+- **Encodings** (R80, R122, LN-301): what a choice or a record is at a
+  boundary, apart from the type. A choice's gives each member its value
+  (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }`,
+  13.10); a record's is a bit layout (`encoding chassis_can of
+  Wheel_Speed { byte[8], ... }`, 5.9). One line each, written `:=` as a
+  keyed list is, and one encoding of a type at each boundary.
 
 Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
 `unit ... is reading of ...;` lines are implemented; renderings,
@@ -1324,6 +1326,169 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
 - Plain `+`, `-`, `*`, `/` on bit patterns are errors, which prevents
   accidental wrapping.
 - Every shift amount is defined: by the width or more gives 0, and rotations use the amount mod width. Only a negative amount is an error (L1015), since amounts are counts.
+
+### 5.9 Bit encodings of records (R23, LN-207; implemented in stage 0 and natively)
+
+A CAN frame, a register, or a packed header is an ordinary record, and
+an **encoding** at a boundary says where each field's bits are (option C
+of `proposals/bit-packing.md`, decided as LN-273 to LN-279). The record
+says nothing about bits; one record may have an encoding at each
+boundary, so a gateway decodes from an Intel bus and encodes onto a
+Motorola one with one type:
+```
+// in a .recipe file
+unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
+
+record Wheel_Speed {
+    braking__flag;
+    direction__wheel_direction_n;
+    speed__sixteenth_kilometres_per_hour_i range 0 to 4095;
+}
+
+encoding chassis_can of Wheel_Speed {
+    byte[8],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    braking__flag := bits[first],
+    direction__wheel_direction_n := bits[first + 1 for 2],
+    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
+    reserved := bits[first + 15 for all],
+}
+
+encoding chassis_can of Wheel_Direction {
+    STANDSTILL__WHEEL_DIRECTION := 0,
+    FORWARD__WHEEL_DIRECTION := 1,
+    REVERSE__WHEEL_DIRECTION := 2,
+    null := 3,
+}
+```
+```
+// in a .lane file
+constant WHEEL__WHEEL_SPEED := decoded(message__byte, chassis_can);
+constant FRAME__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);
+```
+
+**The frame (L0880).** The first three lines say what the frame is,
+each once and in this order: its shape, `byte[N]` (1 to 65_536 bytes);
+its byte order; and its bit numbering. Lane never assumes either, never
+takes the target's, and has no project default (LN-274). They are words
+of the encoding, not keywords, spelled as members of the choices
+`Byte_Order` and `Bit_Numbering` are; declaring those choices in the
+language's recipe, so a program can hold the values, is LN-648.
+
+**Positions.** A frame is a run of bits numbered from `first`: position
+p is in byte p / 8, at bit p mod 8 counted from the byte's least
+significant bit (`ZERO_IS_LEAST_SIGNIFICANT`, as DBC files and most
+datasheets count) or from its most significant (`ZERO_IS_MOST_SIGNIFICANT`,
+as RFC diagrams count). A field is a run of positions, written as a view
+is (R84, R99): `bits[first + 3 for 12]`, `bits[first]`, `bits[last]`,
+`bits[first + 15 for all]`. The byte order says which end of the run is
+the field's most significant bit: the last position with
+`LEAST_SIGNIFICANT_FIRST`, the first with `MOST_SIGNIFICANT_FIRST`. All
+four pairs are allowed (LN-274):
+
+| Byte order | Numbering | What it is |
+|---|---|---|
+| `LEAST_SIGNIFICANT_FIRST` | `ZERO_IS_LEAST_SIGNIFICANT` | Intel order (DBC `@1`): a field crossing bytes has its low byte first |
+| `MOST_SIGNIFICANT_FIRST` | `ZERO_IS_MOST_SIGNIFICANT` | Motorola and network order (DBC `@0`, RFC diagrams): its high byte first |
+| `LEAST_SIGNIFICANT_FIRST` | `ZERO_IS_MOST_SIGNIFICANT` | a bit stream sent least significant bit first, positions in the order the bits arrive |
+| `MOST_SIGNIFICANT_FIRST` | `ZERO_IS_LEAST_SIGNIFICANT` | the same, numbered from each byte's bottom |
+
+In the two mixed pairs a field's bits run against its bytes' own order:
+with `LEAST_SIGNIFICANT_FIRST` and `ZERO_IS_MOST_SIGNIFICANT`, a 3-bit
+field at `bits[first for 3]` has its least significant bit in byte 0's
+top bit, and its most significant in byte 0's bit 5 (LN-644).
+
+Positions are Lane's own (LN-275): an Intel DBC start bit is the
+position, and a Motorola one, which DBC gives as its most significant
+bit numbered from the byte's bottom, is position `8 * (s / 8) + 7 - s
+mod 8` (`4|12@0+` is `bits[first + 3 for 12]`). A DBC importer would
+convert (LN-640); a frame mixing Intel and Motorola signals is refused
+until a real one needs it.
+
+**Place (L0881).** Every run lies inside the frame; no two lines share a
+bit; and every bit is a field's or `reserved` (LN-278). `reserved` bits
+are written 0 by `encoded` and ignored by `decoded`, as DBC's unused bits
+and SVD's reserved bits want: a receiver that refused a 1 there would
+break when the sender adds a signal. A bit that must be checked is a
+field the program compares.
+
+**Every field once (L0883).** Each field of the record has exactly one
+line, so an encoding can't drop one. A choice field uses the choice's
+own encoding at the same boundary, which gives each member its code
+(L0836: each code once, and `null := 3,` lines for codes that decode to
+`null`).
+
+**Values against bits (L0882).** A value always fits its bits, and every
+raw value decodes (LN-276), so `encoded` loses nothing and `decoded`
+can't fail:
+- a flag takes one bit; a `byte` 8; a `bits8`, `bits16`, or `bits32` its
+  width;
+- a whole number (`_i`) takes up to 62 bits, and its declared range is
+  exactly what its raw patterns hold: 0 to 2^w - 1, or -2^(w-1) to
+  2^(w-1) - 1 with `TWOS_COMPLEMENT__SIGNEDNESS` after its place, each
+  moved by an `offset` (the value a raw 0 stands for: a prescaler's
+  `offset 1`, a bias). A range with negative values says how they are
+  stored, and `UNSIGNED__SIGNEDNESS`, what no word means, isn't written
+  (LN-277);
+- the scale is the field's unit, never a factor on the line: a field in
+  `sixteenth_kilometres_per_hour` holds the raw count, and storing it
+  into `kilometres_per_hour` converts as any value does (R25), rounding
+  as written into whole km/h;
+- a choice's codes fit the bits, and every raw value is a member's code
+  or a `null` code, which needs a nullable field.
+
+Not built yet: a frame that is one bit pattern (`bits32` for a register,
+LN-645), array fields (LN-646), nullable numbers with a "not available"
+code, fixed-point numbers, and readings (LN-647), and `lane layout`,
+which would draw a frame with both numberings and DBC's start bits
+(LN-641). Register access (volatile, width, read-modify-write, fields
+that clear) stays with LN-035 (11.3).
+
+**`encoded` and `decoded` (L0884, LN-279).** The boundary is named at
+each use. `encoded(value, boundary)` gives a `byte` array of the frame's
+size; its record's type comes from the value's name (a name, a field, a
+call, or a record literal; never a nullable one). `decoded(frame,
+boundary)` takes its record's type from where its value goes, as every
+value's type comes from a name, so it is the whole value of a
+declaration, an assignment, or a `return`. A frame of another length
+stops the program at the call (L1013, `` `decoded(..., chassis_can)`
+takes a frame of exactly 8 bytes for `Wheel_Speed` ``).
+
+**What runs.** The compiler writes each call's conversion as an ordinary
+Lane function (`bitpack.rs`) before anything else checks the program:
+for each field, `to_count` of each byte it touches, divided and taken
+`mod` by powers of two and summed; `if` arms for two's complement and
+for a choice's codes; a record literal, or a `byte` array built with
+`to_byte`, at the end. The checker, the units, the ranges, the VM, and
+native code then treat it as the program's own code, so the engines
+agree by construction, and `lane ir` shows it. Its tokens all carry the
+call's position, so a stop, a listing line, or coverage points at the
+call. The ranges prove its arithmetic and its indices; each byte's
+`to_byte` keeps its check (LN-642), and `decoded`'s frame length is a
+precondition checked when the program runs (LN-643).
+
+Compared:
+- **Ada** separates the type from its layout as Lane does (a record
+  representation clause, `Speed at 0 range 3 .. 14;`), checks fit and
+  overlap, and names the bit numbering (`Bit_Order`); GNAT adds
+  `Scalar_Storage_Order` for the byte order. Its mixed pairs follow
+  "machine scalar" rules that surprise many users; Lane's one rule (the
+  byte order picks the run's significant end) covers all four pairs.
+- **C bit-fields** leave the order of fields, crossing a storage unit,
+  the signedness of a plain `int` field, and byte order to the compiler,
+  so one source gives different frames; MISRA restricts them and
+  generated CAN code uses shifts and masks instead, which is what Lane
+  generates, from a declared layout.
+- **Rust** has no bit-fields; `packed_struct` writes `bit_numbering =
+  "msb0"` and `endian` on the struct, as Lane writes both on every
+  layout, and `bitfield` crates take positions from macros. Neither
+  checks that every raw value means something.
+- **Erlang's bit syntax** reads segments in order from the first byte's
+  top bit, with signedness and byte order per segment: good for network
+  formats, awkward for Intel CAN signals, whose bit 3 is not the fourth
+  bit Erlang reads. Lane writes positions, which a reviewer compares
+  with the DBC file or the datasheet line by line.
 
 ---
 
@@ -2529,8 +2694,10 @@ recipes.
 
 ### 11.3 Hardware registers
 
-Typed register interfaces (agreed direction). Explicit layouts are
-generated from vendor descriptions (CMSIS-SVD, as `svd2rust` does).
+Typed register interfaces (agreed direction). A register's layout is a
+bit encoding of an ordinary record (5.9; a frame that is one `bits32`
+is LN-645), and explicit layouts are generated from vendor descriptions
+(CMSIS-SVD, as `svd2rust` does).
 Read-only and write-only fields are enforced, and reserved bits are
 untouchable. Still to design: read-to-clear and write-1-to-clear fields,
 access width, barriers, and unlock sequences. Startup code, vector
@@ -3321,8 +3488,8 @@ covers them).
   }
 
   encoding exit_code of Head_Status {
-      SUCCESS__HEAD_STATUS is 0,
-      FAILED__HEAD_STATUS is 1,
+      SUCCESS__HEAD_STATUS := 0,
+      FAILED__HEAD_STATUS := 1,
   }
   ```
   The start is `procedure head__head_status(void)` and ends with `return
@@ -3349,8 +3516,10 @@ covers them).
   Every
   engine reads the codes from `start::exit_codes`; natively, the start's
   member indexes a table of the codes in the image's data.
-  The **encoding syntax is provisional** (the owner will revisit recipe
-  and bakery syntax). Compared: Ada's representation clause (`for
+  The encoding's form is decided (LN-301): `encoding <boundary> of
+  <Type>`, one line per member written `:=` as a keyed list is (`is`, the
+  form before, is L0836 with the fix); the same form gives a record its
+  bit layout (5.9). Compared: Ada's representation clause (`for
   Head_Status use (Success => 0, Failed => 1);`) gives an enumeration its
   outside values in a declaration apart from the type, which is the model
   here (R80); C's `enum { SUCCESS = 0 }` and Rust's `#[repr(u8)] enum
