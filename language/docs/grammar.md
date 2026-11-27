@@ -720,10 +720,92 @@ Spec = { ConstantDeclaration | Signature } .
    L0848. *)
 Signature = RoutineHeader ( ";" | Contract { Contract } ) .
 
-(* `lane.bakery` marks a project's root folder; for now it holds only
-   comments (L0841). *)
-Bakery = .
+(* The bakery, `lane.bakery` (R34, R48, LN-520): it marks a project's
+   root folder and holds the project's settings, as blocks of `key:
+   value` pairs. An empty bakery, or one of only comments, means every
+   default. Checked: each kind and key is one the bakery defines, each
+   written once, a misspelt one naming the nearest (L0880); each value
+   suits its key (L0881). *)
+Bakery = { BakeryBlock } .
+
+(* A block: its kind (`project`, `dependency`, `format`, `target`,
+   `program`, `limits`, or `lints`), its name, and its pairs. Checked:
+   `limits` and `lints` have no name and every other kind has one (L0880);
+   one pair per line, and the closing `}` on its own line (L0603). *)
+BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
+
+(* A block's name. A program's is its file's path from the project root,
+   its parts joined by `::` with no space between the colons (LN-527):
+   `program tools::compare_routes` is `tools/compare_routes.lane`.
+   Checked: only a program's name is a path (L0880). *)
+BakeryName = BakeryWord { ":" ":" BakeryWord } .
+
+(* A part of a block's name: a name, or `true` or `false`, so that
+   `true.lane` and `false.lane` can be programs. *)
+BakeryWord = name | "true" | "false" .
+
+(* One setting, with its comma, the last one too (L0602). *)
+BakeryPair = BakeryKey ":" BakeryValue "," .
+
+(* A key: a name, or the keyword `start` (a program's start procedure,
+   R45) or `unit` (a format's unit). *)
+BakeryKey = name | "start" | "unit" .
+
+(* A value: text, a whole number, a flag, or a name. Nothing is computed:
+   no expressions and no constants, so the bakery can't become a build
+   script (R34). *)
+BakeryValue = text_literal | whole_number | "true" | "false" | name .
 ```
+
+A complete bakery, every kind once (the design notes, 13.2, give each
+key's meaning and default):
+
+```
+// lane.bakery: the root of flight_log.
+
+project flight_log {
+    version: "1.4.0",
+    lane: "0.0.1",
+}
+
+dependency geodesy {
+    version: "2.1.0",
+    sha256: "5c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e485c1f0e7a9b3d2e48",
+    url: "file:../geodesy",
+}
+
+format money {
+    base: 10,
+    places: 2,
+    grouped: true,
+}
+
+target server {
+    system: "linux-x86-64",
+    memory__mebibytes: 1024,
+}
+
+program tools::compare_routes {
+    start: compare_routes__compare_status,
+}
+
+limits {
+    nesting: 64,
+    dimensions: 3,
+}
+
+lints {
+    cyclomatic: 10,
+}
+```
+
+The bakery has its own grammar because no Lane production fits it: a
+record literal's `field := value,` would invite expressions and read as
+assignment. It shares Lane's lexer, so comments, names, numbers, and text
+literals are Lane's. Cargo and Alire use TOML and npm JSON, each a second
+language beside the code; Zig's `build.zig.zon` is a subset of Zig read by
+Zig's own parser; Go's `go.mod` has a tiny grammar of its own. Lane takes
+Zig's one lexer and Go's small grammar.
 
 ---
 
@@ -797,7 +879,11 @@ are checked on the token positions, after or beside parsing:
   line, is the formatter's (R11, R117);
 - the parser stops at 256 levels of nesting (R5, L0120), where a chain of
   one operator, `a + b + c`, is one level however long (LN-474), and at
-  10,000 operators deep counting each operator of a chain (L0121).
+  10,000 operators deep counting each operator of a chain (L0121); a
+  project's bakery may change both in its `limits` block (`nesting`,
+  `operators`, LN-525, LN-582);
+- in the bakery, one `key: value` pair per line, and a block's closing
+  `}` on its own line (L0603).
 
 **Read only to explain.** The parser also reads some forms outside the
 grammar so that the error can say what to write instead; each is an

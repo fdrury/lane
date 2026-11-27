@@ -1382,6 +1382,23 @@ fn grammar_accepts_and_rejects_samples() {
         ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
         ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag) requires x__flag;"),
         ("Bakery", ""),
+        ("Bakery", "project p {
+    version: \"1.0.0\",
+}
+program tools::report {
+    start: report__report_status,
+}
+program true {
+    start: true__true_status,
+}
+format distance {
+    unit: feet,
+    places: 1,
+    grouped: true,
+}
+limits {
+    operators: 20_000,
+}"),
     ];
     let rejected: &[(&str, &str, &str)] = &[
         ("Program", "procedure p(void) { x__count_i++; }", "no `++` (LN-316)"),
@@ -1401,6 +1418,18 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "procedure p(void) { f(a__flag,); }", "no trailing comma in arguments (LN-394)"),
         ("Recipe", "unit feet equals 381/1250 metres;", "a `*` between the factor and the units (LN-390)"),
         ("Recipe", "unit feet equals 2 - metres;", "a factor is an operand or a fraction (LN-390)"),
+        ("Bakery", "format money {
+    places := 2,
+}", "`key: value`, not `:=` (LN-520)"),
+        ("Bakery", "limits {
+    nesting: 1 + 2,
+}", "no expressions in the bakery (R34)"),
+        ("Bakery", "format money {
+    places: 2
+}", "a comma after every pair"),
+        ("Bakery", "program tools.report {
+    start: s,
+}", "a program's path is joined by `::` (LN-527)"),
     ];
     let mut problems = Vec::new();
     for (start, source) in accepted {
