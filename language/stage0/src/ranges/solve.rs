@@ -87,6 +87,8 @@ struct Tr<'a, 'p, 'g> {
     fa: &'a Fa<'p, 'g>,
     facts: &'a [Fact<'p>],
     keys: Vec<String>,
+    /// Each atom's interval, where known.
+    ivs: Vec<Option<Iv>>,
     index: HashMap<String, Atom>,
     /// Each call atom: its function and its arguments' values.
     calls: Vec<(Atom, String, Vec<Option<Lin>>)>,
@@ -105,6 +107,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             fa,
             facts,
             keys: Vec::new(),
+            ivs: Vec::new(),
             index: HashMap::new(),
             calls: Vec::new(),
             side: Vec::new(),
@@ -153,7 +156,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             }
             ExprKind::Field { base, field } => format!("{}.{}", k(base)?, field.norm),
             ExprKind::Call { callee, args } => {
-                if !self.pure(&callee.norm) {
+                if !self.pure(&callee.norm, env) {
                     return None;
                 }
                 let a: Option<Vec<String>> = args.iter().map(k).collect();
@@ -164,7 +167,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 method,
                 args,
             } => {
-                if !self.pure(&method.norm) {
+                if !self.pure(&method.norm, env) {
                     return None;
                 }
                 let mut a = vec![k(receiver)?];
@@ -222,8 +225,14 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         }
     }
 
-    fn pure(&self, callee: &str) -> bool {
-        PURE.contains(&callee) || self.fa.g.fns.contains_key(callee)
+    /// Does `callee` give the same result for the same arguments: one of
+    /// the program's functions (R37), or a pure built-in? In a callee's
+    /// line, any routine that isn't a built-in: a line names functions
+    /// only, never a procedure (L0908), and may name its module's own.
+    fn pure(&self, callee: &str, env: &Env) -> bool {
+        PURE.contains(&callee)
+            || self.fa.g.fns.contains_key(callee)
+            || env.callee && crate::builtins::find(callee).is_none()
     }
 
     /// The number of members of the choice a name's unit is, if it is one.
@@ -362,6 +371,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         let a = self.keys.len() as Atom;
         self.index.insert(key.clone(), a);
         self.keys.push(key.clone());
+        self.ivs.push(iv);
         if let Some(iv) = iv {
             let x = Lin::atom(a);
             let mut parts = Vec::new();
@@ -495,6 +505,15 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             return None;
         }
         let whole = kind == Kind::Whole;
+        // A constant expression folds (`32 rem 2`).
+        if whole
+            && matches!(e.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. })
+            && !self.mentions_env(e, env)
+        {
+            if let Some(k) = self.fa.fold(e) {
+                return Some(Lin::konst(k));
+            }
+        }
         match &e.kind {
             ExprKind::Int(s) if whole => s.parse::<i128>().ok().map(Lin::konst),
             ExprKind::Str(s) if kind == Kind::Char && s.len() == 1 => {
@@ -520,7 +539,20 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
             ExprKind::Last { length } if whole => {
                 self.tr(length, env, kind, d + 1)?.plus(&Lin::konst(-1), 1)
             }
-            ExprKind::RangeCheck { value, .. } => self.tr(value, env, kind, d + 1),
+            // A value checked into a range (or carrying a callee's
+            // declared range, `fold_signatures`) is in it.
+            ExprKind::RangeCheck {
+                value, low, high, ..
+            } => {
+                let x = self.tr(value, env, kind, d + 1)?;
+                let lo = Lin::konst(i128::from(*low)).plus(&x, -1)?;
+                let hi = x.plus(&Lin::konst(i128::from(*high)), -1)?;
+                self.side.push((
+                    Formula::And(vec![Formula::le(lo), Formula::le(hi)]),
+                    format!("`{}` is in {low} to {high}", super::shown(value)),
+                ));
+                Some(x)
+            }
             ExprKind::Binary {
                 op: op @ (BinOp::Add | BinOp::Sub),
                 lhs,
@@ -547,6 +579,18 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 op: UnOp::Neg,
                 operand,
             } if whole => self.tr(operand, env, kind, d + 1)?.scaled(-1),
+            // A quotient or remainder by a constant above 0, of a value at
+            // least 0: exact, as Presburger arithmetic's division by a
+            // constant is: `k·q <= a <= k·q + k - 1` (rounded down; up:
+            // `k·q - k + 1 <= a <= k·q`), and `a rem k = a - k·q`.
+            ExprKind::Binary {
+                op: op @ (BinOp::Div(_) | BinOp::Rem | BinOp::Mod),
+                lhs,
+                rhs,
+            } if whole => match self.divided(*op, lhs, rhs, env, d) {
+                Some(l) => Some(l),
+                None => self.atom(e, env, kind),
+            },
             ExprKind::Length { base, used } if whole => {
                 let (b, benv) = resolve(base, env);
                 match (&b.kind, used) {
@@ -617,6 +661,69 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
                 self.tr(&args[0], env, Kind::Char, d + 1)
             }
             _ => self.atom(e, env, kind),
+        }
+    }
+
+    /// `lhs / k`, `lhs rem k`, or `lhs mod k`, with `k` a constant above 0
+    /// and `lhs` at least 0 by its interval.
+    fn divided(
+        &mut self,
+        op: BinOp,
+        lhs: &'a Expr,
+        rhs: &'a Expr,
+        env: &Env<'a>,
+        d: u32,
+    ) -> Option<Lin> {
+        let k = self.tr(rhs, env, Kind::Whole, d + 1)?;
+        if !k.terms.is_empty() || k.k <= 0 {
+            return None;
+        }
+        let k = k.k;
+        let a = self.tr(lhs, env, Kind::Whole, d + 1)?;
+        // At least 0: by the atoms' intervals.
+        let mut lo = a.k;
+        for (t, c) in &a.terms {
+            let iv = self.ivs[*t as usize]?;
+            let b = if *c > 0 { iv.lo } else { iv.hi };
+            if b.abs() >= INF {
+                return None;
+            }
+            lo = lo.checked_add(c.checked_mul(b)?)?;
+        }
+        if lo < 0 {
+            return None;
+        }
+        let up = matches!(
+            op,
+            BinOp::Div(Rounding::TowardPositive | Rounding::AwayFromZero)
+        );
+        if matches!(op, BinOp::Div(Rounding::NearestEven)) {
+            return None;
+        }
+        let key = format!(
+            "{}#quotient{k}{}",
+            self.key(lhs, env, 0)?,
+            if up { "up" } else { "" }
+        );
+        let q = Lin::atom(self.keyed(key, None)?);
+        let kq = q.scaled(k)?;
+        // Rounded down: k·q <= a <= k·q + k - 1; up: k·q - k + 1 <= a <= k·q.
+        let (lo, hi) = if up {
+            (kq.plus(&Lin::konst(1 - k), 1)?, kq.clone())
+        } else {
+            (kq.clone(), kq.plus(&Lin::konst(k - 1), 1)?)
+        };
+        self.side.push((
+            Formula::And(vec![
+                Formula::le(lo.plus(&a, -1)?),
+                Formula::le(a.plus(&hi, -1)?),
+            ]),
+            format!("what `{}` divided by {k} is", super::shown(lhs)),
+        ));
+        match op {
+            BinOp::Div(_) => Some(q),
+            _ if up => None,
+            _ => a.plus(&kq, -1),
         }
     }
 

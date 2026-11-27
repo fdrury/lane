@@ -6710,10 +6710,13 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
     };
     // The module's constants in its contracts too, which the importer
     // may not import: `-- requires size <= KEYED_LIMIT` is read at each
-    // call with the number in its place.
+    // call with the number in its place. A call of one of the module's
+    // functions there carries that function's declared range, as a range
+    // check that can't fail (the importer may not import the function).
     struct Consts<'c> {
         consts: &'c HashMap<String, i128>,
         own: HashSet<String>,
+        results: &'c HashMap<String, (i64, i64)>,
     }
     impl crate::walk::VisitMut for Consts<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -6726,6 +6729,40 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
                 }
             }
             crate::walk::walk_expr(self, e);
+            if let ExprKind::Call { callee, .. } = &e.kind {
+                if let Some(&(low, high)) = self.results.get(&callee.norm) {
+                    let dest = format!("the result of `{}`", callee.text);
+                    let value = Box::new(std::mem::replace(
+                        e,
+                        Expr {
+                            kind: ExprKind::Null,
+                            span: e.span,
+                            id: crate::ast::NodeId::NONE,
+                        },
+                    ));
+                    e.kind = ExprKind::RangeCheck {
+                        value,
+                        low,
+                        high,
+                        dest,
+                        audit: None,
+                    };
+                }
+            }
+        }
+    }
+    let mut results: HashMap<String, (i64, i64)> = HashMap::new();
+    for item in &program.items {
+        if let Item::Function(f) = item {
+            if let Some(RangeSpec::Bounds { low, high, .. }) = &f.result_range {
+                let get = |x: &Expr| {
+                    fold(x, &|n: &Name| consts.get(&n.norm).copied())
+                        .and_then(|v| i64::try_from(v).ok())
+                };
+                if let (Some(lo), Some(hi)) = (get(low), get(high)) {
+                    results.insert(f.name.norm.clone(), (lo, hi));
+                }
+            }
         }
     }
     for item in &mut items {
@@ -6739,6 +6776,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
             let mut v = Consts {
                 consts: &consts,
                 own,
+                results: &results,
             };
             for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
                 crate::walk::VisitMut::expr(&mut v, c);
