@@ -64,7 +64,8 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
 | Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
 | Bounded recursion | 770-777 | 5 | 2 | 0 | 1 | 0 | 8 |
-| **Total** | | **198** | **60** | **90** | **159** | **7** | **514** |
+| Native optimisation | 830-834 | 2 | 1 | 0 | 2 | 0 | 5 |
+| **Total** | | **200** | **61** | **90** | **161** | **7** | **519** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -5258,23 +5259,22 @@ procedure exit with success by default. Suggested fix: once the bakery
 names each start (R45), drop the convention, so a start that can't fail
 is a plain `procedure name(void)`, which R122 already allows.
 
-#### LN-708: Native fannkuch-redux is 40 times faster than the VM, but 4 to 5 times slower than C and Rust
-- Status: open
+#### LN-708: Native fannkuch-redux is 2 times slower than C and Rust
+- Status: open (halved by LN-831; LN-834 lists the rest)
 - Source: showcase pack 1 (`benchmarks-game`); `projects/examples/COMPARISON.md`
-- Rules: R86, R100; notes 13.7
+- Rules: R86, R100; notes 13.7, 13.1a
 
 fannkuch-redux for 10 elements (3.6 million permutations), release
-build, minimum of 5 runs: 0.83 s natively (Linux program; 0.90 s as a
+build, minimum of 5 runs: 0.45 s natively (Linux program; 0.56 s as a
 Windows .exe), 34 s on the VM, 0.19 s for the same algorithm in C
-(`gcc -O2`) and 0.17 s in Rust (`rustc -O`, bounds checks on). At 11
-elements: 11.0 s, 2.3 s and 2.0 s. That is about 230 ns per permutation
-against 50 ns. The listing keeps only 13 checks (9 of them bounds checks
-in the inner loops), and Rust keeps its bounds checks too, so the gap is
-the code itself. The native back end compiles stack-machine templates
-with values in memory. Suggested fix: keep loop counters and array
-bases in registers, which the benchmark loops (short, with small
-arrays) would show first; rerun `projects/examples/comparison/` at 10
-and 11 elements as the measure.
+(`gcc -O2`), 0.17 s in Ada (GNAT `-O2`, checks on) and 0.19 s in Rust
+(`rustc -O`, bounds checks on). At 11 elements: 6.0 s, 2.8 s, 2.2 s and
+2.4 s. Before the fixed optimisation rules of design notes 13.1a
+(LN-831) native code took 0.90 s and 13.4 s, about 4.7 times C: the
+templates kept every value in memory (LN-830). The listing keeps only 13
+checks (9 of them bounds checks in the inner loops), and Rust and Ada
+keep theirs too, so the gap is the code itself; what is left of it is
+LN-834. Measure: `projects/examples/comparison/` at 10 and 11 elements.
 
 #### LN-709: Reacting to a pair of choices needs nested `on`s
 - Status: open
@@ -5305,22 +5305,24 @@ still fails to compile until it is handled.
 Found while measuring the showcase programs against C, Rust and Ada
 (`projects/examples/COMPARISON.md`). LN-708 holds the fannkuch figures.
 
-#### LN-750: A bit-by-bit CRC-32 is 11 times slower than C and 30 times slower than Rust
-- Status: open
+#### LN-750: A bit-by-bit CRC-32 is 5.5 times slower than C
+- Status: open (halved by LN-831; LN-834 lists the rest)
 - Source: showcase comparison (`ring-buffer-crc`, scratch `comparison/lane_crc10mb`)
-- Rules: R86; related LN-708
+- Rules: R86; related LN-708, LN-830 to LN-834
 
 CRC-32 of 10 MB, a byte at a time and a bit at a time as `crc.lane`
-does it: 0.97 s natively (Linux program), 19 s on the VM, 0.089 s in C
-(`gcc -O2`) and 0.030 s in Rust (`rustc -O`, which unrolls the 8 steps
-and includes about 20 ms of process start). That is about 12 ns for
-each of the 80 million bit steps, where C takes about 1.1 ns: a step is
-a compare, a shift and an xor, but each one also pays for the
-`context_bit` and `context_bits.restarts()` bookkeeping and the call
-per byte. Suggested fix: the same register allocation as LN-708, and
-treat a short counted `restarts()` loop with a constant limit as a
-known count, so the counter is kept in a register and the loop can be
-unrolled.
+does it: 0.48 s natively (Linux program; 0.60 s as a Windows .exe), 19 s
+on the VM, 0.087 s in C (`gcc -O2`), 0.090 s in Ada (GNAT `-O2`) and
+0.030 s in Rust (`rustc -O`, which unrolls the 8 steps; mostly process
+start). Before the rules of design notes 13.1a it took 0.92 s, about 12
+ns for each of the 80 million bit steps; now about 6 ns, where C takes
+about 1.1 ns. The bit's value and the restart counter are in registers
+now (LN-831), so what is left is the arm that depends on the data (a
+branch mispredicted half the time, where C has no branch), the call per
+byte with its arguments in memory, and the shift's check (LN-832,
+LN-834). Suggested next: arguments in registers (LN-834), and treating
+a short counted `restarts()` loop with a constant limit as a known
+count.
 
 #### LN-751: Lane solutions run 1.1 to 2.2 times longer than C and Rust, and much longer for the shortest tasks
 - Status: open
@@ -5356,6 +5358,115 @@ a day that takes a second in C takes minutes there. Suggested fix: run
 `lane run` through the native back end when the program uses nothing
 the VM alone offers (the differential tests already compare the two),
 or make the VM's dispatch cheaper; decide which after LN-708.
+
+---
+
+## Native optimisation
+
+Found while making native code faster under fixed rules (design notes
+13.1a; `projects/examples/COMPARISON.md`, section 1).
+
+#### LN-830: Native code spent its time moving values through the frame
+- Status: fixed (13.1a; 1f3a73d, fa78b59); LN-834 lists what is left
+- Source: native optimisation (profile of `comparison/lane_fannkuch10` and `lane_crc10mb`)
+- Rules: R15, R110; related LN-708, LN-750
+
+Read from the listings of the two benchmarks' hot loops, since the
+templates make every instruction visible. Before the rules, a template
+computed in rax and sent every intermediate to a frame slot: a binary
+operator stored its left operand, evaluated the right one, moved it to
+rcx and loaded the left one back; every variable and restart counter
+was a load and a store; a module-level constant was a load from static
+memory; a condition became 0 or 1 (`setl`, `movzx`) and was then
+tested; an element's address was a move, a multiply by the element's
+size and an add (6 instructions); and a shift by 1 went through the
+general shift-amount template with two jumps. CRC-32's bit step (the
+`context_bit` arms and the `context_bits` test) was 49 instructions, 18
+of them touching memory, each one a store-to-load round trip on the
+critical path; fannkuch's innermost loop (`context_reverse`) was 91
+instructions, 46 touching memory. The checks themselves were cheap: the
+listing kept 2 bounds checks in that loop, and the bit step one shift
+check per arm. After the rules the bit step is 23 instructions with
+none touching memory, and the reverse loop 44 with 8 (the 4 array
+accesses, and 2 indices that wait while another element is read).
+
+#### LN-831: Fixed optimisation rules for native code
+- Status: fixed (1f3a73d, fa78b59)
+- Source: native optimisation; LN-124; related LN-708, LN-750
+- Rules: R15, R100, R110; notes 13.1, 13.1a
+
+Six rules, each a fixed choice of template from what the IR says (design
+notes 13.1a): the four heaviest scalar locals of a function in r12 to
+r15 (weighted by the loops around their uses); a right operand that is
+a literal, a literal constant or a variable read straight into rcx; a
+module-level constant given by a literal used as an immediate; a
+comparison as a condition jumping on its flags; an element's address
+with a step of 1, 2, 4 or 8 bytes as one scaled `lea`; a shift by a
+literal as one instruction. No check is removed (R110), floats are not
+touched, every instruction stays under its source line, and the
+disassembler decodes the one new form (`[base+index*scale+disp]`). Native
+code is now 2.0 to 2.5 times faster on fannkuch-redux at N = 10 and 1.8 to 1.9
+times faster on the CRC (Linux programs, minimum of 5;
+`projects/examples/COMPARISON.md`). Compared: GCC and Clang do all of
+these at `-O1`; CompCert allocates registers with a validated allocator;
+Rust's debug builds keep every value in memory, as Lane did.
+
+#### LN-832: A shift by a literal keeps its negative-amount check
+- Status: open
+- Source: native optimisation (`lane_crc10mb`, `crc.lane` lines 26 and 29)
+- Rules: R100, R110; related LN-831
+
+`value__bits32 >> 1` keeps L1015 ("shift amount is negative") in the IR
+(`{L1015 shift kept}` in `lane ir`), so native code still tests `rcx`
+for a sign it can never have. R110 forbids the back end from dropping
+it; the ranges (5.2a) know the amount is exactly 1. Suggested fix: the
+lowering's shift site takes the amount's interval as the index and
+division sites do, and leaves the check out, with the proof, when the
+interval is not negative; for a literal that is the literal itself.
+Compared: C leaves a negative shift undefined, Rust checks it in debug
+builds only, Ada has no such operator (`Shift_Right` takes a
+`Natural`).
+
+#### LN-833: Should a project be able to build with no optimisation rules?
+- Status: decision needed
+- Source: native optimisation (asked for as an option, not built)
+- Rules: R34, R15; notes 13.1a, 13.2
+
+The rules of 13.1a are fixed and listed, but a certification plan might
+still want object code that is one template per instruction and
+nothing else, so that the review needs no rule. The question is whether
+the bakery should offer that: for example `optimise: none` (the
+templates alone) against `optimise: basic` (the rules, the default).
+Against: R34 says no option changes generated code, and a second code
+shape doubles what the templates' tests must cover. For: it costs one
+flag in code generation, and a project could verify with the plain
+form and fly the same source built either way. Compared: GNAT's `-O0`
+is what many Level A projects fly; GCC's flags are per project; Rust's
+profiles do the same. A plain choice: keep one form (today), or add the
+setting (then R34 needs an exception).
+
+#### LN-834: What native code still costs against C
+- Status: open
+- Source: native optimisation (the benchmarks after LN-831)
+- Rules: R15, R110; related LN-708, LN-750
+
+After LN-831, fannkuch-redux at N = 10 is 2.1 to 2.3 times C's time and the
+CRC 5.5 times. From the listings, what is left, largest first:
+(1) a bit step whose arm depends on the data mispredicts half the time;
+C compiles the same `if` into a mask and an `xor` with no branch; (2) a
+call passes its arguments through memory (stored at `[rsp]`, loaded by
+the callee, which saves and restores the registers it uses): CRC calls
+`crc32_after__bits32` 10 million times; (3) a right operand that is not
+a leaf still waits in a frame slot, as do indices when another element
+is read before the bounds check; (4) only four locals get registers,
+and never a for-each's counter or item or an `on` value (their
+instructions aren't the plain ones of rule 1); (5) small template costs:
+`first + x` adds 0, a compare with a literal loads it into rcx first,
+`leave` then `restart` is a jump to a jump. Suggested next steps, each a
+fixed rule like those of 13.1a: arguments of scalar parameters in
+registers; for-each counters in registers; literal operands as
+immediates (`cmp rax, 8`). Branch-free arms would change the code's
+shape against the source and are not suggested.
 
 ---
 
