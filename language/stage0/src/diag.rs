@@ -1527,7 +1527,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       L0631):\n\n\
       encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
-      The choice (or record, L0880) must be declared; every member is listed exactly once, \
+      The choice (or record, L0890) must be declared; every member is listed exactly once, \
       one per line, each with a whole number written out (recipes have no constants), in \
       any order; and a type has one encoding at each boundary. An exit code lies in 0 to \
       255, since operating systems keep 8 bits of it, and members may share one. Any other \
@@ -1542,7 +1542,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       number the type itself.",
     ),
     (
-        "L0880",
+        "L0890",
         "A bit encoding's frame: its shape, byte order, and bit numbering",
         "An encoding of a record is a bit layout at one boundary (LN-207): the record stays \
       ordinary, and the encoding says where each field's bits are in a frame. Its first \
@@ -1573,12 +1573,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       leaves both to the compiler.",
     ),
     (
-        "L0881",
+        "L0891",
         "Where a field's bits are",
         "Each line of a record's bit encoding places a field, or reserved bits, on a run of \
       the frame's positions, written as a view is (R84, R99): `bits[first + 3 for 12]` is \
       12 bits from position 3, `bits[first]` and `bits[last]` one bit, `bits[first + 15 for \
-      all]` the bits from 15 to the end, all in the encoding's bit numbering (L0880). \
+      all]` the bits from 15 to the end, all in the encoding's bit numbering (L0890). \
       Numbers are written out, since recipes have no constants. Every run lies inside the \
       frame (a `byte[8]` frame has positions 0 to 63); no two lines share a bit, as no two \
       branches of an `on` share a member; and every bit belongs to a field or to a \
@@ -1591,7 +1591,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       its segments.",
     ),
     (
-        "L0882",
+        "L0892",
         "A field's values and its bits",
         "Each field placed in a bit encoding must fit its bits, and every raw value its bits \
       can hold must decode (LN-276), so `encoded` never loses a value and `decoded` can't \
@@ -1615,29 +1615,29 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       check that every raw value means something.",
     ),
     (
-        "L0883",
+        "L0893",
         "A bit encoding lists every field once",
         "A record's bit encoding has one line for each field of the record, in any order, \
-      and nothing else but its frame lines (L0880) and `reserved` lines: an encoding can't \
+      and nothing else but its frame lines (L0890) and `reserved` lines: an encoding can't \
       drop a field, or name one the record doesn't have, or give a member a value (that is \
       a choice's encoding, L0836). A choice field needs the choice's own encoding at the \
       same boundary, which gives each member its code. One record may have an encoding at \
       each boundary: an Intel bus and a Motorola bus, a register and its test bench.",
     ),
     (
-        "L0884",
+        "L0894",
         "`encoded` and `decoded`",
         "`encoded(value, boundary)` gives the frame a record is at a boundary, a `byte` array \
       of the encoding's size, and `decoded(frame, boundary)` gives the record a frame holds \
       (LN-279). The boundary is named at each use, and the record must have an encoding \
-      there (L0880):\n\n\
+      there (L0890):\n\n\
       constant WHEEL__WHEEL_SPEED := decoded(message__byte, chassis_can);\n\
       constant FRAME__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);\n\n\
       `decoded` takes its record's type from where its value goes, as every value's type \
       comes from a name: it is the whole value of a declaration, an assignment, or a \
       `return`. `encoded` reads the record's type from the value: a name, a field, a call, \
       or a record literal, never `null`. A frame of another length stops the program \
-      (L1013). Every raw value decodes (L0882), so `decoded` can't fail otherwise. The \
+      (L1013). Every raw value decodes (L0892), so `decoded` can't fail otherwise. The \
       compiler writes the shifts and masks as Lane functions, which every engine and \
       native code run alike; `lane ir` shows them. `encoded` and `decoded` are built-in \
       names.",

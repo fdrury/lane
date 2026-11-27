@@ -689,7 +689,7 @@ Payload = name [ Sizes ] [ Range ] .
    recipes have no constants. Checked: a choice's encoding lists every
    member once, each value in 0 to 255 for `exit_code`, and at any other
    boundary each code once, with `null` lines for codes that mean `null`
-   (L0836); a record's is checked by L0880 to L0883. *)
+   (L0836); a record's is checked by L0890 to L0893. *)
 EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
 
 (* One line of an encoding: a member's value `SUCCESS__HEAD_STATUS :=
@@ -698,25 +698,25 @@ EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
    place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
    uses, `reserved := bits[first + 15 for all],` (LN-278). Checked: a
    record's encoding starts with its shape, byte order, and bit numbering
-   (L0880); `is` for `:=` is L0836. *)
+   (L0890); `is` for `:=` is L0836. *)
 EncodingLine = ( name [ FrameSize | ":=" EncodedValue ]
                | "null" ":=" whole_number
                | "reserved" ":=" BitPlace ) "," .
 
-(* A frame of bytes: `byte[8]` (L0880). *)
+(* A frame of bytes: `byte[8]` (L0890). *)
 FrameSize = "[" whole_number "]" .
 
 (* A member's value, or a field's place with an optional signedness
    (`TWOS_COMPLEMENT__SIGNEDNESS`) and bias (`offset 1`, `offset -40`).
    Checked: the field's values fit its bits and every raw value decodes
-   (L0882). *)
+   (L0892). *)
 EncodedValue = whole_number | BitPlace [ name ] [ "offset" [ "-" ] whole_number ] .
 
 (* A run of the frame's bits: `bits[first + 3 for 12]`, `bits[last]`,
    `bits[first + 15 for all]`, from an anchor (R99), in the encoding's
    bit numbering. Checked: the word is `bits`; the run lies inside the
    frame, and no two lines share a bit, and every bit is a field's or
-   reserved (L0881). *)
+   reserved (L0891). *)
 BitPlace = name "[" ( "first" | "last" ) [ ( "+" | "-" ) whole_number ]
            [ "for" ( whole_number | "all" ) ] "]" .
 

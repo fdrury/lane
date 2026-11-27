@@ -123,7 +123,7 @@ meaning.
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117) |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
-| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], reserved := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `reserved`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0880-L0884) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], reserved := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `reserved`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
@@ -1368,7 +1368,7 @@ constant WHEEL__WHEEL_SPEED := decoded(message__byte, chassis_can);
 constant FRAME__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);
 ```
 
-**The frame (L0880).** The first three lines say what the frame is,
+**The frame (L0890).** The first three lines say what the frame is,
 each once and in this order: its shape, `byte[N]` (1 to 65_536 bytes);
 its byte order; and its bit numbering. Lane never assumes either, never
 takes the target's, and has no project default (LN-274). They are words
@@ -1406,20 +1406,20 @@ mod 8` (`4|12@0+` is `bits[first + 3 for 12]`). A DBC importer would
 convert (LN-640); a frame mixing Intel and Motorola signals is refused
 until a real one needs it.
 
-**Place (L0881).** Every run lies inside the frame; no two lines share a
+**Place (L0891).** Every run lies inside the frame; no two lines share a
 bit; and every bit is a field's or `reserved` (LN-278). `reserved` bits
 are written 0 by `encoded` and ignored by `decoded`, as DBC's unused bits
 and SVD's reserved bits want: a receiver that refused a 1 there would
 break when the sender adds a signal. A bit that must be checked is a
 field the program compares.
 
-**Every field once (L0883).** Each field of the record has exactly one
+**Every field once (L0893).** Each field of the record has exactly one
 line, so an encoding can't drop one. A choice field uses the choice's
 own encoding at the same boundary, which gives each member its code
 (L0836: each code once, and `null := 3,` lines for codes that decode to
 `null`).
 
-**Values against bits (L0882).** A value always fits its bits, and every
+**Values against bits (L0892).** A value always fits its bits, and every
 raw value decodes (LN-276), so `encoded` loses nothing and `decoded`
 can't fail:
 - a flag takes one bit; a `byte` 8; a `bits8`, `bits16`, or `bits32` its
@@ -1445,7 +1445,7 @@ which would draw a frame with both numberings and DBC's start bits
 (LN-641). Register access (volatile, width, read-modify-write, fields
 that clear) stays with LN-035 (11.3).
 
-**`encoded` and `decoded` (L0884, LN-279).** The boundary is named at
+**`encoded` and `decoded` (L0894, LN-279).** The boundary is named at
 each use. `encoded(value, boundary)` gives a `byte` array of the frame's
 size; its record's type comes from the value's name (a name, a field, a
 call, or a record literal; never a nullable one). `decoded(frame,

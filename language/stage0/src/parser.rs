@@ -928,7 +928,7 @@ impl<'a> Parser<'a> {
         if word.norm != "bits" {
             self.diags.push(
                 Diagnostic::error(
-                    "L0881",
+                    "L0891",
                     word.span,
                     format!("expected `bits[...]`, found `{}`", word.text),
                 )

@@ -487,87 +487,87 @@ fn a_layout_is_checked_whole() {
     let cases: Vec<(String, &str, &str)> = vec![
         (
             changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 14 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
-            "L0881",
+            "L0891",
             "`reserved` and `speed__sixteenth_kilometres_per_hour_i` (line 33) both claim position 14",
         ),
         (
             changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
-            "L0881",
+            "L0891",
             "the `chassis_can` encoding of `Wheel_Speed` leaves 1 of its 64 bits to no field",
         ),
         (
             changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 60 for 12],\n    reserved := bits[first + 3 for 57],\n}\n\nencoding chassis_can of Wheel_Direction"),
-            "L0881",
+            "L0891",
             "`speed__sixteenth_kilometres_per_hour_i` reaches past the frame: positions 60 to 71, and a frame of 8 bytes has positions 0 to 63",
         ),
         (
             changed("speed__sixteenth_kilometres_per_hour_i range 0 to 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 to 5000;"),
-            "L0882",
+            "L0892",
             "`speed__sixteenth_kilometres_per_hour_i` holds 0 to 5000, which doesn't fit its 12 bits: they hold 0 to 4095",
         ),
         (
             changed("speed__sixteenth_kilometres_per_hour_i range 0 to 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 to 4000;"),
-            "L0882",
+            "L0892",
             "raw values of `speed__sixteenth_kilometres_per_hour_i` would decode outside its range: its 12 bits hold 0 to 4095, and it holds 0 to 4000",
         ),
         (
             changed("    angle__count_i := bits[first + 4 for 16] TWOS_COMPLEMENT__SIGNEDNESS,", "    angle__count_i := bits[first + 4 for 16],"),
-            "L0882",
+            "L0892",
             "`angle__count_i` holds -32_768 to 32_767, which doesn't fit its 16 bits: they hold 0 to 65_535",
         ),
         (
             changed("    angle__count_i := bits[first + 4 for 16] TWOS_COMPLEMENT__SIGNEDNESS,", "    angle__count_i := bits[first + 4 for 16] UNSIGNED__SIGNEDNESS,"),
-            "L0882",
+            "L0892",
             "`UNSIGNED__SIGNEDNESS` is what a line without a signedness means",
         ),
         (
             changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first for 2],\n    direction__wheel_direction_n := bits[first + 2 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 4 for 12],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
-            "L0882",
+            "L0892",
             "`braking__flag` is a flag, which takes 1 bit, and its run holds 2",
         ),
         (
             changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n    null := 4,\n}\n\n// Motorola"),
-            "L0882",
+            "L0892",
             "`null`'s code 4 doesn't fit `direction__wheel_direction_n`'s 2 bits, which hold 0 to 3",
         ),
         (
             changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n}\n\n// Motorola"),
-            "L0882",
+            "L0892",
             "raw value 3 of `direction__wheel_direction_n` decodes to no member",
         ),
         (
             changed("    direction__wheel_direction_n;\n    speed__", "    direction__wheel_direction;\n    speed__").replace("direction__wheel_direction_n := bits", "direction__wheel_direction := bits"),
-            "L0882",
+            "L0892",
             "the `chassis_can` encoding of `Wheel_Direction` has codes that mean `null`, and `direction__wheel_direction` isn't nullable",
         ),
         (
             changed("    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking", "    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking"),
-            "L0880",
+            "L0890",
             "the `chassis_can` encoding of `Wheel_Speed` doesn't say its byte order",
         ),
         (
             changed("    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking", "    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    braking"),
-            "L0880",
+            "L0890",
             "the `chassis_can` encoding of `Wheel_Speed` doesn't say its bit numbering",
         ),
         (
             changed("    byte[4],\n", "    bits32,\n"),
-            "L0880",
+            "L0890",
             "a frame that is one bit pattern (`bits32`) isn't built yet (LN-645)",
         ),
         (
             changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    reserved := bits[first + 3 for all],\n}\n\nencoding chassis_can"),
-            "L0883",
+            "L0893",
             "the `chassis_can` encoding of `Wheel_Speed` must place every field: missing `speed__sixteenth_kilometres_per_hour_i`",
         ),
         (
             changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    gear__count_i := bits[first + 15],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
-            "L0883",
+            "L0893",
             "`gear__count_i` is not a field of `Wheel_Speed`",
         ),
         (
             changed("encoding timer_register of Timer_Mode {", "encoding other_register of Timer_Mode {"),
-            "L0883",
+            "L0893",
             "`Timer_Mode` has no `timer_register` encoding, which gives each member of the field `mode__timer_mode_n` its code",
         ),
     ];
@@ -654,7 +654,7 @@ procedure main(void) {
     for (main, message) in cases {
         assert_eq!(
             problems(TYPES, main),
-            vec![("L0884", message.to_string())],
+            vec![("L0894", message.to_string())],
             "{main}"
         );
     }

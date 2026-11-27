@@ -5,9 +5,9 @@
 //! built-ins `encoded(value, boundary)` and `decoded(frame, boundary)`.
 //!
 //! **Checks** (`check`), all when compiling, each with its code: the frame
-//! lines (L0880), where each field's bits are (L0881: inside the frame, no
+//! lines (L0890), where each field's bits are (L0891: inside the frame, no
 //! bit claimed twice, every bit a field's or `reserved`), every field once
-//! (L0883), and each field's values against its bits (L0882: a value
+//! (L0893), and each field's values against its bits (L0892: a value
 //! always fits, and every raw value decodes, LN-276).
 //!
 //! **Positions.** A frame is a run of bits numbered from `first` by the
@@ -279,7 +279,7 @@ impl Context<'_> {
         let before_errors = diags.len();
         for m in &e.members {
             diags.push(err(
-                "L0883",
+                "L0893",
                 m.name.span,
                 format!(
                     "`{} := ...` gives a choice's member its value, and `{}` is a record",
@@ -291,7 +291,7 @@ impl Context<'_> {
         }
         for n in &e.nulls {
             diags.push(err(
-                "L0883",
+                "L0893",
                 n.span,
                 "`null := ...` belongs to a choice's encoding".into(),
                 format!(
@@ -302,7 +302,7 @@ impl Context<'_> {
         }
         let (bytes, msb_first, zero_is_msb) = self.frame(e, record, diags)?;
         let total = bytes * 8;
-        // Where each line's bits are (L0881).
+        // Where each line's bits are (L0891).
         let mut runs: Vec<Option<(u32, u32)>> = Vec::new();
         for f in &e.fields {
             runs.push(self.run(f, total, zero_is_msb, diags));
@@ -315,7 +315,7 @@ impl Context<'_> {
                 if let Some(j) = owner[p as usize] {
                     if clashed.insert((j, i)) {
                         diags.push(err(
-                            "L0881",
+                            "L0891",
                             e.fields[i].place.span,
                             format!(
                                 "{} and {} (line {}) both claim position {p}",
@@ -354,7 +354,7 @@ impl Context<'_> {
                     String::new()
                 };
                 diags.push(err(
-                    "L0881",
+                    "L0891",
                     e.of.span,
                     format!(
                         "the `{}` encoding of `{}` leaves {} of its {total} bits to no field",
@@ -369,13 +369,13 @@ impl Context<'_> {
                 ));
             }
         }
-        // Every field once (L0883), and each field's values (L0882).
+        // Every field once (L0893), and each field's values (L0892).
         let mut placed: HashMap<&str, (usize, Span)> = HashMap::new();
         for (i, f) in e.fields.iter().enumerate() {
             let Some(name) = &f.name else { continue };
             if let Some((_, first)) = placed.get(name.norm.as_str()) {
                 diags.push(err(
-                    "L0883",
+                    "L0893",
                     name.span,
                     format!(
                         "`{}` is placed twice (first on line {})",
@@ -387,7 +387,7 @@ impl Context<'_> {
             }
             if !record.fields.iter().any(|r| r.name.norm == name.norm) {
                 diags.push(err(
-                    "L0883",
+                    "L0893",
                     name.span,
                     format!("`{}` is not a field of `{}`", name.text, record.name.text),
                     format!(
@@ -412,7 +412,7 @@ impl Context<'_> {
             .collect();
         if !missing.is_empty() {
             diags.push(err(
-                "L0883",
+                "L0893",
                 e.of.span,
                 format!(
                     "the `{}` encoding of `{}` must place every field: missing {}",
@@ -454,7 +454,7 @@ impl Context<'_> {
         })
     }
 
-    /// The frame lines (L0880): `byte[N]`, a byte order, and a bit
+    /// The frame lines (L0890): `byte[N]`, a byte order, and a bit
     /// numbering, first and in that order. Gives (bytes, most significant
     /// byte first, bit 0 the most significant).
     fn frame(
@@ -472,7 +472,7 @@ impl Context<'_> {
             if let Some(k) = BYTE_ORDERS.iter().position(|o| *o == n) {
                 if let Some((_, first)) = order {
                     diags.push(err(
-                        "L0880",
+                        "L0890",
                         w.name.span,
                         format!(
                             "the byte order is written twice (first on line {})",
@@ -489,7 +489,7 @@ impl Context<'_> {
             if let Some(k) = BIT_NUMBERINGS.iter().position(|o| *o == n) {
                 if let Some((_, first)) = numbering {
                     diags.push(err(
-                        "L0880",
+                        "L0890",
                         w.name.span,
                         format!(
                             "the bit numbering is written twice (first on line {})",
@@ -508,7 +508,7 @@ impl Context<'_> {
                     Some((Some(size), at)) if (1..=MAX_FRAME_BYTES).contains(&size) => {
                         if shape.is_some() {
                             diags.push(err(
-                                "L0880",
+                                "L0890",
                                 w.name.span,
                                 "the frame's shape is written twice".into(),
                                 "a frame has one shape: drop one line".into(),
@@ -520,7 +520,7 @@ impl Context<'_> {
                     }
                     Some((_, at)) => {
                         diags.push(err(
-                            "L0880",
+                            "L0890",
                             at,
                             "a frame holds 1 to 65_536 bytes".into(),
                             "write its size in bytes: `byte[8]` for a classic CAN frame".into(),
@@ -529,7 +529,7 @@ impl Context<'_> {
                     }
                     None => {
                         diags.push(err(
-                            "L0880",
+                            "L0890",
                             w.name.span,
                             "the frame's size is missing".into(),
                             "write it in brackets: `byte[8]`".into(),
@@ -563,13 +563,13 @@ impl Context<'_> {
                     "a bit encoding starts with its shape (`byte[8]`), its byte order (`LEAST_SIGNIFICANT_FIRST__BYTE_ORDER` or `MOST_SIGNIFICANT_FIRST__BYTE_ORDER`), and its bit numbering (`ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` or `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING`); then each field, `name := bits[...]`".to_string(),
                 )
             };
-            diags.push(err("L0880", w.name.span, msg, help));
+            diags.push(err("L0890", w.name.span, msg, help));
             ok = false;
         }
         let what = format!("the `{}` encoding of `{}`", e.target.text, record.name.text);
         if shape.is_none() && ok {
             diags.push(err(
-                "L0880",
+                "L0890",
                 e.of.span,
                 format!("{what} doesn't say the frame's shape"),
                 "start it with the frame's size in bytes: `byte[8],`".into(),
@@ -578,7 +578,7 @@ impl Context<'_> {
         }
         if order.is_none() {
             diags.push(err(
-                "L0880",
+                "L0890",
                 e.of.span,
                 format!("{what} doesn't say its byte order"),
                 "write `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,` (Intel, little-endian) or `MOST_SIGNIFICANT_FIRST__BYTE_ORDER,` (Motorola, big-endian, network order) after its shape: Lane never assumes one (LN-274)".into(),
@@ -587,7 +587,7 @@ impl Context<'_> {
         }
         if numbering.is_none() {
             diags.push(err(
-                "L0880",
+                "L0890",
                 e.of.span,
                 format!("{what} doesn't say its bit numbering"),
                 "write `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,` (bit 0 is each byte's least significant, as DBC and most datasheets count) or `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,` (as RFC diagrams count) after its byte order (LN-274)".into(),
@@ -602,7 +602,7 @@ impl Context<'_> {
             && BIT_NUMBERINGS.contains(&e.frame[2].name.norm.as_str());
         if ok && !in_order {
             diags.push(err(
-                "L0880",
+                "L0890",
                 e.frame[0].name.span,
                 "the frame's lines are out of order".into(),
                 "a bit encoding's first three lines are its shape (`byte[8]`), its byte order, and its bit numbering, in that order".into(),
@@ -612,7 +612,7 @@ impl Context<'_> {
         if let (Some(last), Some(field)) = (e.frame.last(), e.fields.first()) {
             if before(field.span, last.name.span) && ok {
                 diags.push(err(
-                    "L0880",
+                    "L0890",
                     last.name.span,
                     "the frame's lines come before its fields".into(),
                     "write the shape, the byte order, and the bit numbering first, so every position below is read in a numbering already stated".into(),
@@ -626,7 +626,7 @@ impl Context<'_> {
         Some((shape?, order?.0, numbering?.0))
     }
 
-    /// A line's run of positions (L0881): (start, width), inside a frame
+    /// A line's run of positions (L0891): (start, width), inside a frame
     /// of `total` bits.
     fn run(
         &self,
@@ -649,7 +649,7 @@ impl Context<'_> {
         };
         if width < 1 && start >= 0 && start < total_i {
             diags.push(err(
-                "L0881",
+                "L0891",
                 place.span,
                 "a field's run holds at least one bit".into(),
                 "write its length after `for`: `bits[first + 3 for 12]`".into(),
@@ -664,7 +664,7 @@ impl Context<'_> {
             };
             let last = start.saturating_add(width.max(1)) - 1;
             diags.push(err(
-                "L0881",
+                "L0891",
                 place.span,
                 format!(
                     "{} reaches past the frame: positions {start} to {last}, and a frame of {} bytes has positions 0 to {}",
@@ -679,7 +679,7 @@ impl Context<'_> {
         Some((start as u32, width as u32))
     }
 
-    /// What a field's raw value means (L0882), checking its values against
+    /// What a field's raw value means (L0892), checking its values against
     /// its bits.
     fn kind(
         &self,
@@ -692,7 +692,7 @@ impl Context<'_> {
         let name = &r.name;
         let at = line.place.span;
         let fail = |diags: &mut Vec<Diagnostic>, msg: String, help: String| {
-            diags.push(err("L0882", at, msg, help));
+            diags.push(err("L0892", at, msg, help));
             None
         };
         if !r.dims.is_empty() {
@@ -711,7 +711,7 @@ impl Context<'_> {
             Some(s) if s.norm == TWOS_COMPLEMENT => true,
             Some(s) if s.norm == UNSIGNED => {
                 diags.push(err(
-                    "L0882",
+                    "L0892",
                     s.span,
                     "`UNSIGNED__SIGNEDNESS` is what a line without a signedness means".into(),
                     "drop it: only two's complement is written (LN-277)".into(),
@@ -720,7 +720,7 @@ impl Context<'_> {
             }
             Some(s) => {
                 diags.push(err(
-                    "L0882",
+                    "L0892",
                     s.span,
                     format!("`{}` is not a signedness", s.text),
                     "a signed field is written with `TWOS_COMPLEMENT__SIGNEDNESS` after its place; an unsigned one with nothing".into(),
@@ -733,7 +733,7 @@ impl Context<'_> {
             Some((Some(v), _)) => v,
             Some((None, span)) => {
                 diags.push(err(
-                    "L0882",
+                    "L0892",
                     span,
                     "the offset is too long".into(),
                     "an offset is a whole number of the field's unit".into(),
@@ -760,7 +760,7 @@ impl Context<'_> {
                 return true;
             }
             diags.push(err(
-                "L0882",
+                "L0892",
                 at,
                 format!(
                     "`{}` is {what}, which takes {bits} bit{}, and its run holds {width}",
@@ -912,7 +912,7 @@ impl Context<'_> {
             .get(&(e.target.norm.clone(), choice_norm.to_string()))
         else {
             diags.push(err(
-                "L0883",
+                "L0893",
                 at,
                 format!(
                     "`{}` has no `{}` encoding, which gives each member of the field `{}` its code",
@@ -935,7 +935,7 @@ impl Context<'_> {
         };
         if width > MAX_CHOICE_BITS {
             diags.push(err(
-                "L0882",
+                "L0892",
                 at,
                 format!(
                     "`{}` takes {width} bits, and a choice takes at most {MAX_CHOICE_BITS}",
@@ -984,7 +984,7 @@ impl Context<'_> {
                     .as_ref()
                     .map_or("`null`".to_string(), |m| format!("`{m}`"));
                 diags.push(err(
-                    "L0882",
+                    "L0892",
                     at,
                     format!(
                         "{what}'s code {v} doesn't fit `{}`'s {width} bit{}, which hold 0 to {}",
@@ -1005,7 +1005,7 @@ impl Context<'_> {
         }
         if !nullable && codes.iter().any(|c| c.0.is_none()) {
             diags.push(err(
-                "L0882",
+                "L0892",
                 at,
                 format!(
                     "the `{}` encoding of `{}` has codes that mean `null`, and `{}` isn't nullable",
@@ -1034,7 +1034,7 @@ impl Context<'_> {
                 )
             };
             diags.push(err(
-                "L0882",
+                "L0892",
                 at,
                 format!(
                     "raw value{} {}{more} of `{}` decode{} to no member",
@@ -1097,7 +1097,7 @@ pub fn expand(program: &mut Program) -> Expanded {
                 taken.insert(f.name.norm.clone());
                 if matches!(f.name.norm.as_str(), "encoded" | "decoded") {
                     diags.push(err(
-                        "L0884",
+                        "L0894",
                         f.name.span,
                         format!("`{}` is a built-in name", f.name.text),
                         "`encoded` and `decoded` convert records at a boundary (LN-279); name this procedure otherwise".into(),
@@ -1226,7 +1226,7 @@ impl Rewriter<'_> {
     fn misplaced(&mut self, e: &Expr) {
         self.untouched.push(e.span);
         self.diags.push(err(
-            "L0884",
+            "L0894",
             e.span,
             "`decoded` takes its record's type from where its value goes".into(),
             "make it the whole value of a declaration, an assignment, or a `return`: `constant WHEEL__WHEEL_SPEED := decoded(frame__byte, chassis_can);`".into(),
@@ -1245,7 +1245,7 @@ impl Rewriter<'_> {
                 _ => {
                     self.untouched.push(e.span);
                     self.diags.push(err(
-                        "L0884",
+                        "L0894",
                         b.span,
                         format!("`{what}`'s second argument names a boundary"),
                         format!("write the boundary's name, as its encodings name it: {example}"),
@@ -1256,7 +1256,7 @@ impl Rewriter<'_> {
             _ => {
                 self.untouched.push(e.span);
                 self.diags.push(err(
-                    "L0884",
+                    "L0894",
                     e.span,
                     format!("`{what}` takes {first} and a boundary"),
                     format!("write {example}"),
@@ -1287,7 +1287,7 @@ impl Rewriter<'_> {
                 )
             };
             self.diags.push(err(
-                "L0884",
+                "L0894",
                 boundary.span,
                 format!("no record has an encoding at `{}`", boundary.text),
                 help,
@@ -1320,7 +1320,7 @@ impl Rewriter<'_> {
                     .into_iter()
                     .collect();
                 self.diags.push(err(
-                    "L0884",
+                    "L0894",
                     e.span,
                     format!("{said}, which has no `{boundary}` encoding"),
                     format!(
@@ -1390,7 +1390,7 @@ impl Rewriter<'_> {
                     if names::nullable_base(unit).is_some() {
                         self.untouched.push(e.span);
                         self.diags.push(err(
-                            "L0884",
+                            "L0894",
                             value.span,
                             format!("`{}` may be `null`, which has no frame", n.text),
                             "act on both cases first, `on x { null { ... } not null { ... } }`, and encode a present record".into(),
@@ -1402,7 +1402,7 @@ impl Rewriter<'_> {
                 None => {
                     self.untouched.push(e.span);
                     self.diags.push(err(
-                        "L0884",
+                        "L0894",
                         value.span,
                         "`encoded` reads the record's type from its value's name".into(),
                         "pass a record by its name, a field, a call, or a record literal".into(),
@@ -1434,7 +1434,7 @@ impl Rewriter<'_> {
                 // The writer's mistake, never the program's: said loudly.
                 self.untouched.push(span);
                 self.diags.push(err(
-                    "L0884",
+                    "L0894",
                     span,
                     format!("internal error: the function written for this call doesn't parse: {problems}"),
                     format!("please report it, with the encoding; the text was:\n{text}"),

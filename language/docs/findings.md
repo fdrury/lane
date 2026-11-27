@@ -2307,7 +2307,7 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
 #### LN-207: Bit packing for interface records
-- Status: fixed (a93cb5c): option C built as decided (LN-273 to LN-279); design notes 5.9, L0880 to L0884; what is left is LN-640 to LN-652
+- Status: fixed (a93cb5c): option C built as decided (LN-273 to LN-279); design notes 5.9, L0890 to L0894; what is left is LN-640 to LN-652
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
 - Proposal: [bit-packing.md](proposals/bit-packing.md); decisions LN-273 to LN-279
@@ -2332,7 +2332,7 @@ later for layouts that depend on values (IPv4 options). Recommended:
 (c), with views deferred.
 
 #### LN-274: How byte order and bit numbering are spelled and paired
-- Status: fixed (a93cb5c): byte order and bit numbering are the first lines of every layout (L0880), all four pairs allowed; the meaning of the two mixed pairs is LN-644
+- Status: fixed (a93cb5c): byte order and bit numbering are the first lines of every layout (L0890), all four pairs allowed; the meaning of the two mixed pairs is LN-644
 - Source: [proposal](proposals/bit-packing.md) 4.1, 4.2, 4.4; related LN-207
 - Rules: R27, R93, R96
 
@@ -2360,7 +2360,7 @@ allow a per-field order whose positions count in its own numbering.
 Recommended: (a), and refuse mixed frames until a real one needs them.
 
 #### LN-276: Raw values with no meaning when decoding
-- Status: fixed (a93cb5c): every raw value of every field decodes, checked when compiling (L0882), with `null := 3,` in a choice's encoding; a number's "not available" code is LN-647
+- Status: fixed (a93cb5c): every raw value of every field decodes, checked when compiling (L0892), with `null := 3,` in a choice's encoding; a number's "not available" code is LN-647
 - Source: [proposal](proposals/bit-packing.md) 3.3 (cover check); related LN-207, LN-018
 - Rules: R38, R82, R100
 
@@ -2372,7 +2372,7 @@ outcome naming the field that failed. Also: how a number's "not
 available" code (DBC's 0xFFF) is written on its line. Recommended: (a).
 
 #### LN-277: Signedness, scale and offset of packed fields
-- Status: fixed (a93cb5c): scale through the unit, `offset` for a bias, `TWOS_COMPLEMENT__SIGNEDNESS` after a signed field's place, `UNSIGNED__SIGNEDNESS` never written (L0882)
+- Status: fixed (a93cb5c): scale through the unit, `offset` for a bias, `TWOS_COMPLEMENT__SIGNEDNESS` after a signed field's place, `UNSIGNED__SIGNEDNESS` never written (L0892)
 - Source: [proposal](proposals/bit-packing.md) 3.1, 3.3; related LN-207, LN-070
 - Rules: R25, R27, R101, R103
 
@@ -2386,7 +2386,7 @@ writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
 #### LN-278: Reserved and fixed bits
-- Status: fixed (a93cb5c): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0881); the word still goes to the keyword review (`unused`, `unassigned`)
+- Status: fixed (a93cb5c): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0891); the word still goes to the keyword review (`unused`, `unassigned`)
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100
 
@@ -2398,7 +2398,7 @@ separate form for must-be-zero bits that `decoded` checks. Also: SVD's
 "preserve when written" for registers. Recommended: (a).
 
 #### LN-279: The conversion built-ins, the frame's shape, and arrays
-- Status: fixed (a93cb5c): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use, the shape on the first line (L0884); array fields are LN-646, and a choice's codes shared between boundaries LN-652
+- Status: fixed (a93cb5c): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use, the shape on the first line (L0894); array fields are LN-646, and a choice's codes shared between boundaries LN-652
 - Source: [proposal](proposals/bit-packing.md) 3.4, 3.5; related LN-207, LN-301, LN-035
 - Rules: R16, R56, R80, R122
 
@@ -2492,7 +2492,7 @@ Recommended: (a), unless a real format needs (b).
 The proposal's register example is `encoding timer_register of
 Timer_Control { bits32, ... }`: `encoded` gives a `bits32` and
 `decoded` takes one. Only frames of bytes (`byte[N]`) are built, and
-`bits32` as a shape is L0880 with the fix `byte[4]`. Open: whether a
+`bits32` as a shape is L0890 with the fix `byte[4]`. Open: whether a
 word's positions count from its least significant bit whatever the byte
 order (the register reading), and how a register declaration binds an
 address to the encoding (LN-035).
@@ -2504,7 +2504,7 @@ address to the encoding (LN-035).
 
 LN-279's option (a) splits an array field evenly over its run, in the
 order of its named dimensions (four wheel speeds of 12 bits in 48).
-Not built: an array field is L0882.
+Not built: an array field is L0892.
 
 #### LN-647: A number's "not available" code, fixed-point numbers, and readings in bits
 - Status: decision needed
@@ -2514,7 +2514,7 @@ Not built: an array field is L0882.
 DBC signals often reserve their top code for "not available" (0xFFF in
 12 bits). A nullable choice field has `null := 3,` in its choice's
 encoding, but a whole number has no place to say which raw value means
-`null`, so nullable numbers (`_ni`) can't be placed (L0882), and a
+`null`, so nullable numbers (`_ni`) can't be placed (L0892), and a
 number's range must cover every raw value exactly. Options: (a) a word
 on the field's line, `speed__x_ni := bits[first + 3 for 12] null
 4_095,`; (b) every raw value outside the declared range decodes to
@@ -2540,7 +2540,7 @@ them is cheap; it waits for a use in code.
 - Source: track C build; related LN-459
 - Rules: R22, R86
 
-A whole-number field takes at most 62 bits (L0882), so the powers of
+A whole-number field takes at most 62 bits (L0892), so the powers of
 two that pick its bytes apart stay inside 64-bit whole numbers. CAN
 allows 64-bit signals; they need unsigned or wide arithmetic (LN-459),
 or a `bits64` field (refused for now: `to_count` of a `bits64` may not
@@ -2552,7 +2552,7 @@ fit).
 - Rules: R1, R37; related LN-279
 
 `decoded` takes its record's type from where its value goes, so it is
-written only where a name says that type (L0884). A record literal's
+written only where a name says that type (L0894). A record literal's
 field (`Gateway { wheel__wheel_speed := decoded(...), }`) and an
 argument also name it, and could be allowed; so could a type written at
 the call, which LN-279 rejected for naming the boundary only.
