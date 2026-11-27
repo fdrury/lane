@@ -666,6 +666,9 @@ pub struct Gen {
     end_with: Option<Vec<S>>,
     /// Intervals from declared ranges only, with no narrowing.
     wide: bool,
+    /// The record with a bit encoding at `wire` (LN-207), if the program
+    /// has one: `encoded` and `decoded` round-trip its values.
+    wire: Option<usize>,
 }
 
 const RANGES: &[(i128, i128, u64)] = &[
@@ -783,6 +786,7 @@ impl Gen {
             last_falls: true,
             end_with: None,
             wide: false,
+            wire: None,
         }
     }
 
@@ -1810,6 +1814,9 @@ impl Gen {
 
     fn write_stmt(&mut self) -> S {
         let id = self.id();
+        if let Some(e) = self.wire_byte() {
+            return S::Write { id, value: e };
+        }
         if self.rng.chance(45) {
             let (e, _) = self.int_expr(2);
             return S::Write { id, value: e };
@@ -2145,7 +2152,10 @@ impl Gen {
             81..=85 if !self.recs.is_empty() => {
                 let ri = self.rng.below(self.recs.len() as u64) as usize;
                 let name = format!("r{n}__{}", self.recs[ri].unit);
-                let init = self.record_value(ri)?;
+                let init = match self.wire_round_trip(ri) {
+                    Some(init) => init,
+                    None => self.record_value(ri)?,
+                };
                 self.add_var(name.clone(), Ty::Rec(ri), true);
                 S::Decl {
                     id,
@@ -3054,9 +3064,169 @@ impl Gen {
         out
     }
 
+    /// Sometimes, a record with a bit encoding at `wire` (LN-207): flags
+    /// and whole numbers of 1 to 20 bits, unsigned or in two's complement,
+    /// some with an offset, at random places with reserved gaps, in a
+    /// random byte order and bit numbering (all four pairs). Its own random
+    /// numbers, so a program without one is the one this seed always gave.
+    fn wire_recipe(&mut self, seed: u64) -> String {
+        let mut rng = Rng::new(seed ^ 0x0B17_5EED_0B17_5EED);
+        if !rng.chance(40) {
+            return String::new();
+        }
+        let order = *rng.pick(&[
+            "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER",
+            "MOST_SIGNIFICANT_FIRST__BYTE_ORDER",
+        ]);
+        let numbering = *rng.pick(&[
+            "ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING",
+            "ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING",
+        ]);
+        let at = |p: u64| {
+            if p == 0 {
+                "first".to_string()
+            } else {
+                format!("first + {p}")
+            }
+        };
+        let mut fields: Vec<(String, Ty)> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
+        let mut pos: u64 = 0;
+        for k in 0..1 + rng.below(4) {
+            if rng.chance(30) {
+                let gap = 1 + rng.below(5);
+                lines.push(format!("    reserved := bits[{} for {gap}],", at(pos)));
+                pos += gap;
+            }
+            if rng.chance(25) {
+                let name = format!("wf{k}__flag");
+                lines.push(format!("    {name} := bits[{}],", at(pos)));
+                fields.push((name, Ty::Flag));
+                pos += 1;
+                continue;
+            }
+            let w = 1 + rng.below(20) as u32;
+            let signed = rng.chance(40);
+            let offset = if rng.chance(25) { rng.between(-5, 5) } else { 0 };
+            let (lo, hi) = if signed {
+                (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+            } else {
+                (0, (1i128 << w) - 1)
+            };
+            let name = format!("wf{k}__count_i");
+            let mut line = format!("    {name} := bits[{} for {w}]", at(pos));
+            if signed {
+                line.push_str(" TWOS_COMPLEMENT__SIGNEDNESS");
+            }
+            if offset != 0 {
+                let _ = write!(line, " offset {offset}");
+            }
+            line.push(',');
+            lines.push(line);
+            fields.push((name, Ty::Int((lo + offset, hi + offset))));
+            pos += w as u64;
+        }
+        let bytes = pos.div_ceil(8) + rng.below(2);
+        if bytes * 8 > pos {
+            lines.push(format!("    reserved := bits[{} for all],", at(pos)));
+        }
+        let mut out = String::from("record Frame_Data {\n");
+        for (f, t) in &fields {
+            match t {
+                Ty::Int(rg) => {
+                    let _ = writeln!(out, "    {f}{};", int_range_text(*rg));
+                }
+                _ => {
+                    let _ = writeln!(out, "    {f};");
+                }
+            }
+        }
+        let _ = writeln!(
+            out,
+            "}}\n\nencoding wire of Frame_Data {{\n    byte[{bytes}],\n    {order},\n    {numbering},"
+        );
+        for l in &lines {
+            let _ = writeln!(out, "{l}");
+        }
+        out.push_str("}\n\n");
+        self.wire = Some(self.recs.len());
+        self.recs.push(RecDef {
+            name: "Frame_Data".to_string(),
+            unit: "frame_data".to_string(),
+            fields,
+        });
+        out
+    }
+
+    /// A value of the `wire` record to encode: a variable of it, or a
+    /// record literal (one field per line).
+    fn wire_value(&mut self, ri: usize) -> Option<E> {
+        let same: Vec<String> = self
+            .vars()
+            .filter(|(_, _, v)| v.ty == Ty::Rec(ri))
+            .map(|(_, _, v)| v.name.clone())
+            .collect();
+        if !same.is_empty() && self.rng.chance(60) {
+            return Some(E::raw(self.rng.pick(&same).clone()));
+        }
+        let Some(Init::Rec(name, fields)) = self.record_value(ri) else {
+            return None;
+        };
+        let mut text = format!("{name} {{\n");
+        for (f, e) in fields {
+            let _ = writeln!(text, "            {f} := {},", e.render());
+        }
+        text.push_str("        }");
+        Some(E::raw(text))
+    }
+
+    /// A value of the `wire` record, sent through its encoding and back:
+    /// `decoded(encoded(r__frame_data, wire), wire)`.
+    fn wire_round_trip(&mut self, ri: usize) -> Option<Init> {
+        if self.wire != Some(ri) || !self.rng.chance(70) {
+            return None;
+        }
+        let from = self.wire_value(ri)?;
+        Some(Init::E(E::Call(
+            "decoded".into(),
+            vec![
+                E::Call("encoded".into(), vec![from, E::raw("wire")]),
+                E::raw("wire"),
+            ],
+        )))
+    }
+
+    /// A byte of a `wire` record's frame, written: `to_count(encoded(r,
+    /// wire)[first])` or `[last]`.
+    fn wire_byte(&mut self) -> Option<E> {
+        let ri = self.wire?;
+        if !self.rng.chance(25) {
+            return None;
+        }
+        let from = self.wire_value(ri)?;
+        let pos = if self.rng.chance(50) {
+            Pos::First(None)
+        } else {
+            Pos::Last(None)
+        };
+        let frame = E::Call("encoded".into(), vec![from, E::raw("wire")]);
+        Some(E::Call(
+            "to_count".into(),
+            vec![E::Index(
+                Box::new(frame),
+                vec![Ix {
+                    dim: None,
+                    pos,
+                    len: None,
+                }],
+            )],
+        ))
+    }
+
     pub fn program(seed: u64) -> Prog {
         let mut g = Gen::new(seed);
-        let recipe = g.recipe();
+        let mut recipe = g.recipe();
+        recipe.push_str(&g.wire_recipe(seed));
         let mut routines = Vec::new();
         for _ in 0..g.rng.below(4) {
             routines.push(g.routine(Kind::Function, false));

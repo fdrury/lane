@@ -373,6 +373,33 @@ fn the_generator_is_deterministic() {
     assert_ne!(Gen::program(1).render(), Gen::program(2).render());
 }
 
+/// Some programs have a record with a bit encoding (LN-207), and send its
+/// values through `encoded` and `decoded`, in all four byte orders and
+/// numberings.
+#[test]
+fn the_generator_writes_bit_encodings() {
+    let progs: Vec<Prog> = (0..200).map(Gen::program).collect();
+    let with = |text: &str| {
+        progs
+            .iter()
+            .filter(|p| p.render().contains(text) || p.recipe.contains(text))
+            .count()
+    };
+    assert!(with("decoded(encoded(") >= 5, "{}", with("decoded(encoded("));
+    assert!(with("to_count(encoded(") >= 5, "{}", with("to_count(encoded("));
+    for pair in [
+        "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST",
+        "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_MOST",
+        "MOST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST",
+        "MOST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_MOST",
+        "TWOS_COMPLEMENT__SIGNEDNESS",
+        " offset ",
+        "reserved := ",
+    ] {
+        assert!(with(pair) >= 3, "{pair}: {}", with(pair));
+    }
+}
+
 /// The reducer keeps what the predicate needs and drops the rest.
 #[test]
 fn the_reducer_shrinks_a_program() {
