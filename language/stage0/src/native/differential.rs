@@ -3048,7 +3048,13 @@ fn aoc_day(day: &str, entry: &str, input: &str, stdout: &str) {
         .join(format!("day{day}.lane"));
     let name = format!("day{day}_{entry}_disk");
     let file = format!("input_day{day}.txt");
-    on_disk(&path, &name, &[(file.as_str(), input.as_bytes())], entry, stdout);
+    on_disk(
+        &path,
+        &name,
+        &[(file.as_str(), input.as_bytes())],
+        entry,
+        stdout,
+    );
 }
 
 /// Run the program at `path` as it is on disk, loaded with its project
