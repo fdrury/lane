@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-60 words. All are reserved everywhere, in any case (R93). The lexer
+61 words. All are reserved everywhere, in any case (R93). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -57,6 +57,7 @@ or **MANY**.
 | `for` **TWO now, three today** | The for-each head `start c for x in a`. A view's length `[i for n]` (to go, LN-010). A proof quantifier `for all` (decided, LN-551). See K14. |
 | `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A view's length `[6 for all]` (to go, LN-010). A proof quantifier `for all`. See K13. |
 | `on` **TWO** | The branch head `start c on value { ... }`. Also a bakery key (`on: samples`). See K16. |
+| `narrow` | Checked narrowing, `start c on narrow(raw to dest) { ... }` (LN-547). |
 | `is` **MANY** | Null test `x is null`. Dimension mapping `x is row`. A unit's definition. A type's definition. An encoding member `NAME is 0`. A bit field `0 is bits[...]`. See K15. |
 | `of` **TWO** | `reading of kelvin` and `encoding x of Type`. See K5. |
 | `to` | One meaning today: `range 0 to 9`. Goes when ranges are written `a .. b` (LN-010). See K9. |
@@ -171,7 +172,7 @@ this review.
 
 - Source words: 7 still to add (`channel`, `shared`, `device`,
   `package`, `command`, `positional`, `option`);
-  `reserved`, `decreases`, `invariant`, `derives`, `from`, `recursion`,
+  `unused` (K1), `decreases`, `invariant`, `derives`, `from`, `recursion`,
   and `narrow` are built, and `into` is not needed (K9).
 - Bakery-only words: about 42.
 - Helper names: 7.

@@ -262,7 +262,7 @@ need a stride.
 results instead of sentinels.
 
 #### LN-012: A bound on restarting contexts
-- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built (33bffa6, d96616b): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); it is required on loops not bounded by construction (L0955, LN-606), and proved when it is a sum of stepped variables; a proven build refuses one not proved (L0917)
+- Status: decided (owner, 2026-11-25): the bound is written `-- decreases …;`; required in proven builds, a warning in development builds. Built (33bffa6, c42cf8b): the line is read, checked (a whole number, first in a loop's one block), and run by a development build (at least 0 as each pass starts, smaller at each `restart`, L1024); it is required on loops not bounded by construction (L0955, LN-606), and proved when it is a sum of stepped variables; a proven build refuses one not proved (L0917)
 - Source: notes OQ 20, R77 status; AoC 2016 finding 22; safety risk 8; certification D7
 - Rules: R7, R77
 
@@ -3126,7 +3126,7 @@ predicates already: a set is sorted by construction (R88), a range
 bounds, a choice enumerates.
 
 #### LN-547: How checked narrowing is written
-- Status: fixed (d96616b): `start context_x on narrow(raw to dest) { FITS__NARROWED ... TOO_LOW__NARROWED, TOO_HIGH__NARROWED ... }` becomes the compares and the store it stands for on every engine, the store with no check (`narrow.rs`, L0950 to L0954, notes 5.2a); `INVALID__NARROWED` is LN-800, converting units LN-801, the listing's mark LN-808. Decided by the owner, 2026-11-27: (a) with `to` (K9), range from the destination's declaration
+- Status: fixed (c42cf8b): `start context_x on narrow(raw to dest) { FITS__NARROWED ... TOO_LOW__NARROWED, TOO_HIGH__NARROWED ... }` becomes the compares and the store it stands for on every engine, the store with no check (`narrow.rs`, L0950 to L0954, notes 5.2a); `INVALID__NARROWED` is LN-800, converting units LN-801, the listing's mark LN-808. Decided by the owner, 2026-11-27: (a) with `to` (K9), range from the destination's declaration
 - Source: [proposal](proposals/prover.md) 4.8; related LN-017, LN-018
 - Rules: R38, R81, R100, R112
 
@@ -3148,7 +3148,7 @@ for-each and `if loop_x.restarts() < N` show their bound). Recommended:
 (b), with the listing showing every loop's derived bound.
 
 #### LN-549: Loop invariants
-- Status: decided (owner, 2026-11-26): (a) loop invariants inferred; written only where the prover asks. Built in part (d96616b): the bound of a running sum or counter with a declared range is inferred from its stores and the passes around them, and the listing and `--proven` ask for an invariant where that fails; a written one is a fact where its block starts; proving written ones is LN-807
+- Status: decided (owner, 2026-11-26): (a) loop invariants inferred; written only where the prover asks. Built in part (c42cf8b): the bound of a running sum or counter with a declared range is inferred from its stores and the passes around them, and the listing and `--proven` ask for an invariant where that fails; a written one is a fact where its block starts; proving written ones is LN-807
 - Source: [proposal](proposals/prover.md) 4.4
 - Rules: R7
 
@@ -3198,7 +3198,7 @@ relations first, certificates later. Recommended: (a). Phases 1 to 3:
 about 60 to 95 agent hours and 150 to 235 million tokens.
 
 #### LN-600: An `-- ensures` isn't assumed after its call
-- Status: fixed (d96616b): after `x := f(args)`, each `-- ensures` that compares `f`'s result with an expression of its parameters is a relation of `x` and the arguments (notes 5.2a); `common.parsing`'s `line_length` ensures its result is at most the text's length
+- Status: fixed (c42cf8b): after `x := f(args)`, each `-- ensures` that compares `f`'s result with an expression of its parameters is a relation of `x` and the arguments (notes 5.2a); `common.parsing`'s `line_length` ensures its result is at most the text's length
 - Source: prover phase 1, 2026-11-27; [proposal](proposals/prover.md) 1.2
 - Rules: R110, R115; related LN-283
 
@@ -3211,7 +3211,7 @@ each `-- ensures` that compares the result with an expression of the
 arguments.
 
 #### LN-601: A call whose precondition isn't shown, in a development build
-- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build. Measured after phase 2 (d96616b): 34 of 82 calls shown, 48 not, too many for the error, so R115's split stays; the 48 are LN-803
+- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build. Measured after phase 2 (c42cf8b): 34 of 82 calls shown, 48 not, too many for the error, so R115's split stays; the 48 are LN-803
 - Source: prover phase 1, 2026-11-27
 - Rules: R100, R115; related LN-206
 
@@ -3276,7 +3276,7 @@ list an input the reviewer would not expect. Proposed: control
 dependence by post-dominators on the IR, with the certificates' flow.
 
 #### LN-606: `-- decreases` not yet required where loops aren't bounded
-- Status: fixed (d96616b): a loop of one block that restarts with no bound the ranges find and no measure is a warning in a development build and an error in a proven one (L0955); a measure that is a sum of stepped variables is proved, with its pass bound; the 171 loops of the corpus that need one are LN-804
+- Status: fixed (c42cf8b): a loop of one block that restarts with no bound the ranges find and no measure is a warning in a development build and an error in a proven one (L0955); a measure that is a sum of stepped variables is proved, with its pass bound; the 171 loops of the corpus that need one are LN-804
 - Source: prover phase 1, 2026-11-27
 - Rules: R77; related LN-012, LN-548
 
