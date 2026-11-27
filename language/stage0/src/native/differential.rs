@@ -3252,6 +3252,11 @@ fn showcase_programs_print_their_expected_output() {
         "project_euler",
         "project_euler__project_euler_status",
     );
+    showcase(
+        "rosetta-code",
+        "rosetta_code",
+        "rosetta_code__rosetta_code_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
