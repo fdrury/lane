@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-55 words. All are reserved everywhere, in any case (R93). The lexer
+60 words. All are reserved everywhere, in any case (R93). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -74,7 +74,10 @@ or **MANY**.
 | `restart` | Goes round a named context again. |
 | `if`, `else` | Conditions, as a context head or an arm. |
 | `compare` | Reserved for the three-way comparison (LN-008). Not built. |
-| `requires`, `ensures` | Contract lines. |
+| `requires`, `ensures` | Proof lines after a signature: `-- requires c;`, `-- ensures c;` (LN-206). |
+| `decreases`, `invariant` | Proof lines: a loop's measure and invariant, first in its block; `invariant` also a variable's predicate after its declaration (LN-012, LN-546). |
+| `recursion` | Proof line: `-- recursion <= N;` (LN-550); refused while R5 stands. |
+| `derives`, `from` | Proof line: `-- derives x from (a, b);` (LN-543). |
 
 ### Operators and values
 
@@ -128,10 +131,12 @@ this review.
 
 ### Prover (proposal section 4.11)
 
-- `decreases` (decided, LN-012; spelling K3), `invariant` (decided,
-  LN-546), `derives` (decided, LN-543; replaces `depends`), `from` (new,
-  needed by `derives x from (a, b)`), `recursion` (decided, LN-550),
-  `narrow` (decided, LN-547), `into` (decided, LN-547; K9).
+- Now reserved (prover phase 1, in section 1): `decreases` (LN-012;
+  spelling K3), `invariant` (LN-546), `derives` (LN-543; replaces
+  `depends`), `from` (needed by `derives x from (a, b)`), `recursion`
+  (LN-550).
+- Still to come: `narrow` (decided, LN-547), `into` (decided, LN-547;
+  K9).
 - Reused: `on`, `for`, `all` (LN-551: `for all k in a .. b: c`).
 - Dropped: `depends`, `global`, `assume`.
 

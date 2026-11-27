@@ -303,7 +303,7 @@ Proposed: an effect class for reads of files, registers and the like,
 and user effect functions callable only from procedures.
 
 #### LN-016: Frame contracts (`global`, `depends`)
-- Status: decided (owner, 2026-11-26): start the prover, with flow contracts, written `-- derives x from (a, b);` (LN-543); no `global` (LN-545). Built (a9abbbc): every routine's flow is derived, written lines are checked, `lane flow` prints it
+- Status: decided (owner, 2026-11-26): start the prover, with flow contracts, written `-- derives x from (a, b);` (LN-543); no `global` (LN-545). Built (4484a62): every routine's flow is derived, written lines are checked, `lane flow` prints it
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19
 - Rules: R53
 - Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
@@ -2055,7 +2055,7 @@ Concurrency, real-time and calibration are only proposed; bit packing is deferre
 Appel ch. 5, Aho et al. ch. 5-6: semantic analysis should produce one attributed tree. Stage 0 decides types in the checker (some left `Plain`), in `scalars.rs` (by running VM arithmetic on samples), in native code generation (from initializers), and in the VM at run time, so the back end rejects programs the checker accepted (L0701). Recommendation: written typing rules, a type and resolved symbol on every node, and a back end that accepts every checked program.
 
 #### LN-321: Check removal rests on an unverified interval analysis
-- Status: open in part: the domain and transfer functions are written (notes 5.2a); the audit runs every left-out check; a certificate per build and an interim checker that shares no analysis with `ranges.rs` are built (a9abbbc, `lane proof`; it re-verifies 708 of 2,374 Advent of Code obligations, LN-602). The owner chose to qualify the prover itself (LN-541)
+- Status: open in part: the domain and transfer functions are written (notes 5.2a); the audit runs every left-out check; a certificate per build and an interim checker that shares no analysis with `ranges.rs` are built (4484a62, `lane proof`; it re-verifies 708 of 2,374 Advent of Code obligations, LN-602). The owner chose to qualify the prover itself (LN-541)
 - Source: compiler-construction review (literature), 2026-11-20
 - Rules: R100, R110, R115; related LN-145
 
@@ -2298,7 +2298,7 @@ VM fields are looked up by name on every access, and a header comment wrongly sa
 Lane has no recursion, no unbounded allocation and nothing wider than 64 bits. Proposal: index-based AST arena, interned names, explicit work stacks with depth limits, no `Rc`/closures/`dyn`; redesign `ranges.rs` (`INF = 1<<100`) and `units.rs` (`Ratio` in i128) as saturating 64-bit bounds with an explicit unbounded flag. Retire the tree-walker or make it an independent specification interpreter.
 
 #### LN-206: Formal-methods lines set apart from code
-- Status: fixed (785e2ff, a9abbbc): proof lines start with `-- ` first on a line and end at `;`, each line they go on to starting with `-- ` too; `-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, `-- recursion <= N;`, and `-- derives x from (a, b);` are lexed, parsed, and checked by every pass, and a development build runs them on the VM and natively (design notes 12.1; grammar.md 4.2, 4.3). Decided by the owner, 2026-11-21
+- Status: fixed (cad1e0c, 4484a62): proof lines start with `-- ` first on a line and end at `;`, each line they go on to starting with `-- ` too; `-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, `-- recursion <= N;`, and `-- derives x from (a, b);` are lexed, parsed, and checked by every pass, and a development build runs them on the VM and natively (design notes 12.1; grammar.md 4.2, 4.3). Decided by the owner, 2026-11-21
 - Source: owner, 2026-11-20; related LN-311
 - Rules: R13
 
@@ -3053,7 +3053,7 @@ only as a source of hints that count once Lane turns them into
 certificates.
 
 #### LN-541: Proof certificates and the independent checker
-- Status: decided (owner, 2026-11-26): (c) qualify the prover itself; a separate checker may be used temporarily to get moving. The interim checker is built (a9abbbc, `lane proof`, notes 5.2a), and documented as interim
+- Status: decided (owner, 2026-11-26): (c) qualify the prover itself; a separate checker may be used temporarily to get moving. The interim checker is built (4484a62, `lane proof`, notes 5.2a), and documented as interim
 - Source: [proposal](proposals/prover.md) 5; related LN-321, LN-151
 - Rules: R110, R115
 
@@ -3065,7 +3065,7 @@ only the arithmetic; (c) no checker, qualify the prover. Recommended:
 qualifying, TQL-5, or TQL-4 if proof replaces tests.
 
 #### LN-542: What the prover may change in the code
-- Status: decided (owner, 2026-11-26): (a) relational domains are fixed rules applied in every build; the decision procedure only accepts or rejects; a proven build emits no checks. Built in part (a9abbbc): a proven build has no code for proof lines, the one way it differs from a development build (notes 13.1)
+- Status: decided (owner, 2026-11-26): (a) relational domains are fixed rules applied in every build; the decision procedure only accepts or rejects; a proven build emits no checks. Built in part (4484a62): a proven build has no code for proof lines, the one way it differs from a development build (notes 13.1)
 - Source: [proposal](proposals/prover.md) 3.6; related LN-019, LN-145
 - Rules: R100, R110, R115
 
@@ -3475,7 +3475,7 @@ named values in recipes.
 letter. Proposed: refuse a name with no type (R2).
 
 #### LN-080: The prover isn't built
-- Status: open; phase 1 of the [prover plan](proposals/prover.md) is built (785e2ff, a9abbbc): proof lines, contracts shown at calls by the intervals, flow contracts, proven builds that refuse unproved proof lines, and certificates
+- Status: open; phase 1 of the [prover plan](proposals/prover.md) is built (cad1e0c, 4484a62): proof lines, contracts shown at calls by the intervals, flow contracts, proven builds that refuse unproved proof lines, and certificates
 - Source: notes 13.7, 12.1; review 11-18 #3; certification D3
 - Rules: R22, R100
 - Proposal: [prover.md](proposals/prover.md); decisions LN-540 to LN-553
