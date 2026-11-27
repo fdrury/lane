@@ -1052,7 +1052,7 @@ execution time) and channels, with computed priorities, no blocking, and
 WCET and response times reported by `lane timing`.
 
 #### LN-500: How a task is written
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) a task is a step: one procedure taking the old state and returning the new, called once per release
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.2; related LN-072, LN-012
 - Rules: R37, R45, R53
 
@@ -1064,7 +1064,7 @@ never-ending loop to bound (LN-012), nothing in user code waits, WCET is
 one call, and tests call it directly. It changes R53's wording.
 
 #### LN-501: Where tasks are declared
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) tasks are declared in the bakery, in key:value blocks
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.3; related LN-249
 - Rules: R34, R45, R48
 
@@ -1075,7 +1075,7 @@ wiring are integration choices, as in AUTOSAR and ARINC 653, and it adds
 no keyword to code. To fold into the bakery redesign (LN-249).
 
 #### LN-502: How tasks share data
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) shared values and channels; no protected objects
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.4; related LN-072
 - Rules: R37, R53
 
@@ -1087,7 +1087,7 @@ copy, so blocking is tiny and deadlock impossible; several writers send
 to the owner instead. (b) can be added later.
 
 #### LN-503: When a shared value is seen
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) logical execution time for shared values; channels deliver at once
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.5
 - Rules: R53, R110
 
@@ -1121,7 +1121,7 @@ with the same step code under both. One core first; then multicore with
 each task on a fixed core and no locks between cores. Recommended: (c).
 
 #### LN-506: Priorities
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) priorities computed from deadlines, printed by `lane timing`
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R34
 
@@ -1133,7 +1133,7 @@ periods, one less number to get wrong, and still printed for review.
 Ceilings are computed from the wiring in every option.
 
 #### LN-507: Interrupts
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) every interrupt handler is a step declared in the bakery
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.7; related LN-035, LN-071
 - Rules: R53, R62
 
@@ -1144,7 +1144,7 @@ the runtime (AUTOSAR category 1) that only touch registers. Recommended:
 (a): one kind of handler, always analysed.
 
 #### LN-508: A job that overruns its budget
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) an overrunning job is stopped, its old state kept, and a health step told
 - Source: [proposal](proposals/concurrency-and-timing.md) 4.4
 - Rules: R38, R53
 
@@ -1155,7 +1155,7 @@ other tasks keep their deadlines, every invariant still holds, and the
 health step can still choose (c).
 
 #### LN-509: What time a step reads
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) `release_time()` and `clock_time()`; clock readers listed in the coupling report
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.8
 - Rules: R96, R101
 
@@ -1176,7 +1176,7 @@ WCET reported by `lane timing`; (b) also a proof line on a function,
 (a) now; (b) later, for libraries.
 
 #### LN-511: The runtime
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (c) Lane's own kernel first, AUTOSAR Classic as a later target
 - Source: [proposal](proposals/concurrency-and-timing.md) 7
 - Rules: R15, R52
 
