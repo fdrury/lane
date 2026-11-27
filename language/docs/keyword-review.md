@@ -380,7 +380,7 @@ name every engineer expects.
 
 ### K11. Words reserved only in one place (LN-512, LN-248)
 
-**Answer:** open: owner asked for arguments from other safety languages.
+**Answer:** decided (owner, 2026-11-27): (b). Words are reserved everywhere in their own kind of file: bakery words in the bakery, proof words after `-- `, command words inside `command`; source words everywhere (precedent: SPARK aspect names, Frama-C ACSL annotations).
 
 R93 says every keyword is reserved everywhere. Bakery words (`core`,
 `clock`, `step`, `budget`), proof-line words (`invariant`, `decreases`,

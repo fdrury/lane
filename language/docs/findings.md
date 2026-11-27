@@ -3206,7 +3206,7 @@ each `-- ensures` that compares the result with an expression of the
 arguments.
 
 #### LN-601: A call whose precondition isn't shown, in a development build
-- Status: decision needed
+- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build
 - Source: prover phase 1, 2026-11-27
 - Rules: R100, R115; related LN-206
 
