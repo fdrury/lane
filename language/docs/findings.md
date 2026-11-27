@@ -61,7 +61,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **157** | **43** | **129** | **110** | **7** | **446** |
+| **Total** | | **160** | **48** | **126** | **113** | **7** | **454** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -220,7 +220,7 @@ than one role, against R27. `out` is still a lexer keyword. `not a and b`
 relies on an order nobody wrote.
 
 #### LN-008: `compare`'s syntax is open, and it isn't built
-- Status: decided (owner, 2026-11-25): `compare` is a third head beside `if`, `for` and `on`
+- Status: fixed (7274102, 86689ad): `start context_x on compare(a, b) { above { ... } overlap { ... } below { ... } } end context_x`, on two whole numbers or two floats, each arm once (L0880), on every engine and natively; error bands wait for declared accuracies (R12, LN-001)
 - Source: notes R20 status, OQ 6, 13.7; learnability (two dispatch shapes, simplification 6); showcase pack 1
 - Rules: R17, R20, R81
 
@@ -392,7 +392,7 @@ storage class, never folded, proved over its whole declared range, with
 A2L generated from recipes.
 
 #### LN-025: Floating-point rules
-- Status: decided (owner, 2026-11-26): an opt-in float profile: binary32 and binary64, no infinity, comparisons only through `compare`
+- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1). Open parts: LN-620 to LN-627
 - Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
 - Rules: R59, R60
 
@@ -1399,7 +1399,7 @@ procedure-only, as the newer file built-ins already are (L0622); later,
 SPARK-style `depends` contracts for hardware registers.
 
 #### LN-202: Floating point without NaN or infinity
-- Status: decided in part (owner, 2026-11-20): no NaN; one fixed rounding mode (nearest, ties to even); no fused multiply-add; no flushing tiny values to zero; float to whole only through the five rounding methods. Open: infinity
+- Status: fixed (7274102, 86689ad): no NaN and no infinity (LN-025, LN-251), each checked at run time as whole numbers are (L1002, L1009); nearest even; no fused multiply-add; no flush to zero; float to whole only through the five rounding methods. Proving the checks absent is LN-623
 - Source: owner, 2026-11-20; related LN-025
 - Rules: R59
 
@@ -3040,6 +3040,122 @@ in Silq. Lane's static sizes and bounded loops already fit fixed
 circuits. The prover would cover only the classical parts; claims about
 probabilities are out of its scope. Gates run backwards would want an
 inverse form (Q#'s `Adjoint`).
+
+#### LN-620: binary32 has no spelling
+- Status: decision needed
+- Source: float profile build (track B), 2026-11-27; related LN-025
+- Rules: R59, R70
+
+The float profile has binary64 and binary32 (LN-025), but a number's
+name ends in one representation letter (R70), and `_f` is the only one
+for floats, so a name can't say which format it holds. Stage 0 builds
+binary64 only. Example: a Cortex-M4 has a single-precision unit only, so
+`voltage__volts_f` there would want binary32. Options: (a) declare the
+width once per unit in a recipe (`unit volts float 32;`), names staying
+`_f`, as Ada declares precision on a type (`type Volts is digits 6`) and
+MISRA C names it in a typedef (`float32_t`); (b) a second letter, `_s`
+for single; (c) a width after the letter (`_f32`, as Rust's `f32`),
+which breaks the one-letter rule. Recommended: (a): one place to change
+when moving to another core, and the name stays readable.
+
+#### LN-621: Float literals have no exponent
+- Status: decision needed
+- Source: float profile build (track B), 2026-11-27; related R60, R105
+- Rules: R60, R105
+
+`1.0e300f` can't be written, so 10^300 takes 301 digits and the
+smallest subnormal over 1000. Options: (a) an exponent after the
+fraction, `6.022e23f` (C, Rust, Fortran's `6.022e23`, Ada's
+`6.022E+23`), the digits grouped as R105 says; (b) none: such constants
+are computed by arithmetic from shorter ones. Recommended: (a), with the
+exponent's sign always written (`1.0e+300f`) so a lost `-` shows.
+
+#### LN-622: Converting a float between units
+- Status: decision needed
+- Source: float profile build (track B), 2026-11-27; related R25
+- Rules: R25, R59
+
+A whole number stored at another scale of its unit converts exactly or
+names its rounding (R25). A float conversion always rounds, once, to
+nearest even, so stage 0 refuses it (L0882): `f__feet_f :=
+d__metres_f;` is an error. Options: (a) implicit, rounded to nearest
+even (the one float rounding), listed by `lane units`; (b) written,
+`d__metres_f.converted()`, so each rounding shows; (c) keep refusing.
+Ada converts only through written functions; Rust and C have no units;
+Fortran's units libraries multiply implicitly. Recommended: (a), since
+there is only one way it can round, and `lane units` already lists every
+conversion for review.
+
+#### LN-623: Floats have no range, and their checks aren't proved
+- Status: open
+- Source: float profile build (track B), 2026-11-27; related LN-025, LN-553
+- Rules: R22, R115, R116
+
+A float takes no `range` (L0721), so the ranges prove nothing about it,
+and every float division keeps its zero check and every operation its
+overflow check, on every engine (`native/codegen/floats.rs` never leaves
+one out). LN-025 asks for them to be proved absent as whole numbers'
+are. Wanted: a range on a float (`range -1000.0f to 1000.0f`), interval
+arithmetic with outward rounding in the ranges (as SPARK's float proofs
+and Frama-C's do), and the prover's float phase (LN-553 phase 4).
+
+#### LN-624: A float literal that isn't exact in binary
+- Status: decision needed
+- Source: float profile build (track B), 2026-11-27; related R25, R60
+- Rules: R25, R60
+
+`0.1f` is accepted and names 0.1000000000000000055511151231257827...,
+the nearest binary64 value, as in C, Rust, Ada and Fortran. R25 makes
+every other rounding visible. Options: (a) accept it, as now; (b) a
+warning on a literal that isn't exact, silenced by writing its exact
+decimal; (c) `lane units`-style listing of each rounded literal for
+review. Recommended: (c): nothing is refused, and a reviewer sees each.
+
+#### LN-625: The float profile's opt-in waits for the bakery
+- Status: open (waits for LN-249)
+- Source: float profile build (track B), 2026-11-27; related LN-025, LN-249
+- Rules: R48, R59
+
+LN-025 makes floats an opt-in profile, switched on in the bakery. The
+bakery's syntax is being redesigned (LN-249, proposal bakery.md), so
+stage 0 has no switch and floats are always on. Proposed: one line in
+the redesigned bakery's program or package block (`profiles: floats,`),
+and L-coded errors for `_f` names in a program without it, as SPARK's
+`pragma Profile` and MISRA's deviation records switch rules per unit.
+
+#### LN-626: How a float shows with no format
+- Status: decision needed (stage 0 builds (a))
+- Source: float profile build (track B), 2026-11-27; related LN-196, LN-237, LN-253
+- Rules: R25, R59
+
+Holes show a value with no format only where its plain form can't
+mislead (LN-253); formats come from the bakery (LN-237), not built.
+Stage 0 shows a float as (a) its exact decimal: `0.5`, `3.0`, and for
+`0.1f`, `0.1000000000000000055511151231257827021181583404541015625`, up
+to 1077 characters; nothing is rounded, so R25 needs no method. Other
+options: (b) the shortest decimal that reads back as the same float,
+`0.1` (Rust, Python, Java); (c) six places, `0.100000` (C's `%f`); (d)
+no default, L0860 as for `_q`. Ada's `Float'Image` gives
+` 1.00000E-01`, Fortran's list-directed output is the compiler's choice.
+Recommended: (a), as built: exact, the same on every engine, and short
+for the values a program usually shows (halves, quarters, whole
+numbers); rounded forms with `places N` and a rounding method when
+formats exist.
+
+#### LN-627: No float library
+- Status: open
+- Source: float profile build (track B), 2026-11-27; related LN-025, R18
+- Rules: R16, R59
+
+Stage 0 has `to_float` and the five rounding methods only: no absolute
+value, square root, or minimum and maximum of floats (those compare,
+L0881), and no trigonometry in turns (R18). Square root of a negative is
+the one other way to NaN, so it is checked (or proved) as division by
+zero is. Wanted: `absolute_value` on floats, `square_root` (SSE2's
+`sqrtsd`, correctly rounded, so every engine agrees), and the turns
+library of 5.7, whose results are not correctly rounded in any
+language's library, so Lane would ship its own, with a documented error
+bound (as CORE-MATH and CRlibm do).
 
 ## Compiler and checker
 
