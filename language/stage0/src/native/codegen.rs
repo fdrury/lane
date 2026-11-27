@@ -44,6 +44,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod coll;
+mod floats;
 mod holes;
 mod io;
 mod views;
@@ -95,6 +96,10 @@ const MAX_OBJECT: u64 = 0x6000_0000;
 pub(crate) enum Sc {
     /// 64-bit signed whole number.
     Int,
+    /// A float (R116): the 64 bits of a binary64 value, moved through the
+    /// general registers like a whole number and computed in `xmm0` and
+    /// `xmm1` with SSE2 scalar instructions.
+    Float,
     /// One byte.
     Char,
     /// One byte, 0 or 1.
@@ -114,7 +119,7 @@ impl Sc {
     /// Bytes per array element.
     fn size(self) -> u32 {
         match self {
-            Sc::Int | Sc::Bits(0) => 8,
+            Sc::Int | Sc::Float | Sc::Bits(0) => 8,
             Sc::Char | Sc::Bool => 1,
             Sc::Bits(w) => w as u32 / 8,
             Sc::Choice(_) => 4,
@@ -133,6 +138,7 @@ impl Sc {
     fn operand(self, lit: Option<u64>) -> Operand {
         match self {
             Sc::Int => Operand::Whole,
+            Sc::Float => Operand::Float,
             Sc::Char => Operand::Character,
             Sc::Bool => Operand::Flag,
             Sc::Bits(width) => Operand::Bits {
@@ -148,6 +154,7 @@ impl Sc {
     fn of(o: Operand) -> Option<Sc> {
         match o {
             Operand::Whole => Some(Sc::Int),
+            Operand::Float => Some(Sc::Float),
             Operand::Character => Some(Sc::Char),
             Operand::Flag => Some(Sc::Bool),
             Operand::Bits { width, .. } => Some(Sc::Bits(width)),
@@ -244,12 +251,13 @@ fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
         "bits32" => Implied::Sc(Sc::Bits(32)),
         "bits64" => Implied::Sc(Sc::Bits(64)),
         u if u.ends_with("_i") => Implied::Sc(Sc::Int),
-        u if u.ends_with("_q") || u.ends_with("_r") || u.ends_with("_f") => {
+        u if u.ends_with("_f") => Implied::Sc(Sc::Float),
+        u if u.ends_with("_q") || u.ends_with("_r") => {
             return Err(unsupported(
                 name.span,
                 format!(
-                    "`{}`: fixed point, fractions, and floats (`_q`, `_r`, `_f`) are not \
-                     supported by the native back end yet",
+                    "`{}`: fixed point and fractions (`_q`, `_r`) are not supported by the \
+                     native back end yet",
                     name.text
                 ),
             ))
@@ -1095,7 +1103,7 @@ impl<'p> Cg<'p> {
                     self.text_agg(n)
                 }
                 None => match plain_unit(&base, name)? {
-                    Some(Implied::Sc(s @ (Sc::Int | Sc::Char | Sc::Bool))) => s,
+                    Some(Implied::Sc(s @ (Sc::Int | Sc::Float | Sc::Char | Sc::Bool))) => s,
                     _ => {
                         return Err(unsupported(
                             name.span,
@@ -1118,7 +1126,7 @@ impl<'p> Cg<'p> {
     fn sc_of(&mut self, t: &Type, at: Span) -> CR<Option<Sc>> {
         Ok(Some(match t {
             Type::Whole => Sc::Int,
-            Type::Float => return Err(unsupported(at, "floats are not supported natively yet")),
+            Type::Float => Sc::Float,
             Type::Character => Sc::Char,
             Type::Flag => Sc::Bool,
             Type::Bits(w) => Sc::Bits(*w),
@@ -3120,6 +3128,11 @@ impl<'p> Cg<'p> {
                     self.imm(Rax, *v);
                     Ok(Val::of(Sc::Int))
                 }
+                // A float's 64 bits (R116).
+                Value::Float(x) => {
+                    self.imm(Rax, x.to_bits() as i64);
+                    Ok(Val::of(Sc::Float))
+                }
                 Value::Bits { value, .. } => {
                     self.imm(Rax, *value as i64);
                     Ok(Val {
@@ -3411,6 +3424,10 @@ impl<'p> Cg<'p> {
                 }
                 Ok(Val::of(Sc::Int))
             }
+            (UnOp::Neg, Sc::Float) => {
+                self.float_negate();
+                Ok(Val::of(Sc::Float))
+            }
             (UnOp::Not, Sc::Bool) => {
                 self.a.alu_ri(Alu::Xor, W32, Rax, 1);
                 Ok(Val::of(Sc::Bool))
@@ -3537,6 +3554,7 @@ impl<'p> Cg<'p> {
         self.a.load(W64, Rax, t.mem(0));
         match (l.sc, r.sc) {
             (Sc::Int, Sc::Int) => self.int_op(op, e),
+            (Sc::Float, Sc::Float) => self.float_op(op, e)?,
             (Sc::Char, Sc::Char) | (Sc::Bool, Sc::Bool) => self.compare(op, false),
             // Members of the same choice: by position.
             (Sc::Choice(a), Sc::Choice(b)) if a == b => self.compare(op, false),
@@ -4093,6 +4111,45 @@ impl<'p> Cg<'p> {
                     Ok(Val::of(Sc::Int))
                 }
                 a => Err(expected("a number", a)),
+            },
+            "to_float" => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Int => {
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.to_float();
+                    Ok(Val::of(Sc::Float))
+                }
+                a => Err(expected("a number", a)),
+            },
+            // `on compare(a, b)` (R20): a member of `Compare_Outcome`.
+            "compare" => {
+                let operand = |a: &Arg| match a {
+                    Arg::S(v, _) => v.sc.operand(v.lit),
+                    Arg::A => Operand::Array,
+                };
+                if let Some(Err(f)) =
+                    types::builtin("compare", &[operand(&vals[0]), operand(&vals[1])])
+                {
+                    return Err(type_error(f.at(span)));
+                }
+                let (Arg::S(a, ta), Arg::S(_, tb)) = (&vals[0], &vals[1]) else {
+                    unreachable!("compare takes numbers only")
+                };
+                let float = a.sc == Sc::Float;
+                self.a.load(W64, Rax, ta.mem(0));
+                self.a.load(W64, Rcx, tb.mem(0));
+                self.compare_values(float);
+                let sc = self.sc_of(self.ty_of(x), span)?.unwrap_or(Sc::Int);
+                Ok(Val::of(sc))
+            }
+            // A float rounded by one of the five methods (LN-202).
+            n if Rounding::from_method(n).is_some() => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Float => {
+                    let r = Rounding::from_method(n).expect("checked");
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.float_to_whole(r, span);
+                    Ok(Val::of(Sc::Int))
+                }
+                a => Err(expected("a float", a)),
             },
             _ => Err(unsupported(span, format!("unknown built-in `{name}`"))),
         }

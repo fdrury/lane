@@ -102,6 +102,22 @@ impl<'p> Cg<'p> {
                 };
                 self.a.call(routine);
             }
+            // Its exact decimal (`floats::show`), as in a hole.
+            Sc::Float if error => {
+                let text = self.rt.float_text;
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.lea(Rdx, Mem::Symbol(text, 0));
+                self.a.call(self.rt.fmt_f64);
+                self.a.lea(Rcx, Mem::Symbol(text, 0));
+                self.a.mov_rr(W64, Rdx, Rax);
+                self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+                let err_out = self.io_routine(|io| io.err_out);
+                self.a.call(err_out);
+            }
+            Sc::Float => {
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.call(self.rt.out_f64);
+            }
             Sc::Char | Sc::Bits(0) | Sc::Bits(8) => {
                 if error {
                     let byte = self.temp();

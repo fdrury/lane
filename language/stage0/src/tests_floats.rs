@@ -376,3 +376,191 @@ fn a_float_takes_no_range() {
     let src = "procedure main(void) {\n    show(1.0f);\n    return;\n}\n\nprocedure show(x__count_f) {\n    write_output(\"{x__count_f}\\n\");\n    return;\n}\n";
     assert_eq!(run(src).unwrap(), "1.0\n");
 }
+
+/// A float as a Lane literal that names it exactly: its exact decimal,
+/// grouped (R105), with `f`, and a `-` before it if negative.
+fn literal_of(x: f64) -> String {
+    let shown = crate::floats::show(x.abs());
+    let sign = if x.is_sign_negative() && x != 0.0 {
+        "-"
+    } else {
+        ""
+    };
+    format!("{sign}{}f", grouped(&shown))
+}
+
+/// Random floats through every operation, with each result worked out by
+/// Rust's own binary64 arithmetic: sums, differences, products and
+/// quotients of values whose exponents keep them finite, the five
+/// roundings of each, `compare`, and the exact decimal of floats of every
+/// size, subnormals among them. Gives the program and its output.
+pub(crate) fn random_float_program() -> (String, String) {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    // Exponents within 2^-150..2^150, so no result overflows, and each
+    // rounds into a whole number.
+    let mut tame = Vec::new();
+    while tame.len() < 40 {
+        let bits = next();
+        let exp = 1023 - 150 + (bits >> 52) % 210;
+        tame.push(f64::from_bits((bits & 0x800F_FFFF_FFFF_FFFF) | (exp << 52)));
+    }
+    tame.extend([0.5, -2.5, 3.0, -0.0]);
+    let mut wild: Vec<f64> = (0..30)
+        .map(|_| f64::from_bits(next()))
+        .filter(|x| x.is_finite())
+        .collect();
+    wild.extend([
+        f64::from_bits(1),
+        -f64::from_bits(0x000F_FFFF_FFFF_FFFF),
+        f64::MAX,
+    ]);
+    let list = |xs: &[f64]| {
+        xs.iter()
+            .map(|x| format!("    {},\n", literal_of(*x)))
+            .collect::<String>()
+    };
+    let mut src = format!(
+        "constant TAME__COUNT_F := {{\n{}}};\nconstant WILD__COUNT_F := {{\n{}}};\n\n",
+        list(&tame),
+        list(&wild)
+    );
+    src.push_str(
+        "procedure main(void) {
+    start context_wild for w__count_f in WILD__COUNT_F {
+        write_output(\"{w__count_f}\\n\");
+        restart context_wild;
+    } end context_wild
+    start context_each for a__count_f in TAME__COUNT_F {
+        show(a__count_f, TAME__COUNT_F[last - context_each.restarts()]);
+        restart context_each;
+    } end context_each
+    return;
+}
+
+procedure show(a__count_f, b__count_f) {
+    variable x__count_f := a__count_f + b__count_f;
+    variable n__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := 0;
+    write_output(\"{x__count_f}\\n\");
+    x__count_f := a__count_f - b__count_f;
+    write_output(\"{x__count_f}\\n\");
+    x__count_f := a__count_f * b__count_f;
+    write_output(\"{x__count_f}\\n\");
+    start context_divide on compare(b__count_f, 0.0f) {
+        above, below {
+            x__count_f := a__count_f / b__count_f;
+            write_output(\"{x__count_f}\\n\");
+            leave context_divide;
+        }
+        overlap {
+            leave context_divide;
+        }
+    } end context_divide
+    start context_order on compare(a__count_f, b__count_f) {
+        above {
+            write_output(\"above\\n\");
+            leave context_order;
+        }
+        overlap {
+            write_output(\"overlap\\n\");
+            leave context_order;
+        }
+        below {
+            write_output(\"below\\n\");
+            leave context_order;
+        }
+    } end context_order
+",
+    );
+    for m in crate::ast::Rounding::METHODS {
+        src.push_str(&format!(
+            "    n__count_i := a__count_f.{}();\n    write_output(\"{{n__count_i}}\\n\");\n",
+            m.method()
+        ));
+    }
+    src.push_str("    return;\n}\n");
+    let mut want = String::new();
+    for w in &wild {
+        want.push_str(&crate::floats::show(*w));
+        want.push('\n');
+    }
+    for (k, &a) in tame.iter().enumerate() {
+        let b = tame[tame.len() - 1 - k];
+        let mut results = vec![a + b, a - b, a * b];
+        if b != 0.0 {
+            results.push(a / b);
+        }
+        for r in results {
+            want.push_str(&crate::floats::show(r));
+            want.push('\n');
+        }
+        want.push_str(if a > b {
+            "above\n"
+        } else if a < b {
+            "below\n"
+        } else {
+            "overlap\n"
+        });
+        let away = if a < 0.0 { a.floor() } else { a.ceil() };
+        for r in [a.floor(), a.ceil(), a.trunc(), away, a.round_ties_even()] {
+            want.push_str(&format!("{}\n", r as i64));
+        }
+    }
+    (src, want)
+}
+
+/// The random floats on the VM and natively, which must agree to the
+/// byte (and so to the bit: each result's exact decimal is shown).
+#[test]
+fn random_floats_agree_to_the_bit_on_every_engine() {
+    let (src, want) = random_float_program();
+    assert_eq!(run(&src).unwrap(), want);
+}
+
+/// Floats in an array, a queue, and a nullable name, read by `for`, `on`
+/// and holes, and written directly, on every engine.
+#[test]
+fn floats_are_held_in_arrays_queues_and_nullable_names() {
+    let src = r#"constant HALF__COUNT_F := 0.5f;
+
+procedure main(void) {
+    variable q__count_f_queue[4] := {};
+    variable xs__count_f[3] := { all HALF__COUNT_F };
+    variable m__count_nf := null;
+    q__count_f_queue := q__count_f_queue.add(HALF__COUNT_F);
+    xs__count_f[first + 1] := 1.0f;
+    m__count_nf := xs__count_f[first + 1];
+    start context_each for x__count_f in xs__count_f {
+        write_output("{x__count_f}\n");
+        restart context_each;
+    } end context_each
+    start context_m on m__count_nf {
+        null {
+            leave context_m;
+        }
+        not null {
+            write_output("m {m__count_nf}\n");
+            leave context_m;
+        }
+    } end context_m
+    m__count_nf := q__count_f_queue.first();
+    start context_q on m__count_nf {
+        null {
+            leave context_q;
+        }
+        not null {
+            write_output("q {m__count_nf}\n");
+            leave context_q;
+        }
+    } end context_q
+    write_output(HALF__COUNT_F);
+    return;
+}
+"#;
+    assert_eq!(run(src).unwrap(), "0.5\n1.0\n0.5\nm 1.0\nq 0.5\n0.5");
+}

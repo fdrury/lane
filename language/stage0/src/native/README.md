@@ -146,6 +146,7 @@ Each value's machine type is fixed when compiling:
 | Type | Machine form |
 |------|--------------|
 | whole number (`_i`, or a name with no type) | 64-bit signed whatever its declared range (widths from ranges come next, R86), every `+ - *` and `/` checked for overflow (L1009) |
+| float (`_f`, R116) | the 64 bits of an IEEE 754 binary64 value, held like a whole number and computed in `xmm0` and `xmm1` by SSE2 scalar instructions only (no x87, no FMA; `codegen/floats.rs`); a divisor of zero is L1002 and an infinite result L1009; shown by `fmt_f64` (`runtime.rs`) as its exact decimal, as `floats::show` |
 | `__flag` | 0 or 1; one byte in arrays |
 | `__character` | one byte |
 | `__text` | an array of characters |
@@ -166,7 +167,7 @@ a choice, or nullable has that type, whatever its initializer.
 Parameters have no initializer, so their type comes from the name alone
 (no type means whole number). A function's result type is that of its
 `return` values, which must all agree, or the record or nullable type
-its name gives. `_q`, `_r` and `_f` names are rejected (L0701), and so
+its name gives. `_q` and `_r` names are rejected (L0701), and so
 are nullable plain text and bit patterns (`__text_n`, `__bits8_n`: the
 VM stores into a null one without sizing it); a nullable named text
 type (`__wire_name_n`) has a size, so it is compiled. Every value is in

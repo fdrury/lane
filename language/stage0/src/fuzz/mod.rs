@@ -102,6 +102,8 @@ struct Summary {
     /// Disagreements: seed, and what.
     mismatches: Vec<(u64, Vec<Mismatch>)>,
     lines: u64,
+    /// Programs that compute with floats (R116).
+    floats: u64,
     elapsed: Duration,
 }
 
@@ -121,6 +123,7 @@ impl Summary {
             self.linux_runs,
             self.lines,
         );
+        s += &format!("programs with floats: {}\n", self.floats);
         s += &format!("run-time stops: {:?}\n", self.stops);
         for (why, seeds) in &self.unsupported {
             s += &format!(
@@ -276,7 +279,9 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
         ..Summary::default()
     };
     for c in &cases {
-        sum.lines += c.prog.render().lines().count() as u64;
+        let text = c.prog.render();
+        sum.lines += text.lines().count() as u64;
+        sum.floats += u64::from(text.contains("__count_f"));
         sum.repairs += c.repairs;
         sum.repaired_programs += u64::from(c.repairs > 0);
         let o = &c.outcome;

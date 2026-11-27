@@ -31,6 +31,15 @@ pub(super) const PATH_BUFFER: i32 = 1024;
 /// Chunk size for checking the part of a file that does not fit.
 pub(super) const SCRATCH: i32 = 4096;
 
+/// Limbs of 32 bits for a float's exact decimal (`fmt_f64`): a whole part
+/// below 2^1024 (32 limbs and the two its top word may reach), and a
+/// fraction of up to 1074 bits (34).
+const FLOAT_LIMBS: i32 = 36;
+/// Room for the digits of a float's whole part (309 at most).
+const FLOAT_DIGITS: i32 = 320;
+/// Room for a float shown whole (`floats::SHOWN_MAX`, 1077).
+pub(super) const FLOAT_TEXT: i32 = 1088;
+
 /// Stack used by the deepest runtime routine itself (its frames and saved
 /// registers, not counting Windows).
 pub const STACK_BYTES: u64 = 0x200;
@@ -89,6 +98,239 @@ fn jump_if_data(a: &mut Asm, text: Reg, len: Reg, pos: Reg, yes: Label, no: Labe
     a.jmp(top);
 }
 
+/// `fmt_f64(rcx = a float's bits, rdx = destination) -> rax = one past
+/// the last character`, a leaf: the float's exact value in decimal, as
+/// `floats::show` gives it (the VM's), with no rounding at all. A float is
+/// m * 2^e (m below 2^53). A whole number (e >= 0) is m shifted into
+/// `limbs` (32 bits each) and divided by 10 until nothing is left, each
+/// remainder a digit, from the last; then `.0`. Otherwise the whole part
+/// is m >> -e (below 2^53), and the fraction m mod 2^-e is placed in `n`
+/// limbs with its point above the top one, so that multiplying by 10
+/// carries the next digit out of the top, until it is 0. Uses every
+/// register but rsp and rbp.
+fn emit_fmt_f64(a: &mut Asm, entry: Label, limbs: Symbol, digits: Symbol) {
+    let end_digits = Mem::Symbol(digits, FLOAT_DIGITS);
+    let (nonzero, positive, normal, have) =
+        (a.new_label(), a.new_label(), a.new_label(), a.new_label());
+    a.bind(entry);
+    a.mov_rr(W64, Rdi, Rdx);
+    a.mov_rr(W64, Rax, Rcx);
+    // Zero, of either sign, is `0.0`.
+    a.mov_rr(W64, R8, Rax);
+    a.shift_ri(Shift::Shl, W64, R8, 1);
+    a.jcc(Cond::Ne, nonzero);
+    for (k, ch) in b"0.0".iter().enumerate() {
+        a.mov_ri(W32, R11, *ch as i32);
+        a.store8(Mem::Base(Rdi, k as i32), R11);
+    }
+    a.lea(Rax, Mem::Base(Rdi, 3));
+    a.ret();
+    a.bind(nonzero);
+    a.test_rr(W64, Rax, Rax);
+    a.jcc(Cond::Ns, positive);
+    a.mov_ri(W32, R11, b'-' as i32);
+    a.store8(Mem::Base(Rdi, 0), R11);
+    a.alu_ri(Alu::Add, W64, Rdi, 1);
+    a.bind(positive);
+    // r8 = e, r9 = m.
+    a.mov_rr(W64, R8, Rax);
+    a.shift_ri(Shift::Shr, W64, R8, 52);
+    a.alu_ri(Alu::And, W32, R8, 0x7FF);
+    a.mov_ri64(R9, (1 << 52) - 1);
+    a.alu_rr(Alu::And, W64, R9, Rax);
+    a.test_rr(W32, R8, R8);
+    a.jcc(Cond::Ne, normal);
+    a.mov_ri(W64, R8, -1074);
+    a.jmp(have);
+    a.bind(normal);
+    a.mov_ri64(R10, 1 << 52);
+    a.alu_rr(Alu::Or, W64, R9, R10);
+    a.alu_ri(Alu::Sub, W64, R8, 1075);
+    a.bind(have);
+    // Zero the limbs (rdi kept in rbx).
+    a.mov_rr(W64, Rbx, Rdi);
+    a.lea(Rdi, Mem::Symbol(limbs, 0));
+    a.alu_rr(Alu::Xor, W32, Rax, Rax);
+    a.mov_ri(W32, Rcx, FLOAT_LIMBS);
+    a.rep_stos(4);
+    a.mov_rr(W64, Rdi, Rbx);
+    let fraction = a.new_label();
+    a.test_rr(W64, R8, R8);
+    a.jcc(Cond::S, fraction);
+
+    // A whole number: m at bit e, in limbs e/32 .. e/32 + 2.
+    let (whole_digit, divide, scan, no_high) =
+        (a.new_label(), a.new_label(), a.new_label(), a.new_label());
+    a.mov_rr(W64, R10, R8);
+    a.shift_ri(Shift::Shr, W64, R10, 5);
+    a.shift_ri(Shift::Shl, W64, R10, 2);
+    a.lea(Rsi, Mem::Symbol(limbs, 0));
+    a.alu_rr(Alu::Add, W64, R10, Rsi);
+    a.mov_rr(W64, Rcx, R8);
+    a.alu_ri(Alu::And, W32, Rcx, 31);
+    a.mov_rr(W64, Rax, R9);
+    a.shift_cl(Shift::Shl, W64, Rax);
+    a.store(W32, Mem::Base(R10, 0), Rax);
+    a.shift_ri(Shift::Shr, W64, Rax, 32);
+    a.store(W32, Mem::Base(R10, 4), Rax);
+    a.test_rr(W32, Rcx, Rcx);
+    a.jcc(Cond::E, no_high);
+    a.neg(W32, Rcx);
+    a.alu_ri(Alu::Add, W32, Rcx, 64);
+    a.mov_rr(W64, Rax, R9);
+    a.shift_cl(Shift::Shr, W64, Rax);
+    a.store(W32, Mem::Base(R10, 8), Rax);
+    a.bind(no_high);
+    a.lea(R11, end_digits);
+    a.mov_ri(W32, R10, 10);
+    a.bind(whole_digit);
+    // Divide every limb by 10, from the top; the remainder is a digit.
+    a.lea(R8, Mem::Base(Rsi, FLOAT_LIMBS * 4));
+    a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+    a.bind(divide);
+    a.alu_ri(Alu::Sub, W64, R8, 4);
+    a.load(W32, Rax, Mem::Base(R8, 0));
+    a.shift_ri(Shift::Shl, W64, Rdx, 32);
+    a.alu_rr(Alu::Or, W64, Rax, Rdx);
+    a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+    a.div(W64, R10);
+    a.store(W32, Mem::Base(R8, 0), Rax);
+    a.cmp_rr(W64, R8, Rsi);
+    a.jcc(Cond::Ne, divide);
+    a.alu_ri(Alu::Add, W32, Rdx, b'0' as i32);
+    a.alu_ri(Alu::Sub, W64, R11, 1);
+    a.store8(Mem::Base(R11, 0), Rdx);
+    // Another digit while any limb is left.
+    a.mov_rr(W64, R8, Rsi);
+    a.lea(R9, Mem::Base(Rsi, FLOAT_LIMBS * 4));
+    a.bind(scan);
+    a.load(W32, Rax, Mem::Base(R8, 0));
+    a.test_rr(W32, Rax, Rax);
+    a.jcc(Cond::Ne, whole_digit);
+    a.alu_ri(Alu::Add, W64, R8, 4);
+    a.cmp_rr(W64, R8, R9);
+    a.jcc(Cond::Ne, scan);
+    copy_digits(a, end_digits);
+    for (k, ch) in b".0".iter().enumerate() {
+        a.mov_ri(W32, R11, *ch as i32);
+        a.store8(Mem::Base(Rdi, k as i32), R11);
+    }
+    a.lea(Rax, Mem::Base(Rdi, 2));
+    a.ret();
+
+    // A fraction: r8 = k = -e; the whole part is m >> k, the rest m mod
+    // 2^k (all of m when k is 64 or more).
+    a.bind(fraction);
+    let (big_k, whole_part, whole_loop, some_rest, frac_digit, multiply, fscan) = (
+        a.new_label(),
+        a.new_label(),
+        a.new_label(),
+        a.new_label(),
+        a.new_label(),
+        a.new_label(),
+        a.new_label(),
+    );
+    a.neg(W64, R8);
+    a.cmp_ri(W64, R8, 64);
+    a.jcc(Cond::Ae, big_k);
+    a.mov_rr(W64, Rcx, R8);
+    a.mov_rr(W64, Rax, R9);
+    a.shift_cl(Shift::Shr, W64, Rax);
+    a.mov_ri(W32, Rdx, 1);
+    a.shift_cl(Shift::Shl, W64, Rdx);
+    a.alu_ri(Alu::Sub, W64, Rdx, 1);
+    a.alu_rr(Alu::And, W64, R9, Rdx);
+    a.jmp(whole_part);
+    a.bind(big_k);
+    a.alu_rr(Alu::Xor, W32, Rax, Rax);
+    a.bind(whole_part);
+    // The whole part's digits, from the last, then copied on.
+    a.lea(R11, end_digits);
+    a.mov_ri(W32, R10, 10);
+    a.bind(whole_loop);
+    a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+    a.div(W64, R10);
+    a.alu_ri(Alu::Add, W32, Rdx, b'0' as i32);
+    a.alu_ri(Alu::Sub, W64, R11, 1);
+    a.store8(Mem::Base(R11, 0), Rdx);
+    a.test_rr(W64, Rax, Rax);
+    a.jcc(Cond::Ne, whole_loop);
+    copy_digits(a, end_digits);
+    a.mov_ri(W32, R11, b'.' as i32);
+    a.store8(Mem::Base(Rdi, 0), R11);
+    a.alu_ri(Alu::Add, W64, Rdi, 1);
+    a.test_rr(W64, R9, R9);
+    a.jcc(Cond::Ne, some_rest);
+    a.mov_ri(W32, R11, b'0' as i32);
+    a.store8(Mem::Base(Rdi, 0), R11);
+    a.lea(Rax, Mem::Base(Rdi, 1));
+    a.ret();
+    a.bind(some_rest);
+    // n = (k + 31) / 32 limbs; the rest goes at bit 32n - k (below 32).
+    a.lea(Rsi, Mem::Symbol(limbs, 0));
+    a.lea(R10, Mem::Base(R8, 31));
+    a.shift_ri(Shift::Shr, W64, R10, 5);
+    a.mov_rr(W64, Rcx, R10);
+    a.shift_ri(Shift::Shl, W64, Rcx, 5);
+    a.alu_rr(Alu::Sub, W64, Rcx, R8);
+    a.shift_ri(Shift::Shl, W64, R10, 2);
+    a.alu_rr(Alu::Add, W64, R10, Rsi);
+    let placed = a.new_label();
+    a.mov_rr(W64, Rax, R9);
+    a.shift_cl(Shift::Shl, W64, Rax);
+    a.store(W32, Mem::Base(Rsi, 0), Rax);
+    a.shift_ri(Shift::Shr, W64, Rax, 32);
+    a.store(W32, Mem::Base(Rsi, 4), Rax);
+    a.test_rr(W32, Rcx, Rcx);
+    a.jcc(Cond::E, placed);
+    a.neg(W32, Rcx);
+    a.alu_ri(Alu::Add, W32, Rcx, 64);
+    a.mov_rr(W64, Rax, R9);
+    a.shift_cl(Shift::Shr, W64, Rax);
+    a.store(W32, Mem::Base(Rsi, 8), Rax);
+    a.bind(placed);
+    // While any of the n limbs is left: multiply by 10; the carry out of
+    // the top is the next digit.
+    a.bind(frac_digit);
+    a.mov_rr(W64, R8, Rsi);
+    a.bind(fscan);
+    a.load(W32, Rax, Mem::Base(R8, 0));
+    a.test_rr(W32, Rax, Rax);
+    a.jcc(Cond::Ne, multiply);
+    a.alu_ri(Alu::Add, W64, R8, 4);
+    a.cmp_rr(W64, R8, R10);
+    a.jcc(Cond::Ne, fscan);
+    a.mov_rr(W64, Rax, Rdi);
+    a.ret();
+    let times = a.new_label();
+    a.bind(multiply);
+    a.mov_rr(W64, R8, Rsi);
+    a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+    a.bind(times);
+    a.load(W32, Rax, Mem::Base(R8, 0));
+    a.imul_rri(W64, Rax, Rax, 10);
+    a.alu_rr(Alu::Add, W64, Rax, Rdx);
+    a.store(W32, Mem::Base(R8, 0), Rax);
+    a.shift_ri(Shift::Shr, W64, Rax, 32);
+    a.mov_rr(W64, Rdx, Rax);
+    a.alu_ri(Alu::Add, W64, R8, 4);
+    a.cmp_rr(W64, R8, R10);
+    a.jcc(Cond::Ne, times);
+    a.alu_ri(Alu::Add, W32, Rdx, b'0' as i32);
+    a.store8(Mem::Base(Rdi, 0), Rdx);
+    a.alu_ri(Alu::Add, W64, Rdi, 1);
+    a.jmp(frac_digit);
+}
+
+/// Copy the digits from r11 to `end` on to rdi (advanced past them).
+/// Uses rsi and rcx.
+fn copy_digits(a: &mut Asm, end: Mem) {
+    a.mov_rr(W64, Rsi, R11);
+    a.lea(Rcx, end);
+    a.alu_rr(Alu::Sub, W64, Rcx, Rsi);
+    a.rep_movsb();
+}
+
 pub fn placeholder(kind: char, arg: u8) -> String {
     format!("\u{1}{kind}{arg}\u{1}")
 }
@@ -139,6 +381,14 @@ pub struct Runtime {
     pub(super) write: Label,
     /// `fmt_i64(rcx = value, rdx = end of buffer) -> rax = first digit`.
     pub(super) fmt_i64: Label,
+    /// `fmt_f64(rcx = a float's bits, rdx = destination) -> rax = one
+    /// past the last character`: its exact decimal (`floats::show`).
+    pub(super) fmt_f64: Label,
+    /// `out_f64(rcx = a float's bits)`: `fmt_f64` to standard output.
+    pub(super) out_f64: Label,
+    /// Where a float is formatted before it is written
+    /// (`FLOAT_TEXT` bytes).
+    pub(super) float_text: Symbol,
     fmt_hex: Label,
     /// The line of the call being made, for "called from line N" in
     /// contract failures. Written before calling a function with contracts.
@@ -202,6 +452,9 @@ impl Runtime {
         let path_buf = img.bss(PATH_BUFFER as u32, 16);
         let scratch = img.bss(SCRATCH as u32, 16);
         let exit_status = img.bss(8, 8);
+        let float_limbs = img.bss(FLOAT_LIMBS as u32 * 4, 16);
+        let float_digits = img.bss(FLOAT_DIGITS as u32, 16);
+        let float_text = img.bss(FLOAT_TEXT as u32, 16);
 
         let rt = Runtime {
             out: a.new_label(),
@@ -219,6 +472,9 @@ impl Runtime {
             flush: a.new_label(),
             write: a.new_label(),
             fmt_i64: a.new_label(),
+            fmt_f64: a.new_label(),
+            out_f64: a.new_label(),
+            float_text,
             fmt_hex: a.new_label(),
             call_line,
             stdout,
@@ -372,6 +628,20 @@ impl Runtime {
         a.alu_rr(Alu::Sub, W64, Rdx, Rax);
         a.call(rt.out);
         a.add_rsp_imm32(0x48);
+        a.ret();
+
+        emit_fmt_f64(a, rt.fmt_f64, float_limbs, float_digits);
+
+        // out_f64(rcx = a float's bits).
+        a.bind(rt.out_f64);
+        a.sub_rsp_imm32(0x28);
+        a.lea(Rdx, Mem::Symbol(float_text, 0));
+        a.call(rt.fmt_f64);
+        a.lea(Rcx, Mem::Symbol(float_text, 0));
+        a.mov_rr(W64, Rdx, Rax);
+        a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+        a.call(rt.out);
+        a.add_rsp_imm32(0x28);
         a.ret();
 
         // text_size(rcx = pointer, rdx = length) -> rax. A leaf that keeps rcx.
@@ -657,6 +927,8 @@ impl Runtime {
             (self.out, "out"),
             (self.out_byte, "out_byte"),
             (self.fmt_i64, "fmt_i64"),
+            (self.fmt_f64, "fmt_f64"),
+            (self.out_f64, "out_f64"),
             (self.out_i64, "out_i64"),
             (self.fmt_hex, "fmt_hex"),
             (self.out_text, "out_text"),

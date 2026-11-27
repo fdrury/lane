@@ -235,6 +235,17 @@ RANGES OF WHOLE NUMBERS
   (L0107). Division says how it rounds unless it is exact (L0717):
       variable share__count_i range ? := (total__count_i / PARTS__COUNT_I).round_toward_zero();
 
+  A float (`_f`) is an IEEE 754 binary64 number, never NaN or infinite:
+  a divisor of zero stops the program (L1002), and so does a result too
+  large (L1009). Its literals show their fraction and end in `f` (`0.5f`).
+  It meets a whole number only through `to_float(n)` and a rounding
+  method (`x__metres_f.round_nearest_even()`), and is compared only with
+  `compare` (L0881), whose three arms are each written once (L0880):
+      start context_speed on compare(speed__knots_f, LIMIT__KNOTS_F) {
+          above, overlap { ...; leave context_speed; }
+          below { ...; leave context_speed; }
+      } end context_speed
+
 NUMBERS HAVE NAMES
   A number is written only where it gets a name or a size: a constant's
   initializer, a range, the size of an array, text, or collection, and

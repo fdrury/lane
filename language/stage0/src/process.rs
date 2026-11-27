@@ -372,6 +372,10 @@ fn bytes_of(v: &Value, name: &str, span: Span) -> R<Vec<u8>> {
         Value::Int(n) if matches!(name, "write_output" | "write_error") => {
             Some(n.to_string().into_bytes())
         }
+        // A float's exact decimal (`floats::show`), as in a hole.
+        Value::Float(x) if matches!(name, "write_output" | "write_error") => {
+            Some(crate::floats::show(*x).into_bytes())
+        }
         v => byte(v).map(|b| vec![b]),
     };
     bytes.ok_or_else(|| {

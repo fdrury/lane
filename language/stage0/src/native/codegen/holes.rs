@@ -77,11 +77,26 @@ impl<'p> Cg<'p> {
                             self.a.mov_ri(W32, Rdx, 1);
                             self.holes_out(error);
                         }
+                        // Its exact decimal (`floats::show`).
+                        Sc::Float if error => {
+                            let text = self.rt.float_text;
+                            self.a.mov_rr(W64, Rcx, Rax);
+                            self.a.lea(Rdx, Mem::Symbol(text, 0));
+                            self.a.call(self.rt.fmt_f64);
+                            self.a.lea(Rcx, Mem::Symbol(text, 0));
+                            self.a.mov_rr(W64, Rdx, Rax);
+                            self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+                            self.holes_out(true);
+                        }
+                        Sc::Float => {
+                            self.a.mov_rr(W64, Rcx, Rax);
+                            self.a.call(self.rt.out_f64);
+                        }
                         other => {
                             return Err(unsupported(
                                 self.sp(h),
                                 format!(
-                                    "a hole shows a whole number, a character, or text, not {}",
+                                    "a hole shows a whole number, a float, a character, or text, not {}",
                                     other.describe()
                                 ),
                             ))
@@ -213,11 +228,19 @@ impl<'p> Cg<'p> {
                             self.a.store(W64, cursor.mem(0), Rdi);
                             continue;
                         }
+                        // Its exact decimal, written in place.
+                        Sc::Float => {
+                            self.a.mov_rr(W64, Rcx, Rax);
+                            self.a.load(W64, Rdx, cursor.mem(0));
+                            self.a.call(self.rt.fmt_f64);
+                            self.a.store(W64, cursor.mem(0), Rax);
+                            continue;
+                        }
                         other => {
                             return Err(unsupported(
                                 self.sp(h),
                                 format!(
-                                    "a hole shows a whole number, a character, or text, not {}",
+                                    "a hole shows a whole number, a float, a character, or text, not {}",
                                     other.describe()
                                 ),
                             ))

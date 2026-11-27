@@ -1,0 +1,192 @@
+//! Floats natively (R116; LN-025, LN-202): the same operations as
+//! `crate::floats`, which the VM uses, with SSE2 scalar double-precision
+//! instructions and nothing else. No x87 instruction is ever emitted, and
+//! no fused multiply-add, so each operation rounds once, to nearest even
+//! (the control word every process starts with, which nothing changes):
+//! the bits match the VM's. A float travels in the general registers like
+//! a whole number and is computed in `xmm0` and `xmm1`.
+//!
+//! Every check is kept: the ranges prove nothing about floats yet
+//! (LN-623). A divisor of zero (either sign) is L1002, and a result whose
+//! exponent is all ones (an infinity; a NaN can't arise from finite
+//! operands without a zero divisor) is L1009.
+
+use super::super::x86::{Sse, Xmm};
+use super::*;
+
+const X0: Xmm = Xmm(0);
+const X1: Xmm = Xmm(1);
+
+/// The sign bit of a binary64 value.
+const SIGN: i64 = i64::MIN;
+/// The bits of -2^63, the one float at or beyond 2^63 in size that is a
+/// whole number.
+const MINUS_TWO_TO_63: i64 = 0xC3E0_0000_0000_0000_u64 as i64;
+/// The biased exponent of 2^63: every float with this exponent or more is
+/// 2^63 or more in size.
+const EXP_TWO_TO_63: i32 = 1023 + 63;
+const HALF: i64 = 0x3FE0_0000_0000_0000;
+const MINUS_HALF: i64 = 0xBFE0_0000_0000_0000_u64 as i64;
+
+impl<'p> Cg<'p> {
+    /// `rax op rcx` on two floats, into rax (`floats::binary`).
+    pub(super) fn float_op(&mut self, op: BinOp, x: X) -> CR<()> {
+        let span = self.sp(x);
+        let sse = match op {
+            BinOp::Add => Sse::Add,
+            BinOp::Sub => Sse::Sub,
+            BinOp::Mul => Sse::Mul,
+            BinOp::Div(_) => Sse::Div,
+            other => {
+                let f = types::binary(other, Operand::Float, Operand::Float)
+                    .err()
+                    .unwrap_or_else(types::float_order);
+                return Err(type_error(f.at(span)));
+            }
+        };
+        if sse == Sse::Div {
+            // Either zero: the bits without the sign are 0.
+            let zero = self.fail_stub("L1002", span, Fault::DivideByZero.message(), vec![]);
+            self.a.mov_rr(W64, Rdx, Rcx);
+            self.a.shift_ri(Shift::Shl, W64, Rdx, 1);
+            self.a.jcc(Cond::E, zero);
+        }
+        self.a.movq_to_xmm(X0, Rax);
+        self.a.movq_to_xmm(X1, Rcx);
+        self.a.sse(sse, X0, X1);
+        self.a.movq_from_xmm(Rax, X0);
+        self.finite_check(span);
+        Ok(())
+    }
+
+    /// Stop with L1009 if the float in rax is an infinity: its exponent is
+    /// all ones. Uses rdx.
+    fn finite_check(&mut self, span: Span) {
+        let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
+        self.a.mov_rr(W64, Rdx, Rax);
+        self.a.shift_ri(Shift::Shr, W64, Rdx, 52);
+        self.a.alu_ri(Alu::And, W32, Rdx, 0x7FF);
+        self.a.cmp_ri(W32, Rdx, 0x7FF);
+        self.a.jcc(Cond::E, overflow);
+    }
+
+    /// `-x` on the float in rax: only the sign changes, exactly.
+    pub(super) fn float_negate(&mut self) {
+        self.imm(Rcx, SIGN);
+        self.a.alu_rr(Alu::Xor, W64, Rax, Rcx);
+    }
+
+    /// `to_float(n)`: the whole number in rax as the nearest float.
+    pub(super) fn to_float(&mut self) {
+        self.a.cvtsi2sd(X0, Rax);
+        self.a.movq_from_xmm(Rax, X0);
+    }
+
+    /// `x.round_toward_zero()` and the other methods (`floats::to_whole`):
+    /// the float in rax as a whole number. A float 2^63 or more in size,
+    /// but -2^63, overflows (L1009); otherwise `cvttsd2si` gives the part
+    /// toward zero exactly, and the fraction left over (exact) says which
+    /// way to move it.
+    pub(super) fn float_to_whole(&mut self, rounding: Rounding, span: Span) {
+        let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
+        let fits = self.a.new_label();
+        self.a.mov_rr(W64, Rcx, Rax);
+        self.a.shift_ri(Shift::Shr, W64, Rcx, 52);
+        self.a.alu_ri(Alu::And, W32, Rcx, 0x7FF);
+        self.a.cmp_ri(W32, Rcx, EXP_TWO_TO_63);
+        self.a.jcc(Cond::B, fits);
+        self.imm(Rcx, MINUS_TWO_TO_63);
+        self.a.cmp_rr(W64, Rax, Rcx);
+        self.a.jcc(Cond::Ne, overflow);
+        self.a.bind(fits);
+        self.a.movq_to_xmm(X0, Rax);
+        self.a.cvttsd2si(Rax, X0);
+        if matches!(rounding, Rounding::TowardZero | Rounding::Exact) {
+            return;
+        }
+        // xmm0 := the fraction, x - t.
+        self.a.cvtsi2sd(X1, Rax);
+        self.a.sse(Sse::Sub, X0, X1);
+        let done = self.a.new_label();
+        // Compare the fraction with `bits` (in xmm1); `above` and `below`
+        // are where each outcome goes (equal falls through).
+        let against = |cg: &mut Self, bits: i64| {
+            cg.imm(Rcx, bits);
+            cg.a.movq_to_xmm(X1, Rcx);
+            cg.a.ucomisd(X0, X1);
+        };
+        match rounding {
+            Rounding::TowardNegative | Rounding::TowardPositive | Rounding::AwayFromZero => {
+                against(self, 0);
+                let (down, up) = (self.a.new_label(), self.a.new_label());
+                if rounding != Rounding::TowardPositive {
+                    self.a.jcc(Cond::B, down);
+                }
+                if rounding != Rounding::TowardNegative {
+                    self.a.jcc(Cond::A, up);
+                }
+                self.a.jmp(done);
+                self.a.bind(down);
+                self.a.alu_ri(Alu::Sub, W64, Rax, 1);
+                self.a.jmp(done);
+                self.a.bind(up);
+                self.a.alu_ri(Alu::Add, W64, Rax, 1);
+            }
+            Rounding::NearestEven => {
+                let (up, tie_up, low, tie_down) = (
+                    self.a.new_label(),
+                    self.a.new_label(),
+                    self.a.new_label(),
+                    self.a.new_label(),
+                );
+                against(self, HALF);
+                self.a.jcc(Cond::A, up);
+                self.a.jcc(Cond::E, tie_up);
+                against(self, MINUS_HALF);
+                self.a.jcc(Cond::B, low);
+                self.a.jcc(Cond::E, tie_down);
+                self.a.jmp(done);
+                self.a.bind(up);
+                self.a.alu_ri(Alu::Add, W64, Rax, 1);
+                self.a.jmp(done);
+                // A tie goes to the even neighbour: t, or t moved by its
+                // lowest bit.
+                self.a.bind(tie_up);
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.alu_ri(Alu::And, W64, Rcx, 1);
+                self.a.alu_rr(Alu::Add, W64, Rax, Rcx);
+                self.a.jmp(done);
+                self.a.bind(low);
+                self.a.alu_ri(Alu::Sub, W64, Rax, 1);
+                self.a.jmp(done);
+                self.a.bind(tie_down);
+                self.a.mov_rr(W64, Rcx, Rax);
+                self.a.alu_ri(Alu::And, W64, Rcx, 1);
+                self.a.alu_rr(Alu::Sub, W64, Rax, Rcx);
+            }
+            Rounding::TowardZero | Rounding::Exact => unreachable!("returned above"),
+        }
+        self.a.bind(done);
+    }
+
+    /// `compare(a, b)` on the values in rax and rcx (`operators::compare`):
+    /// rax := 0 above, 1 overlap (equal), 2 below, the positions of
+    /// `Compare_Outcome`'s members.
+    pub(super) fn compare_values(&mut self, float: bool) {
+        let done = self.a.new_label();
+        if float {
+            self.a.movq_to_xmm(X0, Rax);
+            self.a.movq_to_xmm(X1, Rcx);
+            self.a.ucomisd(X0, X1);
+        } else {
+            self.a.cmp_rr(W64, Rax, Rcx);
+        }
+        // `mov` leaves the flags as they are.
+        self.a.mov_ri(W32, Rax, 1);
+        self.a.jcc(Cond::E, done);
+        self.a.mov_ri(W32, Rax, 0);
+        self.a.jcc(if float { Cond::A } else { Cond::G }, done);
+        self.a.mov_ri(W32, Rax, 2);
+        self.a.bind(done);
+    }
+}

@@ -1407,6 +1407,8 @@ impl<'p> Cg<'p> {
     fn emit_cmp(&mut self, sc: Sc) {
         match sc {
             Sc::Int => self.cmp_loaded(sc, true),
+            // Set items and map keys are exact (L0821).
+            Sc::Float => unreachable!("a float is never ordered"),
             Sc::Char | Sc::Bool | Sc::Bits(_) | Sc::Choice(_) => self.cmp_loaded(sc, false),
             Sc::Agg(..) => match self.agg_kind(sc).cloned().expect("a type kept in memory") {
                 AggKind::Text(n) => self.cmp_bytes(n as u64),

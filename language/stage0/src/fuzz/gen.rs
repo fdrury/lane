@@ -2218,6 +2218,7 @@ impl Gen {
             63..=66 if !deep => Some(self.block_ctx()),
             67..=72 => self.guard(),
             73..=79 if self.kind == Kind::Procedure => self.proc_call(),
+            80..=83 if !deep && self.kind == Kind::Procedure => Some(self.float_ctx()),
             _ => self.assign_stmt(),
         }
     }
@@ -2625,6 +2626,204 @@ impl Gen {
             name,
             body: Ctx::On(E::raw(var), branches),
         })
+    }
+
+    /// A float literal (R60): usually a short decimal, of either sign;
+    /// sometimes 0, a huge value (10^300, whose square or double-sum
+    /// overflows, L1009), or a tiny one (10^-300, whose square is 0).
+    fn float_literal(&mut self) -> String {
+        let sign = if self.rng.chance(30) { "-" } else { "" };
+        let body = match self.rng.below(20) {
+            0 => "0.0".to_string(),
+            1 => format!("1{}.0", "_000".repeat(100)),
+            2 => crate::lexer::show_int(&format!("0.{}1", "0".repeat(299))),
+            _ => {
+                let digits = self.rng.below(7) as u32;
+                let whole = self.rng.below(10u64.pow(digits));
+                let places = 1 + self.rng.below(6) as usize;
+                let frac = self.rng.below(10u64.pow(places as u32));
+                crate::lexer::show_int(&format!("{whole}.{frac:0places$}"))
+            }
+        };
+        format!("{sign}{body}f")
+    }
+
+    /// A float expression over `pool` (names of floats), `0.0f`, `1.0f`,
+    /// and `to_float` of a whole number in scope: `+ - * /` and negation.
+    fn float_expr(&mut self, pool: &[String], depth: u32) -> E {
+        if depth == 0 || self.rng.chance(35) {
+            return match self.rng.below(20) {
+                0 => E::raw("0.0f"),
+                1 => E::raw("1.0f"),
+                2 | 3 => {
+                    let (n, _) = self.int_leaf();
+                    E::Call("to_float".into(), vec![n])
+                }
+                _ => E::raw(self.rng.pick(pool).clone()),
+            };
+        }
+        let a = self.float_expr(pool, depth - 1);
+        let b = self.float_expr(pool, depth - 1);
+        match self.rng.below(6) {
+            0 => E::Bin("-", Box::new(a), Box::new(b)),
+            // Mostly by a named constant, so that most divisions go on.
+            1 => {
+                let d = if self.rng.chance(80) {
+                    E::raw(self.rng.pick(pool).clone())
+                } else {
+                    b
+                };
+                E::Bin("/", Box::new(a), Box::new(d))
+            }
+            2 => E::Chain("+", vec![a, b]),
+            3 => E::Chain("*", vec![a, b]),
+            4 => E::Un("-", Box::new(a)),
+            _ => {
+                let c = self.float_expr(pool, depth - 1);
+                E::Chain("+", vec![a, b, c])
+            }
+        }
+    }
+
+    /// A context of floats (R116): named float constants, a float variable
+    /// computed from them, its exact value written, rounded to a whole
+    /// number by each method in turn, and compared (`on compare`, R20).
+    /// Division by zero (L1002) and overflow (L1009) stop it as they stop
+    /// whole numbers, on every engine.
+    fn float_ctx(&mut self) -> S {
+        let id = self.id();
+        let name = format!("context_c{}", self.fresh());
+        self.enter_ctx(&name, false, None);
+        let n = self.fresh();
+        let mut b = Block::default();
+        let mut pool = Vec::new();
+        for k in 0..2 + self.rng.below(3) {
+            let c = format!("F{n}_{k}__COUNT_F");
+            let value = self.float_literal();
+            b.decls.push(S::Decl {
+                id: self.id(),
+                kw: "constant",
+                name: c.clone(),
+                shape: String::new(),
+                range: String::new(),
+                init: Some(Init::E(E::raw(value))),
+            });
+            pool.push(c);
+        }
+        let x = format!("x{n}__count_f");
+        let first = self.float_expr(&pool, 1);
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: x.clone(),
+            shape: String::new(),
+            range: String::new(),
+            init: Some(Init::E(first)),
+        });
+        let w = format!("w{n}__count_i");
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: w.clone(),
+            shape: String::new(),
+            range: int_range_text((MIN, MAX)),
+            init: Some(Init::E(E::raw("0"))),
+        });
+        pool.push(x.clone());
+        for _ in 0..2 + self.rng.below(5) {
+            let id = self.id();
+            match self.rng.below(5) {
+                0 | 1 => {
+                    let e = self.float_expr(&pool, 2);
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(x.clone()),
+                        value: Init::E(e),
+                    });
+                }
+                2 => {
+                    let word = self.rng.pick(WORDS);
+                    b.stmts.push(S::Write {
+                        id,
+                        value: E::raw(format!("\"{word}={{{x}}}\\n\"")),
+                    });
+                }
+                3 => {
+                    let method = *self.rng.pick(&[
+                        "round_toward_negative",
+                        "round_toward_positive",
+                        "round_toward_zero",
+                        "round_away_from_zero",
+                        "round_nearest_even",
+                    ]);
+                    let e = self.float_expr(&pool, 1);
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(w.clone()),
+                        value: Init::E(E::raw(format!("{}.{method}()", e.operand()))),
+                    });
+                    b.stmts.push(S::Write {
+                        id: self.id(),
+                        value: E::raw(format!("\"{w}={{{w}}}\\n\"")),
+                    });
+                }
+                _ => {
+                    let other = self.float_expr(&pool, 1);
+                    let cname = format!("context_c{}", self.fresh());
+                    self.enter_ctx(&cname, false, None);
+                    let mut arms = vec!["above", "overlap", "below"];
+                    for k in (1..arms.len()).rev() {
+                        let j = self.rng.below(k as u64 + 1) as usize;
+                        arms.swap(k, j);
+                    }
+                    let mut branches = Vec::new();
+                    let mut rest = arms.as_slice();
+                    while !rest.is_empty() {
+                        let take = 1 + self.rng.below(rest.len() as u64) as usize;
+                        let labels: Vec<String> =
+                            rest[..take].iter().map(|l| l.to_string()).collect();
+                        rest = &rest[take..];
+                        let mut arm = Block::default();
+                        arm.stmts.push(S::Write {
+                            id: self.id(),
+                            value: E::raw(format!("\"{}\\n\"", labels.join("_or_"))),
+                        });
+                        arm.stmts.push(S::Exit {
+                            id: self.id(),
+                            kw: "leave",
+                            target: Some(cname.clone()),
+                            value: None,
+                            guard: None,
+                        });
+                        branches.push((labels, arm));
+                    }
+                    self.exit_ctx();
+                    b.stmts.push(S::Ctx {
+                        id,
+                        name: cname,
+                        body: Ctx::On(
+                            E::Call("compare".into(), vec![E::raw(x.clone()), other]),
+                            branches,
+                        ),
+                    });
+                }
+            }
+        }
+        b.stmts.push(S::Exit {
+            id: self.id(),
+            kw: "leave",
+            target: Some(name.clone()),
+            value: None,
+            guard: None,
+        });
+        self.ctxs.last_mut().unwrap().left = true;
+        let left = self.exit_ctx();
+        self.last_falls = left;
+        S::Ctx {
+            id,
+            name,
+            body: Ctx::Block(b),
+        }
     }
 
     fn block_ctx(&mut self) -> S {

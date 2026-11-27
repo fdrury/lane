@@ -157,6 +157,19 @@ impl Table {
 
     /// Every expression's type is known (a checked program). Gives the
     /// first expression whose type isn't, by span.
+    /// Does any expression of `program` hold a float (R59)?
+    #[cfg(test)]
+    pub fn uses_floats(&self, program: &Program) -> bool {
+        let mut found = false;
+        let mut v = |e: &Expr| {
+            let t = self.ty(e);
+            found |= matches!(t.present(), Type::Float)
+                || matches!(t, Type::Array(elem, _) if matches!(elem.present(), Type::Float));
+        };
+        each_expr(program, &mut v);
+        found
+    }
+
     pub fn first_unknown(&self, program: &Program) -> Option<Span> {
         let mut found = None;
         let mut v = |e: &Expr| {

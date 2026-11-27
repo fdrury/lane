@@ -763,6 +763,29 @@ procedure main(void) {{
     }
 }
 
+/// Floats (R116): random values through every operation, and the
+/// checks that stop a float at infinity or a zero divisor, as the VM, on
+/// Windows and on Linux, to the bit (each result's exact decimal shown).
+#[test]
+fn floats_match_the_vm() {
+    let (src, out) = crate::tests_floats::random_float_program();
+    ok("floats", &src, "main", &[], &out);
+    // 10^308: doubled, multiplied by itself, or divided by zero, it would
+    // be an infinity.
+    let big = format!("constant BIG__COUNT_F := 100{}.0f;\n\n", "_000".repeat(102));
+    for (k, (body, code)) in [
+        ("    variable x__count_f := BIG__COUNT_F * BIG__COUNT_F;\n", "L1009"),
+        ("    variable x__count_f := BIG__COUNT_F / 0.0f;\n", "L1002"),
+        ("    variable n__count_i range -9_223_372_036_854_775_808 to 9_223_372_036_854_775_807 := BIG__COUNT_F.round_nearest_even();\n", "L1009"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let src = format!("{big}procedure main(void) {{\n{body}    return;\n}}\n");
+        fails(&format!("float_fail_{k}"), &src, &[], code, 4);
+    }
+}
+
 #[test]
 fn unsupported_programs_fail_to_build() {
     let src = "procedure main(void) {\n    constant START_SPEED__COUNT_Q := 3;\n    variable speed__count_q := START_SPEED__COUNT_Q;\n    write_output(speed__count_q);\n    return;\n}\n";

@@ -5,7 +5,9 @@
 //! and the exit status must match the VM's exactly.
 //!
 //! A program that native code doesn't support yet (L0701) runs on the VM
-//! alone. A build that stops with the VM's own run-time type error
+//! alone, unless it uses floats (R116): those always build, so that every
+//! float a test computes is computed by both engines and compared to the
+//! bit (each result's exact decimal is in the output, `floats::show`). A build that stops with the VM's own run-time type error
 //! (L1010, L1017: certain from types, so nothing is compiled, R100) must
 //! stop with the error the VM stopped with. `differential.rs` also runs
 //! its programs as Linux executables in WSL.
@@ -52,6 +54,7 @@ pub(crate) fn vm_and_native(
             panic!("an expression at {at:?} has no type");
         }
     }
+    let floats = checked && program.typed.uses_floats(&program);
     // Built before the VM runs, so the build sees the program the VM gets.
     let built =
         checked.then(|| super::codegen::build_files_for(&program, entry, files, Target::host()));
@@ -75,8 +78,14 @@ pub(crate) fn vm_and_native(
         // Stopped before running (a check error, or no such start): there
         // is nothing to build.
         None => {}
-        // Native code doesn't support this program yet.
-        Some(Err(d)) if d.code == "L0701" => {}
+        // Native code doesn't support this program yet; floats it always
+        // does.
+        Some(Err(d)) if d.code == "L0701" => assert!(
+            !floats,
+            "a program with floats must build natively:
+{}",
+            render(&d)
+        ),
         Some(Err(d)) => assert!(
             vm.exit != 0 && vm.stderr.contains(&format!("[{}]", d.code)),
             "the native build stopped, but the VM didn't stop with its error:\n{}\nVM: {vm:?}",

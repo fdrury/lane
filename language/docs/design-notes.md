@@ -117,10 +117,10 @@ meaning.
 | R14 | No operator precedence. Only a chain of the same associative operator (`+`, `*`, `and`, `or`) may go without parentheses. | Decided; implemented |
 | R15 | Lane stands alone. The compiler generates machine code directly, with no C or other language in the compilation path. | Decided |
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
-| R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided |
+| R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided; floats are compared only with `compare` (L0881) |
 | R18 | Angles have both units, `turns` and `radians`. The standard math library is written in turns: wrapping and common fractions are exact, especially with `_r` fractions, where 1/360 turn is exact. Radians come from a declared conversion whose 2π factor carries a declared error, so kinematics written in radians still works. | Decided |
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
-| R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; syntax open (LN-008) |
+| R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117) |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. Interface types declare their bit layout explicitly. | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | No bit packing in the first version. | Deferred |
@@ -159,8 +159,8 @@ meaning.
 | R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639) |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented |
-| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. | Decided; not yet implemented (LN-025) |
-| R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided, conditional on allowing floats |
+| R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; binary64 implemented in stage 0 on every engine and natively (5.1); binary32 has no spelling yet (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
+| R60 | Float literals always show a fractional part and the `f` suffix: `1.0f`, never `1f` or `1.f`. | Decided; implemented (L0106); no exponent yet (LN-621) |
 | R61 | Bit-pattern literals are written in hex (`0x0`) or binary (`0b0`). | Decided |
 | R62 | DMA buffers are a storage class with ownership: handing a buffer to the hardware makes reading it a compile error until completion hands it back; the built-in passes the address and does cache maintenance, so user code never sees an address. | Decided; design proposed (LN-071) |
 | R63 | **Bit patterns:** `bits8/16/32/64` values (named `x__bits32`), with per-bit `and`/`or`/`xor`/`not`. A `%` suffix means "wraps around": `+%` `-%` `*%` are wrapping arithmetic (Zig's convention), `<<`/`>>` shift (bits fall off), and `<<%`/`>>%` rotate (bits wrap around to the other end). Plain `+`/`-`/`*` on bit patterns is an error. No mixing with numbers or other widths without `to_bits32(n)` / `to_count(x)`. **Every shift amount is defined:** shifting by the width or more gives 0; rotating by n rotates by n mod width (C leaves large shifts undefined). | Decided; implemented |
@@ -216,7 +216,7 @@ meaning.
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853) and each call of a built-in that stops on an outside failure (L0872), for a person or as JSON; 1,532 checks remain unproven (overflow 54) and 306 calls are refused (`argument` 256, `read_file` 50) in the Advent of Code and the first 21 coreutils tools (5.2a; the 14 later tools add 1,456 and 278); no Advent of Code day passes yet (LN-221, LN-360) |
-| R116 | Floating point (R59): no NaN (every operation that could produce it must be proven not to); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods. Infinity is open (LN-202). | Decided; not yet implemented |
+| R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; bakery syntax to be redesigned (LN-249) |
@@ -679,8 +679,12 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   dimension, and a different scale or offset converts (R25, R101);
   `*` and `/` combine units. Its **range** (R22, R98) is part of its
   declaration: what may be stored, checked by the range checker (5.2),
-  not how it is held or which operators apply. `_q`, `_r` and `_f` are
-  not supported by any engine yet.
+  not how it is held or which operators apply. `_q` and `_r` are not
+  supported by any engine yet.
+- **Float** (`_f`, R59, R116): an IEEE 754 binary64 number, never NaN
+  or infinite, on every engine. Its unit is checked as a whole number's
+  is; it takes no range (L0721, LN-623). It never meets a whole number in
+  one operation: `to_float(n)` and a rounding method convert (L0834).
 - **Character** (`__character`): one character, 0 to 127.
 - **Text** (`__text[n]`): an array of characters; a **named text type**
   (`type wire_name is text[2]`, R95) is text of exactly that length.
@@ -788,7 +792,62 @@ Every number's name ends with a letter that says which one it uses
    declared maximum. The exact design is open (see Open questions).
 4. **Floating point** (`_f`), allowed but discouraged (R59): a lint
    warns wherever fixed point or fractions would meet the declared range
-   and accuracy. Its exact rules are open (see Open questions).
+   and accuracy (not built). The rules (R116, LN-025, LN-202),
+   implemented in stage 0 on the VM and natively:
+   - **Format.** IEEE 754 binary64. binary32 is decided too, but R70
+     gives it no spelling yet (LN-620), so stage 0 has binary64 only.
+   - **Literals** (R60): a decimal number and `f`, `0.5f`, `1_000.25f`,
+     grouped as R105 says, naming the binary64 value nearest it (ties to
+     even). One too large, or so near zero that it would be 0, is L0106.
+     There is no exponent (LN-621), and a literal that isn't exact in
+     binary (`0.1f`) is accepted (LN-624). Only `0.0f` and `1.0f` are
+     written in expressions (R108).
+   - **Arithmetic.** `+ - * /` and negation on two floats, each rounded
+     once to nearest even: no fused multiply-add, no flush to zero (a
+     tiny result becomes subnormal, then 0). `/` needs no rounding
+     method. `rem` and `mod` are whole-number only.
+   - **No NaN, no infinity.** A divisor of zero, `0.0f` or `-0.0f`, is
+     L1002, and a result too large for binary64 is L1009, the check
+     failures of whole numbers; with no NaN or infinity among the
+     operands, no other operation can make one. Stage 0 checks every one
+     at run time; proving them absent is the prover's (LN-623).
+   - **Comparisons.** Only `compare` (R17, R20, 5.6): `==`, `!=`, `<`,
+     `<=`, `>`, `>=`, `minimum` and `maximum` on a float are L0881.
+     `-0.0f` and `0.0f` overlap.
+   - **Conversions** (R25, LN-202). `to_float(n)` makes a float of a
+     whole number, in its unit, rounded to nearest even beyond 2^53. A
+     float becomes a whole number only by one of the five rounding
+     methods, `x__metres_f.round_toward_zero()`, in its unit; after a
+     division of floats the method rounds the quotient,
+     `(d__metres_f / s__metres_f).round_nearest_even()`. One 2^63 or more
+     in size is L1009. A float and a whole number never meet in one
+     operation (L0834), and a float doesn't convert between scales of a
+     unit yet (L0882, LN-622).
+   - **Shown** in a hole, or written by `write_output`, as its exact
+     decimal value, which every binary64 value has: `0.5`, `3.0`,
+     `0.1000000000000000055511151231257827021181583404541015625`, up to
+     1077 characters. Nothing is rounded, so no rounding needs naming;
+     a rounded form waits for bakery formats (LN-196, LN-237, LN-626).
+     Zero shows as `0.0` whatever its sign.
+   - **Natively** every float operation is an SSE2 scalar instruction
+     (`addsd`, `subsd`, `mulsd`, `divsd`, `ucomisd`, `cvtsi2sd`,
+     `cvttsd2si`), with the control word every process starts with
+     (nearest even, no flush to zero); no x87 instruction and no FMA is
+     ever emitted, so the bits match the VM's, which uses Rust's `f64` on
+     the same instructions. The tests run every float program on both
+     and compare the exact decimals (`native/agree.rs`), and the random
+     programs compute with floats too.
+   - **Compared.** C (Annex F) and Rust follow IEEE 754 and let NaN and
+     infinity flow on, so a division by zero shows only where the value
+     is used; MISRA C:2012 keeps floats but asks for no equality tests
+     and for checked arguments; Ada raises `Constraint_Error` on overflow
+     where `Machine_Overflows` is true, and SPARK proves it can't happen;
+     Fortran stops on overflow and division by zero only with trapping
+     turned on. Lane takes Ada's rule, checked at run time on every
+     engine and to be proved by the prover, and SPARK's and MISRA's
+     distrust of float equality, as an error.
+   - **The profile's opt-in** belongs in the bakery, which is being
+     redesigned (LN-249), so floats are always on in stage 0 (LN-625).
 5. **Exact rationals at compile time**, for constants and conversion
    factors (e.g. ft → m = 381/1250), rounded once into the target type.
 
@@ -1207,9 +1266,12 @@ approximations, as in every finite number system.
   permission to proceed puts it with `below` (act only when sure). With
   exact values, `overlap` means equal, which makes `compare` a three-way
   comparison.
-- Sketch (syntax open):
+- The form (LN-008, implemented in stage 0 on every engine and
+  natively): `compare` is a head on a context's start line, as `if`,
+  `for` and `on` are, and its arms are `above`, `overlap` and `below`,
+  each exactly once (L0880):
   ```
-  compare context_overspeed (airspeed__knots_q, VNE__KNOTS_Q) {
+  start context_overspeed on compare(airspeed__knots_f, VNE__KNOTS_F) {
       above, overlap {
           overspeed_warning__flag := true;
           leave context_overspeed;
@@ -1220,8 +1282,14 @@ approximations, as in every finite number system.
       }
   } end context_overspeed
   ```
+  It compares two whole numbers or two floats of one unit (L0834,
+  L0712), and is written nowhere else (`compare` is a keyword). The arms
+  name the members of the language's `Compare_Outcome` choice, so the
+  rest of `on` applies: no `else`, no code after the arms (R100).
 - The error bands come from declared accuracies (fixed values that
-  appear in the compiler report), never from analysis results.
+  appear in the compiler report), never from analysis results. Until
+  accuracies are declared (R12, LN-001), no value has a band, and
+  `overlap` means equal.
 
 ### 5.7 Angles (R18)
 
@@ -2114,9 +2182,10 @@ constant LABEL__TEXT := "volts";
   - With no format, a hole shows a whole number (`_i`, any unit) in
     decimal, with `-` only if it is negative and no grouping; a
     character as it is; and text as it is, without its padding (trailing
-    spaces are not data). These are the only defaults (LN-253). A byte,
-    a `_q`, `_r`, or `_f` number, a bit pattern, a flag, a choice, and a
-    record need a format, which will be declared in the bakery (LN-237,
+    spaces are not data); and a float (`_f`) as its exact decimal value
+    (5.1, LN-626), since showing it exactly rounds nothing. These are the
+    only defaults (LN-253). A byte, a `_q` or `_r` number, a bit pattern,
+    a flag, a choice, and a record need a format, which will be declared in the bakery (LN-237,
     whose syntax is being redesigned, LN-249); until then each is L0860,
     which says so. Flags and choices could have had a default (`true`,
     the member's name), but a flag's `true` rarely says what it means to
@@ -3421,15 +3490,15 @@ design", to be addressed together):
    declarations (5.2), as the reviewers recommended.
 4. **Prefixed units** (LN-067): whether units with SI prefixes need explicit
    renderings (unit names themselves are plural, R74).
-6. Syntax for `compare` labels, array operations, variants, and test
-   doubles (LN-008, LN-068).
+6. Syntax for array operations, variants, and test doubles (LN-068);
+   `compare` is decided and built (LN-008, 5.6).
 7. The **dispatch-header** alternative to arms on the start line (LN-009).
 8. Exempting comparisons inside `and`/`or` from mandatory parentheses
    (LN-039).
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59): allowed but discouraged. Still open: its exact rules (no NaN/Inf, fixed rounding mode, error analysis) and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
+9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), exponents in literals (LN-621), unit conversions of floats (LN-622), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
 11. **A division that converts rounds twice:** a division says how it
     rounds (R104), and a conversion after it says how the conversion
