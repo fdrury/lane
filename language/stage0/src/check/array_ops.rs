@@ -27,10 +27,34 @@ impl Checker {
     /// chain is asked along its length.
     pub(super) fn array_op_rank(&self, e: &Expr) -> Option<usize> {
         match &e.kind {
-            ExprKind::Binary { op, lhs, rhs } if arrays::elementwise(*op) => {
-                let l = self.array_rank_of(lhs);
-                let r = self.array_rank_of(rhs);
-                l.or(r)
+            ExprKind::Binary { op, .. } if arrays::elementwise(*op) => {
+                let key = (e as *const Expr as usize, e.span);
+                if self.single_ops.borrow().contains(&key) {
+                    return None;
+                }
+                // A chain leans left (`a + b + c` is `(a + b) + c`): walk
+                // down it once, asking each right operand, so a chain of
+                // 100,000 operators is read in one pass (LN-474).
+                let mut spine = Vec::new();
+                let mut at = e;
+                let mut right = None;
+                while let ExprKind::Binary { op, lhs, rhs } = &at.kind {
+                    if !arrays::elementwise(*op) {
+                        break;
+                    }
+                    spine.push((at as *const Expr as usize, at.span));
+                    if let Some(r) = self.array_rank_of(rhs) {
+                        right = Some(r);
+                    }
+                    at = lhs;
+                }
+                let rank = self.array_rank_of(at).or(right);
+                if rank.is_none() {
+                    // Nothing in the chain is an array: no part of it is
+                    // an array operation either.
+                    self.single_ops.borrow_mut().extend(spine);
+                }
+                rank
             }
             ExprKind::Unary { operand, .. } => self.array_rank_of(operand),
             ExprKind::MethodCall {

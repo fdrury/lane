@@ -281,6 +281,9 @@ pub struct Checker {
     /// right side of an assignment, an operand, a reduction's array), by
     /// its node's address (LN-590, `array_ops.rs`).
     array_at: Option<usize>,
+    /// Operators known to work on single values, by node address and
+    /// place, so a long chain is asked once (`array_ops.rs`).
+    single_ops: std::cell::RefCell<HashSet<(usize, Span)>>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -315,6 +318,7 @@ impl Checker {
             texts: HashMap::new(),
             clashed: HashSet::new(),
             array_at: None,
+            single_ops: std::cell::RefCell::new(HashSet::new()),
             diags: Vec::new(),
         }
     }

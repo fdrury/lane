@@ -815,11 +815,15 @@ impl Resolver {
                 self.expr(rhs);
                 // The arrays of an operator name the same dimensions, in
                 // the same order (LN-590).
+                // The right side first: in a chain it is one operand, so a
+                // chain of single values is never walked again (LN-474).
                 if crate::arrays::elementwise(*op) {
-                    if let Shape::Named(want) = self.shape_of(lhs) {
-                        let have = self.shape_of(rhs);
-                        let place = format!("the other array of `{}`", op.symbol());
-                        self.matching(&want, &have, rhs.span, &place);
+                    let have = self.shape_of(rhs);
+                    if matches!(have, Shape::Named(_)) {
+                        if let Shape::Named(want) = self.shape_of(lhs) {
+                            let place = format!("the other array of `{}`", op.symbol());
+                            self.matching(&want, &have, rhs.span, &place);
+                        }
                     }
                 }
             }
