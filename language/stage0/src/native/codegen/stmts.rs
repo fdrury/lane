@@ -10,8 +10,9 @@ use crate::ir::StmtMark;
 
 /// The registers that hold scalar locals (design notes 13.1a, rule 1), in
 /// the order they are given out. Callee-saved in the Windows x64
-/// convention; templates never use them, and the one routine that does
-/// (a collection's search, `coll.rs`) saves them first.
+/// convention; templates never use them, and the routines that do
+/// (`read_file` in `windows.rs` and `linux.rs`, a collection's search in
+/// `coll.rs`) save them first.
 pub(super) const HOME_REGS: [Reg; 4] = [R12, R13, R14, R15];
 
 /// The local slots instruction `op` names, each with whether the use is

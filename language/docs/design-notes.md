@@ -3164,9 +3164,9 @@ random programs (`native/agree.rs`, `fuzz/`), and the disassembler
    and r15 in that order, ties going to the lower slot. A function saves
    the ones it uses in its frame on entry and puts them back before it
    returns (`FRAME-ENTER`, `FRAME-EXIT`); a scalar parameter given one
-   is loaded into it on entry. No template and no runtime routine uses
-   these registers, except a collection's search routine, which saves
-   them first. `low__count_i := low__count_i + 1;` is then `mov rax,
+   is loaded into it on entry. No template uses these registers, and the
+   routines that do (`read_file`, a collection's search) save them
+   first. `low__count_i := low__count_i + 1;` is then `mov rax,
    r12`, `mov rcx, 0x1`, `add rax, rcx`, `mov r12, rax`, with no memory.
 2. **Operands read where they are.** The right operand of a binary
    operator that is a literal, `first`, a module-level constant given by
