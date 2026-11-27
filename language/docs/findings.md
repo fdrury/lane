@@ -61,7 +61,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **160** | **48** | **126** | **113** | **7** | **454** |
+| **Total** | | **165** | **53** | **116** | **126** | **7** | **467** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -1678,7 +1678,7 @@ accept them, with `as` for holes; (b) another word than `as`, such as
 type, adding no command keywords. Recommended: (a).
 
 #### LN-249: Bakery syntax needs a redesign
-- Status: decided (owner, 2026-11-25): one bakery redesign session now; I draft a short proposal from what decided items need
+- Status: fixed (73eee61, ed8da8b, a81f667): the bakery is option C (LN-520), built in stage 0 (`bakery.rs`, design notes 13.2, grammar.md 5); every project bakery migrated (ed8da8b, 5d85c00)
 - Source: owner, 2026-11-20
 - Rules: R48
 - Proposal: [bakery.md](proposals/bakery.md); decisions LN-520 to LN-528, and LN-473
@@ -1853,7 +1853,7 @@ argument_count()` on the helpers, assumed inside them; keeping a fact
 across a store that only moves the counter toward its bound.
 
 #### LN-260: The start's name changes with its result
-- Status: fixed (c120c6f): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery naming each start (R45) is still to come. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
+- Status: fixed (c120c6f): a start is named after its program and gives the program's status, `procedure head__head_status(void)` in `head.lane`, for every coreutils tool (`true__true_status` too, whose one status is success), so `compare.sh` builds each with `--start TOOL__TOOL_status` and no longer searches the source. The bakery names each tool's start too (ed8da8b, LN-527), so `lane run head.lane` needs no `--start`. Names ignore case, so a local can't take the start's name (`cut__cut_status` in `cut.lane` became `input__cut_status`), and no member may be `HEAD__HEAD_STATUS`
 - Source: LN-197 build (`projects/coreutils/tests/compare.sh`)
 - Rules: R37, R45, R66; LN-249
 
@@ -2245,13 +2245,13 @@ Stage 0's `lane taste` passes no arguments, so coreutils' only coverage is `comp
 `lane check` crashes (exit 127) on 500 nested parentheses or a 1,000-term sum; the parser and later passes recurse with no depth limit. Fix: a nesting limit with a diagnostic (about 128), plus a large-stack thread as a backstop; the limit also gives the self-hosted compiler its static bound.
 
 #### LN-352: The VM refuses arrays of more than 8 dimensions; other engines accept them
-- Status: reopened (owner, 2026-11-21): the dimension limit is arbitrary; derive it, and set it in the bakery
+- Status: fixed (73eee61): the checker, the VM, and native code share one limit, 8 at most, which the bakery's `limits` block may lower (`dimensions: 3,`, LN-525); L0870 says when the bakery set it
 - Source: Rust compiler code review, 2026-11-20
 
 `vm.rs:32` `MAX_INDICES = 8`; the checker has no limit. Fix: one limit enforced by the checker, or no fixed buffer.
 
 #### LN-353: Array sizes have no upper bound when checking
-- Status: reopened (owner, 2026-11-21): the element limit is arbitrary; derive it from the target's memory, and set it in the bakery
+- Status: fixed (73eee61): an array's elements, at 8 bytes each, must fit in the chosen target's memory (`memory__mebibytes`, 1024 MiB by default, so 2^27 elements; at most 1536), checked when compiling (L0871, LN-525); records' true sizes and the whole program's data are LN-667
 - Source: Rust compiler code review, 2026-11-20
 - Rules: R5
 
@@ -2653,7 +2653,7 @@ checks and starting values their node and type as they are made, and
 merge the modules' tables.
 
 #### LN-470: Two versions of one library: the compiler refuses, and a vendored copy resolves it
-- Status: decided; documented (ba69b55): the rule and the developer's three steps (compatible versions; change one dependency's version; vendor a second copy under another directory imported `as` another name) are in design notes 13.3 and `lane explain L0847`, and L0847 says package (LN-473). Not yet checkable: stage 0's bakery pins no package (LN-249), so `use lib` stops at L0847 before two versions can meet; the check comes with pinned packages
+- Status: fixed (73eee61): two versions of one package are refused when the bakery is read (L0847), naming both requirements and the three steps; a second copy is a dependency with `copy_of` and its own name and folder, imported by that name (`use lib geodesy_1_9.distance`), with its own hash. A build is flat: every dependency of a dependency is pinned in the root bakery (LN-672). Renaming an imported item with `as` is LN-668
 - Source: owner, 2026-11-21
 - Rules: R26, R119; related LN-313
 
@@ -2675,7 +2675,7 @@ Paused to save effort: Advent of Code (2015 and 2016 done) and coreutils (48 too
 Pack 1 is in `projects/examples/`: a ring buffer and CRC, a state machine, Project Euler 1 to 10, ten Rosetta Code tasks, and fannkuch-redux; its findings are LN-700 to LN-709. Still queued: Tokeneer, a PID controller, a Kalman filter, CAN frame decoding, and the other Benchmarks Game programs.
 
 #### LN-473: Library and module wording
-- Status: decided (owner, 2026-11-26): one word, "package" (as Ada: a `.liner` spec and a `.lane` body); "library" and "module" are dropped
+- Status: decided (owner, 2026-11-26): one word, "package" (as Ada: a `.liner` spec and a `.lane` body); "library" and "module" are dropped. Diagnostics and the bakery say package (73eee61); the keyword stays `use lib`, and messages about one `.liner` and `.lane` pair still say module
 - Source: owner, 2026-11-21
 - Rules: R26, R43
 
@@ -2752,7 +2752,7 @@ A function or procedure may return early only through guards
 numbers, characters and text.
 
 #### LN-520: The bakery's syntax
-- Status: decided (owner, 2026-11-26): bakery option C, blocks of `key: value` (space after the colon); tasks use the same form
+- Status: fixed (73eee61, ed8da8b): option C, blocks of `key: value` with a space after the colon, read by Lane's lexer (`bakery.rs`, L0880, L0881, grammar.md 5); tasks will use the same form (LN-663)
 - Source: [proposal](proposals/bakery.md) 3, 4; LN-249
 - Rules: R34, R48, R93; related LN-236, LN-248, LN-484
 
@@ -2769,7 +2769,7 @@ the formatter writes `base: 10`, as named dimensions do, where the
 owner wrote `base:10`.
 
 #### LN-521: Where a dependency's files live, and how they arrive
-- Status: decided (owner, 2026-11-26): each dependency is copied into the project and kept under version control; `lane fetch` downloads from a URL written in the bakery; builds never use the network
+- Status: fixed (73eee61): each dependency is a folder in the project, `dependencies/<name>/` unless `directory` says otherwise; `lane fetch` copies it from the `url` in the bakery (a folder or a `file:` URL) and every build reads only the copy (L0882). Fetching over the network is LN-661
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R119; related LN-140, LN-470
 
@@ -2783,7 +2783,7 @@ path). Compared: Zig names a URL and a hash; Go and Cargo use a
 registry; `go mod vendor` and `cargo vendor` copy into the project.
 
 #### LN-522: Content hashes in the bakery, not a lock file
-- Status: decided (owner, 2026-11-26): SHA-256 hash beside each version in the bakery, checked by every build; no lock file
+- Status: fixed (73eee61): `sha256` beside each version, written by `lane fetch` and checked on every build (L0883): SHA-256 over the files in path order (path, a zero byte, length, contents), names starting with `.` left out, line ends hashed as line feeds so Windows and Linux checkouts agree; no lock file
 - Source: [proposal](proposals/bakery.md) 1.6, 6
 - Rules: R34, R119; notes 13.3
 
@@ -2795,7 +2795,7 @@ Cargo, Go, Alire and npm keep hashes in a second file; Zig keeps them in
 the manifest.
 
 #### LN-523: Pinning the Lane version
-- Status: decided (owner, 2026-11-26): the bakery names the exact Lane version; another version warns in development and is refused in a proven build
+- Status: fixed (73eee61): `project { lane: "0.0.1", }`; another Lane is a warning in development and an error in a proven build (L0885). Every project bakery pins it (ed8da8b, 5d85c00)
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34; notes 13.2
 
@@ -2806,7 +2806,7 @@ proven one. Compared: Go's `go` and `toolchain` lines, Cargo's
 `rust-version`, Zig's `minimum_zig_version` (all minimums).
 
 #### LN-524: Build profiles
-- Status: decided (owner, 2026-11-26): two profiles only, development and proven; the target is chosen separately (`--target server`) from the bakery's `target` blocks
+- Status: fixed (73eee61): two profiles, development and proven (`--proven`), with no `profile` block (a `profile` block is L0880 and says why); `--target server` picks a bakery `target` block, `--target linux-x86-64` a system's defaults, on `check`, `run`, and `build`. Which target applies without `--target` is LN-671
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R34, R115; related LN-256
 
@@ -2817,7 +2817,7 @@ compilation, R34). Compared: Cargo and Alire allow named profiles that
 change compiler switches.
 
 #### LN-525: Memory and array limits from the target
-- Status: decided (owner, 2026-11-26): memory and stack per target; every array must fit; dimension and nesting limits in a `limits` block
+- Status: fixed (73eee61): a `target` gives `memory__mebibytes` (1024 by default, at most 1536) and `stack__kibibytes`; every array must fit in the memory (L0871), and `lane build` refuses a program whose computed stack doesn't fit (L0886); `limits` sets `nesting` (up to 4096), `operators` (up to 100,000, LN-582), and `dimensions` (at most 8), fed to `Parser::with_max_nesting`, the operator limit, and the checker. Records' true sizes and the whole program's data are LN-667
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R5; related LN-352, LN-353, LN-474
 
@@ -2832,7 +2832,7 @@ program uses. `limits` also sets the parser's nesting limit (`nesting`,
 `Parser::with_max_nesting`.
 
 #### LN-526: Formats belong to the project that declares them
-- Status: decided (owner, 2026-11-26): a project's formats apply only to its own packages; a dependency's holes use its own bakery
+- Status: decided (owner, 2026-11-26): a project's formats apply only to its own packages; a dependency's holes use its own bakery. Built so far (73eee61): each bakery's formats are read and checked on their own; holes that name a format are LN-660
 - Source: [proposal](proposals/bakery.md) 6
 - Rules: R43, R53; related LN-237, LN-313, LN-484
 
@@ -2842,7 +2842,7 @@ modules, and a dependency's holes use its own bakery's formats. An
 importer can't use a dependency's formats for now.
 
 #### LN-527: Naming a program and its file
-- Status: decided (owner, 2026-11-26): a program is named by its root-relative path, written with `::` (`program tools::compare_routes`)
+- Status: fixed (73eee61, ed8da8b): `program tools::compare_routes { start: ..., }` names `tools/compare_routes.lane` (L0887 if missing); `lane run`, `check --proven`, and `build` start there unless `--start` says otherwise. coreutils and the showcase examples have a block per program. Two programs in one file are LN-665, Advent of Code's folders and several starts LN-666, `--version` LN-669
 - Source: [proposal](proposals/bakery.md) 3, 6
 - Rules: R45, R122; related LN-243, LN-260
 
@@ -2854,7 +2854,7 @@ project's version. A project of many programs (coreutils) then has one
 three-line block per program.
 
 #### LN-528: Complexity metrics and their defaults
-- Status: decided (owner, 2026-11-26): HIS defaults (cyclomatic 10, statements 50, parameters 5, context depth 4), changeable in `lints`; warnings in development, errors in proven
+- Status: decided (owner, 2026-11-26): HIS defaults (cyclomatic 10, statements 50, parameters 5, context depth 4), changeable in `lints`; warnings in development, errors in proven. Built so far (73eee61): the `lints` block is read and checked; the lint is LN-662
 - Source: [proposal](proposals/bakery.md) 2, 6
 - Rules: R41; related LN-075, LN-474
 
@@ -3019,7 +3019,7 @@ relations first, certificates later. Recommended: (a). Phases 1 to 3:
 about 60 to 95 agent hours and 150 to 235 million tokens.
 
 #### LN-582: The operators-per-expression limit is a bakery setting
-- Status: decided (owner, 2026-11-26)
+- Status: fixed (73eee61): `limits { operators: 20_000, }`, from 1 to 100,000 (L0121, LN-525)
 - Source: batch 1 (L0121), owner 2026-11-26
 - Rules: R5; related LN-474, LN-525
 
@@ -3803,7 +3803,7 @@ The design is to come.
 ## Tooling
 
 #### LN-140: Pinned libraries (`use lib`)
-- Status: open
+- Status: fixed (73eee61): `use lib geodesy.distance` imports from a dependency the root bakery pins, read from its folder in the project (design notes 13.3); a name the bakery doesn't pin is L0842
 - Source: notes R26 status, 13.7
 - Rules: R26
 
@@ -3820,6 +3820,165 @@ Not built.
 - Rules: R68
 
 The tooling is planned.
+
+#### LN-660: Holes that name a bakery format are not built
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R21, R43, R53; related LN-236, LN-237, LN-484, LN-526
+
+The bakery's `format` blocks are read and checked (`unit`, `base`,
+`places`, `rounding`, `grouped`, `signed`, `width`, `align`,
+`labelled`; L0881), and each bakery's formats are kept apart (LN-526),
+but no hole can name one yet: `{TOTAL__DOLLARS_Q:money}` (LN-484)
+needs the lexer to read `:` in a hole, the checker to find the format
+in the bakery of the file's own package, and every engine to apply it.
+Until then a value with no plain form is still L0860.
+
+#### LN-661: `lane fetch` over the network
+- Status: open (deferred)
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R34; related LN-521, LN-522
+
+`lane fetch` copies a dependency from a folder or a `file:` URL. An
+`https:` URL (or a registry, or a version control URL) is refused with
+this ID; a copy put in the folder by hand is hashed. Downloading needs
+an HTTP client and an archive reader in a compiler with no
+dependencies, and a decision on what is fetched (an archive, or a
+repository at a tag). Compared: Zig downloads a tarball and checks its
+hash; Go fetches module zips through a proxy; Cargo uses a registry.
+
+#### LN-662: The complexity lint is not built
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R41; related LN-075, LN-528
+
+The `lints` block is read and checked (`cyclomatic`, `statements`,
+`parameters`, `context_depth`, each 1 to 10,000, with HIS's defaults),
+but nothing measures a procedure against them yet. When it is built,
+its warnings on the Advent of Code and coreutils programs will need a
+pass of their own.
+
+#### LN-663: Tasks and interrupts in the bakery are not built
+- Status: open (deferred)
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R34; related LN-520, the concurrency and timing proposal
+
+The concurrency proposal puts tasks, interrupts, and their timing in the
+bakery, in the same `key: value` form (LN-520). They are left out of
+this build: a `task`, `interrupt`, `channel`, `partition`, or `schedule`
+block is L0880, whose help names this ID.
+
+#### LN-664: A dependency's types and units can't reach an importer
+- Status: decision needed
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R43, R96; related L0849, LN-526
+
+A type or unit that an imported signature names must come from a recipe
+the importer reads too (L0849). Recipes apply by folder, and a
+dependency's are in its own folder, which an importer outside it never
+reads, so a dependency can export only functions over built-in types:
+`great_circle__nautical_miles_q` from `geodesy` is L0849. Options: (a)
+an importer reads the recipes of the packages it imports from, and their
+types are named by package (Ada's `Geodesy.Distance_Type`); (b) a
+package's `.liner` may declare the types its signatures use, as Ada's
+package specifications do; (c) shared types live in a package of their
+own that every side imports. Recommended: (b), which keeps a package's
+public face in its `.liner`.
+
+#### LN-665: Two programs from one file
+- Status: decision needed
+- Source: bakery build (ed8da8b), 2026-11-27
+- Rules: R45; related LN-527
+
+A program block is named by its file's path (LN-527), so a file has one
+program. coreutils' `test.lane` is two: `test` (`test__test_status`)
+and `[` (`bracket__test_status`). Its block names `test`; `[` is still
+built with `--start`. Options: (a) one program per file, so `[` moves
+to `bracket.lane`, which imports the shared code; (b) a block may name
+its file with a `file` key when its name differs. Recommended: (a),
+which keeps one rule. (`[` isn't a name either, so its executable is
+named by the build script.)
+
+#### LN-666: Advent of Code programs can't be named in the bakery
+- Status: decision needed
+- Source: bakery build (ed8da8b), 2026-11-27
+- Rules: R45; related LN-527
+
+The Advent of Code days sit in folders named `2015` and `2016`, which
+are not names, so `program 2015::day01` can't be written; and each day
+has several starts (`solve`, `example`, `check`), where a program block
+has one. The Advent of Code bakery has a `project` block and no program
+blocks, and every day is run with `--start`. Options: (a) folders named
+`year_2015`; (b) path parts may start with a digit in the bakery only;
+(c) leave practice projects on `--start`. Recommended: (c) for the
+several starts, and (a) if the days are to be programs.
+
+#### LN-667: An array's memory counts 8 bytes an element
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R5; related LN-353, LN-525
+
+LN-525 says every array, and the whole program's data and computed
+stack, must fit in the target's memory. Stage 0 checks each array alone,
+counting 8 bytes an element (the largest scalar), so a record element
+can take more than it counts and a byte or character element less; the
+module-level data is not summed. The stack is checked against
+`stack__kibibytes` by `lane build` (L0886). Fix: size each element from
+its type, as the native back end does, and sum the module-level arrays.
+
+#### LN-668: Renaming an imported item with `as`
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R119; related LN-470, L0846
+
+R119 allows `use lib geodesy_1_9.distance { great_circle__nautical_miles_q
+as old_great_circle__nautical_miles_q }`. It is not built, so two copies
+of a package can't both give the same name to one file (L0846); the
+second copy must be edited to export another name.
+
+#### LN-669: `--version` from the bakery's version
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R100; related LN-243, LN-527
+
+The `project` block's `version` is read and checked, and a dependency's
+is compared with its pin, but a program's generated `--version` (LN-243)
+waits for the `command` declaration.
+
+#### LN-670: The bakery's block and key order
+- Status: open
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R11, R117; related LN-520
+
+The proposal (4, item 6) has the formatter put blocks in a fixed order
+(project, dependency, format, target, program, lints, limits) and the
+keys of each block too. Stage 0 has no formatter and checks no order,
+only that each kind and key is written once.
+
+#### LN-671: Which target a build uses without `--target`
+- Status: decision needed (low impact)
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R34; related LN-524
+
+Built: the bakery's first `target` block for the system the compiler
+runs on, or else that system's defaults (memory 1024 MiB). So a project
+with `target pc { system: "windows-x86-64", memory__mebibytes: 512, }`
+is checked against 512 MiB on Windows without `--target`. Options: (a)
+as built; (b) always the system's defaults, the bakery's blocks only by
+name; (c) a block marked as the default. Cargo and Zig default to the
+host; Alire has no targets. Recommended: (a).
+
+#### LN-672: A build is flat
+- Status: decision needed (low impact)
+- Source: bakery build (73eee61), 2026-11-27
+- Rules: R119; related LN-470, LN-521
+
+Built: every dependency of a dependency is pinned in the root bakery
+too, by the name its dependent uses, at the same version (L0882, L0847),
+and `use lib` inside a dependency names the root's dependencies. So one
+folder per package, one hash each, and LN-470's one version falls out.
+Options: (a) as built, as Go and Alire flatten; (b) each dependency
+carries its own `dependencies/` folder, as npm nests. Recommended: (a).
 
 ---
 
