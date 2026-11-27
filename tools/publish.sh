@@ -133,7 +133,13 @@ filter_args() {
             # the .rs and .md files are scrubbed by tools/publish-scrub.txt.
             # (Their current home, projects/advent-of-code/testdata, is part
             # of the project, so it is dropped too.) The scrub list names the
-            # examples it removes, so it stays in the monorepo only.
+            # examples it removes, so it stays in the monorepo only. It has
+            # no comment lines: git filter-repo reads every line as text to
+            # replace (a literal line, or `regex:` one, then `==>` and its
+            # replacement), so a comment would be scrubbed out of the
+            # history. Add a line when more puzzle examples move out of the
+            # compiler's tests: one per example input or answer, covering
+            # days 1 to 10 of 2015 as they were written in `.rs` and `.md`.
             echo --invert-paths \
                 --path projects/advent-of-code/ \
                 --path projects/coreutils/ \
