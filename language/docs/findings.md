@@ -62,8 +62,8 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 12 |
-| Publication | 753-757 | 3 | 2 | 0 | 0 | 0 | 5 |
-| **Total** | | **194** | **58** | **92** | **155** | **7** | **506** |
+| Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
+| **Total** | | **193** | **58** | **92** | **156** | **7** | **506** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -5607,7 +5607,7 @@ green before the `lane` repository is first published (CONTRIBUTING.md).
 build on Windows, so the ceilings in `limits.rs` don't hold there.
 
 #### LN-755: The reference card still writes contracts without `-- `
-- Status: open
+- Status: fixed (d4631d1): the card's contracts are proof lines
 - Source: publication prep, `cargo test` on `main` at 3b3aaf1
 
 `tests/reference_card.rs` fails: the card's fifth code block writes
