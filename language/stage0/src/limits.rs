@@ -24,8 +24,8 @@
 pub const MAX_NESTING: usize = 256;
 
 /// The most the bakery may raise the nesting limit to: what the
-/// compiler's own stack (main.rs) holds with room to spare, tested in
-/// `tests_limits.rs`. Clang's `-fbracket-depth` has no ceiling, so a large
+/// compiler's own stack (`COMPILER_STACK` in main.rs) holds with room to
+/// spare, tested in `tests/bakery.rs` (`limits_up_to_the_ceilings_hold`). Clang's `-fbracket-depth` has no ceiling, so a large
 /// enough value overflows its stack; Lane's bakery refuses one (L0884).
 pub const NESTING_CEILING: usize = 4096;
 
@@ -35,9 +35,9 @@ pub const NESTING_CEILING: usize = 4096;
 /// generated sum of a thousand terms is accepted. Stage 0 still holds a
 /// chain as a tree leaning left, and its passes recurse into it, so its
 /// operators, with those of the chains inside its operands, are bounded
-/// here instead: 10,000, forty times the nesting, far below what the
-/// compiler's stack (main.rs) holds, and small enough that every pass
-/// stays fast (each is linear in a chain's length).
+/// here instead: 10,000, forty times the nesting, a tenth of what the
+/// compiler's stack (main.rs) is sized for, and small enough that every
+/// pass stays fast (each is linear in a chain's length).
 ///
 /// How others do it: C and C++ set no limit on an expression's length
 /// (C11 5.2.4.1 bounds only nesting), and compilers that recurse into a
@@ -49,8 +49,10 @@ pub const NESTING_CEILING: usize = 4096;
 /// 20_000,`, LN-582), up to `OPERATORS_CEILING`.
 pub const MAX_CHAIN: usize = 10_000;
 
-/// The most the bakery may raise the operator limit to, tested in
-/// `tests_limits.rs` as `NESTING_CEILING` is.
+/// The most the bakery may raise the operator limit to, tested as
+/// `NESTING_CEILING` is. Each operator of a chain costs stage 0's deepest
+/// passes about 2.5 KiB of stack in a release build and 13.6 KiB in a
+/// debug build, so this is what sizes `COMPILER_STACK` (LN-754).
 pub const OPERATORS_CEILING: usize = 100_000;
 
 /// The most dimensions an array may have (L0870), a named text type's

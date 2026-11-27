@@ -522,13 +522,35 @@ fn usage() -> ExitCode {
     ExitCode::from(diag::exit::USAGE)
 }
 
-/// The stack the compiler works on (LN-351). The nesting limit
+/// The stack the compiler works on (LN-351, LN-754). The nesting limit
 /// (`limits::MAX_NESTING`, L0120) and the chain bound (`limits::MAX_CHAIN`,
-/// L0121) bound how deeply every pass recurses;
-/// this is the backstop, far above what those limits need, as rustc runs
-/// on a thread with a large stack rather than the main thread's (1 MiB on
-/// Windows, 8 MiB on Linux). Only touched pages are committed.
-const COMPILER_STACK: usize = 256 * 1024 * 1024;
+/// L0121) bound how deeply every pass recurses, up to the bakery's
+/// ceilings; this holds the deepest program they allow with room to spare,
+/// on a thread of its own rather than the main thread's (1 MiB on Windows,
+/// 8 MiB on Linux). Only touched pages are committed: the rest is address
+/// space reserved, not memory.
+///
+/// What the ceilings need, measured on Windows x86-64: stage 0 holds a
+/// chain (`a + b + …`) as a tree leaning left, and the checker and the
+/// unit checker each recurse once per operator, about 2.5 KiB a level in
+/// a release build and 13.6 KiB in a debug build (no inlining, every local
+/// in a slot of its own). A chain of 100,000 operators
+/// (`limits::OPERATORS_CEILING`) needs about 250 MiB in release and
+/// 1.3 GiB in debug; 4096 parentheses (`limits::NESTING_CEILING`) need
+/// 20 MiB and 140 MiB. So a release build gets 1 GiB and a debug build
+/// (`cargo test`) 4 GiB, four and three times what they need.
+///
+/// How others do it: rustc grows its stack as it goes (the `stacker`
+/// crate), Clang moves to a new thread when its stack runs low
+/// (`runWithSufficientStackSpace`), and Go grows every goroutine's stack.
+/// Stage 0 has no dependencies, so it reserves a fixed stack instead. The
+/// self-hosted compiler has no recursion (R5): its passes read a chain in
+/// a loop, with explicit work stacks the limits bound.
+const COMPILER_STACK: usize = if cfg!(debug_assertions) {
+    4 << 30
+} else {
+    1 << 30
+};
 
 fn main() -> ExitCode {
     let worker = std::thread::Builder::new()

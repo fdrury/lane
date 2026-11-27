@@ -13,8 +13,9 @@ fn codes(src: &str) -> Vec<&'static str> {
     diags(src).iter().map(|d| d.code).collect()
 }
 
-/// Run `f` on a thread with a stack as large as `lane`'s own (main.rs),
-/// so a deep program tests the nesting limit, not the test thread's stack.
+/// Run `f` on a thread with a stack large enough for the programs below
+/// in a debug build (`lane`'s own, main.rs, is larger), so a deep program
+/// tests the nesting limit, not the test thread's stack.
 fn on_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
