@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-54 words. All are reserved everywhere, in any case (R93). The lexer
+55 words. All are reserved everywhere, in any case (R93). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -39,7 +39,8 @@ or **MANY**.
 | `offset` | The offset of a reading scale. |
 | `outcome` | Declares an outcome in a recipe. |
 | `gives` | An outcome member's payload: `WIRE__X gives (...)`. |
-| `encoding` | Declares a choice's outside encoding. |
+| `encoding` | Declares a choice's outside values, or a record's bit layout, at a boundary. |
+| `reserved` | Bits of a bit layout that are no field's: written 0, ignored when read (LN-278; the word is K1). |
 | `use` | Imports items from another module. |
 | `local` | Names a module of this project in `use`. |
 | `lib` | Names a pinned library in `use` (not implemented yet). |
@@ -123,7 +124,7 @@ this review.
 
 ### Bit packing (LN-278)
 
-- `reserved`, for bits that are not a field (decided, word pending: K1).
+- `reserved`, for bits that are not a field: built (design notes 5.9), so it is a keyword now; K1 may still rename it.
 
 ### Prover (proposal section 4.11)
 
@@ -163,9 +164,10 @@ this review.
 
 ### Totals
 
-- Source words: 15 (`channel`, `shared`, `device`, `reserved`,
+- Source words: 14 still to add (`channel`, `shared`, `device`,
   `decreases`, `invariant`, `derives`, `from`, `recursion`, `narrow`,
-  `into`, `package`, `command`, `positional`, `option`).
+  `into`, `package`, `command`, `positional`, `option`); `reserved` is
+  built.
 - Bakery-only words: about 42.
 - Helper names: 7.
 - Command words still to confirm: 14.
@@ -182,11 +184,11 @@ it, and a recommendation. The examples are sketches, not final syntax.
 What do we call bits that are not a field? Options:
 
 - (a) `reserved`.
-  `reserved is bits[first + 13 for 3];`
+  `reserved := bits[first + 13 for 3],` (built)
 - (b) `unused`.
-  `unused is bits[first + 13 for 3];`
+  `unused := bits[first + 13 for 3],`
 - (c) `unassigned`.
-  `unassigned is bits[first + 13 for 3];`
+  `unassigned := bits[first + 13 for 3],`
 
 Others: SVD and datasheets say "reserved". CAN DBC says "unused". C
 bit-fields use a field named `reserved`. Ada has no word; people name a
@@ -253,7 +255,7 @@ Recommend (a): only the doc wording changes.
 
 ### K5. Word order of `encoding` (LN-301)
 
-Today: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`.
+Today: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
 Options:
 
 - (a) keep: boundary first, then `of`, then the type.

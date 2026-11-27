@@ -61,7 +61,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **176** | **55** | **107** | **135** | **7** | **480** |
+| **Total** | | **176** | **55** | **107** | **136** | **7** | **481** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -2307,7 +2307,7 @@ The owner suggests formal-methods annotations (loop variants, and maybe
 this with `--#` annotation comments; SPARK 2014 moved to aspects in the code.
 
 #### LN-207: Bit packing for interface records
-- Status: fixed (f4e90ee): option C built as decided (LN-273 to LN-279); design notes 5.9, L0880 to L0884; what is left is LN-640 to LN-652
+- Status: fixed (a93cb5c): option C built as decided (LN-273 to LN-279); design notes 5.9, L0880 to L0884; what is left is LN-640 to LN-652
 - Source: owner, 2026-11-20; related LN-318
 - Rules: R23, R24, R80
 - Proposal: [bit-packing.md](proposals/bit-packing.md); decisions LN-273 to LN-279
@@ -2318,7 +2318,7 @@ consistent with Lane's views. Byte order (most or least significant byte
 first) and bit numbering must be explicit. To iterate a few times.
 
 #### LN-273: Bit packing: which syntax
-- Status: fixed (f4e90ee): option C, a bit encoding of an ordinary record, built (design notes 5.9); the wordy constants as declared values for autocomplete is LN-648
+- Status: fixed (a93cb5c): option C, a bit encoding of an ordinary record, built (design notes 5.9); the wordy constants as declared values for autocomplete is LN-648
 - Source: [proposal](proposals/bit-packing.md) 3, 5.1; related LN-207, LN-301
 - Rules: R23, R80, R84, R122
 
@@ -2332,7 +2332,7 @@ later for layouts that depend on values (IPv4 options). Recommended:
 (c), with views deferred.
 
 #### LN-274: How byte order and bit numbering are spelled and paired
-- Status: fixed (f4e90ee): byte order and bit numbering are the first lines of every layout (L0880), all four pairs allowed; the meaning of the two mixed pairs is LN-644
+- Status: fixed (a93cb5c): byte order and bit numbering are the first lines of every layout (L0880), all four pairs allowed; the meaning of the two mixed pairs is LN-644
 - Source: [proposal](proposals/bit-packing.md) 4.1, 4.2, 4.4; related LN-207
 - Rules: R27, R93, R96
 
@@ -2346,7 +2346,7 @@ keywords; (d) one word per pair. No project default and never the
 target's order. Recommended: (a).
 
 #### LN-275: DBC Motorola start bits and mixed-order frames
-- Status: fixed (f4e90ee): Lane's own positions, mixed-order frames refused (one byte order per layout); the DBC importer is LN-640 and `lane layout` LN-641
+- Status: fixed (a93cb5c): Lane's own positions, mixed-order frames refused (one byte order per layout); the DBC importer is LN-640 and `lane layout` LN-641
 - Source: [proposal](proposals/bit-packing.md) 4.3, 4.4; related LN-207
 - Rules: R84, R99
 
@@ -2360,7 +2360,7 @@ allow a per-field order whose positions count in its own numbering.
 Recommended: (a), and refuse mixed frames until a real one needs them.
 
 #### LN-276: Raw values with no meaning when decoding
-- Status: fixed (f4e90ee): every raw value of every field decodes, checked when compiling (L0882), with `null := 3,` in a choice's encoding; a number's "not available" code is LN-647
+- Status: fixed (a93cb5c): every raw value of every field decodes, checked when compiling (L0882), with `null := 3,` in a choice's encoding; a number's "not available" code is LN-647
 - Source: [proposal](proposals/bit-packing.md) 3.3 (cover check); related LN-207, LN-018
 - Rules: R38, R82, R100
 
@@ -2372,7 +2372,7 @@ outcome naming the field that failed. Also: how a number's "not
 available" code (DBC's 0xFFF) is written on its line. Recommended: (a).
 
 #### LN-277: Signedness, scale and offset of packed fields
-- Status: fixed (f4e90ee): scale through the unit, `offset` for a bias, `TWOS_COMPLEMENT__SIGNEDNESS` after a signed field's place, `UNSIGNED__SIGNEDNESS` never written (L0882)
+- Status: fixed (a93cb5c): scale through the unit, `offset` for a bias, `TWOS_COMPLEMENT__SIGNEDNESS` after a signed field's place, `UNSIGNED__SIGNEDNESS` never written (L0882)
 - Source: [proposal](proposals/bit-packing.md) 3.1, 3.3; related LN-207, LN-070
 - Rules: R25, R27, R101, R103
 
@@ -2386,7 +2386,7 @@ writes them. Whether `offset` on a field line keeps one meaning with a
 reading's `offset` (R27). Recommended: (a).
 
 #### LN-278: Reserved and fixed bits
-- Status: fixed (f4e90ee): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0881); the word still goes to the keyword review (`unused`, `unassigned`)
+- Status: fixed (a93cb5c): `reserved := bits[...],`, a keyword, written 0 by `encoded` and ignored by `decoded`; every bit is a field's or reserved (L0881); the word still goes to the keyword review (`unused`, `unassigned`)
 - Source: [proposal](proposals/bit-packing.md) 3.6; related LN-207, LN-035
 - Rules: R100
 
@@ -2398,7 +2398,7 @@ separate form for must-be-zero bits that `decoded` checks. Also: SVD's
 "preserve when written" for registers. Recommended: (a).
 
 #### LN-279: The conversion built-ins, the frame's shape, and arrays
-- Status: fixed (f4e90ee): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use, the shape on the first line (L0884); array fields are LN-646, and a choice's codes shared between boundaries LN-652
+- Status: fixed (a93cb5c): `encoded(value, boundary)` and `decoded(frame, boundary)`, the boundary named at each use, the shape on the first line (L0884); array fields are LN-646, and a choice's codes shared between boundaries LN-652
 - Source: [proposal](proposals/bit-packing.md) 3.4, 3.5; related LN-207, LN-301, LN-035
 - Rules: R16, R56, R80, R122
 
@@ -3350,7 +3350,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: fixed (f4e90ee): `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's
+- Status: fixed (a93cb5c): `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's
 - Source: LN-255 build
 - Rules: R80, R96, R122
 
@@ -4944,6 +4944,22 @@ columns lost the shape LN-433 keeps, so the turned argument's later
 dimension had length 0 on the VM and 3 natively; the copy now keeps it
 (`value::transposed`, `TURNED_EMPTY_VIEW`). Suggested fix: generate
 mapped arguments, among them of empty views.
+
+#### LN-653: A named index inside what `last` indexes stopped the compiler
+- Status: fixed (f32be37): `dims::resolve` lowers the copy `last` reads; `tests_bitpack::a_named_index_inside_what_last_indexes_is_lowered`
+- Source: random programs, seed 455, once the generator indexed `encoded(...)` with `last` (track C)
+- Rules: R56, R99
+
+`last` is the last position of what it indexes, so the parser gives it
+a copy of that expression to read its length. `dims::resolve` skipped
+the copy, taking it to hold nothing written, so in
+`to_count(encoded(Frame_Data { f__count_i := g[row: first, col: first],
+}, wire)[last])` the named index in the copy reached the definite
+assignment pass unlowered, and `lane check` stopped with an internal
+error. Any call or record literal indexed with `last` and holding a
+named index did the same. The same run showed the generator writing a
+record literal as text inside a call, out of reach of its repairs; it
+now encodes variables only.
 
 ---
 
