@@ -58,9 +58,17 @@ those standards want, and builds it in:
 | `language/stage0/` | Stage 0 bootstrap compiler, written in Rust (temporary; replaced once Lane compiles itself) |
 | `language/examples/` | Small example programs |
 | `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |
-| `projects/advent-of-code/` | Advent of Code solutions in Lane (2015 practice; see its README) |
-| `projects/examples/` | Showcase programs: ring buffer and CRC, a state machine, Project Euler, Rosetta Code, fannkuch-redux (see its README) |
-| `projects/` | Other Lane programs (coreutils later) |
+| `tools/` | Repository tools: `publish.sh` makes the published repositories |
+
+Programs written in Lane live in repositories of their own:
+
+| Repository | Contents |
+|------------|----------|
+| [`lane-examples`](https://github.com/fdrury/lane-examples) | Showcase programs: ring buffer and CRC, a state machine, Project Euler, Rosetta Code, fannkuch-redux |
+| [`lane-coreutils`](https://github.com/fdrury/lane-coreutils) | GNU coreutils' tools, reimplemented in Lane and compared case by case with GNU's |
+
+In the Lane monorepo, from which these repositories are published, they
+sit under `projects/`, and the compiler's tests also run them.
 
 ## Stage 0 compiler
 
@@ -71,8 +79,8 @@ cargo test
 ./target/debug/lane check ../examples/mistakes.lane
 ./target/debug/lane check ../examples/mistakes.lane --format json
 ./target/debug/lane explain L0301
-./target/debug/lane run ../../projects/advent-of-code/2015/day01.lane --start solve
-./target/debug/lane build ../../projects/advent-of-code/2015/day01.lane --start solve
+./target/debug/lane run ../examples/temperature.lane --start main
+./target/debug/lane build ../examples/temperature.lane --start main
 ```
 
 Implemented so far: lexer, parser, checker, the Lane IR virtual machine,
@@ -83,10 +91,13 @@ implemented yet.
 
 ## Contributing
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/),
-for example `feat(parser): add context syntax` or
-`docs: record no-generics decision`.
+See [CONTRIBUTING.md](CONTRIBUTING.md): trunk-based development with
+`main` always green, and commit messages in
+[Conventional Commits](https://www.conventionalcommits.org/) style, for
+example `feat(parser): add context syntax`.
 
 ## License
+
+Copyright 2026 Fred Drury
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
