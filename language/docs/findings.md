@@ -1099,7 +1099,7 @@ agree, and a job's inputs never change under it. The cost is up to one
 deadline of latency.
 
 #### LN-504: A full channel
-- Status: decided (owner, 2026-11-26): (b) a full channel drops its oldest item, keeping the newest; drops are counted, readable by sender and receiver (`.dropped()`), and the health step is told on the first drop
+- Status: decided (owner, 2026-11-26): (b) a full channel drops its oldest item, keeping the newest, for now; drops counted, readable by sender and receiver (`.dropped()`), health step told on the first drop (note: a fault log then loses its first fault)
 - Source: [proposal](proposals/concurrency-and-timing.md) 3.4, 4.4
 - Rules: R38, R100, R115
 
@@ -2861,7 +2861,7 @@ reported as warnings in a development build and errors in a proven one.
 The parser's nesting limit (LN-474) is separate.
 
 #### LN-540: The prover's engine
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) relational domains plus Lane's own decision procedure in Rust, with step limits; an external solver later only as hints
 - Source: [proposal](proposals/prover.md) 3; related LN-016, LN-080
 - Rules: R15, R52, R110
 
@@ -2875,7 +2875,7 @@ only as a source of hints that count once Lane turns them into
 certificates.
 
 #### LN-541: Proof certificates and the independent checker
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (c) qualify the prover itself; a separate checker may be used temporarily to get moving
 - Source: [proposal](proposals/prover.md) 5; related LN-321, LN-151
 - Rules: R110, R115
 
@@ -2887,7 +2887,7 @@ only the arithmetic; (c) no checker, qualify the prover. Recommended:
 qualifying, TQL-5, or TQL-4 if proof replaces tests.
 
 #### LN-542: What the prover may change in the code
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) relational domains are fixed rules applied in every build; the decision procedure only accepts or rejects; a proven build emits no checks
 - Source: [proposal](proposals/prover.md) 3.6; related LN-019, LN-145
 - Rules: R100, R110, R115
 
@@ -2901,7 +2901,7 @@ decision procedure proved and in the proof lines a development build
 runs, which the listing shows.
 
 #### LN-543: How `depends` is written
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (c) `-- derives x from (a, b);`, as SPARK 2005; `(void)` for no inputs
 - Source: [proposal](proposals/prover.md) 4.6; related LN-016
 - Rules: R27, R93
 
@@ -2911,7 +2911,7 @@ English in the owner's word, though `on` gets a second meaning (R27);
 `(void)` for no inputs, and a record result may be split by field.
 
 #### LN-544: Where `depends` is required
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) `derives` required on a package's public functions and procedures in proven builds; derived and reported everywhere
 - Source: [proposal](proposals/prover.md) 4.6
 - Rules: R43, R115
 
@@ -2921,7 +2921,7 @@ proven builds. Recommended: (b). The flow of every function is derived
 anyway and printed in the coupling report.
 
 #### LN-545: No `global` contract
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) no `global`; package-level variables are removed
 - Source: [proposal](proposals/prover.md) 1.4, 4.6; related LN-016
 - Rules: R37, R53
 
@@ -2931,7 +2931,7 @@ stage 0 still accepts. Options: (a) no `global`: module-level variables
 go; (b) a `-- global` line naming them. Recommended: (a).
 
 #### LN-546: Where predicates go, and their word
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) `-- invariant` after a declaration and inside a record (owner asked to see (c) before closing)
 - Source: [proposal](proposals/prover.md) 1.3, 4.7; related LN-017
 - Rules: R22, R88
 
@@ -2943,7 +2943,7 @@ predicates already: a set is sorted by construction (R88), a range
 bounds, a choice enumerates.
 
 #### LN-547: How checked narrowing is written
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) `on narrow(raw into dest)`, range taken from the destination's declaration
 - Source: [proposal](proposals/prover.md) 4.8; related LN-017, LN-018
 - Rules: R38, R81, R100, R112
 
@@ -2956,7 +2956,7 @@ written once, where the value lives. `into` is a new word; `to` could
 serve if LN-010 retires it.
 
 #### LN-548: Which loops need `-- decreases`
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (b) `-- decreases` only on loops not bounded by construction
 - Source: [proposal](proposals/prover.md) 4.3; related LN-012
 - Rules: R77
 
@@ -2965,7 +2965,7 @@ for-each and `if loop_x.restarts() < N` show their bound). Recommended:
 (b), with the listing showing every loop's derived bound.
 
 #### LN-549: Loop invariants
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) loop invariants inferred; written only where the prover asks
 - Source: [proposal](proposals/prover.md) 4.4
 - Rules: R7
 
@@ -2975,7 +2975,7 @@ written. Recommended: (a). With no `assume`, (c) leaves running sums
 unprovable.
 
 #### LN-550: The recursion line
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) `-- recursion <= N;`
 - Source: [proposal](proposals/prover.md) 4.5; related LN-065
 - Rules: R5
 
@@ -2985,7 +2985,7 @@ Recommended: (a): one new word, and the depth the stack report uses is
 written where a reader looks.
 
 #### LN-551: Quantifiers in proof lines
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) `for all k in a .. b: c` in proof lines only
 - Source: [proposal](proposals/prover.md) 4.9
 - Rules: R69
 
@@ -2994,7 +2994,7 @@ written where a reader looks.
 fragment; (b) none. Recommended: (a), late (phase 4).
 
 #### LN-552: What a proven build must prove
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): (a) a proven build proves every run-time check and every proof line written
 - Source: [proposal](proposals/prover.md) 4.10, 6; related LN-150
 - Rules: R115
 
@@ -3003,7 +3003,7 @@ a contract is the opt-in; (b) proof levels per module set in the
 bakery, as SPARK's stone to platinum. Recommended: (a).
 
 #### LN-553: Order of the prover's work
-- Status: decision needed
+- Status: decided (owner, 2026-11-26): owner has no preference on order and approved starting all phases
 - Source: [proposal](proposals/prover.md) 6; related LN-080, LN-221
 - Rules: R115
 
