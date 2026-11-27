@@ -893,8 +893,8 @@ mod tests {
     use super::Op;
     use crate::types::Type;
 
-    /// Every project program (the Advent of Code days, the coreutils, and
-    /// their modules), lowered.
+    /// Every project program (the Advent of Code days, the coreutils, the
+    /// showcase examples, and their modules), lowered.
     fn project_programs() -> Vec<(PathBuf, crate::ast::Program)> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects");
         let mut files = Vec::new();
@@ -904,6 +904,11 @@ mod tests {
             "advent-of-code/common",
             "coreutils",
             "coreutils/common",
+            "examples/ring-buffer-crc",
+            "examples/state-machine",
+            "examples/project-euler",
+            "examples/rosetta-code",
+            "examples/benchmarks-game",
         ] {
             let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
                 continue;

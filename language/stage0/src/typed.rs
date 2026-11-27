@@ -1556,7 +1556,8 @@ mod tests {
     use std::path::PathBuf;
 
     /// Every Lane program of the repository (the Advent of Code days, the
-    /// coreutils, and their modules) checks with every expression typed.
+    /// coreutils, the showcase examples, and their modules) checks with
+    /// every expression typed.
     #[test]
     fn every_project_program_is_fully_typed() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../projects");
@@ -1567,6 +1568,11 @@ mod tests {
             "advent-of-code/common",
             "coreutils",
             "coreutils/common",
+            "examples/ring-buffer-crc",
+            "examples/state-machine",
+            "examples/project-euler",
+            "examples/rosetta-code",
+            "examples/benchmarks-game",
         ] {
             let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
                 continue;
