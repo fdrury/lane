@@ -174,4 +174,22 @@ mod tests {
             assert_eq!(super::native_too(src), out);
         }
     }
+
+    /// Bounded recursion (R5, LN-065): native code compiles every
+    /// recursive routine, direct and mutual, functions and procedures,
+    /// with a frame per call, and agrees with the VM. (Its failures,
+    /// L1040 and L1041, agree in `tests_recursion` through `run_in`.)
+    #[test]
+    fn recursion_runs_natively() {
+        use crate::tests_recursion as t;
+        let factorial = t::factorial("20", 10);
+        for (src, out) in [
+            (factorial.as_str(), "3628800\n"),
+            (t::EVEN_ODD, "0 1 1\n"),
+            (t::HANOI, "AC AB CB AC BA BC AC \n"),
+            (t::OVER_AN_ARRAY, "8\n8 is there\n9 isn't there\n"),
+        ] {
+            assert_eq!(super::native_too(src), out);
+        }
+    }
 }

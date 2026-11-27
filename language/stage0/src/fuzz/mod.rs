@@ -408,19 +408,56 @@ fn the_generator_writes_bit_encodings() {
     }
 }
 
+/// Some programs have bounded recursion (R5, LN-065): a recursive
+/// function, a recursive procedure, or two functions that call each
+/// other, called from the routines after them.
+#[test]
+fn the_generator_writes_bounded_recursion() {
+    let progs: Vec<Prog> = (0..200).map(Gen::program).collect();
+    let recursive = |p: &Prog| -> Vec<String> {
+        p.routines
+            .iter()
+            .filter(|r| !r.proofs.is_empty())
+            .map(|r| r.name.clone())
+            .collect()
+    };
+    let with = progs.iter().filter(|p| !recursive(p).is_empty()).count();
+    let mutual = progs.iter().filter(|p| recursive(p).len() == 2).count();
+    let procedures = progs
+        .iter()
+        .filter(|p| recursive(p).iter().any(|n| n.starts_with('q')))
+        .count();
+    // Called from outside its cycle, so it runs.
+    let called = progs
+        .iter()
+        .filter(|p| {
+            let names = recursive(p);
+            p.routines.iter().filter(|r| r.proofs.is_empty()).any(|r| {
+                let mut text = String::new();
+                let one = Prog {
+                    routines: vec![r.clone()],
+                    consts: Vec::new(),
+                    ..(*p).clone()
+                };
+                text.push_str(&one.render());
+                names.iter().any(|n| text.contains(&format!("{n}(")))
+            })
+        })
+        .count();
+    assert!(with >= 40, "{with}");
+    assert!(mutual >= 5, "{mutual}");
+    assert!(procedures >= 5, "{procedures}");
+    assert!(called * 2 >= with, "{called} of {with}");
+}
+
 /// The reducer keeps what the predicate needs and drops the rest.
 #[test]
 fn the_reducer_shrinks_a_program() {
-    let prog = (0..50)
-        .map(Gen::program)
-        .find(|p| p.render().contains(" rem ") && p.render().lines().count() > 40)
-        .expect("a program with `rem`");
-    let recipe = prog.recipe.clone();
-    let mut still = |p: &Prog| {
+    let checks = |p: &Prog, recipe: &str| {
         p.render().contains(" rem ")
             && oracle::evaluate(
                 &p.render(),
-                &recipe,
+                recipe,
                 Engines {
                     audit: false,
                     windows: false,
@@ -430,6 +467,13 @@ fn the_reducer_shrinks_a_program() {
             .rejected
             .is_empty()
     };
+    // One that checks as generated, with no store repaired.
+    let prog = (0..50)
+        .map(Gen::program)
+        .find(|p| p.render().lines().count() > 40 && checks(p, &p.recipe))
+        .expect("a program with `rem`");
+    let recipe = prog.recipe.clone();
+    let mut still = |p: &Prog| checks(p, &recipe);
     assert!(still(&prog));
     let (small, _) = reduce::reduce(prog.clone(), &mut still, Duration::from_secs(15));
     assert!(still(&small));

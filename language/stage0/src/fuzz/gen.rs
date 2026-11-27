@@ -6,8 +6,9 @@
 //! rendered to text for the compiler. The generator keeps the rules a
 //! checked program follows: names with units and representation letters,
 //! a range on every whole number, declarations first, anchored indices,
-//! named dimensions, no number in an expression but 0 and 1, no
-//! recursion (a routine calls only routines generated before it), every
+//! named dimensions, no number in an expression but 0 and 1, recursion
+//! only bounded (`recursive`: a routine otherwise calls only routines
+//! generated before it), every
 //! path through a context ending in `leave`, `restart`, or `return`, and
 //! no code after one. Every loop is bounded (`restarts() <` a constant,
 //! or a for-each), and the work a program may do is budgeted, so every
@@ -193,6 +194,9 @@ pub struct Routine {
     pub name: String,
     /// `function f__count_i(a__count_i range 0 to 9) range 0 to 99`.
     pub header: String,
+    /// Proof lines after the header: a recursive routine's depth and
+    /// measure (R5, LN-065).
+    pub proofs: Vec<String>,
     pub body: Block,
 }
 
@@ -545,7 +549,15 @@ impl Prog {
             out.line(0, &format!("constant {name} := {value};"), 0);
         }
         for r in &self.routines {
-            out.line(0, &format!("{} {{", r.header), 0);
+            if r.proofs.is_empty() {
+                out.line(0, &format!("{} {{", r.header), 0);
+            } else {
+                out.line(0, &r.header, 0);
+                for p in &r.proofs {
+                    out.line(0, p, 0);
+                }
+                out.line(0, "{", 0);
+            }
             render_block(&mut out, 1, &r.body);
             out.line(0, "}", 0);
         }
@@ -3131,7 +3143,198 @@ impl Gen {
             function: kind == Kind::Function,
             cost: self.cost.max(1),
         });
-        Routine { name, header, body }
+        Routine {
+            name,
+            header,
+            proofs: Vec::new(),
+            body,
+        }
+    }
+
+    /// Bounded recursion (R5, LN-065): one recursive function, one
+    /// recursive procedure that writes on the way down and up, or two
+    /// functions that call each other. Each counts a parameter `a` from
+    /// at most `D` (up to 8) down to 0, its measure, with one recursive
+    /// call below a guard, so it runs at most `D + 1` deep. Its depth is
+    /// usually `D`; sometimes one less, so a call from `D` stops with
+    /// L1041; and sometimes its measure is another parameter, which a
+    /// recursive call may not make smaller (L1040).
+    fn recursive(&mut self) -> Vec<Routine> {
+        let d = self.rng.between(1, 8);
+        let n = self.fresh();
+        let depth_name = format!("DEPTH{n}__COUNT_I");
+        let depth = if self.rng.chance(15) { d - 1 } else { d };
+        self.consts.push((depth_name.clone(), depth, lit(depth)));
+        let mut extras: Vec<Ty> = Vec::new();
+        for _ in 0..self.rng.below(3) {
+            let t = self.param_ty();
+            if !matches!(t, Ty::Arr(..)) || self.rng.chance(50) {
+                extras.push(t);
+            }
+        }
+        let shape = self.rng.below(100);
+        let names: Vec<(String, Kind)> = match shape {
+            0..=44 => vec![(format!("r{}__count_i", self.fresh()), Kind::Function)],
+            45..=74 => vec![(format!("q{}", self.fresh()), Kind::Procedure)],
+            _ => vec![
+                (format!("r{}__count_i", self.fresh()), Kind::Function),
+                (format!("r{}__count_i", self.fresh()), Kind::Function),
+            ],
+        };
+        let result = (shape < 45 || shape >= 75).then(|| self.pick_range());
+        // Each routine's parameters: the measure, then the others.
+        let params: Vec<Vec<(String, Ty)>> = names
+            .iter()
+            .map(|_| {
+                let mut ps = vec![(format!("a{}__count_i", self.fresh()), Ty::Int((0, d)))];
+                for t in &extras {
+                    let pn = self.param_name(t);
+                    ps.push((pn, t.clone()));
+                }
+                ps
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (k, (name, kind)) in names.iter().enumerate() {
+            let callee = &names[(k + 1) % names.len()].0;
+            let callee_params = &params[(k + 1) % names.len()];
+            let ps = &params[k];
+            let plist = ps
+                .iter()
+                .map(|(pn, t)| self.param_text(pn, t))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut header = format!(
+                "{} {name}({plist})",
+                if *kind == Kind::Function {
+                    "function"
+                } else {
+                    "procedure"
+                }
+            );
+            if let Some(r) = result {
+                header.push_str(&int_range_text(r));
+            }
+            let a = ps[0].0.clone();
+            let ints: Vec<&String> = ps[1..]
+                .iter()
+                .filter(|(_, t)| matches!(t, Ty::Int(_)))
+                .map(|(pn, _)| pn)
+                .collect();
+            let measure = match ints.first() {
+                Some(other) if self.rng.chance(8) => (*other).clone(),
+                _ => a.clone(),
+            };
+            let proofs = vec![
+                format!("-- recursion <= {depth_name};"),
+                format!("-- decreases {measure};"),
+            ];
+            self.kind = *kind;
+            self.result = result.map(Ty::Int);
+            self.cost = 0;
+            self.mult = 1;
+            self.ctxs.clear();
+            self.frames.clear();
+            self.push_frame();
+            for (pn, t) in ps {
+                self.add_var(pn.clone(), t.clone(), false);
+            }
+            let guard = E::Bin("<", Box::new(E::raw(a.clone())), Box::new(E::raw("1")));
+            // The value at the guard, where `a` is 0; below it, at least 1.
+            let base = result.map(|r| self.int_into(r, 2));
+            let written = (*kind == Kind::Procedure).then(|| self.write_stmt());
+            self.narrow(&guard, false);
+            let mut args = vec![E::Bin(
+                "-",
+                Box::new(E::raw(a.clone())),
+                Box::new(E::raw("1")),
+            )];
+            for (j, (pn, t)) in callee_params[1..].iter().enumerate() {
+                let own = &ps[j + 1].0;
+                let _ = pn;
+                let v = if self.rng.chance(50) {
+                    None
+                } else {
+                    self.value_of(t, 1)
+                };
+                args.push(v.unwrap_or_else(|| E::raw(own.clone())));
+            }
+            let call = E::Call(callee.clone(), args);
+            let mut body = Block::default();
+            match (kind, result) {
+                (Kind::Function, Some(r)) => {
+                    let base = base.unwrap_or_else(|| E::raw("0"));
+                    let id = self.id();
+                    body.stmts.push(S::Exit {
+                        id,
+                        kw: "return",
+                        target: None,
+                        value: Some(base),
+                        guard: Some(guard.clone()),
+                    });
+                    let value = match self.rng.below(3) {
+                        1 => E::Chain("+", vec![call, E::raw(a.clone())]),
+                        2 if r.1 >= d => E::Call("maximum".into(), vec![call, E::raw(a.clone())]),
+                        _ => call,
+                    };
+                    let id = self.id();
+                    body.stmts.push(S::Exit {
+                        id,
+                        kw: "return",
+                        target: None,
+                        value: Some(value),
+                        guard: None,
+                    });
+                }
+                _ => {
+                    body.stmts.extend(written);
+                    let id = self.id();
+                    body.stmts.push(S::Exit {
+                        id,
+                        kw: "return",
+                        target: None,
+                        value: None,
+                        guard: Some(guard.clone()),
+                    });
+                    let id = self.id();
+                    let E::Call(name, args) = call else {
+                        unreachable!("a call")
+                    };
+                    body.stmts.push(S::Call { id, name, args });
+                    if self.rng.chance(50) {
+                        body.stmts.push(self.write_stmt());
+                    }
+                    let id = self.id();
+                    body.stmts.push(S::Exit {
+                        id,
+                        kw: "return",
+                        target: None,
+                        value: None,
+                        guard: None,
+                    });
+                }
+            }
+            self.pop_frame();
+            out.push(Routine {
+                name: name.clone(),
+                header,
+                proofs,
+                body,
+            });
+        }
+        // Callable once every body is made: a body's only call into its
+        // cycle is the one below its guard.
+        let calls = (d + 2) as u64 * 4;
+        for (k, (name, kind)) in names.iter().enumerate() {
+            self.sigs.push(Sig {
+                name: name.clone(),
+                params: params[k].clone(),
+                result: result.map(Ty::Int),
+                function: *kind == Kind::Function,
+                cost: calls,
+            });
+        }
+        out
     }
 
     fn recipe(&mut self) -> String {
@@ -3348,6 +3551,10 @@ impl Gen {
         let mut recipe = g.recipe();
         recipe.push_str(&g.wire_recipe(seed));
         let mut routines = Vec::new();
+        // Bounded recursion first, so the other routines may call it.
+        if g.rng.chance(30) {
+            routines.extend(g.recursive());
+        }
         for _ in 0..g.rng.below(4) {
             routines.push(g.routine(Kind::Function, false));
         }

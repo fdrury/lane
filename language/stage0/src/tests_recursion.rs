@@ -36,7 +36,7 @@ fn stack_of(src: &str) -> u64 {
 }
 
 /// A factorial with a depth of `depth`, called with `n`.
-fn factorial(depth: &str, n: u32) -> String {
+pub(crate) fn factorial(depth: &str, n: u32) -> String {
     format!(
         "constant MAX_DEPTH__COUNT_I := {depth};
 constant START__COUNT_I := {n};
@@ -59,7 +59,7 @@ procedure main(void) {{
 }
 
 /// Two functions that call each other: even and odd, by counting down.
-const EVEN_ODD: &str = "constant MAX_DEPTH__COUNT_I := 40;
+pub(crate) const EVEN_ODD: &str = "constant MAX_DEPTH__COUNT_I := 40;
 constant SEVEN__COUNT_I := 7;
 constant TEN__COUNT_I := 10;
 
@@ -89,7 +89,7 @@ procedure main(void) {
 ";
 
 /// A recursive procedure that writes: the Towers of Hanoi for 3 disks.
-const HANOI: &str = "constant DISKS__COUNT_I := 3;
+pub(crate) const HANOI: &str = "constant DISKS__COUNT_I := 3;
 
 procedure move_tower(n__count_i range 1 to 3, from__character, to__character, via__character)
 -- recursion <= DISKS__COUNT_I;
@@ -113,6 +113,67 @@ procedure main(void) {
     return;
 }
 ";
+
+/// Recursion over an array passed down whole, with contracts, and a flag
+/// result: a recursive call's result is typed before its routine's body
+/// is (natively, from the name and the static type).
+pub(crate) const OVER_AN_ARRAY: &str = "constant MAX_DEPTH__COUNT_I := 8;
+constant VALUES__COUNT_I[4] := {
+    5,
+    3,
+    8,
+    1,
+};
+constant EIGHT__COUNT_I := 8;
+constant NINE__COUNT_I := 9;
+
+function largest__count_i(xs__count_i[] range 0 to 100, at__count_i range 0 to 8) range 0 to 100
+-- requires at__count_i <= xs__count_i.length;
+-- ensures largest__count_i >= 0;
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases xs__count_i.length - at__count_i;
+{
+    return 0 if at__count_i >= xs__count_i.length;
+    return maximum(xs__count_i[first + at__count_i], largest__count_i(xs__count_i, at__count_i + 1));
+}
+
+function holds__flag(xs__count_i[] range 0 to 100, at__count_i range 0 to 8, wanted__count_i range 0 to 100)
+-- recursion <= MAX_DEPTH__COUNT_I;
+-- decreases xs__count_i.length - at__count_i;
+{
+    return false if at__count_i >= xs__count_i.length;
+    return true if xs__count_i[first + at__count_i] == wanted__count_i;
+    return holds__flag(xs__count_i, at__count_i + 1, wanted__count_i);
+}
+
+procedure main(void) {
+    constant L__COUNT_I := largest__count_i(VALUES__COUNT_I, 0);
+    write_output(\"{L__COUNT_I}\\n\");
+    start context_eight if holds__flag(VALUES__COUNT_I, 0, EIGHT__COUNT_I) {
+        write_output(\"8 is there\\n\");
+        leave context_eight;
+    } else {
+        write_output(\"8 isn't there\\n\");
+        leave context_eight;
+    } end context_eight
+    start context_nine if holds__flag(VALUES__COUNT_I, 0, NINE__COUNT_I) {
+        write_output(\"9 is there\\n\");
+        leave context_nine;
+    } else {
+        write_output(\"9 isn't there\\n\");
+        leave context_nine;
+    } end context_nine
+    return;
+}
+";
+
+#[test]
+fn recursion_over_an_array_with_contracts_runs() {
+    assert_eq!(
+        run(OVER_AN_ARRAY).unwrap(),
+        "8\n8 is there\n9 isn't there\n"
+    );
+}
 
 #[test]
 fn direct_recursion_runs() {
