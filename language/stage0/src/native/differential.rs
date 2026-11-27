@@ -3242,6 +3242,11 @@ fn showcase_programs_print_their_expected_output() {
         "ring_buffer_crc",
         "ring_buffer_crc__ring_buffer_crc_status",
     );
+    showcase(
+        "state-machine",
+        "state_machine",
+        "state_machine__state_machine_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
