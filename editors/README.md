@@ -36,6 +36,16 @@ context_walk               context_ | walk
 | Function name | `digit_value` in `digit_value__count_i(...)`, `write_output(` | `entity.name.function.lane` | `laneFunctionDescription`, `laneFunction` |
 | Context prefix and name | `context_` + `walk` | `keyword.control.context.lane` + `entity.name.tag.context.lane` | `laneContextPrefix` + `laneContextName` |
 
+**Proof lines** (LN-206), `-- requires ...;`, `-- ensures ...;`,
+`-- decreases ...;`, `-- invariant ...;`, `-- recursion <= N;`, and
+`-- derives x from (a, b);`, run from the `-- ` that starts a line to
+the `;`, over every line they go on to. They are code, not comments, so
+their words keep their colours, and the line as a whole is marked: VS
+Code gives it the scope `meta.annotation.proof.lane` and the `--` marks
+`keyword.other.contract.proof.lane`; Vim links `laneProofLine` to
+`Special` and `laneProofMark` to `PreProc`; Notepad++ shows it in its
+second delimiter style (slate on a pale violet background, italic).
+
 Also coloured: keywords (by kind: declarations, control, word operators,
 contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
 reading scale among the declarations), planned keywords (VS Code adds

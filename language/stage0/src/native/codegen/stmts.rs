@@ -548,8 +548,10 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// A `requires` or `ensures` condition (`check`, an IR `Check`): on
-    /// false, stop with its failure and "called from line N".
+    /// A proof line's condition (`check`, an IR `Check`): a `requires` or
+    /// `ensures`, which on false stops with its failure and "called from
+    /// line N", or a loop's or a variable's (LN-206), which stops with its
+    /// failure alone, as the VM does.
     fn contract(&mut self, check: X) -> CR<()> {
         let span = self.sp(check);
         let Op::Check(id) = self.op(check) else {
@@ -559,11 +561,16 @@ impl<'p> Cg<'p> {
         let old = self.tag(What::Source, span);
         let c = self.arg(check, 0);
         self.cond(c, span)?;
-        let d = Diagnostic::error(failure.code, span, failure.message.clone())
-            .with_help(format!("called from line {}", ph('d', 0)));
-        let pre = match self.f.call_line {
-            Some(slot) => vec![Pre::Load(Rdx, slot)],
-            None => vec![],
+        let d = Diagnostic::error(failure.code, span, failure.message.clone());
+        let (d, pre) = if failure.with_call_site {
+            let d = d.with_help(format!("called from line {}", ph('d', 0)));
+            let pre = match self.f.call_line {
+                Some(slot) => vec![Pre::Load(Rdx, slot)],
+                None => vec![],
+            };
+            (d, pre)
+        } else {
+            (d, vec![])
         };
         let fail = self.rt.fail;
         let stub = self.stub(&d, fail, pre);

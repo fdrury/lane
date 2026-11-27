@@ -108,8 +108,21 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 impl Analysis {
     fn block(&mut self, b: &Block, mut st: State) -> State {
         self.scopes.push(Vec::new());
+        // A loop's proof lines read where its block starts (LN-206).
+        for p in b.loop_proofs() {
+            self.read(&p.expr, &mut st);
+        }
         for s in &b.stmts {
             st = self.stmt(s, st);
+            // A predicate reads its variable once it has a value (LN-546);
+            // one declared with none is checked at its stores instead.
+            if let StmtKind::Decl(d) = &s.kind {
+                if d.init.is_some() {
+                    for p in b.predicates_of(d) {
+                        self.read(&p.expr, &mut st);
+                    }
+                }
+            }
         }
         for n in self.scopes.pop().unwrap_or_default() {
             self.vars.remove(&n);

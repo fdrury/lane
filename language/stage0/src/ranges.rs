@@ -434,6 +434,9 @@ struct Globals {
     /// The functions callers outside the program can call (a module's
     /// public ones): their array parameters may have any size.
     public: Option<HashSet<String>>,
+    /// Each function's `-- requires` lines with its parameters' names, to
+    /// show them at each call (LN-206, L0909).
+    requires: HashMap<String, (Vec<String>, Vec<Expr>)>,
 }
 
 impl Globals {
@@ -542,6 +545,35 @@ pub struct Report {
     /// The range checks kept in the modules' code (each module is
     /// analysed on its own), for saying why each is kept.
     pub module_checks: Vec<CheckEntry>,
+    /// Each `-- requires` at each call, and each `-- ensures`, shown by
+    /// the ranges or not (LN-206).
+    pub contracts: Vec<ContractEntry>,
+}
+
+/// Which contract a `ContractEntry` is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContractKind {
+    /// A callee's `-- requires`, at one call.
+    Requires,
+    /// A function's `-- ensures`, at all its `return`s.
+    Ensures,
+}
+
+/// One contract obligation and whether the ranges show it: a callee's
+/// `-- requires` line at one call (the span is the call's), or a
+/// function's `-- ensures` line at every `return` (the line's span).
+#[derive(Debug, Clone)]
+pub struct ContractEntry {
+    pub span: Span,
+    pub kind: ContractKind,
+    /// The function whose line it is.
+    pub function: String,
+    /// The line's condition, as written.
+    pub text: String,
+    /// Why it holds; `None`: not shown.
+    pub proof: Option<String>,
+    /// Why it couldn't be shown, in plain words.
+    pub why: String,
 }
 
 impl Report {
@@ -592,6 +624,7 @@ impl Report {
         for (k, w) in &other.view_whys {
             self.view_whys.entry(*k).or_insert_with(|| w.clone());
         }
+        self.contracts.extend(other.contracts.iter().cloned());
         for v in &other.views {
             if !self
                 .views
@@ -1027,6 +1060,13 @@ struct Fa<'p, 'g> {
     calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>)>,
     /// Proving checks rather than calculating ranges (`unknown_len`).
     proving: std::cell::Cell<bool>,
+    /// Each call of a function with `-- requires` lines: the callee, the
+    /// arguments, what is known there, and where (LN-206).
+    contract_calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>, Span)>,
+    /// The function's `-- ensures` lines and its result's name, and each
+    /// value it returns with what is known there.
+    ensures: (Vec<&'p Expr>, Option<String>),
+    returns: Vec<(&'p Expr, Vec<Fact<'p>>)>,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -1058,6 +1098,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             obligations: Vec::new(),
             memo: RefCell::new(None),
             calls: Vec::new(),
+            contract_calls: Vec::new(),
+            ensures: (Vec::new(), None),
+            returns: Vec::new(),
             proving: std::cell::Cell::new(false),
         }
     }
@@ -1202,7 +1245,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                     self.scan(a, facts);
                 }
                 let args: Vec<&'p Expr> = args.iter().collect();
-                self.call_sites(callee, &args, facts);
+                self.call_sites(callee, &args, facts, e.span);
             }
             ExprKind::MethodCall {
                 receiver,
@@ -1216,7 +1259,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 if crate::builtins::Method::find(&method.norm).is_none() {
                     let mut all: Vec<&'p Expr> = vec![receiver];
                     all.extend(args.iter());
-                    self.call_sites(method, &all, facts);
+                    self.call_sites(method, &all, facts, e.span);
                 }
             }
             ExprKind::RecordLit { ty, fields, .. } => {
@@ -1293,7 +1336,16 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
-    fn call_sites(&mut self, callee: &Name, args: &[&'p Expr], facts: &[Fact<'p>]) {
+    fn call_sites(&mut self, callee: &Name, args: &[&'p Expr], facts: &[Fact<'p>], span: Span) {
+        if self
+            .g
+            .requires
+            .get(&callee.norm)
+            .is_some_and(|(_, r)| !r.is_empty())
+        {
+            self.contract_calls
+                .push((callee.norm.clone(), args.to_vec(), facts.to_vec(), span));
+        }
         let Some(sig) = self.g.fns.get(&callee.norm).cloned() else {
             return;
         };
@@ -1507,6 +1559,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.facts_of(c, true, &mut new);
             self.add_facts(new, &mut facts);
         }
+        self.ensures = (
+            f.ensures.iter().collect(),
+            f.result.as_ref().map(|r| r.norm.clone()),
+        );
         self.block(&f.body, &mut facts);
     }
 
@@ -1689,6 +1745,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
                 if let Some(v) = value {
                     self.scan(v, &at);
+                    if !self.ensures.0.is_empty() {
+                        self.returns.push((v, at.clone()));
+                    }
                     if let Some((true, iv, _, what)) = self.result.clone() {
                         let aggregate = self.is_aggregate(v);
                         self.site(v, &at, Dest::Fixed(iv), aggregate, what);
@@ -3724,6 +3783,265 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// Prove each overflow, division, and bounds check from the operands'
     /// intervals (R86, R100), or say why it can't be.
+    /// Contracts (LN-206): each callee's `-- requires` at each call, with
+    /// the arguments put in for its parameters, and each `-- ensures` at
+    /// every `return`, with the returned value put in for the result. The
+    /// same intervals as the checks (5.2a), so a condition is shown when
+    /// it holds for every value the intervals allow.
+    fn decide_contracts(&self, report: &mut Report) {
+        for (callee, args, facts, span) in &self.contract_calls {
+            let Some((params, requires)) = self.g.requires.get(callee) else {
+                continue;
+            };
+            let sub: HashMap<String, &Expr> = params
+                .iter()
+                .cloned()
+                .zip(args.iter().map(|a| &**a))
+                .collect();
+            let name = self
+                .g
+                .fns
+                .get(callee)
+                .map_or(callee.clone(), |f| f.text.clone());
+            for c in requires {
+                let (proof, why) = match self.holds(c, &sub, facts) {
+                    Ok(p) => (Some(p), String::new()),
+                    Err(w) => (None, w),
+                };
+                report.contracts.push(ContractEntry {
+                    span: *span,
+                    kind: ContractKind::Requires,
+                    function: name.clone(),
+                    text: shown(c),
+                    proof,
+                    why,
+                });
+            }
+        }
+        let (ensures, result) = &self.ensures;
+        let fname = self
+            .title
+            .split_once(' ')
+            .map_or(self.title.clone(), |(_, n)| n.to_string());
+        for c in ensures {
+            let mut verdict: Result<Vec<String>, String> = Ok(Vec::new());
+            for (v, facts) in &self.returns {
+                let mut sub: HashMap<String, &Expr> = HashMap::new();
+                if let Some(r) = result {
+                    sub.insert(r.clone(), *v);
+                }
+                verdict = match (verdict, self.holds(c, &sub, facts)) {
+                    (Ok(mut all), Ok(p)) => {
+                        if !all.contains(&p) {
+                            all.push(p);
+                        }
+                        Ok(all)
+                    }
+                    (Err(w), _) | (_, Err(w)) => Err(w),
+                };
+            }
+            let (proof, why) = match verdict {
+                Ok(all) if !all.is_empty() => (
+                    Some(format!("at every `return`: {}", all.join("; "))),
+                    String::new(),
+                ),
+                Ok(_) => (None, "no `return` gives a value to check".to_string()),
+                Err(w) => (None, w),
+            };
+            report.contracts.push(ContractEntry {
+                span: c.span,
+                kind: ContractKind::Ensures,
+                function: fname.clone(),
+                text: shown(c),
+                proof,
+                why,
+            });
+        }
+    }
+
+    /// Does the condition `c` hold wherever the facts hold, with each name
+    /// in `sub` standing for its expression? `Ok` with the reason, or
+    /// `Err` with why the intervals can't show it. Conditions of `and`,
+    /// `or`, `not`, and comparisons of whole numbers; `true`.
+    fn holds(
+        &self,
+        c: &Expr,
+        sub: &HashMap<String, &Expr>,
+        facts: &[Fact],
+    ) -> Result<String, String> {
+        match &c.kind {
+            ExprKind::Bool(true) => Ok("`true`".into()),
+            ExprKind::Binary {
+                op: BinOp::And,
+                lhs,
+                rhs,
+            } => {
+                let a = self.holds(lhs, sub, facts)?;
+                let b = self.holds(rhs, sub, facts)?;
+                Ok(format!("{a}, and {b}"))
+            }
+            ExprKind::Binary {
+                op: BinOp::Or,
+                lhs,
+                rhs,
+            } => match self.holds(lhs, sub, facts) {
+                Ok(a) => Ok(a),
+                Err(w) => self
+                    .holds(rhs, sub, facts)
+                    .map_err(|v| format!("{w}; and {v}")),
+            },
+            ExprKind::Unary {
+                op: UnOp::Not,
+                operand,
+            } => match &operand.kind {
+                ExprKind::Binary { op, lhs, rhs } => {
+                    let not = match op {
+                        BinOp::Lt => BinOp::Ge,
+                        BinOp::Le => BinOp::Gt,
+                        BinOp::Gt => BinOp::Le,
+                        BinOp::Ge => BinOp::Lt,
+                        BinOp::Eq => BinOp::Ne,
+                        BinOp::Ne => BinOp::Eq,
+                        _ => {
+                            return Err(format!(
+                                "`{}` isn't a comparison the ranges can show",
+                                shown(c)
+                            ))
+                        }
+                    };
+                    self.compare(c, not, lhs, rhs, sub, facts)
+                }
+                _ => Err(format!(
+                    "`{}` isn't a comparison the ranges can show",
+                    shown(c)
+                )),
+            },
+            ExprKind::Binary { op, lhs, rhs } => self.compare(c, *op, lhs, rhs, sub, facts),
+            _ => Err(format!(
+                "`{}` isn't a comparison of whole numbers, which is what the ranges can show",
+                shown(c)
+            )),
+        }
+    }
+
+    /// `lhs rel rhs` for every value the intervals allow.
+    fn compare(
+        &self,
+        c: &Expr,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        sub: &HashMap<String, &Expr>,
+        facts: &[Fact],
+    ) -> Result<String, String> {
+        if !matches!(
+            op,
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne
+        ) {
+            return Err(format!(
+                "`{}` isn't a comparison the ranges can show",
+                shown(c)
+            ));
+        }
+        let a = self.eval_sub(lhs, sub, facts);
+        let b = self.eval_sub(rhs, sub, facts);
+        let (Some(a), Some(b)) = (a, b) else {
+            return Err(format!(
+                "`{}`: the ranges give no interval for {}",
+                shown(c),
+                if a.is_none() { shown(lhs) } else { shown(rhs) }
+            ));
+        };
+        let ok = match op {
+            BinOp::Lt => a.hi < b.lo,
+            BinOp::Le => a.hi <= b.lo,
+            BinOp::Gt => a.lo > b.hi,
+            BinOp::Ge => a.lo >= b.hi,
+            BinOp::Eq => a.lo == a.hi && b.lo == b.hi && a.lo == b.lo,
+            _ => a.hi < b.lo || b.hi < a.lo,
+        };
+        let shown_c = shown(c);
+        if ok {
+            Ok(format!(
+                "`{shown_c}`: {} against {}",
+                show_iv(a),
+                show_iv(b)
+            ))
+        } else {
+            Err(format!(
+                "`{shown_c}`: the left side may be {} and the right {}",
+                show_iv(a),
+                show_iv(b)
+            ))
+        }
+    }
+
+    /// The interval of `e`, with each name in `sub` standing for its
+    /// expression (a callee's parameter for its argument, a result for the
+    /// value returned), evaluated with what is known here.
+    fn eval_sub(&self, e: &Expr, sub: &HashMap<String, &Expr>, facts: &[Fact]) -> Option<Iv> {
+        let param = |b: &Expr| match &b.kind {
+            ExprKind::Name(n) => sub.get(&n.norm).copied(),
+            _ => None,
+        };
+        match &e.kind {
+            ExprKind::Name(n) => match sub.get(&n.norm) {
+                Some(a) => self.eval(a, facts),
+                None if sub.is_empty() || self.var_of(n).is_some() => self.eval(e, facts),
+                None => self.g.consts.get(&n.norm).map(|k| Iv::point(*k)),
+            },
+            ExprKind::Length { base, used } => {
+                let len = match param(base) {
+                    Some(a) => self.length(a, facts),
+                    None if self.mentions_any(base, sub) => return None,
+                    None => self.length(base, facts),
+                };
+                Some(if *used { Iv::new(0, len.hi) } else { len })
+            }
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => self.eval_sub(operand, sub, facts).map(Iv::neg),
+            ExprKind::Binary { op, lhs, rhs } => {
+                let (a, b) = (
+                    self.eval_sub(lhs, sub, facts)?,
+                    self.eval_sub(rhs, sub, facts)?,
+                );
+                match op {
+                    BinOp::Add => Some(a.add(b)),
+                    BinOp::Sub => Some(a.sub(b)),
+                    BinOp::Mul => Some(a.mul(b)),
+                    BinOp::Div(rounding) => a.div(b, *rounding),
+                    BinOp::Rem => a.rem(b),
+                    BinOp::Mod => a.modulo(b),
+                    _ => None,
+                }
+            }
+            ExprKind::Call { callee, args }
+                if matches!(
+                    callee.norm.as_str(),
+                    "minimum" | "maximum" | "absolute_value"
+                ) =>
+            {
+                let arg = |k: usize| args.get(k).and_then(|a| self.eval_sub(a, sub, facts));
+                match callee.norm.as_str() {
+                    "minimum" => Some(arg(0)?.min(arg(1)?)),
+                    "maximum" => Some(arg(0)?.max(arg(1)?)),
+                    _ => Some(arg(0)?.abs()),
+                }
+            }
+            _ if self.mentions_any(e, sub) => None,
+            _ => self.eval(e, facts),
+        }
+    }
+
+    /// Does `e` mention a name in `sub`?
+    fn mentions_any(&self, e: &Expr, sub: &HashMap<String, &Expr>) -> bool {
+        let mut found = false;
+        self.each_name(e, &mut |n: &Name| found |= sub.contains_key(&n.norm));
+        found
+    }
+
     fn decide_proofs(&self, report: &mut Report) {
         let i64_min = i128::from(semantics::MIN);
         *self.memo.borrow_mut() = Some(HashMap::new());
@@ -4027,6 +4345,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         let past = self.decide_views(report);
         self.diags.extend(past);
         self.decide_proofs(report);
+        self.decide_contracts(report);
         self.proving.set(false);
         self.ub_cache.borrow_mut().clear();
         for s in 0..self.sites.len() {
@@ -4740,6 +5059,15 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
     g.records = records;
     g.fns = fns;
     g.vars = gvars;
+    for item in &all {
+        if let Item::Function(f) = item {
+            if !f.requires.is_empty() {
+                let params = f.params.iter().map(|p| p.name.norm.clone()).collect();
+                g.requires
+                    .insert(f.name.norm.clone(), (params, f.requires.clone()));
+            }
+        }
+    }
 
     // Constants that don't fold: their value's interval, in order.
     let module_decls: Vec<&Decl> = all

@@ -490,7 +490,13 @@ pub fn apply(program: &mut Program, report: &Report) {
         match item {
             Item::Decl(d) => apply_decl(d, &at),
             Item::Function(f) => {
-                for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                for e in f
+                    .requires
+                    .iter_mut()
+                    .chain(f.ensures.iter_mut())
+                    .chain(f.decreases.iter_mut())
+                    .chain(f.recursion.iter_mut())
+                {
                     apply_expr(e, &at);
                 }
                 apply_block(&mut f.body, &at);
@@ -515,6 +521,9 @@ fn apply_decl(d: &mut Decl, at: &HashMap<usize, &Implicit>) {
 }
 
 fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
+    for p in &mut b.proofs {
+        apply_expr(&mut p.expr, at);
+    }
     for s in &mut b.stmts {
         match &mut s.kind {
             StmtKind::Decl(d) => apply_decl(d, at),
@@ -2183,7 +2192,7 @@ impl UnitChecker {
             .result
             .as_ref()
             .map(|_| (self.name_u(&f.name.norm), f.name.text.clone()));
-        for e in f.requires.iter().chain(&f.ensures) {
+        for e in f.entry_proofs().chain(&f.ensures) {
             self.expr(e);
         }
         self.block(&f.body);
@@ -2275,8 +2284,16 @@ impl UnitChecker {
     }
 
     fn block(&mut self, b: &Block) {
+        for p in b.loop_proofs() {
+            self.expr(&p.expr);
+        }
         for s in &b.stmts {
             self.stmt(s);
+            if let StmtKind::Decl(d) = &s.kind {
+                for p in b.predicates_of(d) {
+                    self.expr(&p.expr);
+                }
+            }
         }
     }
 

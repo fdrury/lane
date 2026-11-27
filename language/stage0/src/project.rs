@@ -1270,6 +1270,36 @@ impl Loader {
             if !same_exprs(&f.ensures, &s.ensures) {
                 problems.push("its `ensures` lines differ".to_string());
             }
+            let derives = |f: &Function| -> Vec<String> {
+                f.derives
+                    .iter()
+                    .map(|d| {
+                        let inputs: Vec<String> = d
+                            .inputs
+                            .iter()
+                            .map(|p| p.show().to_ascii_lowercase())
+                            .collect();
+                        format!(
+                            "{} {}",
+                            d.output.show().to_ascii_lowercase(),
+                            inputs.join(",")
+                        )
+                    })
+                    .collect()
+            };
+            if derives(f) != derives(s) {
+                problems.push("its `derives` lines differ".to_string());
+            }
+            let other = |f: &Function| {
+                f.decreases
+                    .iter()
+                    .chain(&f.recursion)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            if !same_exprs(&other(f), &other(s)) {
+                problems.push("its `decreases` and `recursion` lines differ".to_string());
+            }
             if !problems.is_empty() {
                 self.diags.push(
                     Diagnostic::error(

@@ -717,6 +717,94 @@ pub struct Block {
     pub stmts: Vec<Stmt>,
     pub open: Span,
     pub close: Span,
+    /// Its proof lines (LN-206): a loop's `-- decreases` and
+    /// `-- invariant` first in its block, and a declaration's
+    /// `-- invariant` (its predicate, LN-546) right after it.
+    pub proofs: Vec<Proof>,
+}
+
+impl Block {
+    /// A loop's proof lines, first in its block.
+    pub fn loop_proofs(&self) -> impl Iterator<Item = &Proof> {
+        self.proofs.iter().filter(|p| p.of.is_none())
+    }
+
+    /// The predicates of the variable `d` declares (LN-546), which follow
+    /// its declaration.
+    pub fn predicates_of<'a>(&'a self, d: &'a Decl) -> impl Iterator<Item = &'a Proof> {
+        self.proofs
+            .iter()
+            .filter(move |p| p.of.as_ref().is_some_and(|n| n.norm == d.name.norm))
+    }
+}
+
+impl Function {
+    /// The expressions of the proof lines after the signature that name
+    /// only parameters and constants: `-- requires`, the recursion's
+    /// measure, and its depth.
+    pub fn entry_proofs(&self) -> impl Iterator<Item = &Expr> {
+        self.requires
+            .iter()
+            .chain(self.decreases.iter())
+            .chain(self.recursion.iter())
+    }
+}
+
+/// What a proof line in a block says (LN-206).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProofKind {
+    /// `-- decreases e;`: a loop's measure, at least 0 on each pass and
+    /// smaller at each `restart` (LN-012).
+    Decreases,
+    /// `-- invariant c;`: true each time the loop's block starts, or,
+    /// after a declaration, each time the value is read (LN-546).
+    Invariant,
+}
+
+/// A proof line in a block: `-- decreases e;` or `-- invariant c;`.
+#[derive(Debug, Clone)]
+pub struct Proof {
+    pub kind: ProofKind,
+    pub expr: Expr,
+    /// The whole line, from `--` to `;`.
+    pub span: Span,
+    /// For a declaration's predicate, the name it follows; `None` for a
+    /// loop's line.
+    pub of: Option<Name>,
+}
+
+/// One side of a `-- derives` line (LN-543): a result, a parameter, or
+/// one field of either (`brake__brake_state.force__newtons_i`).
+#[derive(Debug, Clone)]
+pub struct ProofPath {
+    pub base: Name,
+    pub field: Option<Name>,
+}
+
+impl ProofPath {
+    pub fn show(&self) -> String {
+        match &self.field {
+            Some(f) => format!("{}.{}", self.base.text, f.text),
+            None => self.base.text.clone(),
+        }
+    }
+
+    pub fn span(&self) -> Span {
+        match &self.field {
+            Some(f) => self.base.span.to(f.span),
+            None => self.base.span,
+        }
+    }
+}
+
+/// `-- derives x from (a, b);` (LN-543, SPARK 2005's form): the inputs
+/// the output may be computed from, by data or by control. No inputs is
+/// `from (void)`.
+#[derive(Debug, Clone)]
+pub struct Derives {
+    pub output: ProofPath,
+    pub inputs: Vec<ProofPath>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -823,9 +911,19 @@ pub struct Function {
     pub result_range: Option<RangeSpec>,
     /// A set result's `order (...)` (R103), after the parameter list.
     pub result_order: Option<OrderSpec>,
-    /// Contracts (checked at run time in stage 0; proven later).
+    /// Contracts, the proof lines `-- requires` and `-- ensures` after the
+    /// signature (LN-206): checked when a development build runs; a
+    /// `-- requires` is proved at each call by the ranges (`ranges.rs`).
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
+    /// `-- decreases e;` after the signature: a recursion's measure
+    /// (LN-550). Recursion isn't allowed yet (R5), so it is refused.
+    pub decreases: Option<Expr>,
+    /// `-- recursion <= N;` (LN-550), refused with it.
+    pub recursion: Option<Expr>,
+    /// `-- derives x from (a, b);` lines (LN-543), checked against the
+    /// flow the compiler derives (`flow.rs`).
+    pub derives: Vec<Derives>,
     pub body: Block,
     pub span: Span,
     /// The sizes of an array result known when compiling, worked out from
@@ -1108,6 +1206,10 @@ pub struct Program {
     /// callers outside it may call (R43). `None` for a program, whose every
     /// call is its own.
     pub public: Option<std::collections::HashSet<String>>,
+    /// Lowered for a proven build (`--proven`, R115): the proof lines get
+    /// no code, since each is proved instead (LN-150, LN-542); a
+    /// development build checks each one when it runs.
+    pub proven: bool,
 }
 
 /// An item imported from a module, with the module's path for messages.

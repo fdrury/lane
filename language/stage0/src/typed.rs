@@ -230,7 +230,13 @@ fn number_item(item: &mut Item, next: &mut u32) {
             for d in f.result_dims.iter_mut().flatten() {
                 number_expr(d, next);
             }
-            for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+            for e in f
+                .requires
+                .iter_mut()
+                .chain(f.ensures.iter_mut())
+                .chain(f.decreases.iter_mut())
+                .chain(f.recursion.iter_mut())
+            {
                 number_expr(e, next);
             }
             number_block(&mut f.body, next);
@@ -289,6 +295,9 @@ fn number_init(i: &mut Init, next: &mut u32) {
 }
 
 fn number_block(b: &mut Block, next: &mut u32) {
+    for p in &mut b.proofs {
+        number_expr(&mut p.expr, next);
+    }
     for s in &mut b.stmts {
         number_stmt(s, next);
     }
@@ -526,6 +535,9 @@ pub fn each_expr(program: &Program, f: &mut dyn FnMut(&Expr)) {
         }
     }
     fn block(b: &Block, f: &mut dyn FnMut(&Expr)) {
+        for p in &b.proofs {
+            expr(&p.expr, f);
+        }
         for s in &b.stmts {
             match &s.kind {
                 StmtKind::Decl(d) => {
@@ -584,7 +596,7 @@ pub fn each_expr(program: &Program, f: &mut dyn FnMut(&Expr)) {
                 }
             }
             Item::Function(func) => {
-                for e in func.requires.iter().chain(&func.ensures) {
+                for e in func.entry_proofs().chain(&func.ensures) {
                     expr(e, f);
                 }
                 block(&func.body, f);
@@ -904,7 +916,7 @@ impl<'p> Typer<'p> {
             self.table.symbols[id as usize].ty = t.clone();
         }
         if !imported {
-            for c in &f.requires {
+            for c in f.entry_proofs() {
                 self.expr(c);
             }
             self.block(&f.body);
@@ -1105,8 +1117,18 @@ impl<'p> Typer<'p> {
 
     fn block(&mut self, b: &'p Block) {
         self.frame.scopes.push(HashMap::new());
+        // A loop's proof lines see what is in scope where its block starts.
+        for p in b.loop_proofs() {
+            self.expr(&p.expr);
+        }
         for s in &b.stmts {
             self.stmt(s);
+            // A variable's predicate sees the variable (LN-546).
+            if let StmtKind::Decl(d) = &s.kind {
+                for p in b.predicates_of(d) {
+                    self.expr(&p.expr);
+                }
+            }
         }
         self.frame.scopes.pop();
     }

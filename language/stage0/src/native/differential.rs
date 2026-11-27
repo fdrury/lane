@@ -606,7 +606,7 @@ constant INSIDE__COUNT_I := 5;
 constant OUTSIDE__COUNT_I := 50;
 
 function clamp__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000
-ensures clamp__count_i <= LIMIT__COUNT_I;
+-- ensures clamp__count_i <= LIMIT__COUNT_I;
 {
     return value__count_i;
 }
@@ -1369,7 +1369,7 @@ fn record_errors_match_the_vm() {
     let contract = format!(
         "constant LOW_SPEED__COUNT_I := 5;
 function speed__count_i(wheel__wheel_state) range -1_000_000_000 to 1_000_000_000
-requires wheel__wheel_state.speed__count_i > LOW_SPEED__COUNT_I;
+-- requires wheel__wheel_state.speed__count_i > LOW_SPEED__COUNT_I;
 {{
     return wheel__wheel_state.speed__count_i;
 }}

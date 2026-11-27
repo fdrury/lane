@@ -62,13 +62,14 @@ const GRAMMAR: &str = "language/docs/grammar.md";
 const SYNTAX_STARTS: [&str; 4] = ["Program", "Recipe", "Spec", "Bakery"];
 const LEXICAL_STARTS: [&str; 2] = ["source_text", "name_structure"];
 /// The token classes: lexical productions the syntax uses as terminals.
-const TOKEN_CLASSES: [&str; 6] = [
+const TOKEN_CLASSES: [&str; 7] = [
     "name",
     "whole_number",
     "decimal_number",
     "float_number",
     "bit_pattern",
     "text_literal",
+    "proof_mark",
 ];
 const END: &str = "$end";
 
@@ -674,6 +675,7 @@ fn terminal(tok: &Tok) -> Option<String> {
         Tok::WrapAdd => "+%",
         Tok::WrapSub => "-%",
         Tok::WrapMul => "*%",
+        Tok::ProofMark => "proof_mark",
         Tok::Eof => END,
         Tok::Error => return None,
     };
@@ -737,6 +739,7 @@ fn token_kinds() -> Vec<Tok> {
             Tok::Error => 41,
             Tok::Eof => 42,
             Tok::Float(_) => 43,
+            Tok::ProofMark => 44,
         }
     }
     let kinds = vec![
@@ -784,6 +787,7 @@ fn token_kinds() -> Vec<Tok> {
         Tok::Error,
         Tok::Eof,
         Tok::Float(String::new()),
+        Tok::ProofMark,
     ];
     for (k, t) in kinds.iter().enumerate() {
         assert_eq!(ordinal(t), k, "token_kinds is out of order at {t:?}");
@@ -912,6 +916,7 @@ fn terminals_match_the_lexer() {
         ("float_number", "10_000.000_25f"),
         ("bit_pattern", "0xFFFF_FFFF"),
         ("text_literal", "\"a {x} \\n\""),
+        ("proof_mark", "-- "),
     ] {
         let (tokens, diags) = lex(sample);
         if terminal(&tokens[0].tok).as_deref() != Some(class)
@@ -1380,7 +1385,9 @@ fn grammar_accepts_and_rejects_samples() {
         ("Program", "variable seen__count_i_set[8] order (descending) := {};"),
         ("Program", "procedure p(a__count_i range 0 to 9, b__flag[x:, y:]) {\n    variable n__count_i range ?;\n    null := f__count_i(a__count_i);\n    n__count_i := g__flag[x: first + 1 for all, y: all].size();\n    start context_a if (Point { x__count_i := 0, }) == p__point {\n        leave context_a;\n    } end context_a\n    return;\n}"),
         ("Recipe", "unit celsius is reading of kelvin offset 27_315/100;\nunit feet equals 381/1250 * metres;\noutcome R { A__R gives (a__byte[4], n__count_i range 0 to 4), B__R, }"),
-        ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag) requires x__flag;"),
+        ("Spec", "function f__count_i(void) range 0 to 1;\nprocedure p(x__flag)\n-- requires x__flag;"),
+        ("Program", "function f__count_i(a__count_i range 0 to 9, b__flag) range 0 to 9\n-- requires a__count_i < 9;\n-- ensures f__count_i >= a__count_i;\n-- derives f__count_i from (a__count_i,\n--     b__flag);\n{\n    variable n__count_i range 0 to 9 := a__count_i;\n    -- invariant n__count_i >= 0;\n    start loop_n if n__count_i < 9 {\n        -- decreases 9 - n__count_i;\n        -- invariant n__count_i < 9;\n        n__count_i := n__count_i + 1;\n        restart loop_n;\n    } end loop_n\n    return n__count_i;\n}"),
+        ("Program", "function g__count_i(d__count_i range 0 to 9) range 0 to 9\n-- recursion <= 9;\n-- decreases d__count_i;\n-- derives g__count_i from (void);\n{\n    return 0;\n}"),
         ("Bakery", ""),
         ("Bakery", "project p {
     version: \"1.0.0\",
@@ -1430,6 +1437,10 @@ limits {
         ("Bakery", "program tools.report {
     start: s,
 }", "a program's path is joined by `::` (LN-527)"),
+        ("Program", "procedure p(x__flag)\nrequires x__flag;\n{ return; }", "a contract is a proof line (LN-206)"),
+        ("Program", "procedure p(void) {\n    leave context_a;\n    -- invariant true;\n}", "a proof line in a block is first in it, or after a declaration"),
+        ("Program", "procedure p(void)\n-- invariant true;\n{ return; }", "`-- invariant` is not a routine's proof line"),
+        ("Program", "procedure p(void)\n-- derives x from ();\n{ return; }", "no inputs is `(void)`"),
     ];
     let mut problems = Vec::new();
     for (start, source) in accepted {

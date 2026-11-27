@@ -383,6 +383,40 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       the number of items in a container.",
     ),
     (
+        "L0112",
+        "A proof line goes on without `-- `",
+        "A proof line (`-- requires`, `-- ensures`, `-- decreases`, `-- invariant`, \
+      `-- recursion`, `-- derives`) ends at its `;`. When it is long it may go on over \
+      several lines, and each line it goes on to starts with `-- ` too, so proof material \
+      always reads apart from the code (LN-206): `-- requires (a__count_i + b__count_i)` then \
+      `--         <= LIMIT__COUNT_I;`. The original SPARK marked every annotation line \
+      `--#`; ACSL (Frama-C) puts annotations in `/*@ ... */` comments, which may span \
+      lines with no mark. Lane marks every line, as SPARK did. Fix: start the line with \
+      `-- `, or end the proof line with `;` on the line before.",
+    ),
+    (
+        "L0217",
+        "A contract without `-- `",
+        "Contracts are proof lines (LN-206): `-- requires condition;` and `-- ensures \
+      condition;` after a function's signature, before its `{`. The `-- ` sets proof \
+      material apart from the code, as SPARK 2005's `--#` annotations did; SPARK 2014 and \
+      Ada 2012 moved contracts into the code as aspects (`with Pre => ...`), and Eiffel \
+      and Dafny write `require`/`requires` as plain clauses. Lane keeps them on lines of \
+      their own that every compiler reads: they are not comments. Fix: put `-- ` before \
+      `requires` or `ensures`, and before each line the contract goes on to.",
+    ),
+    (
+        "L0218",
+        "A proof line where none belongs",
+        "Each proof line has its place (LN-206). After a signature, before `{`: `-- requires`, \
+      `-- ensures`, `-- decreases` (a recursion's measure), `-- recursion <= N;`, and \
+      `-- derives x from (a, b);`. First in a loop's block, before its declarations: \
+      `-- decreases` and `-- invariant`. Right after a variable's declaration: \
+      `-- invariant`, the variable's predicate (LN-546). A routine has one `-- decreases` \
+      and one `-- recursion`. Anywhere else a proof line is refused, so a reader always \
+      knows what a line is about from where it stands.",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
@@ -1250,15 +1284,139 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L1013",
         "Precondition failed (run time)",
-        "A `requires` condition was false when the function was called: the caller broke the \
-      contract. The prover will check every call at compile time; stage 0 checks while \
-      running.",
+        "A `-- requires` condition was false when the function was called: the caller broke \
+      the contract. A development build checks every one on entry (design notes 12.1). The \
+      ranges also try to show it at each call (L0909); a proven build needs every call \
+      shown, and then has no check.",
     ),
     (
         "L1014",
         "Postcondition failed (run time)",
-        "An `ensures` condition was false when the function returned: the function broke its \
-      promise. The prover will check this at compile time; stage 0 checks while running.",
+        "An `-- ensures` condition was false when the function returned: the function broke \
+      its promise. A development build checks every one at each `return`; a proven build \
+      needs each one proved instead (L0917), and has no check.",
+    ),
+    (
+        "L1023",
+        "Loop invariant failed (run time)",
+        "A loop's `-- invariant` was false when its block started: on the first pass, or after \
+      a `restart` (LN-549). A development build checks it each time the block starts; a \
+      proven build needs it proved (L0917). SPARK's `Loop_Invariant`, Dafny's `invariant`, \
+      and ACSL's `loop invariant` mean the same; Lane checks it at the top of the block, \
+      where it is written.",
+    ),
+    (
+        "L1024",
+        "Loop measure failed (run time)",
+        "A loop's `-- decreases` measure was below 0 when its block started, or was not smaller \
+      at a `restart` than when that pass started (LN-012). Either means the loop might not \
+      end: a measure at least 0 that shrinks on every pass bounds the passes. A development \
+      build checks both; a proven build needs them proved (L0917). SPARK's \
+      `Loop_Variant`, Dafny's `decreases`, and ACSL's `loop variant` are the same idea.",
+    ),
+    (
+        "L1025",
+        "Variable predicate failed (run time)",
+        "A variable's `-- invariant` (its predicate, LN-546) was false after a store into it: \
+      its declaration's value, or an assignment to it or into it. Every read assumes it, so \
+      a development build checks it after each store; a proven build needs each store \
+      proved (L0917). Ada's `Dynamic_Predicate` on a subtype is checked the same way when \
+      assertions are on; Lane puts the predicate on the declaration (LN-017).",
+    ),
+    (
+        "L0908",
+        "A proof line's expression has the wrong type, or names what it can't",
+        "`-- requires`, `-- ensures`, and `-- invariant` hold a condition, a flag; \
+      `-- decreases` holds a whole number; the depth of `-- recursion <= N;` is a constant \
+      whole number. A routine's lines name its parameters, the program's constants, and \
+      functions (never procedures: a proof line has no effects); `-- ensures` also names \
+      the result by the function's name (R66). A loop's lines name what is in scope where \
+      its block starts. Parameters never change (R37), so there is no `old`: an \
+      `-- ensures` reads them as they were at the call, as Dafny and SPARK would need \
+      `old(x)` or `x'Old` to.",
+    ),
+    (
+        "L0909",
+        "A precondition not shown at a call",
+        "At each call, the ranges (design notes 5.2a) try to show that the callee's \
+      `-- requires` holds, with the arguments put in for the parameters and what is known \
+      at the call: declared ranges, constants, conditions and guards before it, and array \
+      sizes. A development build keeps the run-time check (L1013), and `lane ranges` \
+      lists the calls it couldn't show; a proven build refuses the call (R115). SPARK \
+      likewise proves every precondition at its call, and Frama-C's WP turns each into a \
+      goal at the call site. Fix: guard the call (`leave context_x if n > LIMIT;`), narrow \
+      the argument's declared range, or pass an array of a declared size.",
+    ),
+    (
+        "L0910",
+        "A loop's proof line on a block that isn't a loop's",
+        "`-- decreases` and `-- invariant` first in a block belong to a loop: the block must \
+      be the only block of a context that restarts (`start loop_x if c { ... restart \
+      loop_x; } end loop_x`, a plain block, or a for-each). A context with several arms \
+      would leave unclear which pass a measure belongs to, so it takes none in stage 0; \
+      the body of a function takes none either (a function's own lines go before its \
+      `{`). Fix: move the line, or give the loop one block.",
+    ),
+    (
+        "L0911",
+        "A predicate that doesn't belong to its variable",
+        "`-- invariant` right after a declaration is that variable's predicate (LN-546): it \
+      must name the variable, and holds after every store into it. It goes after a \
+      variable in a block, not after a constant (whose value never changes) or a \
+      module-level variable (which are being removed, LN-545). A relation between a \
+      record's fields will go in the record's recipe (LN-546), and isn't built yet.",
+    ),
+    (
+        "L0912",
+        "Recursion lines, with no recursion allowed yet",
+        "`-- recursion <= N;` and a routine's `-- decreases` measure state how deep a \
+      recursion may go (LN-065, LN-550). Lane allows no recursion yet (R5): it waits for \
+      native code with a frame per call. The lines are read and checked, so they are ready \
+      when it comes, but a routine that has them is refused today.",
+    ),
+    (
+        "L0913",
+        "A `-- derives` line that names the wrong things",
+        "`-- derives x from (a, b);` (LN-543, SPARK 2005's form) names an output, the \
+      function's result or one of its fields, and the inputs it may be computed from: \
+      parameters, or fields of them, each once, or `(void)` for none. Each output once. A \
+      procedure with no result has no `-- derives` line: its effects on the outside world \
+      are reported, not written (prover proposal 4.6).",
+    ),
+    (
+        "L0914",
+        "A result depends on an input its `-- derives` line doesn't list",
+        "The compiler derives, for every function, which parameters reach its result: by \
+      data (the value is computed from them) or by control (they decide a condition on the \
+      way to the value, or whether the function returns early). `lane flow` prints it. A \
+      written `-- derives` line must list every input the flow finds; one that leaves an \
+      input out is refused, as SPARK's flow analysis refuses a `Depends` contract the \
+      body doesn't meet. Fix: add the input, or change the code so it doesn't use it.",
+    ),
+    (
+        "L0915",
+        "A `-- derives` line lists an input that is never used (warning)",
+        "The listed input never reaches the output by data or by control: the contract is \
+      wider than the code. It is a warning, as in SPARK: callers relying on the contract \
+      are still safe, but a reviewer would read a coupling that isn't there.",
+    ),
+    (
+        "L0916",
+        "A public routine without `-- derives` in a proven build",
+        "In a proven build every public function of a module (each one its `.liner` lists) \
+      states its flow with `-- derives` lines (LN-544): other modules and reviewers rely on \
+      the signature, so the coupling is written where they read. Inside a module, the \
+      derived flow is enough, and `lane flow` prints it for every routine.",
+    ),
+    (
+        "L0917",
+        "A proof line not proved, in a proven build",
+        "A proven build proves every run-time check and every proof line written (LN-552). \
+      Stage 0 proves a `-- requires` at each call (L0909) and an `-- ensures` when the \
+      ranges show it at each `return`; loop measures, loop invariants, and predicates \
+      need the relational domains and the decision procedure (prover phases 2 and 3), so \
+      a proven build refuses them for now. A development build checks each one when the \
+      program runs (L1014, L1023, L1024, L1025).",
     ),
     (
         "L0801",

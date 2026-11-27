@@ -490,7 +490,13 @@ impl Resolver {
         if let Shape::Named(names) = &self.result {
             f.result_names = names.clone();
         }
-        for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+        for e in f
+            .requires
+            .iter_mut()
+            .chain(f.ensures.iter_mut())
+            .chain(f.decreases.iter_mut())
+            .chain(f.recursion.iter_mut())
+        {
             self.expr(e);
         }
         self.block(&mut f.body);
@@ -500,9 +506,23 @@ impl Resolver {
 
     fn block(&mut self, b: &mut Block) {
         self.scopes.push(HashMap::new());
+        let mut proofs = std::mem::take(&mut b.proofs);
+        for p in proofs.iter_mut().filter(|p| p.of.is_none()) {
+            self.expr(&mut p.expr);
+        }
         for s in &mut b.stmts {
             self.stmt(s);
+            if let StmtKind::Decl(d) = &s.kind {
+                let name = d.name.norm.clone();
+                for p in proofs
+                    .iter_mut()
+                    .filter(|p| p.of.as_ref().is_some_and(|n| n.norm == name))
+                {
+                    self.expr(&mut p.expr);
+                }
+            }
         }
+        b.proofs = proofs;
         self.scopes.pop();
     }
 

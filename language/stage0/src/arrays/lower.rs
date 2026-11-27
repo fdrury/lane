@@ -21,7 +21,13 @@ pub fn lower(program: &mut Program) {
     for item in &mut program.items {
         match item {
             Item::Function(f) => {
-                for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                for e in f
+                    .requires
+                    .iter_mut()
+                    .chain(f.ensures.iter_mut())
+                    .chain(f.decreases.iter_mut())
+                    .chain(f.recursion.iter_mut())
+                {
                     l.expr(e);
                 }
                 l.block(&mut f.body);
@@ -89,6 +95,7 @@ fn block(stmts: Vec<Stmt>, span: Span) -> Block {
         stmts,
         open: span,
         close: span,
+        proofs: Vec::new(),
     }
 }
 
@@ -394,6 +401,10 @@ impl Lowerer<'_> {
     }
 
     fn block(&mut self, b: &mut Block) {
+        // Proof lines (LN-206) are expressions too.
+        for p in &mut b.proofs {
+            self.expr(&mut p.expr);
+        }
         let stmts = std::mem::take(&mut b.stmts);
         for s in stmts {
             self.stmt(s, &mut b.stmts);
@@ -924,6 +935,9 @@ impl Lowerer<'_> {
             result_order: None,
             requires: Vec::new(),
             ensures: Vec::new(),
+            decreases: None,
+            recursion: None,
+            derives: Vec::new(),
             body: block(body, span),
             span,
             result_dims: None,

@@ -68,7 +68,7 @@ const SPEC: (&str, &str) = (
     "constant DIGIT_LIMIT__COUNT_I := 10;
 constant ZERO_CODE__COUNT_I := 48;
 function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
-requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
+-- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 procedure greet(void);
 function point_of__parsed_point(line__text[]);
 ",
@@ -82,7 +82,7 @@ function helper__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range
 }
 
 function digit_value__count_i(symbol__character) range -1_000_000_000 to 1_000_000_000
-requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
+-- requires character_code(symbol__character) >= ZERO_CODE__COUNT_I;
 {
     return helper__count_i(character_code(symbol__character));
 }
@@ -162,7 +162,7 @@ fn a_program_with_a_module_runs_on_every_engine() {
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
     assert_eq!(vm.2, 70);
     assert!(vm.1.contains("[L1013]"), "{}", vm.1);
-    let module = format!("common{}parsing.lane:7:10", std::path::MAIN_SEPARATOR);
+    let module = format!("common{}parsing.lane:7:13", std::path::MAIN_SEPARATOR);
     assert!(vm.1.contains(&module), "{}", vm.1);
     if cfg!(windows) {
         let built = p.lane(

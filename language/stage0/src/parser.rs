@@ -46,6 +46,18 @@ pub struct Parser<'a> {
 
 type PResult<T> = Result<T, ()>;
 
+/// The proof lines read after a signature (LN-206).
+#[derive(Default)]
+struct RoutineProofs {
+    requires: Vec<Expr>,
+    ensures: Vec<Expr>,
+    decreases: Option<Expr>,
+    recursion: Option<Expr>,
+    derives: Vec<Derives>,
+    /// Whether there was any (a `.liner` signature ends with its last).
+    any: bool,
+}
+
 /// How deep the parser is, or how high a tree it built rises, measured
 /// two ways: `nest` counts real nesting (L0120), where a chain of one
 /// operator is one level (LN-474); `tree` counts every operator of a
@@ -1558,7 +1570,7 @@ impl<'a> Parser<'a> {
                                 "array parameters take any length: write `name[]`",
                             )
                             .with_help(format!(
-                                "if a size is required, add `requires {}.length == ...;`",
+                                "if a size is required, add `-- requires {}.length == ...;`",
                                 pname.text
                             )),
                         );
@@ -1632,25 +1644,22 @@ impl<'a> Parser<'a> {
         }
         let result_range = self.opt_range()?;
         let result_order = self.opt_order()?;
-        let mut requires = Vec::new();
-        let mut ensures = Vec::new();
+        let mut lines = RoutineProofs::default();
         let no_contracts = spec && *self.peek() == Tok::Semi;
         if no_contracts {
             self.bump();
         }
         if !no_contracts {
-            loop {
-                if self.eat_kw(Kw::Requires) {
-                    requires.push(self.expr()?);
-                    self.expect(Tok::Semi, "`;`")?;
-                } else if self.eat_kw(Kw::Ensures) {
-                    ensures.push(self.expr()?);
-                    self.expect(Tok::Semi, "`;`")?;
-                } else {
-                    break;
-                }
-            }
+            self.routine_proofs(&mut lines)?;
         }
+        let RoutineProofs {
+            requires,
+            ensures,
+            decreases,
+            recursion,
+            derives,
+            any,
+        } = lines;
         if spec {
             if *self.peek() == Tok::LBrace {
                 let span = self.span();
@@ -1661,9 +1670,9 @@ impl<'a> Parser<'a> {
                 self.skip_braced();
                 return Err(());
             }
-            if requires.is_empty() && ensures.is_empty() && !no_contracts {
+            if !any && !no_contracts {
                 self.error_expected(
-                    "`;` after the signature, or its `requires` and `ensures` lines",
+                    "`;` after the signature, or its proof lines (`-- requires ...;`)",
                 );
                 return Err(());
             }
@@ -1677,10 +1686,14 @@ impl<'a> Parser<'a> {
                 result_order,
                 requires,
                 ensures,
+                decreases,
+                recursion,
+                derives,
                 body: Block {
                     stmts: Vec::new(),
                     open: end,
                     close: end,
+                    proofs: Vec::new(),
                 },
                 span: start.to(end),
                 result_dims: None,
@@ -1699,6 +1712,9 @@ impl<'a> Parser<'a> {
             result_order,
             requires,
             ensures,
+            decreases,
+            recursion,
+            derives,
             body,
             span,
             result_dims: None,
@@ -1714,7 +1730,16 @@ impl<'a> Parser<'a> {
     fn block_inner(&mut self) -> PResult<Block> {
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut stmts: Vec<Stmt> = Vec::new();
+        let mut proofs: Vec<Proof> = Vec::new();
         let mut prev_end_line = open.line;
+        // A loop's proof lines come first in its block (LN-206).
+        while *self.peek() == Tok::ProofMark {
+            match self.block_proof(None) {
+                Ok(p) => proofs.push(p),
+                Err(()) => self.sync_stmt(),
+            }
+            prev_end_line = self.prev_span().end_line;
+        }
         loop {
             match self.peek() {
                 Tok::RBrace => break,
@@ -1731,6 +1756,23 @@ impl<'a> Parser<'a> {
                         .with_help("put a line break before this statement"),
                 );
             }
+            if *self.peek() == Tok::ProofMark {
+                // A proof line among the statements: only a variable's
+                // predicate, right after its declaration (LN-546).
+                let of = match stmts.last() {
+                    Some(Stmt {
+                        kind: StmtKind::Decl(d),
+                        ..
+                    }) if !d.is_const => Some(d.name.clone()),
+                    _ => None,
+                };
+                match self.block_proof(Some(of)) {
+                    Ok(p) => proofs.push(p),
+                    Err(()) => self.sync_stmt(),
+                }
+                prev_end_line = self.prev_span().end_line;
+                continue;
+            }
             match self.stmt() {
                 Ok(s) => {
                     prev_end_line = self.prev_span().end_line;
@@ -1743,7 +1785,197 @@ impl<'a> Parser<'a> {
             }
         }
         let close = self.bump().span;
-        Ok(Block { stmts, open, close })
+        Ok(Block {
+            stmts,
+            open,
+            close,
+            proofs,
+        })
+    }
+
+    /// The proof lines after a signature (LN-206): `-- requires`,
+    /// `-- ensures`, `-- decreases`, `-- recursion <= N;`, and
+    /// `-- derives x from (a, b);`, in any order. A contract written
+    /// the old way, with no `-- `, is L0217.
+    fn routine_proofs(&mut self, lines: &mut RoutineProofs) -> PResult<()> {
+        loop {
+            let start = self.span();
+            if self.at_kw(Kw::Requires) || self.at_kw(Kw::Ensures) {
+                let word = if self.at_kw(Kw::Requires) {
+                    "requires"
+                } else {
+                    "ensures"
+                };
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0217",
+                        start,
+                        format!("a contract is a proof line: write `-- {word} ...;`"),
+                    )
+                    .with_help(format!(
+                        "start the line with `-- ` (LN-206): `-- {word} condition;`, so proof material reads apart from the code"
+                    )),
+                );
+            } else if !self.eat(&Tok::ProofMark) {
+                return Ok(());
+            }
+            lines.any = true;
+            match self.peek().clone() {
+                Tok::Keyword(Kw::Requires) => {
+                    self.bump();
+                    lines.requires.push(self.expr()?);
+                }
+                Tok::Keyword(Kw::Ensures) => {
+                    self.bump();
+                    lines.ensures.push(self.expr()?);
+                }
+                Tok::Keyword(Kw::Decreases) => {
+                    self.bump();
+                    let e = self.expr()?;
+                    if lines.decreases.is_some() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0218",
+                                start.to(e.span),
+                                "a second `-- decreases` line",
+                            )
+                            .with_help("a function has one measure: write it as one expression"),
+                        );
+                    }
+                    lines.decreases = Some(e);
+                }
+                Tok::Keyword(Kw::Recursion) => {
+                    self.bump();
+                    self.expect(
+                        Tok::Le,
+                        "`<=` and the greatest depth, as in `-- recursion <= MAX_DEPTH__COUNT_I;`",
+                    )?;
+                    let e = self.expr()?;
+                    if lines.recursion.is_some() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0218",
+                                start.to(e.span),
+                                "a second `-- recursion` line",
+                            )
+                            .with_help("a function states one greatest depth"),
+                        );
+                    }
+                    lines.recursion = Some(e);
+                }
+                Tok::Keyword(Kw::Derives) => {
+                    self.bump();
+                    let d = self.derives(start)?;
+                    lines.derives.push(d);
+                }
+                Tok::Keyword(Kw::Invariant) => {
+                    let span = self.span();
+                    self.diags.push(
+                        Diagnostic::error(
+                            "L0218",
+                            span,
+                            "`-- invariant` goes first in a loop's block, or right after a declaration",
+                        )
+                        .with_help(
+                            "what a function needs and gives are its `-- requires` and `-- ensures` lines",
+                        ),
+                    );
+                    return Err(());
+                }
+                _ => {
+                    self.error_expected(
+                        "`requires`, `ensures`, `decreases`, `recursion`, or `derives` after `-- `",
+                    );
+                    return Err(());
+                }
+            }
+            self.expect(Tok::Semi, "`;` at the end of the proof line")?;
+        }
+    }
+
+    /// `derives x from (a, b)` or `derives x from (void)`, after `-- `.
+    fn derives(&mut self, start: Span) -> PResult<Derives> {
+        let output = self.proof_path("the result, or one of its fields, after `derives`")?;
+        self.expect_kw(Kw::From, "`from` and the inputs in parentheses")?;
+        self.expect(Tok::LParen, "`(`")?;
+        let mut inputs = Vec::new();
+        if !self.eat_kw(Kw::Void) {
+            loop {
+                inputs.push(self.proof_path("a parameter, or one of its fields")?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+        }
+        let close = self.expect(Tok::RParen, "`,` or `)`")?;
+        Ok(Derives {
+            output,
+            inputs,
+            span: start.to(close),
+        })
+    }
+
+    /// A name, or a name and one field: `x__brake_state.force__newtons_i`.
+    fn proof_path(&mut self, what: &str) -> PResult<ProofPath> {
+        let base = self.name(what)?;
+        let field = if self.eat(&Tok::Dot) {
+            Some(self.name("a field name")?)
+        } else {
+            None
+        };
+        Ok(ProofPath { base, field })
+    }
+
+    /// A proof line in a block, from its `-- ` to its `;`. First in the
+    /// block (`of` is `None`): `-- decreases` or `-- invariant`. After a
+    /// statement (`of` is `Some`): only `-- invariant`, and only right
+    /// after a variable's declaration, whose name `of` holds (L0218).
+    fn block_proof(&mut self, of: Option<Option<Name>>) -> PResult<Proof> {
+        let start = self.bump().span; // `-- `
+        let kind = match self.peek() {
+            Tok::Keyword(Kw::Decreases) => ProofKind::Decreases,
+            Tok::Keyword(Kw::Invariant) => ProofKind::Invariant,
+            Tok::Keyword(Kw::Requires | Kw::Ensures | Kw::Recursion | Kw::Derives) => {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0218",
+                        span,
+                        "this proof line goes after a function's signature, before its `{`",
+                    )
+                    .with_help("in a block, a proof line is a loop's `-- decreases` or `-- invariant`, first in its block, or a variable's `-- invariant`, right after its declaration"),
+                );
+                return Err(());
+            }
+            _ => {
+                self.error_expected("`decreases` or `invariant` after `-- `");
+                return Err(());
+            }
+        };
+        let kw = self.bump().span;
+        let of = match of {
+            None => None,
+            Some(Some(name)) if kind == ProofKind::Invariant => Some(name),
+            Some(_) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0218",
+                        start.to(kw),
+                        "a proof line in a block goes first in a loop's block, or right after a variable's declaration",
+                    )
+                    .with_help("a loop's `-- decreases` and `-- invariant` come before its declarations; a variable's `-- invariant` (its predicate) follows its declaration"),
+                );
+                return Err(());
+            }
+        };
+        let expr = self.expr()?;
+        let end = self.expect(Tok::Semi, "`;` at the end of the proof line")?;
+        Ok(Proof {
+            kind,
+            expr,
+            span: start.to(end),
+            of,
+        })
     }
 
     fn opt_if(&mut self) -> PResult<Option<Expr>> {
@@ -2887,7 +3119,7 @@ impl<'a> Parser<'a> {
                         ),
                     )
                     .with_help(format!(
-                        "if a size is required, add `requires {}.{}.length == ...;`",
+                        "if a size is required, add `-- requires {}.{}.length == ...;`",
                         pname.text, n.text
                     )),
                 );

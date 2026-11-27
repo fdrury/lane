@@ -27,7 +27,8 @@ syn keyword laneDeclaration order ascending descending encoding reserved
 syn keyword laneDeclaration reading of offset
 syn keyword laneControl     in return start end leave restart if else for compare on
 syn keyword laneOperator    and or not xor rem mod is
-syn keyword laneContract    requires ensures
+" Proof lines (LN-206): `-- requires ...;` and the rest.
+syn keyword laneContract    requires ensures decreases invariant recursion derives from
 syn keyword laneLiteral     true false null
 syn keyword laneOther       out all first last
 syn keyword laneCollection  queue set map
@@ -82,6 +83,14 @@ syn match laneOperatorError  "++\|--\|+=\|-="
 " A `:` separates a dimension's name from its size or position (R56).
 syn match laneDimension      ":\(=\)\@!"
 
+" --- Proof lines (LN-206) ---------------------------------------------------
+" A proof line starts with `-- ` first on a line and ends at its `;`; each
+" line it goes on to starts with `-- ` too. It is code, not a comment: its
+" words keep their colours, and the rest of the line takes laneProofLine's.
+" Defined after the `--` error so the mark wins there.
+syn region laneProofLine matchgroup=laneProofMark start="^\s*\zs--\ze " end=";" contains=TOP,laneProofLine keepend
+syn match  laneProofMark "^\s*\zs--\ze " contained containedin=laneProofLine
+
 " --- Comments (last, so `//` wins over the `/` operator) ------------------
 syn keyword laneTodo contained TODO FIXME XXX
 syn match laneComment    "//.*$" contains=laneTodo
@@ -92,6 +101,8 @@ hi def link laneDeclaration         StorageClass
 hi def link laneControl             Statement
 hi def link laneOperator            Operator
 hi def link laneContract            PreProc
+hi def link laneProofMark           PreProc
+hi def link laneProofLine           Special
 hi def link laneLiteral             Boolean
 hi def link laneOther               Keyword
 hi def link laneCollection          Type

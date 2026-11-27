@@ -4,6 +4,7 @@
   "scopeName": "source.lane",
   "fileTypes": ["lane"],
   "patterns": [
+    { "include": "#proof-lines" },
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#numbers" },
@@ -13,6 +14,24 @@
     { "include": "#punctuation" }
   ],
   "repository": {
+    "proof-lines": {
+      "comment": "A proof line (LN-206): `-- ` first on a line, to its `;`; each line it goes on to starts with `-- ` too. It is code, not a comment: its words keep their scopes inside meta.annotation.proof.lane, and the marks are scoped as contract keywords.",
+      "name": "meta.annotation.proof.lane",
+      "begin": "^\\s*(--)(?= )",
+      "beginCaptures": { "1": { "name": "keyword.other.contract.proof.lane" } },
+      "end": ";",
+      "endCaptures": { "0": { "name": "punctuation.terminator.proof.lane" } },
+      "patterns": [
+        { "match": "^\\s*(--)(?= )", "captures": { "1": { "name": "keyword.other.contract.proof.lane" } } },
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#keywords" },
+        { "include": "#names" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
     "comments": {
       "patterns": [
         {
@@ -68,7 +87,7 @@
         { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|outcome|gives|range|to|order|ascending|descending|encoding|reserved)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
-        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures)\\b" },
+        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
         { "name": "keyword.other.lane", "match": "\\b(out|all|first|last)\\b" },
         { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" }

@@ -41,6 +41,9 @@ struct ContextLabel {
     /// Local slot holding `.restarts()` (R77).
     counter: u32,
     leaves: Vec<usize>,
+    /// The loop's `-- decreases` measure and the local slot holding its
+    /// value when the pass started (LN-012), checked at each `restart`.
+    measure: Option<(Expr, u32)>,
 }
 
 struct Compiler<'p> {
@@ -58,6 +61,11 @@ struct Compiler<'p> {
     contexts: Vec<ContextLabel>,
     /// For `return` in the function being compiled: (result slot, ensures).
     ensures: Option<(Option<u32>, Vec<Expr>, String)>,
+    /// A proven build: proof lines get no code (LN-150).
+    proven: bool,
+    /// The predicates of the variables in scope (LN-546), by name: checked
+    /// after every store into one.
+    predicates: HashMap<String, (String, Vec<Expr>)>,
     record_index: HashMap<String, u32>,
     record_decls: HashMap<String, RecordDecl>,
     members: HashMap<String, Value>,
@@ -140,6 +148,8 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         local_names: Vec::new(),
         contexts: Vec::new(),
         ensures: None,
+        proven: program.proven,
+        predicates: HashMap::new(),
         record_index: HashMap::new(),
         record_decls: HashMap::new(),
         members: types.members,
@@ -685,9 +695,11 @@ impl Compiler<'_> {
                 self.emit(Op::FitText(k as u32, fit.0, fit.1), p.name.span);
             }
         }
-        // Preconditions, checked on entry (stage 0; proven later).
+        // Preconditions, checked on entry by a development build; a proven
+        // build proves each at every call instead (LN-150).
         self.cov_quiet(true);
-        for c in &f.requires {
+        let proven = self.proven;
+        for c in f.requires.iter().filter(|_| !proven) {
             self.expr(c);
             let msg = match &f.generated {
                 Some(said) => said.clone(),
@@ -698,7 +710,7 @@ impl Compiler<'_> {
         }
         self.cov_quiet(false);
         // Postconditions see the result under its own name.
-        self.ensures = if f.ensures.is_empty() {
+        self.ensures = if f.ensures.is_empty() || self.proven {
             None
         } else {
             let slot = f.result.as_ref().map(|r| self.declare_local(r));
@@ -752,11 +764,123 @@ impl Compiler<'_> {
 
     fn block(&mut self, b: &Block) {
         let start = self.here();
+        self.loop_proofs(b);
+        let mut declared = Vec::new();
         for s in &b.stmts {
+            if let StmtKind::Decl(d) = &s.kind {
+                let preds: Vec<Expr> = b.predicates_of(d).map(|p| p.expr.clone()).collect();
+                if !preds.is_empty() && !self.proven {
+                    self.predicates
+                        .insert(d.name.norm.clone(), (d.name.text.clone(), preds));
+                    declared.push(d.name.norm.clone());
+                }
+            }
             self.stmt(s);
+        }
+        for n in declared {
+            self.predicates.remove(&n);
         }
         let owner = self.stmt_stack.last().map_or(u32::MAX, |&k| k as u32);
         self.ir.blocks.push((start, self.here(), owner));
+    }
+
+    /// A loop's proof lines, first in its block (LN-206), as a development
+    /// build checks them each time the block starts: the invariant holds
+    /// (L1023), and the measure is at least 0 (L1024) and is kept for the
+    /// `restart`s to compare with.
+    fn loop_proofs(&mut self, b: &Block) {
+        if self.proven {
+            return;
+        }
+        let context = self
+            .contexts
+            .last()
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        self.cov_quiet(true);
+        for p in b.loop_proofs() {
+            let slot = self
+                .contexts
+                .last()
+                .and_then(|l| l.measure.as_ref())
+                .map(|m| m.1);
+            // Each line is a statement of its own, so every engine runs it.
+            let mark = self.stmt_start(p.span, "proof line");
+            match (p.kind, slot) {
+                (ProofKind::Invariant, _) => {
+                    self.expr(&p.expr);
+                    let id = self.failure(
+                        "L1023",
+                        format!("the loop invariant of `{context}` failed"),
+                        false,
+                    );
+                    self.emit(Op::Check(id), p.expr.span);
+                }
+                (ProofKind::Decreases, None) => {}
+                (ProofKind::Decreases, Some(slot)) => {
+                    self.expr(&p.expr);
+                    self.emit(Op::Set(Slot::Local(slot)), p.expr.span);
+                    self.emit(Op::Load(Slot::Local(slot)), p.expr.span);
+                    self.constant(Value::Int(0), p.expr.span);
+                    self.emit(Op::Binary(BinOp::Ge), p.expr.span);
+                    let id = self.failure(
+                        "L1024",
+                        format!("the measure of `{context}` is below 0 as its pass starts"),
+                        false,
+                    );
+                    self.emit(Op::Check(id), p.expr.span);
+                }
+            }
+            self.stmt_end(mark);
+        }
+        self.cov_quiet(false);
+    }
+
+    /// At a `restart` of a loop with a measure: the measure is smaller
+    /// than when the pass started (LN-012, L1024).
+    fn measure_check(&mut self, target: &Name, span: Span) {
+        let Some((e, slot)) = self
+            .contexts
+            .iter()
+            .rev()
+            .find(|l| l.name == target.norm)
+            .and_then(|l| l.measure.clone())
+        else {
+            return;
+        };
+        self.cov_quiet(true);
+        self.expr(&e);
+        self.emit(Op::Load(Slot::Local(slot)), span);
+        self.emit(Op::Binary(BinOp::Lt), span);
+        let id = self.failure(
+            "L1024",
+            format!(
+                "the measure of `{}` isn't smaller at this `restart` than when the pass started",
+                target.text
+            ),
+            false,
+        );
+        self.emit(Op::Check(id), e.span);
+        self.cov_quiet(false);
+    }
+
+    /// After a store into a variable with a predicate (LN-546): each holds
+    /// (L1025).
+    fn predicate_checks(&mut self, name: &Name, span: Span) {
+        let Some((text, preds)) = self.predicates.get(&name.norm).cloned() else {
+            return;
+        };
+        self.cov_quiet(true);
+        for p in &preds {
+            self.expr(p);
+            let id = self.failure(
+                "L1025",
+                format!("the predicate of `{text}` failed after a store"),
+                false,
+            );
+            self.emit(Op::Check(id), span);
+        }
+        self.cov_quiet(false);
     }
 
     /// A context's restart counter and its `restart` path: (where
@@ -1127,6 +1251,19 @@ impl Compiler<'_> {
         let mark = self.stmt_start(s.span, what);
         self.stmt_stack.push(mark);
         self.stmt_kind(s);
+        // A variable's predicate holds after every store into it (LN-546).
+        match &s.kind {
+            StmtKind::Decl(d) if d.init.is_some() && !d.no_value => {
+                self.predicate_checks(&d.name, s.span);
+            }
+            StmtKind::Assign { target, .. } | StmtKind::AssignList { target, .. } => {
+                if let Some(root) = analysis::root(target) {
+                    let root = root.clone();
+                    self.predicate_checks(&root, s.span);
+                }
+            }
+            _ => {}
+        }
         self.stmt_stack.pop();
         self.stmt_end(mark);
     }
@@ -1259,6 +1396,7 @@ impl Compiler<'_> {
                     restart: restart.0,
                     counter: restart.1,
                     leaves: Vec::new(),
+                    measure: None,
                 });
                 let ty = self.table.ty(value).clone();
                 self.expr(value);
@@ -1349,9 +1487,29 @@ impl Compiler<'_> {
                         context: Some(target.text.clone()),
                     });
                 }
-                let at = match cond {
-                    Some(_) => self.emit(Op::JumpIfTrue(0), s.span),
-                    None => self.emit(Op::Jump(0), s.span),
+                let measured = !is_leave
+                    && self
+                        .contexts
+                        .iter()
+                        .rev()
+                        .find(|l| l.name == target.norm)
+                        .is_some_and(|l| l.measure.is_some());
+                let at = match (cond, measured) {
+                    (Some(_), false) => self.emit(Op::JumpIfTrue(0), s.span),
+                    (None, false) => self.emit(Op::Jump(0), s.span),
+                    // A loop with a measure checks it before restarting.
+                    (Some(_), true) => {
+                        let skip = self.emit(Op::JumpIfFalse(0), s.span);
+                        self.measure_check(target, s.span);
+                        let at = self.emit(Op::Jump(0), s.span);
+                        let next = self.here();
+                        self.patch(skip, next);
+                        at
+                    }
+                    (None, true) => {
+                        self.measure_check(target, s.span);
+                        self.emit(Op::Jump(0), s.span)
+                    }
                 };
                 let label = self
                     .contexts
@@ -1401,11 +1559,25 @@ impl Compiler<'_> {
                         .as_ref()
                         .is_some_and(|d| analysis::stmts_use_restarts(&d.stmts, &name.norm));
                 let (restart, counter) = self.counter(name, used, s.span);
+                // A loop's measure (LN-012): its value at the start of each
+                // pass, kept for the `restart`s.
+                let measure = arms
+                    .iter()
+                    .map(|a| &a.body)
+                    .chain(default.as_ref())
+                    .flat_map(|b| b.loop_proofs())
+                    .find(|p| p.kind == ProofKind::Decreases && !self.proven)
+                    .map(|p| p.expr.clone())
+                    .map(|e| {
+                        let slot = self.new_local(&format!("{} measure", name.text), Type::Whole);
+                        (e, slot)
+                    });
                 self.contexts.push(ContextLabel {
                     name: name.norm.clone(),
                     restart,
                     counter,
                     leaves: Vec::new(),
+                    measure,
                 });
                 let mut to_end = Vec::new();
                 if let (Some(fe), Some(array)) = (each, array) {

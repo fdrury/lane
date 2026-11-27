@@ -245,6 +245,12 @@ pub struct Checker {
     contexts: Vec<String>,
     /// Inside a function (it must be free of side effects, R37).
     in_function: bool,
+    /// Inside a proof line (LN-206): free of side effects too, whatever
+    /// the routine.
+    in_proof: bool,
+    /// The block a loop's proof lines may stand first in: the one block
+    /// of the restarting context being checked (L0910).
+    loop_block: Option<*const Block>,
     /// The call that is the whole value of the statement being checked (a
     /// declaration, an assignment, a `return`, or `null :=`): the one place
     /// a procedure's result may be read (R37).
@@ -302,6 +308,8 @@ impl Checker {
             scopes: Vec::new(),
             contexts: Vec::new(),
             in_function: false,
+            in_proof: false,
+            loop_block: None,
             whole_call: None,
             current: String::new(),
             generated: false,
@@ -3523,6 +3531,56 @@ impl Checker {
         self.need_value(e);
     }
 
+    /// A proof line's expression (LN-206): a present value, with no
+    /// effects, as in a function (R37).
+    fn proof_value(&mut self, e: &Expr) {
+        let saved = self.in_proof;
+        self.in_proof = true;
+        self.value(e);
+        self.in_proof = saved;
+    }
+
+    /// A block's proof lines first in it: a loop's, allowed only in the
+    /// one block of a context that restarts (L0910).
+    fn loop_proofs(&mut self, b: &Block) {
+        let allowed = self.loop_block.take().is_some_and(|p| std::ptr::eq(p, b));
+        for p in b.loop_proofs() {
+            if !allowed {
+                self.err_help(
+                    "L0910",
+                    p.span,
+                    "a loop's proof line stands first in the one block of a context that restarts",
+                    "put it in a loop's block (`start loop_x if c { ... restart loop_x; } end loop_x`, a plain block, or a for-each), or remove it",
+                );
+            }
+            self.proof_value(&p.expr);
+        }
+    }
+
+    /// A variable's predicates (LN-546), checked once it is declared:
+    /// each names the variable.
+    fn predicates(&mut self, b: &Block, d: &Decl) {
+        for p in b.predicates_of(d) {
+            self.proof_value(&p.expr);
+            let mut names = Vec::new();
+            names_in_expr(&p.expr, &mut names);
+            if !names.iter().any(|n| n.norm == d.name.norm) {
+                self.err_help(
+                    "L0911",
+                    p.expr.span,
+                    format!(
+                        "the predicate after `{}` doesn't name it",
+                        d.name.text
+                    ),
+                    format!(
+                        "a variable's `-- invariant` says what holds for `{}` after every store into it",
+                        d.name.text
+                    ),
+                );
+            }
+        }
+    }
+
     fn check_function(&mut self, f: &Function) {
         self.scopes.push(HashMap::new());
         self.in_function = !f.is_procedure;
@@ -3568,9 +3626,25 @@ impl Checker {
             self.declare_local(&p.name, sym);
         }
         for e in &f.requires {
-            self.value(e);
+            self.proof_value(e);
         }
-        // `ensures` may name the result (e.g. `ensures total__count >= 0;`).
+        // A recursion's measure and depth (LN-550): read and checked, then
+        // refused, since no routine may recurse yet (R5).
+        for e in f.decreases.iter().chain(&f.recursion) {
+            self.proof_value(e);
+        }
+        if let Some(e) = f.recursion.as_ref().or(f.decreases.as_ref()) {
+            self.err_help(
+                "L0912",
+                e.span,
+                format!(
+                    "`{}` states how deep it may recurse, but no routine may recurse yet (R5)",
+                    f.name.text
+                ),
+                "recursion waits for native code with a frame per call (LN-065); until then, write the routine with a loop and remove its `-- recursion` and `-- decreases` lines",
+            );
+        }
+        // `ensures` may name the result (e.g. `-- ensures total__count >= 0;`).
         self.scopes.push(HashMap::new());
         if let Some(r) = &f.result {
             // The function's own name stands for its result here (it
@@ -3583,7 +3657,7 @@ impl Checker {
                 .insert(r.norm.clone(), sym);
         }
         for e in &f.ensures {
-            self.value(e);
+            self.proof_value(e);
         }
         self.scopes.pop();
         self.block(&f.body);
@@ -3641,6 +3715,7 @@ impl Checker {
 
     fn block(&mut self, b: &Block) {
         self.scopes.push(HashMap::new());
+        self.loop_proofs(b);
         // Proofs made by statements of this block end with it.
         let marks = self.enter_region(&[]);
         let mut terminated = false;
@@ -3678,6 +3753,9 @@ impl Checker {
             self.stmt(s);
             for i in after {
                 self.end_proof(i);
+            }
+            if let StmtKind::Decl(d) = &s.kind {
+                self.predicates(b, d);
             }
             // R82: the lines after `leave context_x if x is null;` (or
             // `restart`, or `return ... if`) run only when the condition was
@@ -4065,6 +4143,11 @@ impl Checker {
                     }
                 }
                 self.contexts.push(name.norm.clone());
+                // A loop's proof lines go in its one block (L0910).
+                let blocks: Vec<&Block> = arms.iter().map(|a| &a.body).chain(default).collect();
+                if let ([only], true) = (blocks.as_slice(), restarts_in(&blocks, &name.norm)) {
+                    self.loop_block = Some(*only as *const Block);
+                }
                 // R76: the item of a for-each is a read-only copy of each
                 // element, visible only inside the body. A collection gives
                 // its items in order: a queue oldest first, a set sorted, a
@@ -5485,12 +5568,21 @@ impl Checker {
                             what(want)
                         ),
                     )
-                    .with_help("array parameters are declared `name[]` (any length; one `[]` per dimension); require a size with `requires name.length == 32;`"),
+                    .with_help("array parameters are declared `name[]` (any length; one `[]` per dimension); require a size with `-- requires name.length == 32;`"),
                 );
             }
         }
         let effect = builtins::EFFECT_FUNCTIONS.contains(&callee.norm.as_str());
-        if sym.is_procedure && self.in_function && !effect {
+        if (sym.is_procedure || effect) && self.in_proof {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0908",
+                    span,
+                    format!("a proof line cannot call `{}`: it has effects", callee.text),
+                )
+                .with_help("a proof line is free of side effects, as a function is (R37): it may call functions, never procedures"),
+            );
+        } else if sym.is_procedure && self.in_function && !effect {
             self.diags.push(
                 Diagnostic::error(
                     "L0622",
@@ -5500,7 +5592,7 @@ impl Checker {
                 .with_help("functions are free of side effects; only procedures call procedures"),
             );
         }
-        if effect && self.in_function {
+        if effect && self.in_function && !self.in_proof {
             self.diags.push(
                 Diagnostic::error(
                     "L0622",
@@ -6527,6 +6619,9 @@ fn names_in_init<'a>(i: &'a Init, out: &mut Vec<&'a Name>) {
 }
 
 fn names_in_block<'a>(b: &'a Block, out: &mut Vec<&'a Name>) {
+    for p in &b.proofs {
+        names_in_expr(&p.expr, out);
+    }
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Decl(d) => {
@@ -6585,9 +6680,26 @@ fn names_in_function<'a>(f: &'a Function, out: &mut Vec<&'a Name>) {
     for p in &f.params {
         p.dims.iter().flatten().for_each(|e| names_in_expr(e, out));
     }
-    f.requires.iter().for_each(|e| names_in_expr(e, out));
+    f.entry_proofs().for_each(|e| names_in_expr(e, out));
     f.ensures.iter().for_each(|e| names_in_expr(e, out));
     names_in_block(&f.body, out);
+}
+
+/// Does a `restart` of the context `ctx` stand in these blocks (at any
+/// depth)? Then the context is a loop.
+fn restarts_in(blocks: &[&Block], ctx: &str) -> bool {
+    fn stmts(list: &[Stmt], ctx: &str) -> bool {
+        list.iter().any(|s| match &s.kind {
+            StmtKind::Restart { target, .. } => target.norm == ctx,
+            StmtKind::Context { arms, default, .. } => {
+                arms.iter().any(|a| stmts(&a.body.stmts, ctx))
+                    || default.as_ref().is_some_and(|d| stmts(&d.stmts, ctx))
+            }
+            StmtKind::On { branches, .. } => branches.iter().any(|b| stmts(&b.body.stmts, ctx)),
+            _ => false,
+        })
+    }
+    blocks.iter().any(|b| stmts(&b.stmts, ctx))
 }
 
 fn path_of(e: &Expr) -> Option<String> {
@@ -6847,6 +6959,8 @@ pub fn lower_choice_arrays(program: &mut Program) {
             Item::Function(f) => {
                 f.requires.iter_mut().for_each(|e| lower.expr(e));
                 f.ensures.iter_mut().for_each(|e| lower.expr(e));
+                f.decreases.iter_mut().for_each(|e| lower.expr(e));
+                f.recursion.iter_mut().for_each(|e| lower.expr(e));
                 lower.block(&mut f.body);
             }
             Item::Record(r) => {
@@ -6978,6 +7092,9 @@ impl Lower {
     }
 
     fn block(&self, b: &mut Block) {
+        for p in &mut b.proofs {
+            self.expr(&mut p.expr);
+        }
         for s in &mut b.stmts {
             match &mut s.kind {
                 StmtKind::Decl(d) => self.decl(d),

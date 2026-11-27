@@ -151,6 +151,9 @@ pub fn check(program: &Program, table: &Table) -> Vec<Diagnostic> {
             for c in f.requires.iter().chain(&f.ensures) {
                 p.cond(c);
             }
+            for e in f.decreases.iter().chain(&f.recursion) {
+                p.measure(e);
+            }
             p.block(&f.body);
         }
     }
@@ -194,8 +197,40 @@ impl Pass<'_> {
     }
 
     fn block(&mut self, b: &Block) {
+        for p in b.loop_proofs() {
+            self.proof(p);
+        }
         for s in &b.stmts {
             self.stmt(s);
+            if let StmtKind::Decl(d) = &s.kind {
+                for p in b.predicates_of(d) {
+                    self.proof(p);
+                }
+            }
+        }
+    }
+
+    /// A proof line in a block: a condition, or a loop's measure.
+    fn proof(&mut self, p: &Proof) {
+        match p.kind {
+            ProofKind::Invariant => self.cond(&p.expr),
+            ProofKind::Decreases => self.measure(&p.expr),
+        }
+    }
+
+    /// A loop's or a recursion's measure, or a depth: a whole number
+    /// (L0908).
+    fn measure(&mut self, e: &Expr) {
+        let t = self.ty(e);
+        if !matches!(t, T::Number | T::Unknown) {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0908",
+                    e.span,
+                    format!("a measure is a whole number, not a {}", t.kind()),
+                )
+                .with_help("`-- decreases` gives a whole number that is at least 0 and smaller at each pass; `-- recursion <= N;` a whole number"),
+            );
         }
     }
 

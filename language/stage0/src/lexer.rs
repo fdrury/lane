@@ -78,6 +78,14 @@ pub enum Kw {
     Reserved,
     // Reserved for constructs not yet implemented in stage 0.
     Compare,
+    // Proof lines (LN-206, LN-012, LN-543, LN-546, LN-550): `-- decreases
+    // e;`, `-- invariant c;`, `-- recursion <= N;`, and `-- derives x
+    // from (a, b);`.
+    Decreases,
+    Invariant,
+    Recursion,
+    Derives,
+    From,
 }
 
 impl Kw {
@@ -174,8 +182,18 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("and", KeywordKind::Operator, Kw::And),
     current("or", KeywordKind::Operator, Kw::Or),
     current("not", KeywordKind::Operator, Kw::Not),
+    // Proof lines (LN-206): each starts with `-- ` and ends with `;`.
+    // `requires`, `ensures`, `recursion`, and `derives ... from` after a
+    // signature; `decreases` there too (a recursion's measure) and first
+    // in a loop's block, with `invariant`, which also follows a
+    // declaration (LN-012, LN-543, LN-546, LN-550).
     current("requires", KeywordKind::Contract, Kw::Requires),
     current("ensures", KeywordKind::Contract, Kw::Ensures),
+    current("decreases", KeywordKind::Contract, Kw::Decreases),
+    current("invariant", KeywordKind::Contract, Kw::Invariant),
+    current("recursion", KeywordKind::Contract, Kw::Recursion),
+    current("derives", KeywordKind::Contract, Kw::Derives),
+    current("from", KeywordKind::Contract, Kw::From),
     current("all", KeywordKind::Other, Kw::All),
     // Anchors of an index or a view's start (R99): `x[first + i]` and
     // `x[last - 1]`. After `.` they are a collection's methods,
@@ -337,6 +355,10 @@ pub enum Tok {
     WrapSub,
     WrapMul,
     Bits(u64),
+    /// `-- ` first on a line: a proof line starts (LN-206). A proof line
+    /// is not a comment; it ends at its `;`, and each line it goes on to
+    /// starts with `-- ` too, which the lexer reads as part of it.
+    ProofMark,
     /// A character that is not part of Lane (L0101, already reported):
     /// the statement holding it is dropped without further diagnostics,
     /// so one bad character is one error (LN-358).
@@ -387,6 +409,7 @@ impl Tok {
             Tok::WrapSub => "`-%`".into(),
             Tok::WrapMul => "`*%`".into(),
             Tok::Bits(v) => format!("bit pattern `0x{v:x}`"),
+            Tok::ProofMark => "a proof line (`-- `)".into(),
             Tok::Error => "an invalid character".into(),
             Tok::Eof => "end of file".into(),
         }
@@ -488,6 +511,15 @@ fn grouping(span: Span, written: &str, wanted: &str, rule: &str) -> Diagnostic {
     .with_help(rule)
 }
 
+/// Is the byte at `pos` the first on its line, but for spaces and tabs?
+fn first_on_line(bytes: &[u8], pos: usize) -> bool {
+    bytes[..pos]
+        .iter()
+        .rev()
+        .take_while(|&&b| b != b'\n')
+        .all(|&b| b == b' ' || b == b'\t' || b == b'\r')
+}
+
 /// Tokenize `source`. Line numbers of `//` comments are appended to
 /// `comment_lines` (used to require explanations in empty `else` arms).
 pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u32>) -> Vec<Token> {
@@ -519,11 +551,30 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
         }
     }
 
+    // A proof line is open from its `-- ` to its `;` (LN-206): whether
+    // it is open, and the line of its last `-- `.
+    let mut proof_open = false;
+    let mut proof_line = 0u32;
+    // The line of the last token, to see where a line starts.
+    let mut last_line = 0u32;
     loop {
         // Skip whitespace and comments.
         loop {
             match c.peek() {
                 Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n') => {
+                    c.bump();
+                }
+                // A proof line that goes on: `-- ` first on the next line
+                // is part of it, not a token.
+                Some(b'-')
+                    if proof_open
+                        && c.peek2() == Some(b'-')
+                        && c.bytes.get(c.pos + 2) == Some(&b' ')
+                        && first_on_line(c.bytes, c.pos)
+                        && c.line > proof_line =>
+                {
+                    proof_line = c.line;
+                    c.bump();
                     c.bump();
                 }
                 Some(b'/') if c.peek2() == Some(b'/') => {
@@ -553,6 +604,30 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             });
             return out;
         };
+
+        // A proof line goes on over several lines only if each starts
+        // with `-- ` (LN-206), so proof material reads apart from code.
+        if proof_open && line > proof_line {
+            proof_open = false;
+            diags.push(
+                Diagnostic::error(
+                    "L0112",
+                    Span {
+                        line,
+                        col,
+                        end_line: line,
+                        end_col: col + 1,
+                        file: 0,
+                    },
+                    "a proof line goes on to this line, which doesn't start with `-- `",
+                )
+                .with_help(
+                    "start each line a proof line goes on to with `-- `, or end the proof line with `;`",
+                ),
+            );
+        }
+        let new_line = line > last_line;
+        last_line = line;
 
         let make = |c: &Cursor, tok: Tok| Token {
             tok,
@@ -1036,6 +1111,17 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                 c.bump();
                 Tok::PlusPlus
             }
+            // `-- ` first on a line starts a proof line (LN-206).
+            b'-' if c.peek() == Some(b'-')
+                && c.peek2() == Some(b' ')
+                && new_line
+                && first_on_line(c.bytes, c.pos - 1) =>
+            {
+                c.bump();
+                proof_open = true;
+                proof_line = line;
+                Tok::ProofMark
+            }
             b'-' if c.peek() == Some(b'-') => {
                 c.bump();
                 Tok::MinusMinus
@@ -1051,7 +1137,10 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             b']' => Tok::RBracket,
             b',' => Tok::Comma,
             b'.' => Tok::Dot,
-            b';' => Tok::Semi,
+            b';' => {
+                proof_open = false;
+                Tok::Semi
+            }
             b'?' => Tok::Question,
             _ => {
                 // Non-ASCII characters and control characters were
@@ -1083,7 +1172,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 55] = [
+    const ALL_KW: [Kw; 60] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1139,6 +1228,11 @@ mod tests {
         Kw::Offset,
         Kw::Encoding,
         Kw::Reserved,
+        Kw::Decreases,
+        Kw::Invariant,
+        Kw::Recursion,
+        Kw::Derives,
+        Kw::From,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1198,6 +1292,11 @@ mod tests {
             Kw::Offset => 52,
             Kw::Encoding => 53,
             Kw::Reserved => 54,
+            Kw::Decreases => 55,
+            Kw::Invariant => 56,
+            Kw::Recursion => 57,
+            Kw::Derives => 58,
+            Kw::From => 59,
         }
     }
 

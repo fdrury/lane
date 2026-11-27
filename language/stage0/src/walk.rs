@@ -34,7 +34,13 @@ pub fn walk_function<V: VisitMut + ?Sized>(v: &mut V, f: &mut Function) {
         walk_range(v, &mut p.range);
     }
     walk_range(v, &mut f.result_range);
-    for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+    for e in f
+        .requires
+        .iter_mut()
+        .chain(f.ensures.iter_mut())
+        .chain(f.decreases.iter_mut())
+        .chain(f.recursion.iter_mut())
+    {
         v.expr(e);
     }
     walk_block(v, &mut f.body);
@@ -72,6 +78,9 @@ pub fn walk_init<V: VisitMut + ?Sized>(v: &mut V, init: &mut Init) {
 }
 
 pub fn walk_block<V: VisitMut + ?Sized>(v: &mut V, b: &mut Block) {
+    for p in &mut b.proofs {
+        v.expr(&mut p.expr);
+    }
     for s in &mut b.stmts {
         v.stmt(s);
     }

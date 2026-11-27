@@ -73,6 +73,8 @@ mod tests_outcomes;
 #[cfg(test)]
 mod tests_procedures;
 #[cfg(test)]
+mod tests_proofs;
+#[cfg(test)]
 mod tests_ranges;
 #[cfg(test)]
 mod tests_views;
@@ -987,7 +989,7 @@ procedure main(void) {
 
     pub(crate) const ARMS_FLAGS_AND_CONTRACTS: &str = r#"
 function sign_of__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000
-ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
+-- ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
 {
     start context_pick if value__count_i > 0 {
         return 1;
@@ -999,7 +1001,7 @@ ensures (sign_of__count_i >= -1) and (sign_of__count_i <= 1);
 }
 
 function half__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000
-requires (value__count_i mod HALVING__COUNT_I) == 0;
+-- requires (value__count_i mod HALVING__COUNT_I) == 0;
 {
     return (value__count_i / HALVING__COUNT_I).round_toward_zero();
 }
@@ -1193,7 +1195,7 @@ function total__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000)
 }
 
 function first_of_three__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000
-requires values__count_i.length == EXPECTED_LENGTH__COUNT_I;
+-- requires values__count_i.length == EXPECTED_LENGTH__COUNT_I;
 {
     return values__count_i[first];
 }

@@ -470,7 +470,7 @@ constant OTHER__COUNT_I := 2;
 constant SAME__COUNT_I := 3;
 
 function f__flag(a__count_i range 0 to 9, b__count_i range 0 to 9)
-requires (a__count_i > 0) and (b__count_i > 0);
+-- requires (a__count_i > 0) and (b__count_i > 0);
 {
     return a__count_i == b__count_i;
 }

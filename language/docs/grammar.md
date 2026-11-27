@@ -45,9 +45,9 @@ in words). Each production is a name, `=`, an expression, and `.`:
 
 Names written in **CamelCase** are syntactic productions, built from
 tokens. Names in **lower_snake_case** are lexical productions, built from
-characters; the syntax uses six of them as token classes: `name`,
-`whole_number`, `decimal_number`, `float_number`, `bit_pattern`, and
-`text_literal`.
+characters; the syntax uses seven of them as token classes: `name`,
+`whole_number`, `decimal_number`, `float_number`, `bit_pattern`,
+`text_literal`, and `proof_mark`.
 Every production has a note. A note that starts **Checked:** names a
 rule the compiler enforces beyond the grammar: it is semantic, it stays
 in the design notes, and the note gives its rule and diagnostic code.
@@ -108,12 +108,21 @@ comment = "//" { comment_character } .
 (* Anything but a line feed. *)
 comment_character = printable | tab | carriage_return .
 
+(* A proof line's mark (LN-206): two minus signs and a space, first on
+   a line (only spaces and tabs before it). A proof line is not a
+   comment: it is lexed and parsed like code, and ends at its `;`. It
+   may go on over several lines; each line it goes on to starts with
+   the mark too, which the lexer reads as part of the line and not as a
+   token, so only the first mark is a `proof_mark` (L0112 for a line
+   that goes on without it). Anywhere else `--` is an error token. *)
+proof_mark = "-" "-" " " .
+
 (* The printable ASCII characters, space to tilde. *)
 printable = " " .. "~" .
 
 (* One token. Where two could match, the longer one wins. *)
 token = keyword | name | whole_number | decimal_number | float_number | bit_pattern
-      | text_literal | operator | error_token .
+      | text_literal | proof_mark | operator | error_token .
 
 (* An ASCII letter. *)
 letter = "A" .. "Z" | "a" .. "z" .
@@ -132,11 +141,12 @@ name = word - keyword .
 (* The keywords, reserved everywhere: none is ever a name (R93). They are
    the lexer's `KEYWORDS` table, which `lane keywords` prints. *)
 keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
-        | "descending" | "else" | "encoding" | "end" | "ensures"
-        | "equals" | "false" | "first" | "for" | "function" | "gives"
-        | "if" | "in" | "is" | "last" | "leave" | "lib" | "local"
-        | "mod" | "not" | "null" | "of" | "offset" | "on" | "or"
-        | "order" | "outcome" | "procedure" | "range" | "reading" | "record"
+        | "decreases" | "derives" | "descending" | "else" | "encoding"
+        | "end" | "ensures" | "equals" | "false" | "first" | "for"
+        | "from" | "function" | "gives" | "if" | "in" | "invariant"
+        | "is" | "last" | "leave" | "lib" | "local" | "mod" | "not"
+        | "null" | "of" | "offset" | "on" | "or" | "order" | "outcome"
+        | "procedure" | "range" | "reading" | "record" | "recursion"
         | "rem" | "requires" | "reserved" | "restart" | "return" | "start" | "to"
         | "true" | "type" | "unit" | "use" | "variable" | "void"
         | "xor" | reserved_word .
@@ -233,7 +243,8 @@ operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
 
 (* Symbols the lexer reads only so that the error can name the fix: `++`
    and `--` (L0111) and `+=` and `-=` (L0110) were removed (LN-316), and
-   there is no `%` (L0116, R64). No syntax uses them. *)
+   there is no `%` (L0116, R64). No syntax uses them. `--` followed by a
+   space, first on a line, is a `proof_mark` instead. *)
 error_token = "++" | "--" | "+=" | "-=" | "%" .
 ```
 
@@ -389,8 +400,8 @@ KeyedItems = { name ":=" Initializer "," } .
 ### 4.2 Functions and procedures
 
 ```ebnf
-(* A function or procedure with its contracts and body. *)
-Routine = RoutineHeader { Contract } Block .
+(* A function or procedure with its proof lines and body. *)
+Routine = RoutineHeader { RoutineProof } Block .
 
 (* A routine's name, parameters, and result range and order. Checked:
    a function's name carries its result's unit (R66, L0405); a
@@ -416,20 +427,49 @@ Parameter = name [ ParameterShape ] [ Range ] [ Order ] .
    are L0633. *)
 ParameterShape = "[" ( "]" | name ":" { "," name ":" } "]" ) .
 
-(* A precondition or postcondition, each on its own line. Checked: a
-   flag; `ensures` may name the result by the function's name (R66). *)
-Contract = ( "requires" | "ensures" ) Expression ";" .
+(* A proof line after a signature (LN-206), each on its own line: a
+   precondition, a postcondition, a recursion's measure and depth
+   (LN-550), or the inputs a result is derived from (LN-543). In any
+   order. Checked: `requires` and `ensures` are flags, and `ensures` may
+   name the result by the function's name (R66, L0908); a measure is a
+   whole number and the depth a constant one, and recursion isn't
+   allowed yet (R5, L0912); `derives` names the result, or one of its
+   fields, and parameters, or their fields, each once (L0913), and must
+   cover what the flow derives (L0914). A contract without `-- ` is
+   L0217. *)
+RoutineProof = proof_mark ( "requires" Expression | "ensures" Expression
+                          | "decreases" Expression | "recursion" "<=" Expression
+                          | "derives" ProofPath "from" "(" ProofInputs ")" ) ";" .
+
+(* What a result is derived from: `void` for nothing, or a list. *)
+ProofInputs = "void" | ProofPath { "," ProofPath } .
+
+(* A result or parameter, or one of its fields: `x__brake_state` or
+   `x__brake_state.force__newtons_i`. *)
+ProofPath = name [ "." name ] .
 ```
 
 ### 4.3 Blocks and statements
 
 ```ebnf
-(* A block: its declarations first, then its statements (R97). Checked:
-   the parser reads a declaration anywhere and the checker reports one
-   after a statement (L0627); a name doesn't reuse an enclosing one
-   (L0607); every path through a context ends in `leave`, `restart`, or
-   `return` (R7). *)
-Block = "{" { LocalDeclaration } { Statement } "}" .
+(* A block: a loop's proof lines, its declarations, each with its
+   predicate, then its statements (R97). Checked: the parser reads a
+   declaration anywhere and the checker reports one after a statement
+   (L0627); a name doesn't reuse an enclosing one (L0607); every path
+   through a context ends in `leave`, `restart`, or `return` (R7). *)
+Block = "{" { LoopProof } { LocalDeclaration { Predicate } } { Statement } "}" .
+
+(* A loop's proof line, first in its block (LN-206): a measure that is
+   at least 0 on every pass and smaller at every `restart` (LN-012), or
+   a condition true each time the block starts (LN-549). Checked: the
+   block is the only block of a context that restarts (L0910); a
+   measure is a whole number and an invariant a flag (L0908). *)
+LoopProof = proof_mark ( "decreases" | "invariant" ) Expression ";" .
+
+(* A variable's predicate, right after its declaration (LN-546): true
+   after every store, so every read may assume it. Checked: a flag that
+   names the variable, after a variable, not a constant (L0911). *)
+Predicate = proof_mark "invariant" Expression ";" .
 
 (* A statement. There is no bare `if` (L0209), no `for` outside a start
    line (L0212), and no loop keyword: loops are contexts (R7). *)
@@ -765,9 +805,9 @@ Factor = Operand [ "/" Operand ] .
    matches each signature exactly (L0848). *)
 Spec = { ConstantDeclaration | Signature } .
 
-(* A signature ends with `;`, or with its last contract's `;`. A body is
-   L0848. *)
-Signature = RoutineHeader ( ";" | Contract { Contract } ) .
+(* A signature ends with `;`, or with its last proof line's `;`. A body
+   is L0848. *)
+Signature = RoutineHeader ( ";" | RoutineProof { RoutineProof } ) .
 
 (* The bakery, `lane.bakery` (R34, R48, LN-520): it marks a project's
    root folder and holds the project's settings, as blocks of `key:
@@ -924,6 +964,8 @@ are checked on the token positions, after or beside parsing:
 - one member, field, or encoded value per line, and the closing `}` of a
   record, choice, outcome, or encoding on its own line (L0603);
 - one text literal part per line (L0117);
+- a proof line starts with `-- ` first on its line, and each line it
+  goes on to starts with `-- ` too (LN-206, L0112);
 - a missing `;` at the end of a line is reported there (L0213);
 - the canonical form, K&R braces, 4 spaces, at most 90 characters per
   line, is the formatter's (R11, R117);
@@ -945,5 +987,6 @@ first declaration (L0840); `function void` (L0208); `in` and `out`
 before a parameter (L0624); a size in a parameter's bracket (L0413);
 several positional brackets on a declaration (L0633); `otherwise`
 (L0825); `is point of` (L0850); `on ... { else }` (L0811); a lone
-`:` for `:=` (L0109); and a trailing comma before the `)` of parameters
-or arguments (L0216).
+`:` for `:=` (L0109); a trailing comma before the `)` of parameters
+or arguments (L0216); a contract written without `-- ` (L0217); and a
+proof line where none belongs (L0218).

@@ -91,13 +91,18 @@ impl Checker {
     }
 
     fn function(&mut self, f: &Function) {
-        for e in f.requires.iter().chain(&f.ensures) {
+        for e in f.requires.iter().chain(&f.ensures).chain(&f.decreases) {
             self.expr(e, None);
         }
+        // The depth of `-- recursion <= N;` names its number as a range's
+        // bound does: it may be written.
         self.block(&f.body);
     }
 
     fn block(&mut self, b: &Block) {
+        for p in &b.proofs {
+            self.expr(&p.expr, None);
+        }
         for s in &b.stmts {
             self.stmt(s);
         }
