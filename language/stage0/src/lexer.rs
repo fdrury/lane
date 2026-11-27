@@ -86,6 +86,9 @@ pub enum Kw {
     Recursion,
     Derives,
     From,
+    // Checked narrowing (LN-547, K9): `start context_x on narrow(raw to
+    // dest) { FITS__NARROWED { ... } ... } end context_x`.
+    Narrow,
 }
 
 impl Kw {
@@ -210,6 +213,9 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // null default (R91): `otherwise` is gone, and the parser explains what
     // to write instead (L0825).
     current("on", KeywordKind::Control, Kw::On),
+    // Checked narrowing (LN-547): `on narrow(raw to dest)`; `to` (K9) is
+    // the word ranges no longer need.
+    current("narrow", KeywordKind::Control, Kw::Narrow),
     current("null", KeywordKind::Literal, Kw::Null),
     current("is", KeywordKind::Operator, Kw::Is),
     current("record", KeywordKind::Declaration, Kw::Record),
@@ -1172,7 +1178,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 60] = [
+    const ALL_KW: [Kw; 61] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1233,6 +1239,7 @@ mod tests {
         Kw::Recursion,
         Kw::Derives,
         Kw::From,
+        Kw::Narrow,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1297,6 +1304,7 @@ mod tests {
             Kw::Recursion => 57,
             Kw::Derives => 58,
             Kw::From => 59,
+            Kw::Narrow => 60,
         }
     }
 

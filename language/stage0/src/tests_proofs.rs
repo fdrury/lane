@@ -31,6 +31,7 @@ fn contracts(src: &str) -> Vec<(&'static str, u32, bool)> {
                 crate::ranges::ContractKind::Ensures => "ensures",
                 crate::ranges::ContractKind::Measure => "measure",
                 crate::ranges::ContractKind::Depth => "depth",
+                crate::ranges::ContractKind::Decreases => "decreases",
             };
             (kind, c.span.line, c.proof.is_some())
         })

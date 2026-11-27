@@ -220,6 +220,7 @@ pub fn why(u: &Unproven, ranges: &Report) -> String {
             .chain(&ranges.module_checks)
             .find(|c| c.kept && c.span == u.span)
         {
+            Some(c) if !c.hint.is_empty() => format!("{}; {}", range_why(c), c.hint),
             Some(c) => range_why(c),
             None => "the stored value's range isn't known to lie inside the declared range".into(),
         },
@@ -341,6 +342,8 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                 ),
             )
             .with_help("guard the call, narrow the arguments' declared ranges, or pass arrays of declared sizes, so the ranges show it (R115)"),
+            // A loop's measure: below, with the loop's other lines.
+            ContractKind::Decreases => continue,
             ContractKind::Ensures => Diagnostic::error(
                 "L0917",
                 c.span,
@@ -368,6 +371,12 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
         let mut lines = Vec::new();
         proofs_in(&f.body, &mut lines);
         for p in lines {
+            let proved = program.ranges.contracts.iter().any(|c| {
+                c.kind == ContractKind::Decreases && c.span == p.span && c.proof.is_some()
+            });
+            if proved {
+                continue;
+            }
             let what = match (p.kind, &p.of) {
                 (ProofKind::Decreases, _) => "loop measure",
                 (ProofKind::Invariant, None) => "loop invariant",
@@ -380,6 +389,22 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                     format!("this {what} isn't proved in a proven build yet"),
                 )
                 .with_help("loop measures and invariants need the relational domains (prover phase 2), predicates the decision procedure (phase 3); a development build checks them when it runs"),
+            );
+        }
+        for u in &program.ranges.unbounded {
+            if !inside_routine(f, u.span) {
+                continue;
+            }
+            out.push(
+                Diagnostic::error(
+                    "L0955",
+                    u.span,
+                    format!(
+                        "`{}` isn't bounded by construction, so a proven build needs its measure: `-- decreases ...;` first in its block",
+                        u.name
+                    ),
+                )
+                .with_help("write a whole number that is at least 0 on each pass and smaller at each `restart` (LN-548), or bound the loop: a for-each, `restarts() < N`, or a counter compared with a limit"),
             );
         }
         if program.public_routines.contains(&f.name.norm) && f.derives.is_empty() {
@@ -397,6 +422,13 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// Is `s` inside routine `f`?
+fn inside_routine(f: &Function, s: Span) -> bool {
+    f.span.file == s.file
+        && (f.span.line, f.span.col) <= (s.line, s.col)
+        && (s.line, s.col) <= (f.span.end_line, f.span.end_col)
 }
 
 /// Every proof line of the blocks in `b`.

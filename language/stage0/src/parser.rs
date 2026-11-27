@@ -2013,6 +2013,8 @@ impl<'a> Parser<'a> {
                     let compare = self.at_kw(Kw::Compare);
                     let value = if compare {
                         self.compare_head()?
+                    } else if self.at_kw(Kw::Narrow) {
+                        self.narrow_head()?
                     } else {
                         self.header_expr()?
                     };
@@ -2572,6 +2574,41 @@ impl<'a> Parser<'a> {
             kind: ExprKind::Call {
                 callee,
                 args: vec![a, b],
+            },
+            span: start.to(end),
+        })
+    }
+
+    /// `narrow(raw to dest)` after `on` (LN-547): a call of `narrow` with
+    /// the value and the destination's name, which `narrow::lower` turns
+    /// into the compares and the store it stands for.
+    fn narrow_head(&mut self) -> PResult<Expr> {
+        let start = self.span();
+        self.bump();
+        let callee = Name {
+            text: crate::narrow::CALLEE.to_string(),
+            norm: crate::narrow::CALLEE.to_string(),
+            span: start,
+            id: crate::ast::NodeId::NONE,
+        };
+        self.expect(Tok::LParen, "`(` after `narrow`")?;
+        let raw = self.expr()?;
+        self.expect_kw(
+            Kw::To,
+            "`to` between the value and its destination: `narrow(raw to dest)`",
+        )?;
+        let dest = self.name("the destination's name")?;
+        let end = self.expect(Tok::RParen, "`)`")?;
+        let dest = Expr {
+            id: crate::ast::NodeId::NONE,
+            span: dest.span,
+            kind: ExprKind::Name(dest),
+        };
+        Ok(Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Call {
+                callee,
+                args: vec![raw, dest],
             },
             span: start.to(end),
         })

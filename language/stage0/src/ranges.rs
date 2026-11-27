@@ -77,6 +77,9 @@ use crate::span::Span;
 use crate::typed::{SymbolId, Table};
 use crate::units::show;
 
+mod congruence;
+mod relations;
+
 /// The "array" `argument_count()` is the length of, in relational bounds.
 const ARGUMENTS: usize = usize::MAX;
 
@@ -442,6 +445,28 @@ struct Globals {
     /// at each recursive call.
     cycles: crate::recursion::Cycles,
     measures: HashMap<String, (String, Vec<String>, Expr)>,
+    /// Each function's `-- ensures` lines with its parameters' and
+    /// result's names: after a call, its result is known to meet them
+    /// (LN-600, `relations.rs`).
+    ensures: HashMap<String, (Vec<String>, Option<String>, Vec<Expr>)>,
+    /// The relations every call of a function passes it (`relations.rs`):
+    /// `a - b <= c` between two of its parameters (or a parameter's
+    /// length, or `argument_count()`), by function.
+    param_rels: HashMap<String, Vec<(PTerm, PTerm, i128)>>,
+    /// Each whole-number parameter's congruence from every call
+    /// (`congruence.rs`), by function, then parameter.
+    param_congs: HashMap<String, Vec<Option<congruence::Cong>>>,
+}
+
+/// One side of a relation every call passes a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PTerm {
+    /// Whole-number parameter `k`.
+    Param(usize),
+    /// The length of array parameter `k`.
+    Len(usize),
+    /// `argument_count()`.
+    Arguments,
 }
 
 impl Globals {
@@ -504,6 +529,10 @@ pub struct CheckEntry {
     /// The stored value's interval (`None`: only `null`).
     pub interval: Option<Iv>,
     pub kept: bool,
+    /// For a check kept: what would prove it, when the analysis knows
+    /// (a loop invariant to write, LN-549); for one left out by a
+    /// relation or an inferred invariant, why. Empty otherwise.
+    pub hint: String,
 }
 
 /// Why a `range ?` couldn't be calculated, grouped for the report.
@@ -550,6 +579,8 @@ pub struct Report {
     /// The range checks kept in the modules' code (each module is
     /// analysed on its own), for saying why each is kept.
     pub module_checks: Vec<CheckEntry>,
+    /// The loops that need a `-- decreases` line and have none (L0955).
+    pub unbounded: Vec<UnboundedLoop>,
     /// Each `-- requires` at each call, and each `-- ensures`, shown by
     /// the ranges or not (LN-206).
     pub contracts: Vec<ContractEntry>,
@@ -568,6 +599,18 @@ pub enum ContractKind {
     Measure,
     /// A cycle's stated depth covers the largest its measures start at.
     Depth,
+    /// A loop's `-- decreases` measure: at least 0 where its block starts,
+    /// and smaller at each `restart` (LN-012, LN-548).
+    Decreases,
+}
+
+/// A loop that isn't bounded by construction (no for-each, no
+/// `restarts() < N`, no counter the ranges find): it needs a
+/// `-- decreases` line (LN-548, L0955).
+#[derive(Debug, Clone)]
+pub struct UnboundedLoop {
+    pub span: Span,
+    pub name: String,
 }
 
 /// One contract obligation and whether the ranges show it: a callee's
@@ -889,17 +932,9 @@ enum Subject {
     /// An element of a local array, `a[first + x][first + y]`: the array,
     /// its indices as written, and the variables they read.
     Elem(usize, std::rc::Rc<str>, std::rc::Rc<[usize]>),
-}
-
-impl Subject {
-    /// Does storing variable `v` change what this fact is about?
-    fn stored_by(&self, v: usize) -> bool {
-        match self {
-            Subject::Var(w) => *w == v,
-            Subject::Restarts(_) => false,
-            Subject::Elem(a, _, vars) => *a == v || vars.contains(&v),
-        }
-    }
+    /// A relation between several values, all in its bound
+    /// (`Bound::Lin`, prover phase 2).
+    Rel,
 }
 
 impl Fact<'_> {
@@ -915,17 +950,20 @@ impl Fact<'_> {
                     var,
                     rel,
                     bound,
+                    shift,
                 },
                 Bound::Induction {
                     ctx: c,
                     var: v,
                     rel: r,
                     bound: b,
+                    shift: s,
                 },
-            ) => ctx == c && var == v && rel == r && std::ptr::eq(*bound, *b),
+            ) => ctx == c && var == v && rel == r && std::ptr::eq(*bound, *b) && shift == s,
+            (Bound::Lin(a), Bound::Lin(b)) => Rc::ptr_eq(a, b),
             _ => false,
         };
-        bound && self.subject == other.subject && self.rel == other.rel
+        bound && self.subject == other.subject && self.rel == other.rel && self.stale == other.stale
     }
 }
 
@@ -942,7 +980,13 @@ enum Bound<'p> {
         var: usize,
         rel: Rel,
         bound: &'p Expr,
+        /// Added to `bound` (a fact from `x + k < b`).
+        shift: i128,
     },
+    /// A relation `lin <= 0` between several values (subject
+    /// `Subject::Rel`), used only by the relational rules
+    /// (`relations.rs`).
+    Lin(Rc<relations::Relation>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -951,6 +995,11 @@ struct Fact<'p> {
     subject: Subject,
     rel: Rel,
     bound: Bound<'p>,
+    /// Something the bound reads was stored since: the fact still bounds
+    /// the subject's interval (every value read is in its declared or
+    /// calculated range), but no longer relates it to the bound's value
+    /// now, so the relational rules skip it.
+    stale: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1001,6 +1050,12 @@ struct Ctx<'p> {
     restarts: Vec<Vec<Fact<'p>>>,
     /// The blocks that may restart it.
     blocks: Vec<&'p Block>,
+    /// The facts where its one block starts (its condition and written
+    /// invariants included), for its `-- decreases` measure.
+    start: Option<Vec<Fact<'p>>>,
+    /// A for-each's array's length, when nothing it reads is stored in
+    /// the loop: `restarts()` is below it (`relations.rs`).
+    each_len: Option<relations::Lin>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1069,6 +1124,9 @@ struct Fa<'p, 'g> {
     /// Each call passing an array to a function of the program: the
     /// callee, the arguments, and what is known there.
     calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>)>,
+    /// Each call of a function with a whole-number parameter: the
+    /// relations it passes are found from them (`relations.rs`).
+    rel_calls: Vec<(String, Vec<&'p Expr>, Vec<Fact<'p>>)>,
     /// Proving checks rather than calculating ranges (`unknown_len`).
     proving: std::cell::Cell<bool>,
     /// Each call of a function with `-- requires` lines: the callee, the
@@ -1087,6 +1145,10 @@ struct Fa<'p, 'g> {
     /// entry; then its interval there, for its cycle's depth.
     entry_measure: Option<(&'p Expr, Vec<Fact<'p>>)>,
     pub(crate) measure_iv: Option<Iv>,
+    /// Each variable's congruence (`congruence.rs`), once solved.
+    congs: Vec<Option<congruence::Cong>>,
+    /// The routine's name, lowercased.
+    fnorm: String,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -1118,6 +1180,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             obligations: Vec::new(),
             memo: RefCell::new(None),
             calls: Vec::new(),
+            rel_calls: Vec::new(),
             contract_calls: Vec::new(),
             ensures: (Vec::new(), None),
             returns: Vec::new(),
@@ -1125,6 +1188,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             rec_calls: Vec::new(),
             entry_measure: None,
             measure_iv: None,
+            congs: Vec::new(),
+            fnorm: String::new(),
             proving: std::cell::Cell::new(false),
         }
     }
@@ -1383,6 +1448,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.calls
                 .push((callee.norm.clone(), args.to_vec(), facts.to_vec()));
         }
+        if sig.params.iter().any(|p| p.whole && p.rank == 0) {
+            self.rel_calls
+                .push((callee.norm.clone(), args.to_vec(), facts.to_vec()));
+        }
         for (p, a) in sig.params.iter().zip(args) {
             if p.whole {
                 let what = format!("the parameter `{}` of `{}`", p.text, sig.text);
@@ -1424,11 +1493,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                         None => return,
                     }
                 };
+                let before = out.len();
                 if let Some(s) = self.subject(lhs) {
                     out.push(Fact {
                         subject: s,
                         rel,
                         bound: Bound::Expr(rhs),
+                        stale: false,
                     });
                 }
                 if let Some(s) = self.subject(rhs) {
@@ -1436,6 +1507,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         subject: s,
                         rel: rel.flip(),
                         bound: Bound::Expr(lhs),
+                        stale: false,
                     });
                 }
                 // `x + k rel b` (or `x - k`, `k + x`) with `k` constant:
@@ -1446,8 +1518,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                             subject: s,
                             rel,
                             bound: Bound::Shifted(other, -k),
+                            stale: false,
                         });
                     }
+                }
+                // Anything else linear in terms (`first + 2 + 1 < length`)
+                // is a relation (`relations.rs`).
+                if out.len() == before {
+                    self.cond_relations(lhs, rhs, rel, out);
                 }
             }
             _ => {}
@@ -1456,16 +1534,28 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// `x + k`, `k + x`, or `x - k`, with `x` a subject and `k` constant:
     /// `(x, k)` (`-k` for `-`).
+    /// Also nested: `x + 2 + 1` is `(x, 3)`.
     fn shifted_subject(&self, e: &Expr) -> Option<(Subject, i128)> {
         let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
             return None;
         };
+        let inner = |x: &Expr| {
+            self.subject(x)
+                .map(|s| (s, 0))
+                .or_else(|| self.shifted_subject(x))
+        };
         match op {
-            BinOp::Add => match (self.subject(lhs), self.fold(rhs)) {
-                (Some(s), Some(k)) => Some((s, k)),
-                _ => Some((self.subject(rhs)?, self.fold(lhs)?)),
+            BinOp::Add => match self.fold(rhs) {
+                Some(k) => inner(lhs).map(|(s, j)| (s, add_b(j, k))),
+                None => {
+                    let k = self.fold(lhs)?;
+                    inner(rhs).map(|(s, j)| (s, add_b(j, k)))
+                }
             },
-            BinOp::Sub => Some((self.subject(lhs)?, -self.fold(rhs)?)),
+            BinOp::Sub => {
+                let k = self.fold(rhs)?;
+                inner(lhs).map(|(s, j)| (s, add_b(j, -k)))
+            }
             _ => None,
         }
     }
@@ -1514,7 +1604,12 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// gives the contexts around (checked when evaluated).
     fn add_facts(&self, new: Vec<Fact<'p>>, facts: &mut Vec<Fact<'p>>) {
         for f in new {
-            if let (Subject::Var(v), Bound::Expr(b)) = (f.subject.clone(), &f.bound) {
+            let bound = match &f.bound {
+                Bound::Expr(b) => Some((*b, 0)),
+                Bound::Shifted(b, k) => Some((*b, *k)),
+                _ => None,
+            };
+            if let (Subject::Var(v), Some((b, shift))) = (f.subject.clone(), bound) {
                 if !self.vars[v].is_param && f.rel != Rel::Eq {
                     for &c in &self.stack {
                         if !self.vars[v].outer.contains(&c) {
@@ -1526,7 +1621,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                                     var: v,
                                     rel: f.rel,
                                     bound: b,
+                                    shift,
                                 },
+                                stale: false,
                             });
                         }
                     }
@@ -1537,10 +1634,42 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     fn kill(&self, v: usize, facts: &mut Vec<Fact<'p>>) {
-        facts.retain(|f| !f.subject.stored_by(v));
+        self.forget(&|w| w == v, facts);
+    }
+
+    /// After a store into each variable `stored` says: the facts about it
+    /// end, the relations that read it end, and a fact whose bound reads
+    /// it is stale (it still bounds an interval, not a relation).
+    fn forget(&self, stored: &dyn Fn(usize) -> bool, facts: &mut Vec<Fact<'p>>) {
+        facts.retain(|f| !match &f.subject {
+            Subject::Var(w) => stored(*w),
+            Subject::Restarts(_) => false,
+            Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
+            Subject::Rel => match &f.bound {
+                Bound::Lin(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
+                _ => false,
+            },
+        });
+        for f in facts.iter_mut() {
+            if f.stale {
+                continue;
+            }
+            let b = match &f.bound {
+                Bound::Expr(b) | Bound::Shifted(b, _) => *b,
+                _ => continue,
+            };
+            let mut read = false;
+            self.each_name(b, &mut |n| {
+                if self.var_of(n).is_some_and(stored) {
+                    read = true;
+                }
+            });
+            f.stale = read;
+        }
     }
 
     fn function(&mut self, f: &'p Function) {
+        self.fnorm = f.name.norm.clone();
         for (k, p) in f.params.iter().enumerate() {
             let whole = holds_whole(&p.name.norm);
             let iv = self.g.fns.get(&f.name.norm).and_then(|s| {
@@ -1583,6 +1712,40 @@ impl<'p, 'g> Fa<'p, 'g> {
             ));
         }
         let mut facts = Vec::new();
+        if let Some(rels) = self.g.param_rels.get(&f.name.norm) {
+            let term = |p: PTerm| match p {
+                PTerm::Param(k) => relations::Term::Var(k),
+                PTerm::Len(k) => relations::Term::Len(k),
+                PTerm::Arguments => relations::Term::Len(ARGUMENTS),
+            };
+            let name = |p: PTerm| match p {
+                PTerm::Param(k) | PTerm::Len(k) => {
+                    let n = &f.params[k].name.text;
+                    if matches!(p, PTerm::Len(_)) {
+                        format!("{n}.length")
+                    } else {
+                        n.clone()
+                    }
+                }
+                PTerm::Arguments => "argument_count()".into(),
+            };
+            let mut out = Vec::new();
+            for &(x, y, c) in rels {
+                let lin = relations::Lin::term(term(x))
+                    .plus(&relations::Lin::term(term(y)), -1)
+                    .plus(&relations::Lin::konst(-c), 1);
+                let off = match c {
+                    0 => String::new(),
+                    c if c > 0 => format!(" + {c}"),
+                    c => format!(" - {}", -c),
+                };
+                out.push(relations::Relation {
+                    lin,
+                    why: format!("`{} <= {}{off}` at every call", name(x), name(y)),
+                });
+            }
+            self.add_relations(out, &mut facts);
+        }
         for c in &f.requires {
             self.scan(c, &facts);
             let mut new = Vec::new();
@@ -1598,6 +1761,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.entry_measure = Some((m, facts.clone()));
         }
         self.block(&f.body, &mut facts);
+        self.solve_congruences();
     }
 
     fn block(&mut self, b: &'p Block, facts: &mut Vec<Fact<'p>>) {
@@ -1673,6 +1837,9 @@ impl<'p, 'g> Fa<'p, 'g> {
         let sym = self.table.symbol_of(&d.name);
         if let Some(s) = sym {
             self.sym_vars.insert(s, id);
+        }
+        if let (true, Some(Init::Expr(e))) = (whole, &d.init) {
+            self.value_facts(id, e, facts);
         }
         if d.is_const && d.dims.is_empty() {
             if let (Some(Init::Expr(e)), Some(s)) = (&d.init, sym) {
@@ -1754,6 +1921,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.assign(target, value, facts);
                 if let Some(v) = self.root(target) {
                     self.kill(v, facts);
+                    if matches!(target.kind, ExprKind::Name(_)) {
+                        self.value_facts(v, value, facts);
+                    }
                 }
             }
             StmtKind::AssignList { target, init } => {
@@ -1880,11 +2050,18 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
         let mut entry = facts.clone();
         if restarting || each.is_some() {
-            entry.retain(|f| !stored.iter().any(|&v| f.subject.stored_by(v)));
+            self.forget(&|v| stored.contains(&v), &mut entry);
         }
         if let Some(fe) = each {
             self.scan(&fe.array, &entry);
         }
+        let each_len = each.and_then(|fe| {
+            if self.mentions_any_of(&fe.array, &stored) {
+                return None;
+            }
+            let (lin, rest) = self.len_lin(&fe.array, &entry)?;
+            (rest.lo > -INF).then(|| lin.plus(&relations::Lin::konst(rest.lo), 1))
+        });
         let id = self.ctxs.len();
         if let Some(s) = self.table.symbol_of(name) {
             self.sym_ctxs.insert(s, id);
@@ -1894,6 +2071,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             each: each.map(|fe| (&fe.array, entry.clone())),
             restarts: Vec::new(),
             blocks: blocks.clone(),
+            each_len,
+            start: None,
         });
         self.stack.push(id);
         if let Some(fe) = each {
@@ -1922,6 +2101,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             self.declare(var);
             if let Some(b) = default {
                 let mut f = entry.clone();
+                self.assume_invariants(b, &mut f);
                 self.block(b, &mut f);
             }
         } else if let Some(branches) = branches {
@@ -1939,6 +2119,10 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.facts_of(&arm.cond, true, &mut new);
                 let mut inside = at.clone();
                 self.add_facts(new, &mut inside);
+                self.assume_invariants(&arm.body, &mut inside);
+                if arms.len() == 1 && default.is_none() {
+                    self.ctxs[id].start = Some(inside.clone());
+                }
                 self.block(&arm.body, &mut inside);
                 let mut not = Vec::new();
                 self.facts_of(&arm.cond, false, &mut not);
@@ -1948,12 +2132,34 @@ impl<'p, 'g> Fa<'p, 'g> {
             }
             if let Some(d) = default {
                 let mut at = entry.clone();
-                at.extend(negated);
+                at.extend(negated.iter().cloned());
+                self.assume_invariants(d, &mut at);
+                if arms.is_empty() {
+                    self.ctxs[id].start = Some(at.clone());
+                }
                 self.block(d, &mut at);
             }
         }
         self.stack.pop();
-        facts.retain(|f| !stored_after.iter().any(|&v| f.subject.stored_by(v)));
+        self.forget(&|v| stored_after.contains(&v), facts);
+        // The context ends only when no arm is taken (every arm restarts
+        // it, leaves for an outer one, or returns): the last time its
+        // conditions were tested, each was false, and nothing has been
+        // stored since. This is the exit condition after a `while` loop.
+        if each.is_none()
+            && branches.is_none()
+            && default.is_none()
+            && !arms.is_empty()
+            && arms
+                .iter()
+                .all(|a| !Self::falls_out(&a.body.stmts, &name.norm))
+        {
+            for arm in arms {
+                let mut not = Vec::new();
+                self.facts_of(&arm.cond, false, &mut not);
+                self.add_facts(not, facts);
+            }
+        }
     }
 
     /// Does every path through `stmts` leave context `ctx` for an outer
@@ -1968,6 +2174,50 @@ impl<'p, 'g> Fa<'p, 'g> {
             _ => false,
         };
         ends && !Self::names_ctx(stmts, ctx)
+    }
+
+    /// Can a block of context `ctx` reach the context's end: its last
+    /// statement isn't an unconditional `restart ctx`, or an exit for an
+    /// outer context, or a `return`, or something in it leaves `ctx`?
+    fn falls_out(stmts: &[Stmt], ctx: &str) -> bool {
+        if Self::escapes(stmts, ctx) {
+            return false;
+        }
+        let restarts = matches!(
+            stmts.last().map(|s| &s.kind),
+            Some(StmtKind::Restart { target, cond: None }) if target.norm == ctx
+        );
+        !restarts || Self::leaves(stmts, ctx)
+    }
+
+    /// Does anything in `stmts` leave context `ctx`?
+    fn leaves(stmts: &[Stmt], ctx: &str) -> bool {
+        stmts.iter().any(|s| match &s.kind {
+            StmtKind::Leave { target, .. } => target.norm == ctx,
+            StmtKind::Context { arms, default, .. } => {
+                arms.iter().any(|a| Self::leaves(&a.body.stmts, ctx))
+                    || default
+                        .as_ref()
+                        .is_some_and(|d| Self::leaves(&d.stmts, ctx))
+            }
+            StmtKind::On { branches, .. } => {
+                branches.iter().any(|b| Self::leaves(&b.body.stmts, ctx))
+            }
+            _ => false,
+        })
+    }
+
+    /// A loop's written `-- invariant` lines hold where its block starts:
+    /// a development build checks them there (L1023), and a proven build
+    /// proves them or is refused (L0917).
+    fn assume_invariants(&self, b: &'p Block, facts: &mut Vec<Fact<'p>>) {
+        for p in b.loop_proofs() {
+            if p.kind == ProofKind::Invariant {
+                let mut new = Vec::new();
+                self.facts_of(&p.expr, true, &mut new);
+                self.add_facts(new, facts);
+            }
+        }
     }
 
     /// Does anything in `stmts` restart or leave context `ctx`?
@@ -2368,7 +2618,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 var,
                 rel,
                 bound,
-            } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound)),
+                shift,
+            } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound, *shift)),
+            Bound::Lin(_) => Iv::full(),
         }
     }
 
@@ -2411,7 +2663,7 @@ impl<'p, 'g> Fa<'p, 'g> {
 
     /// A counter's bound on context `c`'s pass number: `var rel bound`
     /// here, and `var` moves at least 1 on each pass (see `counter`).
-    fn induction(&self, c: usize, var: usize, rel: Rel, bound: &Expr) -> i128 {
+    fn induction(&self, c: usize, var: usize, rel: Rel, bound: &Expr, shift: i128) -> i128 {
         let up = matches!(rel, Rel::Lt | Rel::Le);
         if !self.counter(c, var, up) {
             return INF;
@@ -2419,6 +2671,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         let (Some(b), Some(v)) = (self.eval(bound, &[]), self.var_iv(var)) else {
             return INF;
         };
+        let b = b.add(Iv::point(shift));
         let k = match rel {
             Rel::Lt => add_b(add_b(b.hi, -1), -v.lo),
             Rel::Le => add_b(b.hi, -v.lo),
@@ -2456,6 +2709,8 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// `x + d`, `d + x`, or `x - d`: the step `d` (negated for `-`).
+    /// Also any sum in which `x` appears once, added (`x + (n + 1)`,
+    /// `n + x + 1`): the rest is the step.
     fn step(&self, e: &Expr, var: usize, facts: &[Fact]) -> Option<Iv> {
         let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
             return None;
@@ -2467,6 +2722,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             BinOp::Sub if is_var(lhs) && !self.mentions(rhs, var) => {
                 self.eval(rhs, facts).map(Iv::neg)
             }
+            BinOp::Add | BinOp::Sub => self.lin_step(e, var, facts),
             _ => None,
         }
     }
@@ -2539,6 +2795,17 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// Does `e` read local variable `var` (or an element of it)?
+    /// Does `e` read a variable in `vars`?
+    fn mentions_any_of(&self, e: &Expr, vars: &HashSet<usize>) -> bool {
+        let mut found = false;
+        self.each_name(e, &mut |n| {
+            if self.var_of(n).is_some_and(|v| vars.contains(&v)) {
+                found = true;
+            }
+        });
+        found
+    }
+
     fn mentions(&self, e: &Expr, var: usize) -> bool {
         let mut found = false;
         self.each_name(e, &mut |n| {
@@ -2728,7 +2995,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let (b, shift) = match &f.bound {
                     Bound::Expr(b) => (*b, 0),
                     Bound::Shifted(b, k) => (*b, *k),
-                    Bound::Induction { .. } => continue,
+                    Bound::Induction { .. } | Bound::Lin(_) => continue,
                 };
                 let less = match f.rel {
                     Rel::Lt => 1,
@@ -2825,7 +3092,44 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
             }
         }
-        None
+        let len = relations::Lin::term(relations::Term::Len(a));
+        self.rel_sum_within(parts, (len, Iv::point(0)), limit, facts)
+    }
+
+    /// Is the sum of `parts` at most `len + limit`, by the relations
+    /// (`relations.rs`)? Returns how.
+    fn rel_sum_within(
+        &self,
+        parts: &[&Expr],
+        len: relations::Linear,
+        limit: i128,
+        facts: &[Fact],
+    ) -> Option<String> {
+        let mut total = (relations::Lin::default(), Iv::point(0));
+        for p in parts {
+            let (l, r) = self.lin_of(p, facts)?;
+            total = (total.0.plus(&l, 1), total.1.add(r));
+        }
+        let goal = (total.0.plus(&len.0, -1), total.1.sub(len.1));
+        self.rel_le(&goal, limit, facts)
+    }
+
+    /// The same against the length of any array expression.
+    fn rel_within(
+        &self,
+        parts: &[&Expr],
+        array: &Expr,
+        limit: i128,
+        facts: &[Fact],
+    ) -> Option<String> {
+        let len = self.len_lin(array, facts)?;
+        self.rel_sum_within(parts, len, limit, facts)
+    }
+
+    /// Is `e` at least 0 by the relations?
+    fn rel_nonneg(&self, e: &Expr, facts: &[Fact]) -> Option<String> {
+        let (l, r) = self.lin_of(e, facts)?;
+        self.rel_le(&(l.scaled(-1), r.neg()), 0, facts)
     }
 
     /// The sizes an array of unknown size can have. While proving checks
@@ -3078,6 +3382,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                 }
                 let iv = (|| {
                     let (a, b) = (self.eval(lhs, facts)?, self.eval(rhs, facts)?);
+                    // A remainder the stride decides (`congruence.rs`).
+                    if let (BinOp::Rem | BinOp::Mod, Some(d)) = (op, self.fold(rhs)) {
+                        if let Some(r) = self.cong_of(lhs).rem(d) {
+                            if *op == BinOp::Mod || a.lo >= 0 {
+                                return Some(Iv::point(r));
+                            }
+                        }
+                    }
                     match op {
                         BinOp::Add => Some(a.add(b)),
                         BinOp::Sub => Some(a.sub(b)),
@@ -3643,9 +3955,13 @@ impl<'p, 'g> Fa<'p, 'g> {
                 // The fewest elements the dimension can have.
                 let n = dims.get(k).map_or(0, |d| d.lo.min(INF - 1));
                 let related = |parts: &[&Expr], limit: i128| {
-                    a.filter(|_| k == 0)
-                        .and_then(|a| self.sum_within(parts, a, limit, facts))
+                    if k != 0 {
+                        return None;
+                    }
+                    a.and_then(|a| self.sum_within(parts, a, limit, facts))
+                        .or_else(|| self.rel_within(parts, base, limit, facts))
                 };
+                let nonneg = |x: &Expr, iv: Iv| iv.lo >= 0 || self.rel_nonneg(x, facts).is_some();
                 let si = self.eval(s, facts);
                 if let Some(d) = self.view_past(e, &name, dims.get(k), si, l, facts) {
                     certain.push(d);
@@ -3662,7 +3978,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                                 show_iv(si),
                                 n - 1
                             ))
-                        } else if si.lo >= 0 {
+                        } else if nonneg(s, si) {
                             related(&[s], -1)
                         } else {
                             None
@@ -3678,7 +3994,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                                 "the start is {}, inside 0 to {n} (`lane ranges`)",
                                 show_iv(si)
                             ))
-                        } else if si.lo >= 0 {
+                        } else if nonneg(s, si) {
                             related(&[s], 0)
                         } else {
                             None
@@ -3688,7 +4004,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                         }
                         let length_ok = l.and_then(|l| {
                             let li = self.eval(l, facts)?;
-                            if start_ok.is_none() || li.lo < 0 {
+                            if start_ok.is_none() || !nonneg(l, li) {
                                 return None;
                             }
                             if si.hi + li.hi <= n {
@@ -4154,7 +4470,14 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
         let a = self.eval_sub(lhs, sub, facts);
         let b = self.eval_sub(rhs, sub, facts);
+        let rel = || {
+            self.rel_compare(op, lhs, rhs, sub, facts)
+                .map(|why| format!("`{}`: {why}", shown(c)))
+        };
         let (Some(a), Some(b)) = (a, b) else {
+            if let Some(p) = rel() {
+                return Ok(p);
+            }
             return Err(format!(
                 "`{}`: the ranges give no interval for {}",
                 shown(c),
@@ -4176,6 +4499,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                 show_iv(a),
                 show_iv(b)
             ))
+        } else if let Some(p) = rel() {
+            Ok(p)
         } else {
             Err(format!(
                 "`{shown_c}`: the left side may be {} and the right {}",
@@ -4227,6 +4552,14 @@ impl<'p, 'g> Fa<'p, 'g> {
                         if a.lo == a.hi && b.lo == b.hi && a.lo >= 0 && b.lo > 0 =>
                     {
                         Some(Iv::point(a.lo % b.lo))
+                    }
+                    // A remainder the stride decides (`congruence.rs`).
+                    BinOp::Rem | BinOp::Mod
+                        if b.lo == b.hi
+                            && (*op == BinOp::Mod || a.lo >= 0)
+                            && self.sub_cong(lhs, sub).rem(b.lo).is_some() =>
+                    {
+                        self.sub_cong(lhs, sub).rem(b.lo).map(Iv::point)
                     }
                     BinOp::Rem => a.rem(b),
                     BinOp::Mod => a.modulo(b),
@@ -4337,7 +4670,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 ExprKind::Call { callee, args } if callee.norm == "argument" => {
                     let Some(k) = args.first() else { continue };
                     let verdict = match self.eval(k, facts) {
-                        Some(i) if i.lo >= 0 => match self.sum_within(&[k], ARGUMENTS, -1, facts) {
+                        Some(i) if i.lo >= 0 || self.rel_nonneg(k, facts).is_some() => match self.sum_within(&[k], ARGUMENTS, -1, facts) {
                             Some(how) => Ok(format!(
                                 "the position is at least {} and below `argument_count()`: {how}",
                                 i.lo
@@ -4402,8 +4735,11 @@ impl<'p, 'g> Fa<'p, 'g> {
             let size = dims.get(k).copied().unwrap_or(self.unknown_len());
             // The index against the array's length, known here (k = 0).
             let related = |i: Iv| {
-                let a = a.filter(|_| k == 0 && i.lo >= 0)?;
-                self.sum_within(&[ix], a, -1, facts)
+                if k != 0 || (i.lo < 0 && self.rel_nonneg(ix, facts).is_none()) {
+                    return None;
+                }
+                a.and_then(|a| self.sum_within(&[ix], a, -1, facts))
+                    .or_else(|| self.rel_within(&[ix], array, -1, facts))
             };
             let verdict = match self.eval(ix, facts) {
                 None => Err(self.unknown_why(ix, facts)),
@@ -4414,7 +4750,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 )),
                 Some(i) if related(i).is_some() => Ok(format!(
                     "the index is at least {} and below the length of `{name}`: {}",
-                    i.lo,
+                    i.lo.max(0),
                     related(i).unwrap_or_default()
                 )),
                 Some(i) if i.hi < 0 => Err(format!(
@@ -4563,8 +4899,45 @@ impl<'p, 'g> Fa<'p, 'g> {
         self.decide_proofs(report);
         self.decide_contracts(report);
         self.decide_recursion(report);
+        self.decide_loops(report);
         self.proving.set(false);
         self.ub_cache.borrow_mut().clear();
+        // Loop invariants inferred for running sums and counters (LN-549):
+        // a variable with a declared range whose stores, by the closed
+        // form `range ?` uses (each step times the passes it can run,
+        // `closed_form`), all stay inside that range.
+        let mut inferred: HashMap<usize, (Iv, Vec<String>)> = HashMap::new();
+        let mut asked: HashMap<usize, String> = HashMap::new();
+        for v in 0..self.vars.len() {
+            let VarKind::Declared(Some(range)) = self.vars[v].kind else {
+                continue;
+            };
+            if self.vars[v].is_param || self.vars[v].sites.is_empty() || self.vars[v].rank > 0 {
+                continue;
+            }
+            match self.closed_form(v) {
+                Ok((iv, notes)) if range.contains(iv) => {
+                    inferred.insert(v, (iv, notes.into_iter().map(|(_, n)| n).collect()));
+                }
+                Ok((iv, _)) => {
+                    asked.insert(v, format!(
+                        "the stores into `{}` reach {} by the passes the loops around them can make; a loop invariant that bounds it (`-- invariant {} <= ...;` first in the loop's block) would prove it (LN-549)",
+                        self.vars[v].name.text,
+                        iv.show(),
+                        self.vars[v].name.text
+                    ));
+                }
+                Err((Why::UnboundedLoop, _, Some(c))) => {
+                    asked.insert(v, format!(
+                        "`{}` moves on every pass of `{}`, whose passes nothing bounds; a loop invariant (`-- invariant {} <= ...;` first in its block) or a bound on the loop would prove it (LN-549)",
+                        self.vars[v].name.text,
+                        self.ctxs[c].name.text,
+                        self.vars[v].name.text
+                    ));
+                }
+                Err(_) => {}
+            }
+        }
         for s in 0..self.sites.len() {
             let site = self.sites[s].clone();
             let range = match site.dest {
@@ -4577,6 +4950,8 @@ impl<'p, 'g> Fa<'p, 'g> {
             let Some(range) = range else { continue };
             let j = self.eval(site.value, &site.facts);
             let text = show(site.value);
+            let mut rel_proof: Option<String> = None;
+            let mut rel_note: Option<String> = None;
             if site.aggregate {
                 if let Some(j) = j {
                     if !range.contains(j) && !self.quiet {
@@ -4618,7 +4993,29 @@ impl<'p, 'g> Fa<'p, 'g> {
                     }
                     continue;
                 }
-                Some(_) => true,
+                Some(j) => match self.rel_store(site.value, &site.facts, j, range) {
+                    Some(why) => {
+                        rel_proof = Some(why);
+                        false
+                    }
+                    None => match site.dest {
+                        Dest::Var(v) if inferred.contains_key(&v) => {
+                            let (iv, notes) = &inferred[&v];
+                            rel_proof = Some(format!(
+                                "every value `{}` takes is {}, an invariant inferred from its stores ({})",
+                                self.vars[v].name.text,
+                                show_iv(*iv),
+                                if notes.is_empty() {
+                                    "none steps it".to_string()
+                                } else {
+                                    notes.join("; ")
+                                }
+                            ));
+                            false
+                        }
+                        _ => true,
+                    },
+                },
             };
             if kept {
                 plan.at.insert(
@@ -4626,14 +5023,20 @@ impl<'p, 'g> Fa<'p, 'g> {
                     (range.lo as i64, range.hi as i64, site.what.clone()),
                 );
             } else {
-                let proof = match j {
-                    Some(j) => format!(
+                rel_note = rel_proof.clone();
+                let proof = match (j, rel_proof) {
+                    (_, Some(why)) => format!(
+                        "`{text}` is inside {} of {}: {why}",
+                        range.show(),
+                        site.what
+                    ),
+                    (Some(j), None) => format!(
                         "`{text}` is {}, inside {} of {}",
                         show_iv(j),
                         range.show(),
                         site.what
                     ),
-                    None => format!("`{text}` is only `null`"),
+                    (None, None) => format!("`{text}` is only `null`"),
                 };
                 plan.proved.insert(
                     site.value as *const Expr as usize,
@@ -4647,6 +5050,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                 range,
                 interval: j,
                 kept,
+                hint: match site.dest {
+                    Dest::Var(v) if kept => asked.get(&v).cloned().unwrap_or_default(),
+                    _ if !kept => rel_note.unwrap_or_default(),
+                    _ => String::new(),
+                },
             });
         }
     }
@@ -5295,6 +5703,17 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                 g.requires
                     .insert(f.name.norm.clone(), (params, f.requires.clone()));
             }
+            if !f.ensures.is_empty() {
+                let params = f.params.iter().map(|p| p.name.norm.clone()).collect();
+                g.ensures.insert(
+                    f.name.norm.clone(),
+                    (
+                        params,
+                        f.result.as_ref().map(|r| r.norm.clone()),
+                        f.ensures.clone(),
+                    ),
+                );
+            }
         }
     }
 
@@ -5414,9 +5833,27 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
         );
         fa.function(f);
         fa.solve();
+        let before = report.unbounded.len();
         fa.decide(&mut plan, &mut report);
         if g.measures.contains_key(&f.name.norm) {
             measure_ivs.insert(f.name.norm.clone(), fa.measure_iv);
+        }
+        // LN-548: a development build warns of a loop with no bound and no
+        // measure; a proven build refuses it (L0955, `certify.rs`).
+        if !quiet {
+            for u in &report.unbounded[before..] {
+                diags.push(
+                    Diagnostic::warning(
+                        "L0955",
+                        u.span,
+                        format!(
+                            "`{}` isn't bounded by construction and has no `-- decreases` line",
+                            u.name
+                        ),
+                    )
+                    .with_help("write its measure first in its block, `-- decreases ...;`, a whole number at least 0 on each pass and smaller at each `restart` (LN-548); a proven build needs it"),
+                );
+            }
         }
         report.sections.push(fa.section());
         for (v, why) in &fa.failures {
@@ -5516,10 +5953,15 @@ fn cycle_depths(
 /// uses the last round's sizes, starting from none, so every round's are
 /// sound; three rounds pass sizes down three calls.
 fn infer_param_lens(program: &Program, g: &mut Globals) {
-    struct Count(HashMap<String, usize>);
+    struct Count(HashMap<String, usize>, HashSet<String>);
     impl crate::walk::VisitMut for Count {
         fn expr(&mut self, e: &mut Expr) {
             crate::walk::walk_expr(self, e);
+            // A function named as a value (`xs.each(f)`) is called where
+            // the analysis doesn't see it.
+            if let ExprKind::Name(n) = &e.kind {
+                self.1.insert(n.norm.clone());
+            }
             let callee = match &e.kind {
                 ExprKind::Call { callee, .. } => callee,
                 ExprKind::MethodCall { method, .. }
@@ -5533,13 +5975,47 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
         }
     }
     let mut items = program.items.clone();
-    let mut count = Count(HashMap::new());
+    let mut count = Count(HashMap::new(), HashSet::new());
     crate::walk::walk_items(&mut count, &mut items);
     let unknown = Iv::new(0, INF);
     for _ in 0..3 {
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut lens: HashMap<String, Vec<Vec<Option<Iv>>>> = HashMap::new();
+        let mut rel_seen: HashMap<String, usize> = HashMap::new();
+        let mut congs: HashMap<String, Vec<Option<congruence::Cong>>> = HashMap::new();
+        let mut rels: HashMap<String, Option<Vec<(PTerm, PTerm, i128)>>> = HashMap::new();
         let mut collect = |fa: &Fa| {
+            for (callee, args, facts) in &fa.rel_calls {
+                *rel_seen.entry(callee.clone()).or_default() += 1;
+                let Some(sig) = fa.g.fns.get(callee) else {
+                    continue;
+                };
+                let slot = congs
+                    .entry(callee.clone())
+                    .or_insert_with(|| vec![None; sig.params.len()]);
+                for (k, (p, a)) in sig.params.iter().zip(args).enumerate() {
+                    if p.whole && p.rank == 0 {
+                        let c = fa.cong_of(a);
+                        slot[k] = Some(slot[k].map_or(c, |o| o.join(c)));
+                    }
+                }
+                let found = fa.call_relations(sig, args, facts);
+                let slot = rels.entry(callee.clone()).or_insert(Some(found.clone()));
+                if let Some(have) = slot {
+                    // Keep the relations every call passes, at their
+                    // weakest.
+                    let merged: Vec<(PTerm, PTerm, i128)> = have
+                        .iter()
+                        .filter_map(|&(x, y, c)| {
+                            found
+                                .iter()
+                                .find(|(a, b, _)| *a == x && *b == y)
+                                .map(|&(_, _, d)| (x, y, c.max(d)))
+                        })
+                        .collect();
+                    *have = merged;
+                }
+            }
             for (callee, args, facts) in &fa.calls {
                 *seen.entry(callee.clone()).or_default() += 1;
                 let Some(sig) = fa.g.fns.get(callee) else {
@@ -5577,6 +6053,26 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
             fa.solve();
             collect(&fa);
         }
+        let mut out_congs = HashMap::new();
+        for (callee, found) in congs {
+            let public = g.public.as_ref().is_some_and(|p| p.contains(&callee));
+            if public || count.1.contains(&callee) || rel_seen.get(&callee) != count.0.get(&callee)
+            {
+                continue;
+            }
+            out_congs.insert(callee, found);
+        }
+        let mut out_rels = HashMap::new();
+        for (callee, found) in rels {
+            let public = g.public.as_ref().is_some_and(|p| p.contains(&callee));
+            if public || count.1.contains(&callee) || rel_seen.get(&callee) != count.0.get(&callee)
+            {
+                continue;
+            }
+            if let Some(found) = found.filter(|f| !f.is_empty()) {
+                out_rels.insert(callee, found);
+            }
+        }
         let mut out = HashMap::new();
         for (callee, per) in lens {
             let public = g.public.as_ref().is_some_and(|p| p.contains(&callee));
@@ -5590,6 +6086,8 @@ fn infer_param_lens(program: &Program, g: &mut Globals) {
             out.insert(callee, per);
         }
         g.param_lens = out;
+        g.param_rels = out_rels;
+        g.param_congs = out_congs;
     }
 }
 
@@ -5730,8 +6228,13 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
     ));
     for c in &report.checks {
         let interval = c.interval.map_or("null".into(), |j| j.show());
+        let note = if c.hint.is_empty() {
+            String::new()
+        } else {
+            format!("; {}", c.hint)
+        };
         out.push_str(&format!(
-            "  {}  {}:{}:{}  `{}` into {} ({}): {}\n",
+            "  {}  {}:{}:{}  `{}` into {} ({}): {}{note}\n",
             if c.kept { "kept   " } else { "omitted" },
             file_of(c.span),
             c.span.line,
@@ -5788,6 +6291,27 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
             span.col,
         ));
     }
+    // Loops with no bound and no measure (LN-548, L0955).
+    let unbounded: Vec<&UnboundedLoop> = report
+        .unbounded
+        .iter()
+        .filter(|u| u.span.file == 0)
+        .collect();
+    if !unbounded.is_empty() {
+        out.push_str(&format!(
+            "Loops not bounded by construction with no `-- decreases` line (LN-548): {} (a development build warns, a proven build refuses them, L0955).\n",
+            unbounded.len()
+        ));
+        for u in unbounded {
+            out.push_str(&format!(
+                "  no measure  {}:{}:{}  `{}`\n",
+                file_of(u.span),
+                u.span.line,
+                u.span.col,
+                u.name
+            ));
+        }
+    }
     // Contracts (LN-206): each callee's `-- requires` at each call, and
     // each `-- ensures` at every `return`.
     let mut contracts: Vec<&ContractEntry> = report
@@ -5808,6 +6332,7 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
                 ContractKind::Ensures => "ensures",
                 ContractKind::Measure => "recursion measure",
                 ContractKind::Depth => "recursion depth",
+                ContractKind::Decreases => "loop measure",
             };
             let why = c.proof.as_deref().unwrap_or(&c.why);
             out.push_str(&format!(

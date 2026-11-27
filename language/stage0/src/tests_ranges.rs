@@ -206,10 +206,11 @@ procedure main(void) {
 
 #[test]
 fn ranges_are_calculated_from_every_store() {
-    // The for-each that totals a row is one reduction (L0928, LN-598).
+    // The for-each that totals a row is one reduction (L0928, LN-598), and
+    // `context_cap` has no bound and no measure (L0955, LN-548).
     assert_eq!(
         codes(CALCULATED),
-        vec!["L0928"],
+        vec!["L0928", "L0955"],
         "{:?}",
         messages(CALCULATED)
     );

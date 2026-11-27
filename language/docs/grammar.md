@@ -144,8 +144,8 @@ keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
         | "decreases" | "derives" | "descending" | "else" | "encoding"
         | "end" | "ensures" | "equals" | "false" | "first" | "for"
         | "from" | "function" | "gives" | "if" | "in" | "invariant"
-        | "is" | "last" | "leave" | "lib" | "local" | "mod" | "not"
-        | "null" | "of" | "offset" | "on" | "or" | "order" | "outcome"
+        | "is" | "last" | "leave" | "lib" | "local" | "mod" | "narrow"
+        | "not" | "null" | "of" | "offset" | "on" | "or" | "order" | "outcome"
         | "procedure" | "range" | "reading" | "record" | "recursion"
         | "rem" | "requires" | "restart" | "return" | "start" | "to"
         | "true" | "type" | "unit" | "unused" | "use" | "variable" | "void"
@@ -526,11 +526,22 @@ ElseIfArms = "if" HeaderExpression Block "else" ( Block | ElseIfArms ) .
    of each element in turn. *)
 ForEach = "for" name "in" HeaderExpression Block .
 
-(* `on value { ... }` (R81), or `on compare(a, b) { ... }` (R20).
-   Checked: every case handled exactly once (L0811 for `else`,
-   L0829-L0832); a `compare`'s arms are `above`, `overlap`, and `below`,
-   each once (L0880). *)
-OnBranches = "on" ( CompareHead | HeaderExpression ) "{" { OnBranch } "}" .
+(* `on value { ... }` (R81), `on compare(a, b) { ... }` (R20), or
+   `on narrow(raw to dest) { ... }` (LN-547). Checked: every case handled
+   exactly once (L0811 for `else`, L0829-L0832); a `compare`'s arms are
+   `above`, `overlap`, and `below`, each once (L0880); a narrowing's are
+   `FITS__NARROWED`, alone, and `TOO_LOW__NARROWED` and
+   `TOO_HIGH__NARROWED` (L0954). *)
+OnBranches = "on" ( CompareHead | NarrowHead | HeaderExpression )
+             "{" { OnBranch } "}" .
+
+(* Checked narrowing (LN-017, LN-547, K9): the value, a name or a field
+   that isn't nullable (L0952), validated into `dest`, a local variable
+   declared with a range of the same unit (L0950, L0953). In
+   `FITS__NARROWED` the value has been stored in `dest`; the compares are
+   live code, not a check (R100). A destination with a predicate needs
+   `INVALID__NARROWED`, not built yet (L0951). *)
+NarrowHead = "narrow" "(" Expression "to" name ")" .
 
 (* The three-way comparison (R20, LN-008), written only here: two whole
    numbers or two floats of one unit (L0834, L0712). With no declared

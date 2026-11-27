@@ -521,7 +521,9 @@ fn a_context_that_always_returns_is_a_guard() {
 {nested}}}
 "
     ));
-    assert!(nested_codes.is_empty(), "{nested_codes:?}");
+    // Only that `context_missing`, which restarts, has no bound and no
+    // measure (L0955, LN-548).
+    assert_eq!(nested_codes, vec!["L0955"], "{nested_codes:?}");
     // Not a guard: a path leaves the context itself, there is an `else`,
     // or a second arm.
     for body in [

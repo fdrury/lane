@@ -33,6 +33,7 @@ mod lexer;
 mod limits;
 mod literals;
 mod names;
+mod narrow;
 mod native;
 mod operators;
 mod outcomes;
@@ -83,6 +84,8 @@ mod tests_proofs;
 mod tests_ranges;
 #[cfg(test)]
 mod tests_recursion;
+#[cfg(test)]
+mod tests_relations;
 #[cfg(test)]
 mod tests_views;
 mod typed;
@@ -287,6 +290,9 @@ pub fn check_parsed_with(
     diags.extend(sizes::infer(&mut program));
     // R108: numbers in expressions are named constants.
     diags.extend(literals::check(&program.items));
+    // LN-547: each checked narrowing becomes the compares and the store it
+    // stands for, which everything below checks and runs.
+    diags.extend(narrow::lower(&mut program));
     let mut c = check::Checker::new(comment_lines);
     c.limits = *limits;
     c.check_program(&program);

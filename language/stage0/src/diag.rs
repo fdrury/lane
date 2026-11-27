@@ -1471,6 +1471,49 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       program runs (L1014, L1023, L1024, L1025).",
     ),
     (
+        "L0950",
+        "A narrowing's destination isn't a local variable with a range",
+        "`start context_x on narrow(raw to dest) { ... } end context_x` (LN-547) validates a \
+      value into `dest`, whose declared range is the target: the range is written once, \
+      where the value lives. So `dest` is a local variable declared before the narrowing \
+      with `range LOW .. HIGH` (not `range ?`, a constant, or a parameter). Ada writes the \
+      same check as a membership test, `if Raw in Travel_Range then`, and Rust as \
+      `u8::try_from(raw)`, whose error the caller must handle.",
+    ),
+    (
+        "L0951",
+        "Narrowing into a variable with a predicate",
+        "A destination with an `-- invariant` line (its predicate, LN-546) needs a fourth \
+      outcome, `INVALID__NARROWED`, for a value in range that breaks the predicate. That \
+      outcome isn't built yet (LN-800): narrow into a variable without a predicate, then \
+      test the predicate with a guard.",
+    ),
+    (
+        "L0952",
+        "The value narrowed isn't a name or a field",
+        "The narrowing compares the value with the destination's bounds and then stores it, \
+      so it is read up to three times: it must be a name or a field (a parameter, a \
+      constant, a variable, or a field of one), and not nullable. Store a computed value \
+      in a constant first, and handle `null` before narrowing.",
+    ),
+    (
+        "L0953",
+        "Narrowing between different units",
+        "The value and the destination are whole numbers of the same unit (their names end \
+      the same, `__millimetres_i`): the destination's bounds are compared with the value \
+      as it is. A narrowing that converts on the way (R25) isn't built (LN-801); narrow \
+      into the value's own unit, then store it into the other.",
+    ),
+    (
+        "L0954",
+        "A narrowing's branches don't match its outcome",
+        "`narrow` has the built-in outcome `Narrowed`: `FITS__NARROWED` (the value is in \
+      range and has been stored in the destination), `TOO_LOW__NARROWED`, and \
+      `TOO_HIGH__NARROWED`. Every member is handled once (R81), and `FITS__NARROWED` has a \
+      branch of its own, since only there does the destination hold the value; the other \
+      two may share one.",
+    ),
+    (
         "L0801",
         "Only type and unit declarations in a recipe",
         "Before checking a file, stage 0 reads every `*.recipe` file in the file's folder and \
