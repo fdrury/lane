@@ -3964,7 +3964,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             let (proof, why) = match (ok, iv) {
                 (true, Some(d)) if d.lo >= 1 => (
                     Some(format!(
-                        "`{}` less `{}` with the arguments put in is {}",
+                        "this routine's `{}` less the callee's `{}`, with the arguments put in, is {}",
                         shown(own),
                         shown(theirs),
                         show_iv(d)
@@ -3974,7 +3974,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 (true, Some(d)) => (
                     None,
                     format!(
-                        "`{}` less `{}` with the arguments put in may be {}",
+                        "this routine's `{}` less the callee's `{}`, with the arguments put in, may be {}",
                         shown(own),
                         shown(theirs),
                         show_iv(d)
@@ -3983,7 +3983,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 _ => (
                     None,
                     format!(
-                        "`{}` less `{}` with the arguments put in isn't a sum the ranges can bound",
+                        "this routine's `{}` less the callee's `{}`, with the arguments put in, isn't a sum the ranges can bound",
                         shown(own),
                         shown(theirs)
                     ),

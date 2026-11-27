@@ -878,12 +878,38 @@ impl<'p> Cg<'p> {
                 self.coll_change(&c, m, &args, span)
             }
             Op::Set(slot) => {
+                let value = self.arg(at, 0);
                 // The result, named for `ensures`, before they are checked.
-                if Some(slot) != self.f.result_local.map(Slot::Local) {
+                if Some(slot) == self.f.result_local.map(Slot::Local) {
+                    return self.ret(Some(value), span, true);
+                }
+                // A single value the lowering keeps in a slot of its own:
+                // a loop's measure as its pass starts (LN-012).
+                let v = self.expr(value)?;
+                if v.sc.is_agg() {
                     return Err(unsupported(span, "an internal store natively"));
                 }
-                let value = self.arg(at, 0);
-                self.ret(Some(value), span, true)
+                let loc = match self.var_of(slot) {
+                    Some(VarInfo {
+                        var: Var::Scalar(_, loc),
+                        ..
+                    }) => *loc,
+                    Some(_) => return Err(unsupported(span, "an internal store natively")),
+                    None => {
+                        let loc = self.temp();
+                        self.declare(
+                            slot,
+                            VarInfo {
+                                var: Var::Scalar(v.sc, loc),
+                                global: false,
+                                konst: None,
+                            },
+                        );
+                        loc
+                    }
+                };
+                self.a.store(W64, loc.mem(0), Rax);
+                Ok(())
             }
             Op::Pop => {
                 let e = self.arg(at, 0);

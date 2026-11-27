@@ -343,6 +343,14 @@ impl<'p> Cg<'p> {
     /// read when the call site runs again).
     pub(super) fn io_argument(&mut self, args: &[X], x: X) -> CR<ArrRef> {
         let span = self.sp(x);
+        if self.f.cycle.is_some() {
+            // A recursive call from inside the routine could fill this
+            // call site's one buffer while a view of it is still read.
+            return Err(unsupported(
+                span,
+                "`argument` in a recursive routine isn't compiled natively yet: its buffer is one per call site (LN-777)",
+            ));
+        }
         let v = self.expr(args[0])?;
         if v.sc != Sc::Int {
             return Err(unsupported(
