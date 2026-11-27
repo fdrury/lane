@@ -21,22 +21,23 @@ GETTING STARTED
   lane explain L0301                   Explain an error code in detail.
 
 COMMANDS
-  check <file.lane>... [--format human|json]
+  check <file.lane>... [--format human|json] [--target <target>]
       Checks names, contexts, arrays, and the other rules, and reports
       every problem it finds. `--format json` produces machine-readable
       output for editors, scripts, and AI assistants.
-      --proven --start <procedure>
+      --proven [--start <procedure>]
                      also compiles the program as `build --proven`
                      would, and reports every run-time check that
                      remains unproven (L0853), without building.
 
-  run <file.lane> --start <procedure> [--audit-checks]
+  run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
       (`lane build` makes an executable instead, with identical results).
-      Lane has no implicit `main`: you say where to start, and a program
-      always starts with a procedure (a function is pure, so it can't
-      read or write). If the start gives a result, it is a status the
+      Lane has no implicit `main`: you say where to start, with `--start`
+      or in the bakery (`program head {` with `start: head__head_status,`,
+      see BAKERY below), and a program always starts with a procedure
+      (a function is pure, so it can't read or write). If the start gives a result, it is a status the
       program declares, a choice, and its recipe gives each member an
       exit code (R122):
         choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
@@ -54,7 +55,7 @@ COMMANDS
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
 
-  build <file.lane> --start <procedure> [--target <target>] [-o out]
+  build <file.lane> [--start <procedure>] [--target <target>] [-o out]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -66,6 +67,8 @@ COMMANDS
       --target windows-x86-64  a Windows .exe (the default on Windows)
       --target linux-x86-64    a Linux program for x86-64 PCs and
                                servers (and WSL), with no libc
+      --target <name>          a `target` block of the bakery, which
+                               names its system and memory
       --listing <file>         also write a listing: every machine
                                instruction of the executable (address,
                                bytes, instruction) under the source line
@@ -123,8 +126,8 @@ COMMANDS
       the top:
           use local common.parsing { line_length__count_i, digit_value__count_i };
       Lane looks for the project root, the nearest folder at or above the
-      program that holds a file named `lane.bakery` (for now it may be
-      empty or hold comments; create one if `use` asks for it), then reads
+      program that holds a file named `lane.bakery` (it may be empty;
+      create one if `use` asks for it), then reads
       `common/parsing.lane` (the module's body) and `common/parsing.liner`
       (its spec) from there. The spec lists what is public: constants
       with their values, and the signatures of functions and procedures
@@ -135,7 +138,33 @@ COMMANDS
       sizes and ranges too. List every item
       you use, and nothing you don't (an unused import is an error). check,
       run, and build read every module, and build puts them all in one
-      .exe. Errors name the file they are in.
+      .exe. Errors name the file they are in. `use lib geodesy.distance`
+      imports from a dependency the bakery pins (see BAKERY).
+
+  BAKERY: `lane.bakery` marks the project root and holds its settings,
+      as blocks of `key: value` pairs, one per line, each with a comma:
+          project flight_log {
+              version: "1.4.0",
+              lane: "0.0.1",
+          }
+      `lane` is the exact Lane version (another one warns, and a proven
+      build refuses). `dependency geodesy {` pins a package by `version`
+      and `sha256`; its files are copied into the project
+      (`dependencies/geodesy/`, or its `directory`) by `lane fetch` from
+      its `url`, and every build checks the hash, never the network. A
+      second copy of a package under another name has `copy_of`; a build
+      holds one version of each package. `target server {` names a
+      `system`, `memory__mebibytes` (every array must fit), and
+      `stack__kibibytes`; `--target server` picks it. `program
+      tools::compare_routes {` names `tools/compare_routes.lane` and its
+      `start`. `limits {` sets `nesting`, `operators`, and `dimensions`;
+      `lints {` the complexity thresholds; `format money {` a named
+      format. `lane explain L0880` lists every key.
+
+  fetch [<folder>]
+      Copies each dependency with a `url` (a folder, or a `file:` URL)
+      into the project, and writes each dependency's SHA-256 hash into
+      the bakery. Fetching over the network is not built yet (LN-661).
 
   ir <file.lane> --start <procedure>
       Checks the program, then writes the Lane IR it is lowered to: the
