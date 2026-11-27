@@ -5945,7 +5945,7 @@ stack came down to 64 MiB (release) and 256 MiB (debug).
 made proof lines (`-- requires ...;`, L0217, LN-206).
 
 #### LN-756: The coreutils name GNU's source files and internal functions
-- Status: decided (owner, 2026-11-27): (b) rewrite `fmt`, `tsort` and the base64/base32 decoders clean-room from documented behaviour, as uutils does; GPL-3.0 for lane-coreutils is the fallback
+- Status: decided (owner, 2026-11-27): lane-coreutils is GPL-3.0-or-later, treated as a derivative of GNU coreutils; the GNU-faithful fmt and tsort stay (2,090/2,090); the clean-room base64/base32/basenc decoders are kept
 - Source: publication prep (the `lane-coreutils` README's provenance statement)
 
 The published coreutils README says the tools are independent

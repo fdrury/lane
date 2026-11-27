@@ -249,6 +249,8 @@ needs a maths course. `bound` reads like a limit, which it is not.
 
 ### K4. `positional` (LN-240)
 
+**Answer:** decided (owner, 2026-11-27): (a) `positional` for command arguments only; docs and messages call `grid[][]` "unnamed dimensions".
+
 Decided over "operand". Does the word fit, given it also names a
 second thing in our docs (a positional `grid[][]` declaration, L0633)?
 Options:
