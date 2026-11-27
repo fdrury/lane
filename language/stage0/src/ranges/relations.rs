@@ -833,13 +833,11 @@ impl<'p> Fa<'p, '_> {
 /// The conditions joined by `and` in `c`.
 fn split_and<'e>(c: &'e Expr, out: &mut Vec<&'e Expr>) {
     match &c.kind {
-        ExprKind::Binary {
-            op: BinOp::And,
-            lhs,
-            rhs,
-        } => {
-            split_and(lhs, out);
-            split_and(rhs, out);
+        // The operands of a chain, in a loop (LN-758).
+        ExprKind::Binary { op: BinOp::And, .. } => {
+            for o in c.operands() {
+                split_and(o, out);
+            }
         }
         _ => out.push(c),
     }
@@ -1177,11 +1175,11 @@ impl Fa<'_, '_> {
     /// or a product)?
     fn opaque_reads(&self, e: &Expr, var: usize) -> bool {
         match &e.kind {
+            // (Only a chain of `+` is one: `-` is not chained.)
             ExprKind::Binary {
                 op: BinOp::Add | BinOp::Sub,
-                lhs,
-                rhs,
-            } => self.opaque_reads(lhs, var) || self.opaque_reads(rhs, var),
+                ..
+            } => e.operands().into_iter().any(|o| self.opaque_reads(o, var)),
             ExprKind::Name(_) => false,
             _ => self.mentions(e, var),
         }

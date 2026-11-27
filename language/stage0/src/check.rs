@@ -6207,121 +6207,31 @@ impl Checker {
                     );
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                if *op == BinOp::Div(Rounding::Exact) {
-                    self.division(e);
-                }
-                // `x.restarts() <= N` runs N + 1 times: a classic off-by-one.
-                let restarts_le = (*op == BinOp::Le && matches!(lhs.kind, ExprKind::Restarts(_)))
-                    || (*op == BinOp::Ge && matches!(rhs.kind, ExprKind::Restarts(_)));
-                if restarts_le {
-                    self.diags.push(
-                        Diagnostic::warning(
-                            "L0905",
-                            e.span,
-                            "`restarts() <= N` runs N + 1 times",
-                        )
-                        .with_help("`restarts() < N` runs exactly N times; if N + 1 is intended, write `< N + 1`"),
-                    );
-                }
-                let equality = matches!(op, BinOp::Eq | BinOp::Ne);
-                let null_side = [lhs, rhs]
-                    .into_iter()
-                    .find(|s| matches!(s.kind, ExprKind::Null));
-                if let (true, Some(_)) = (equality, null_side) {
-                    let other = if matches!(lhs.kind, ExprKind::Null) {
-                        rhs
-                    } else {
-                        lhs
-                    };
-                    self.expr(other);
-                    let test = if *op == BinOp::Eq {
-                        "is null"
-                    } else {
-                        "is not null"
-                    };
-                    self.err_help(
-                        "L0814",
-                        e.span,
-                        format!("test for null with `{test}`, not `{}`", op.symbol()),
-                        format!("write `{} {test}`", expr_text(other)),
-                    );
-                    return;
-                }
-                // `==` and `!=` compare whole arrays and views too (R21, R84).
-                let operand = |this: &mut Self, side: &Expr, other: &Expr| {
-                    if equality {
-                        this.read(side);
-                        this.compared_value(side, other, *op);
-                    } else {
-                        this.value(side);
-                    }
+            // A chain is checked from its left end in a loop (LN-758).
+            ExprKind::Binary { op, lhs, .. } if matches!(&lhs.kind, ExprKind::Binary { op: o, .. } if o == op) =>
+            {
+                let (base, nodes) = e.chain();
+                // What an `and` (or `or`) knows of its right side grows by
+                // the right side of each operator below it.
+                let when = match nodes.last().map(|n| &n.kind) {
+                    Some(ExprKind::Binary { op: BinOp::And, .. }) => Some(true),
+                    Some(ExprKind::Binary { op: BinOp::Or, .. }) => Some(false),
+                    _ => None,
                 };
-                operand(self, lhs, rhs);
-                // Conditions stop early, so the right side of
-                // `x is not null and ...` knows `x` is present (and of
-                // `x is null or ...`).
-                let known = match op {
-                    BinOp::And => not_null_when(lhs, true),
-                    BinOp::Or => not_null_when(lhs, false),
-                    _ => Vec::new(),
-                };
-                let marks = self.enter_region(&known);
-                operand(self, rhs, lhs);
-                self.leave_region(marks);
-                let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
-                if [&lt, &rt]
-                    .iter()
-                    .any(|t| matches!(t.kind, Kind::Collection(..)))
-                {
-                    self.err_help(
-                        "L0810",
-                        e.span,
-                        format!("`{}` is not defined for collections", op.symbol()),
-                        "compare their sizes, or look items up one at a time",
-                    );
-                    return;
-                }
-                if self.holds_outcome(&lt.kind) || self.holds_outcome(&rt.kind) {
-                    let t = if self.holds_outcome(&lt.kind) {
-                        &lt
-                    } else {
-                        &rt
-                    };
-                    let desc = self.describe(t);
-                    self.err_help(
-                        "L0832",
-                        e.span,
-                        format!("`{}` is not defined for a {desc}", op.symbol()),
-                        "an outcome is never compared: handle each member with `on` (R38)",
-                    );
-                    return;
-                }
-                let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
-                if special(&lt.kind) || special(&rt.kind) {
-                    if !equality {
-                        let t = if special(&lt.kind) { &lt } else { &rt };
-                        let desc = self.describe(t);
-                        self.err_help(
-                            "L0810",
-                            e.span,
-                            format!("`{}` is not defined for a {desc}", op.symbol()),
-                            "choices and records only compare with `==` and `!=`: no arithmetic and no ordering",
-                        );
-                    } else if lt.kind != Kind::Unknown
-                        && rt.kind != Kind::Unknown
-                        && (lt.kind != rt.kind || lt.dims != rt.dims)
-                    {
-                        let (l, r) = (self.describe(&lt), self.describe(&rt));
-                        self.err_help(
-                            "L0810",
-                            e.span,
-                            format!("can't compare a {l} with a {r}"),
-                            "`==` and `!=` compare values of the same record or choice",
-                        );
+                let mut known = when.map_or_else(Vec::new, |w| not_null_when(base, w));
+                let mut below: Option<&Expr> = None;
+                for n in nodes {
+                    if let Some(b) = below {
+                        self.need_value(b);
                     }
+                    self.binary(n, below.is_some(), Some(&known));
+                    if let (Some(w), ExprKind::Binary { rhs, .. }) = (when, &n.kind) {
+                        known.extend(not_null_when(rhs, w));
+                    }
+                    below = Some(n);
                 }
             }
+            ExprKind::Binary { .. } => self.binary(e, false, None),
             ExprKind::IsNull { value, negated } => {
                 self.expr(value);
                 let t = self.ty_of(value, false);
@@ -6355,6 +6265,129 @@ impl Checker {
             // is checked where the map is indexed.
             ExprKind::First => {}
             ExprKind::Last { length } => self.last_position(length, e.span),
+        }
+    }
+
+    /// A binary operator. `lhs_checked`: the left side is the node below in
+    /// a chain, already checked, and `known` what its left side tells the
+    /// right of an `and` or `or` (otherwise worked out here).
+    fn binary(&mut self, e: &Expr, lhs_checked: bool, known: Option<&[String]>) {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return;
+        };
+        if *op == BinOp::Div(Rounding::Exact) {
+            self.division(e);
+        }
+        // `x.restarts() <= N` runs N + 1 times: a classic off-by-one.
+        let restarts_le = (*op == BinOp::Le && matches!(lhs.kind, ExprKind::Restarts(_)))
+            || (*op == BinOp::Ge && matches!(rhs.kind, ExprKind::Restarts(_)));
+        if restarts_le {
+            self.diags.push(
+                Diagnostic::warning("L0905", e.span, "`restarts() <= N` runs N + 1 times")
+                    .with_help(
+                    "`restarts() < N` runs exactly N times; if N + 1 is intended, write `< N + 1`",
+                ),
+            );
+        }
+        let equality = matches!(op, BinOp::Eq | BinOp::Ne);
+        let null_side = [lhs, rhs]
+            .into_iter()
+            .find(|s| matches!(s.kind, ExprKind::Null));
+        if let (true, Some(_)) = (equality, null_side) {
+            let other = if matches!(lhs.kind, ExprKind::Null) {
+                rhs
+            } else {
+                lhs
+            };
+            self.expr(other);
+            let test = if *op == BinOp::Eq {
+                "is null"
+            } else {
+                "is not null"
+            };
+            self.err_help(
+                "L0814",
+                e.span,
+                format!("test for null with `{test}`, not `{}`", op.symbol()),
+                format!("write `{} {test}`", expr_text(other)),
+            );
+            return;
+        }
+        // `==` and `!=` compare whole arrays and views too (R21, R84).
+        let operand = |this: &mut Self, side: &Expr, other: &Expr| {
+            if equality {
+                this.read(side);
+                this.compared_value(side, other, *op);
+            } else {
+                this.value(side);
+            }
+        };
+        if !lhs_checked {
+            operand(self, lhs, rhs);
+        }
+        // Conditions stop early, so the right side of
+        // `x is not null and ...` knows `x` is present (and of
+        // `x is null or ...`).
+        let known = match (known, op) {
+            (Some(k), _) => k.to_vec(),
+            (None, BinOp::And) => not_null_when(lhs, true),
+            (None, BinOp::Or) => not_null_when(lhs, false),
+            _ => Vec::new(),
+        };
+        let marks = self.enter_region(&known);
+        operand(self, rhs, lhs);
+        self.leave_region(marks);
+        let (lt, rt) = (self.ty_of(lhs, true), self.ty_of(rhs, true));
+        if [&lt, &rt]
+            .iter()
+            .any(|t| matches!(t.kind, Kind::Collection(..)))
+        {
+            self.err_help(
+                "L0810",
+                e.span,
+                format!("`{}` is not defined for collections", op.symbol()),
+                "compare their sizes, or look items up one at a time",
+            );
+            return;
+        }
+        if self.holds_outcome(&lt.kind) || self.holds_outcome(&rt.kind) {
+            let t = if self.holds_outcome(&lt.kind) {
+                &lt
+            } else {
+                &rt
+            };
+            let desc = self.describe(t);
+            self.err_help(
+                "L0832",
+                e.span,
+                format!("`{}` is not defined for a {desc}", op.symbol()),
+                "an outcome is never compared: handle each member with `on` (R38)",
+            );
+            return;
+        }
+        let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
+        if special(&lt.kind) || special(&rt.kind) {
+            if !equality {
+                let t = if special(&lt.kind) { &lt } else { &rt };
+                let desc = self.describe(t);
+                self.err_help(
+                    "L0810",
+                    e.span,
+                    format!("`{}` is not defined for a {desc}", op.symbol()),
+                    "choices and records only compare with `==` and `!=`: no arithmetic and no ordering",
+                );
+            } else if lt.kind != Kind::Unknown
+                && rt.kind != Kind::Unknown
+                && (lt.kind != rt.kind || lt.dims != rt.dims)
+            {
+                let (l, r) = (self.describe(&lt), self.describe(&rt));
+                self.err_help(
+                    "L0810",
+                    e.span,
+                    format!("can't compare a {l} with a {r}"),
+                    "`==` and `!=` compare values of the same record or choice",
+                );
+            }
         }
     }
 
@@ -6551,12 +6584,15 @@ pub(crate) fn unproved_division(
 /// range bound) with no rounding method, for L0717.
 pub(crate) fn constant_divisions<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match &e.kind {
-        ExprKind::Binary { op, lhs, rhs } => {
+        // A chain: its nodes down the left side, then its operands (LN-758).
+        ExprKind::Binary { op, .. } => {
             if *op == BinOp::Div(Rounding::Exact) {
-                out.push(e);
+                let (_, nodes) = e.chain();
+                out.extend(nodes.into_iter().rev());
             }
-            constant_divisions(lhs, out);
-            constant_divisions(rhs, out);
+            for o in e.operands() {
+                constant_divisions(o, out);
+            }
         }
         ExprKind::Unary { operand, .. } => constant_divisions(operand, out),
         ExprKind::Call { args, .. } => args.iter().for_each(|a| constant_divisions(a, out)),
@@ -6601,53 +6637,81 @@ pub(crate) fn fold_constant(
                 out_of_range(-v)
             }
         })),
-        ExprKind::Binary { op, lhs, rhs } => {
+        ExprKind::Binary { op, .. } => {
             use BinOp::*;
             if !matches!(op, Add | Sub | Mul | Div(_) | Rem | Mod) {
                 return None;
             }
-            let (l, r) = (fold_constant(lhs, value_of)?, fold_constant(rhs, value_of)?);
-            let (l, r) = match (l, r) {
-                (Err(x), _) | (_, Err(x)) => return Some(Err(x)),
-                (Ok(l), Ok(r)) => (l, r),
-            };
-            if let Some(v) = [l, r].into_iter().find(|&v| !fits(v)) {
-                return Some(out_of_range(v));
+            // A chain is folded from its left end in a loop (LN-758).
+            let (base, nodes) = e.chain();
+            let mut acc = fold_constant(base, value_of)?;
+            for n in nodes {
+                let ExprKind::Binary { rhs, .. } = &n.kind else {
+                    return None;
+                };
+                let r = fold_constant(rhs, value_of)?;
+                acc = fold_step(n, *op, acc, r)?;
             }
-            if matches!(op, Div(_) | Rem | Mod) && r == 0 {
-                return Some(Err((
-                    e.span,
-                    format!(
-                        "constant arithmetic divides by zero: `{l} {} 0`",
-                        op.symbol()
-                    ),
-                )));
-            }
-            // The engines' own arithmetic (`semantics`, LN-350): both
-            // sides fit 64 bits, checked above.
-            let (a, b) = (l as i64, r as i64);
-            Some(match crate::semantics::binary(*op, a, b)? {
-                Ok(v) => Ok(i128::from(v)),
-                Err(_) => {
-                    // The exact value, for the message.
-                    let v = match op {
-                        Add => l + r,
-                        Sub => l - r,
-                        Mul => l * r,
-                        _ => rounding_quotient(*op, l, r),
-                    };
-                    Err((
-                        e.span,
-                        format!(
-                            "constant arithmetic leaves the 64-bit range: `{l} {} {r}` is {v}",
-                            op.symbol()
-                        ),
-                    ))
-                }
-            })
+            Some(acc)
         }
         _ => None,
     }
+}
+
+/// One operator of a chain of constants: both sides folded already.
+fn fold_step(
+    n: &Expr,
+    op: BinOp,
+    l: Result<i128, (Span, String)>,
+    r: Result<i128, (Span, String)>,
+) -> Option<Result<i128, (Span, String)>> {
+    use BinOp::*;
+    let op = &op;
+    let fits = |v: i128| i64::try_from(v).is_ok();
+    let out_of_range = |v: i128| {
+        Err((
+            n.span,
+            format!("constant arithmetic leaves the 64-bit range: {v}"),
+        ))
+    };
+    let (l, r) = match (l, r) {
+        (Err(x), _) | (_, Err(x)) => return Some(Err(x)),
+        (Ok(l), Ok(r)) => (l, r),
+    };
+    if let Some(v) = [l, r].into_iter().find(|&v| !fits(v)) {
+        return Some(out_of_range(v));
+    }
+    if matches!(op, Div(_) | Rem | Mod) && r == 0 {
+        return Some(Err((
+            n.span,
+            format!(
+                "constant arithmetic divides by zero: `{l} {} 0`",
+                op.symbol()
+            ),
+        )));
+    }
+    // The engines' own arithmetic (`semantics`, LN-350): both
+    // sides fit 64 bits, checked above.
+    let (a, b) = (l as i64, r as i64);
+    Some(match crate::semantics::binary(*op, a, b)? {
+        Ok(v) => Ok(i128::from(v)),
+        Err(_) => {
+            // The exact value, for the message.
+            let v = match op {
+                Add => l + r,
+                Sub => l - r,
+                Mul => l * r,
+                _ => rounding_quotient(*op, l, r),
+            };
+            Err((
+                n.span,
+                format!(
+                    "constant arithmetic leaves the 64-bit range: `{l} {} {r}` is {v}",
+                    op.symbol()
+                ),
+            ))
+        }
+    })
 }
 
 /// The exact quotient of a division that overflowed (only `MIN / -1`).
@@ -6694,9 +6758,10 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::DimLength { base, .. }
         | ExprKind::Transposed { base, .. } => names_in_expr(base, out),
         ExprKind::Unary { operand, .. } => names_in_expr(operand, out),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            names_in_expr(lhs, out);
-            names_in_expr(rhs, out);
+        ExprKind::Binary { .. } => {
+            for o in e.operands() {
+                names_in_expr(o, out);
+            }
         }
         ExprKind::Field { base, .. } => names_in_expr(base, out),
         ExprKind::Element { base, indices } => {
@@ -7012,24 +7077,17 @@ fn not_null_when(e: &Expr, when: bool) -> Vec<String> {
         ExprKind::IsNull { value, negated } if *negated == when => {
             path_of(value).into_iter().collect()
         }
-        ExprKind::Binary {
-            op: BinOp::And,
-            lhs,
-            rhs,
-        } if when => {
-            let mut v = not_null_when(lhs, true);
-            v.extend(not_null_when(rhs, true));
-            v
-        }
-        ExprKind::Binary {
-            op: BinOp::Or,
-            lhs,
-            rhs,
-        } if !when => {
-            let mut v = not_null_when(lhs, false);
-            v.extend(not_null_when(rhs, false));
-            v
-        }
+        // A chain's operands, in order, in a loop (LN-758).
+        ExprKind::Binary { op: BinOp::And, .. } if when => e
+            .operands()
+            .into_iter()
+            .flat_map(|o| not_null_when(o, true))
+            .collect(),
+        ExprKind::Binary { op: BinOp::Or, .. } if !when => e
+            .operands()
+            .into_iter()
+            .flat_map(|o| not_null_when(o, false))
+            .collect(),
         ExprKind::Unary {
             op: UnOp::Not,
             operand,
@@ -7181,10 +7239,14 @@ impl Lower {
             | ExprKind::IsNull { value: base, .. }
             | ExprKind::Convert { value: base, .. }
             | ExprKind::RangeCheck { value: base, .. } => self.expr(base),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.expr(lhs);
-                self.expr(rhs);
-            }
+            ExprKind::Binary { .. } => e.chain_mut(|n, is_base| {
+                if is_base {
+                    return self.expr(n);
+                }
+                if let ExprKind::Binary { rhs, .. } = &mut n.kind {
+                    self.expr(rhs);
+                }
+            }),
             ExprKind::View {
                 base,
                 start,

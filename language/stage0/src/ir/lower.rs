@@ -2080,18 +2080,25 @@ impl Compiler<'_> {
                 };
                 self.emit(op, e.span);
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                if matches!(op, BinOp::And | BinOp::Or) {
-                    self.expr(lhs);
-                    let start = self.emit(Op::LogicStart(*op, 0), e.span);
-                    self.expr(rhs);
-                    self.emit(Op::LogicEnd(*op), e.span);
-                    let end = self.here();
-                    self.patch(start, end);
-                } else {
-                    self.expr(lhs);
-                    self.expr(rhs);
-                    self.emit(Op::Binary(*op), e.span);
+            // A chain from its left end, in a loop (LN-758): the operators
+            // are emitted in the order the recursion emitted them.
+            ExprKind::Binary { .. } => {
+                let (base, nodes) = e.chain();
+                self.expr(base);
+                for n in nodes {
+                    let ExprKind::Binary { op, rhs, .. } = &n.kind else {
+                        continue;
+                    };
+                    if matches!(op, BinOp::And | BinOp::Or) {
+                        let start = self.emit(Op::LogicStart(*op, 0), n.span);
+                        self.expr(rhs);
+                        self.emit(Op::LogicEnd(*op), n.span);
+                        let end = self.here();
+                        self.patch(start, end);
+                    } else {
+                        self.expr(rhs);
+                        self.emit(Op::Binary(*op), n.span);
+                    }
                 }
             }
         }

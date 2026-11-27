@@ -699,10 +699,10 @@ fn each_child(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Convert { value: base, .. }
         | ExprKind::RangeCheck { value: base, .. } => f(base),
         ExprKind::Unary { operand, .. } => f(operand),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            f(lhs);
-            f(rhs);
-        }
+        // A chain's operands, not its nodes: what a chain is derived from
+        // is what its operands are, and a node a level up from the next
+        // would be a recursion as deep as the chain is long (LN-758).
+        ExprKind::Binary { .. } => e.operands().into_iter().for_each(f),
         ExprKind::Element { base, indices } => {
             f(base);
             indices.iter().for_each(|i| f(i));

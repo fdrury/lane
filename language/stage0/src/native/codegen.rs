@@ -1970,13 +1970,24 @@ impl<'p> Cg<'p> {
         Ok(match self.op(e) {
             Op::First => Some(0),
             Op::Last => self.static_length(self.arg(e, 0))?.map(|n| n as i128 - 1),
+            // A chain from its left end, in a loop (LN-758).
             Op::Binary(op @ (BinOp::Add | BinOp::Sub)) => {
-                let (lhs, rhs) = (self.arg(e, 0), self.arg(e, 1));
-                match (self.const_position(lhs)?, self.const_position(rhs)?) {
-                    (Some(l), Some(r)) if *op == BinOp::Add => Some(l + r),
-                    (Some(l), Some(r)) => Some(l - r),
-                    _ => None,
+                let mut nodes = vec![e];
+                let mut base = self.arg(e, 0);
+                while matches!(self.op(base), Op::Binary(o) if o == op) {
+                    nodes.push(base);
+                    base = self.arg(base, 0);
                 }
+                let mut l = self.const_position(base)?;
+                for n in nodes.into_iter().rev() {
+                    let r = self.const_position(self.arg(n, 1))?;
+                    l = match (l, r) {
+                        (Some(l), Some(r)) if *op == BinOp::Add => Some(l + r),
+                        (Some(l), Some(r)) => Some(l - r),
+                        _ => None,
+                    };
+                }
+                l
             }
             Op::Const(_) | Op::Load(_) | Op::Negate | Op::Binary(_) => self.fold(e),
             _ => None,
@@ -3630,8 +3641,68 @@ impl<'p> Cg<'p> {
         }
     }
 
-    /// A binary operator (an IR `Binary`, or `LogicEnd` for `and`/`or`).
+    /// A binary operator (an IR `Binary`, or `LogicEnd` for `and`/`or`). A
+    /// chain of one operator (`a + b + c`) leans left, as deep as it is
+    /// long: it is compiled from its left end in a loop (LN-758), each
+    /// operator on the value of the one below.
     fn binary(&mut self, op: BinOp, e: X) -> CR<Val> {
+        let mut below = Vec::new();
+        let mut cur = e;
+        while op.is_associative() {
+            let lhs = self.arg(cur, 0);
+            let same = matches!(self.op(lhs), Op::Binary(o) | Op::LogicEnd(o) if *o == op);
+            if !same || self.shape(lhs)? != Shape::Scalar {
+                break;
+            }
+            below.push(lhs);
+            cur = lhs;
+        }
+        let Some(bottom) = below.pop() else {
+            return self.binary_node(op, e);
+        };
+        let mut l = self.binary_node(op, bottom)?;
+        for n in below.into_iter().rev().chain(std::iter::once(e)) {
+            l = self.binary_above(op, n, l)?;
+        }
+        Ok(l)
+    }
+
+    /// An operator of a chain above the bottom one, whose left operand is
+    /// the operator below it, already compiled to `l`: a single value.
+    fn binary_above(&mut self, op: BinOp, e: X, l: Val) -> CR<Val> {
+        let span = self.sp(e);
+        let fuse = match self.f.fuse {
+            Some((x, l, when)) if x == e => {
+                self.f.fuse = None;
+                Some((l, when))
+            }
+            _ => None,
+        };
+        let rhs = self.arg(e, 1);
+        if matches!(op, BinOp::And | BinOp::Or) && l.sc == Sc::Bool {
+            return self.short_circuit(op, rhs, span);
+        }
+        let t = self.left_slot(rhs)?;
+        self.binary_rest(op, Some((l, t)), rhs, e, fuse)
+    }
+
+    /// `and` / `or` of conditions, stopping early (like Ada's `and then` /
+    /// `or else`): the left one is in rax, a flag.
+    fn short_circuit(&mut self, op: BinOp, rhs: X, span: Span) -> CR<Val> {
+        let end = self.a.new_label();
+        self.a.test_rr(W32, Rax, Rax);
+        self.a
+            .jcc(if op == BinOp::And { Cond::E } else { Cond::Ne }, end);
+        let r = self.cond(rhs, span);
+        if let Some(d) = trapped(r)? {
+            self.emit_trap(&d);
+        }
+        self.a.bind(end);
+        Ok(Val::of(Sc::Bool))
+    }
+
+    /// An operator on its operands, the left one compiled here.
+    fn binary_node(&mut self, op: BinOp, e: X) -> CR<Val> {
         let span = self.sp(e);
         // A condition compiled as a compare and a jump (13.1a, rule 4).
         let fuse = match self.f.fuse {
@@ -3655,16 +3726,7 @@ impl<'p> Cg<'p> {
             let l = self.expr(lhs)?;
             if l.sc == Sc::Bool {
                 // Conditions stop early (like Ada's `and then` / `or else`).
-                let end = self.a.new_label();
-                self.a.test_rr(W32, Rax, Rax);
-                self.a
-                    .jcc(if op == BinOp::And { Cond::E } else { Cond::Ne }, end);
-                let r = self.cond(rhs, span);
-                if let Some(d) = trapped(r)? {
-                    self.emit_trap(&d);
-                }
-                self.a.bind(end);
-                return Ok(Val::of(Sc::Bool));
+                return self.short_circuit(op, rhs, span);
             }
             let t = self.left_slot(rhs)?;
             return self.binary_rest(op, Some((l, t)), rhs, e, fuse);

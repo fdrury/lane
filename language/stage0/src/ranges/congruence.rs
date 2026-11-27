@@ -98,7 +98,24 @@ impl Fa<'_, '_> {
                 None => Cong::TOP,
             },
             ExprKind::Binary { op, lhs, rhs } => match op {
-                BinOp::Add => self.cong_or_none(lhs)?.add(self.cong_or_none(rhs)?),
+                // A chain from the highest of its nodes that folds (or its
+                // left end), in a loop (LN-758).
+                BinOp::Add => {
+                    let (base, nodes) = e.chain();
+                    let folds = self
+                        .folding_prefix(base, &nodes)
+                        .filter(|&i| i + 1 < nodes.len());
+                    let (mut acc, from) = match folds {
+                        Some(i) => (self.cong_or_none(nodes[i])?, i + 1),
+                        None => (self.cong_or_none(base)?, 0),
+                    };
+                    for n in &nodes[from..] {
+                        if let ExprKind::Binary { rhs, .. } = &n.kind {
+                            acc = acc.add(self.cong_or_none(rhs)?);
+                        }
+                    }
+                    acc
+                }
                 BinOp::Sub => self
                     .cong_or_none(lhs)?
                     .add(self.cong_or_none(rhs)?.scale(-1)),

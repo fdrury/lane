@@ -240,9 +240,20 @@ impl Checker {
             | ExprKind::DimLength { base, .. }
             | ExprKind::Transposed { base, .. } => self.expr(base, None),
             ExprKind::Unary { operand, .. } => self.expr(operand, near),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.expr(lhs, Some(rhs));
-                self.expr(rhs, Some(lhs));
+            ExprKind::Binary { .. } => {
+                // A chain's operands in order, in a loop (LN-758).
+                let (base, nodes) = e.chain();
+                let mut left = base;
+                for (at, n) in nodes.into_iter().enumerate() {
+                    let ExprKind::Binary { rhs, .. } = &n.kind else {
+                        continue;
+                    };
+                    if at == 0 {
+                        self.expr(base, Some(rhs));
+                    }
+                    self.expr(rhs, Some(left));
+                    left = n;
+                }
             }
             ExprKind::Field { base, .. } => self.expr(base, None),
             ExprKind::Element { base, indices } => {

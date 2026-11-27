@@ -2708,196 +2708,204 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if *self.peek() == Tok::LBracket {
-                // An element of an array that is not a plain name, such
-                // as an array field (`cities.names__character[3]`).
-                let mut indices: Vec<Expr> = Vec::new();
-                let mut view = None;
-                while *self.peek() == Tok::LBracket {
-                    let of = if indices.is_empty() {
-                        e.clone()
-                    } else {
-                        Expr {
-                            id: crate::ast::NodeId::NONE,
-                            span: e.span.to(self.prev_span()),
-                            kind: ExprKind::Element {
-                                base: Box::new(e.clone()),
-                                indices: indices.clone(),
-                            },
-                        }
-                    };
-                    let (index, tail) = self.bracket(of)?;
-                    if tail.is_some() {
-                        let base = e.clone();
-                        let rows = indices.clone();
-                        let rest = self.view_rest(&|ix| {
-                            let mut all = rows.clone();
-                            all.extend(ix);
-                            Expr {
-                                id: crate::ast::NodeId::NONE,
-                                span: base.span,
-                                kind: ExprKind::Element {
-                                    base: Box::new(base.clone()),
-                                    indices: all,
-                                },
-                            }
-                        })?;
-                        view = Some((index, tail, rest));
-                        break;
-                    }
-                    indices.push(index);
-                }
-                if !indices.is_empty() {
-                    let span = e.span.to(self.prev_span());
-                    e = Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Element {
-                            base: Box::new(e),
-                            indices,
-                        },
-                        span,
-                    };
-                }
-                if let Some((start, tail, rest)) = view {
-                    e = self.make_view(e, start, tail, rest);
-                }
+                e = self.element_step(e)?;
                 continue;
             }
             if *self.peek() != Tok::Dot {
                 break;
             }
-            self.bump();
-            let member = if self.at_kw(Kw::Last) || self.at_kw(Kw::First) {
-                // `q.first()` and `q.last()`, a collection's first and last
-                // items (R92): after `.` they are methods' names, not the
-                // position keywords (R99).
-                let word = if self.at_kw(Kw::First) {
-                    "first"
-                } else {
-                    "last"
-                };
-                let span = self.bump().span;
-                Name {
-                    id: crate::ast::NodeId::NONE,
-                    text: word.to_string(),
-                    norm: word.to_string(),
-                    span,
-                }
+            e = self.member_step(e)?;
+        }
+        Ok(e)
+    }
+    /// The element of an array that is not a plain name, indexed or viewed
+    /// (split out of `primary`, so a nested expression costs the recursion a
+    /// small frame in a debug build).
+    #[inline(never)]
+    fn element_step(&mut self, mut e: Expr) -> PResult<Expr> {
+        // An element of an array that is not a plain name, such
+        // as an array field (`cities.names__character[3]`).
+        let mut indices: Vec<Expr> = Vec::new();
+        let mut view = None;
+        while *self.peek() == Tok::LBracket {
+            let of = if indices.is_empty() {
+                e.clone()
             } else {
-                self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?
-            };
-            let has_parens = *self.peek() == Tok::LParen;
-            if member.norm == "restarts" {
-                let ExprKind::Name(ctx) = e.kind.clone() else {
-                    self.diags.push(Diagnostic::error(
-                        "L0202",
-                        member.span,
-                        "`.restarts()` belongs to a context name",
-                    ));
-                    return Err(());
-                };
-                self.expect(Tok::LParen, "`(` (it is `.restarts()`)")?;
-                self.expect(Tok::RParen, "`)`")?;
-                let span = e.span.to(self.prev_span());
-                e = Expr {
+                Expr {
                     id: crate::ast::NodeId::NONE,
-                    kind: ExprKind::Restarts(ctx),
-                    span,
-                };
-                continue;
-            }
-            let used = match (member.norm.as_str(), has_parens) {
-                ("length", false) => false,
-                ("size", true) => true,
-                ("length", true) | ("size", false) => {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "L0215",
-                            member.span,
-                            "use `.length` (no parentheses) or `.size()` (with parentheses)",
-                        )
-                        .with_help(
-                            "`.length` is the fixed capacity; `.size()` is how much is in use",
-                        ),
-                    );
-                    return Err(());
-                }
-                (_, true) => {
-                    // `x.f(args)` means `f(x, args)` (R85).
-                    self.bump();
-                    let args = self.call_args()?;
-                    let span = e.span.to(self.prev_span());
-                    // `(a / b).round_toward_zero()`: the division says how it
-                    // rounds (R104), so the method belongs to the `/`. (After
-                    // anything else, it is a conversion's rounding, R25.)
-                    // A division of floats is rounded to the nearest float,
-                    // and the method makes a whole number of its result
-                    // (LN-202), as after any float.
-                    let rounding = Rounding::from_method(&member.norm)
-                        .filter(|_| !crate::floats::written_float(&e));
-                    if let (
-                        Some(rounding),
-                        true,
-                        ExprKind::Binary {
-                            op: BinOp::Div(Rounding::Exact),
-                            ..
-                        },
-                    ) = (rounding, args.is_empty(), &e.kind)
-                    {
-                        if Rounding::renamed(&member.norm).is_some() {
-                            self.diags.push(renamed_rounding(&member));
-                        }
-                        let ExprKind::Binary { lhs, rhs, .. } = e.kind else {
-                            unreachable!("matched above")
-                        };
-                        e = Expr {
-                            id: crate::ast::NodeId::NONE,
-                            kind: ExprKind::Binary {
-                                op: BinOp::Div(rounding),
-                                lhs,
-                                rhs,
-                            },
-                            span,
-                        };
-                        continue;
-                    }
-                    e = Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::MethodCall {
-                            receiver: Box::new(e),
-                            method: member,
-                            args,
-                        },
-                        span,
-                    };
-                    continue;
-                }
-                (_, false) => {
-                    let span = e.span.to(member.span);
-                    e = Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Field {
-                            base: Box::new(e),
-                            field: member,
-                        },
-                        span,
-                    };
-                    continue;
+                    span: e.span.to(self.prev_span()),
+                    kind: ExprKind::Element {
+                        base: Box::new(e.clone()),
+                        indices: indices.clone(),
+                    },
                 }
             };
-            if used {
-                self.bump();
-                self.expect(Tok::RParen, "`)`")?;
+            let (index, tail) = self.bracket(of)?;
+            if tail.is_some() {
+                let base = e.clone();
+                let rows = indices.clone();
+                let rest = self.view_rest(&|ix| {
+                    let mut all = rows.clone();
+                    all.extend(ix);
+                    Expr {
+                        id: crate::ast::NodeId::NONE,
+                        span: base.span,
+                        kind: ExprKind::Element {
+                            base: Box::new(base.clone()),
+                            indices: all,
+                        },
+                    }
+                })?;
+                view = Some((index, tail, rest));
+                break;
             }
+            indices.push(index);
+        }
+        if !indices.is_empty() {
             let span = e.span.to(self.prev_span());
             e = Expr {
                 id: crate::ast::NodeId::NONE,
-                kind: ExprKind::Length {
+                kind: ExprKind::Element {
                     base: Box::new(e),
-                    used,
+                    indices,
                 },
                 span,
             };
         }
+        if let Some((start, tail, rest)) = view {
+            e = self.make_view(e, start, tail, rest);
+        }
+        Ok(e)
+    }
+
+    /// `.member` after `e`: a field, a method call, `length`, `size()`, or
+    /// `restarts()` (split out of `primary`, as `element_step` is).
+    #[inline(never)]
+    fn member_step(&mut self, mut e: Expr) -> PResult<Expr> {
+        self.bump();
+        let member = if self.at_kw(Kw::Last) || self.at_kw(Kw::First) {
+            // `q.first()` and `q.last()`, a collection's first and last
+            // items (R92): after `.` they are methods' names, not the
+            // position keywords (R99).
+            let word = if self.at_kw(Kw::First) {
+                "first"
+            } else {
+                "last"
+            };
+            let span = self.bump().span;
+            Name {
+                id: crate::ast::NodeId::NONE,
+                text: word.to_string(),
+                norm: word.to_string(),
+                span,
+            }
+        } else {
+            self.name("a field, a function, `length`, `size()`, or `restarts()` after `.`")?
+        };
+        let has_parens = *self.peek() == Tok::LParen;
+        if member.norm == "restarts" {
+            let ExprKind::Name(ctx) = e.kind.clone() else {
+                self.diags.push(Diagnostic::error(
+                    "L0202",
+                    member.span,
+                    "`.restarts()` belongs to a context name",
+                ));
+                return Err(());
+            };
+            self.expect(Tok::LParen, "`(` (it is `.restarts()`)")?;
+            self.expect(Tok::RParen, "`)`")?;
+            let span = e.span.to(self.prev_span());
+            e = Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::Restarts(ctx),
+                span,
+            };
+            return Ok(e);
+        }
+        let used = match (member.norm.as_str(), has_parens) {
+            ("length", false) => false,
+            ("size", true) => true,
+            ("length", true) | ("size", false) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0215",
+                        member.span,
+                        "use `.length` (no parentheses) or `.size()` (with parentheses)",
+                    )
+                    .with_help("`.length` is the fixed capacity; `.size()` is how much is in use"),
+                );
+                return Err(());
+            }
+            (_, true) => {
+                // `x.f(args)` means `f(x, args)` (R85).
+                self.bump();
+                let args = self.call_args()?;
+                let span = e.span.to(self.prev_span());
+                // `(a / b).round_toward_zero()`: the division says how it
+                // rounds (R104), so the method belongs to the `/`. (After
+                // anything else, it is a conversion's rounding, R25.)
+                // A division of floats is rounded to the nearest float,
+                // and the method makes a whole number of its result
+                // (LN-202), as after any float.
+                let rounding = Rounding::from_method(&member.norm)
+                    .filter(|_| !crate::floats::written_float(&e));
+                if let (
+                    Some(rounding),
+                    true,
+                    ExprKind::Binary {
+                        op: BinOp::Div(Rounding::Exact),
+                        ..
+                    },
+                ) = (rounding, args.is_empty(), &e.kind)
+                {
+                    if Rounding::renamed(&member.norm).is_some() {
+                        self.diags.push(renamed_rounding(&member));
+                    }
+                    let ExprKind::Binary { op, .. } = &mut e.kind else {
+                        unreachable!("matched above")
+                    };
+                    *op = BinOp::Div(rounding);
+                    e.id = crate::ast::NodeId::NONE;
+                    e.span = span;
+                    return Ok(e);
+                }
+                e = Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::MethodCall {
+                        receiver: Box::new(e),
+                        method: member,
+                        args,
+                    },
+                    span,
+                };
+                return Ok(e);
+            }
+            (_, false) => {
+                let span = e.span.to(member.span);
+                e = Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::Field {
+                        base: Box::new(e),
+                        field: member,
+                    },
+                    span,
+                };
+                return Ok(e);
+            }
+        };
+        if used {
+            self.bump();
+            self.expect(Tok::RParen, "`)`")?;
+        }
+        let span = e.span.to(self.prev_span());
+        e = Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Length {
+                base: Box::new(e),
+                used,
+            },
+            span,
+        };
         Ok(e)
     }
 
@@ -3509,80 +3517,8 @@ impl<'a> Parser<'a> {
                     span: start,
                 })
             }
-            Tok::Keyword(Kw::First) => {
-                self.bump();
-                match self.last_of.last() {
-                    Some(Some(_)) => Ok(Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::First,
-                        span: start,
-                    }),
-                    Some(None) => {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "L0826",
-                                start,
-                                "`first` is a position, so it can't be a view's length",
-                            )
-                            .with_help(
-                                "use it in the view's start; the length is a count: `x[first + at__count_i for WIDTH__COUNT_I]`",
-                            ),
-                        );
-                        Err(())
-                    }
-                    None => {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "L0826",
-                                start,
-                                "`first` is used only inside an index or a view's start",
-                            )
-                            .with_help(
-                                "write it in the brackets of the array it belongs to, `x[first]` or `x[first + i]`; a collection's first item is `q.first()`",
-                            ),
-                        );
-                        Err(())
-                    }
-                }
-            }
-            Tok::Keyword(Kw::Last) => {
-                self.bump();
-                match self.last_of.last() {
-                    Some(Some(length)) => Ok(Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Last {
-                            length: Box::new(length.clone()),
-                        },
-                        span: start,
-                    }),
-                    Some(None) => {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "L0826",
-                                start,
-                                "`last` is a position, so it can't be a view's length",
-                            )
-                            .with_help(
-                                "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[first + i for all]`",
-                            ),
-                        );
-                        Err(())
-                    }
-                    None => {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "L0826",
-                                start,
-                                "`last` is used only inside an index or a view's start",
-                            )
-                            .with_help(
-                                "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.length - 1`",
-                            ),
-                        );
-                        Err(())
-                    }
-                }
-            }
+            Tok::Keyword(Kw::First) => self.first_position(start),
+            Tok::Keyword(Kw::Last) => self.last_position(start),
             Tok::Keyword(Kw::True) | Tok::Keyword(Kw::False) => {
                 let value = self.at_kw(Kw::True);
                 self.bump();
@@ -3608,186 +3544,283 @@ impl<'a> Parser<'a> {
                     span: start,
                 })
             }
-            Tok::Float(mut s) => {
-                self.bump();
-                if crate::floats::literal(&s).is_none() {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "L0106",
-                            start,
-                            "this float literal has no binary64 value: it is too large, or so near zero that it would become 0",
-                        )
-                        .with_help("a float is at most about 1.8 * 10^308 in size, and the smallest that isn't zero is about 4.9 * 10^-324"),
-                    );
-                    s = "0.0".to_string();
-                }
-                Ok(Expr {
-                    id: crate::ast::NodeId::NONE,
-                    kind: ExprKind::Float(s),
-                    span: start,
-                })
-            }
-            Tok::Str(_) | Tok::Holes(_) => {
-                let (literal, span) = self.joined_literal();
-                let start = span;
-                let pieces = match literal {
-                    Tok::Str(s) => {
-                        return Ok(Expr {
-                            id: crate::ast::NodeId::NONE,
-                            kind: ExprKind::Str(s),
-                            span,
-                        })
-                    }
-                    Tok::Holes(pieces) => pieces,
-                    _ => unreachable!("a text literal"),
-                };
-                // Each hole is a name, or a field path over one (LN-253).
-                let parts = pieces
-                    .into_iter()
-                    .map(|piece| match piece {
-                        LexPart::Text(t) => HolePart::Text(t),
-                        LexPart::Hole(segments) => {
-                            let mut value: Option<Expr> = None;
-                            for (text, mut span) in segments {
-                                span.file = start.file;
-                                let name = Name {
-                                    id: crate::ast::NodeId::NONE,
-                                    norm: text.to_ascii_lowercase(),
-                                    text,
-                                    span,
-                                };
-                                value = Some(match value {
-                                    None => Expr {
-                                        id: crate::ast::NodeId::NONE,
-                                        kind: ExprKind::Name(name),
-                                        span,
-                                    },
-                                    Some(base) => Expr {
-                                        id: crate::ast::NodeId::NONE,
-                                        span: base.span.to(span),
-                                        kind: ExprKind::Field {
-                                            base: Box::new(base),
-                                            field: name,
-                                        },
-                                    },
-                                });
-                            }
-                            HolePart::Value(value.expect("a hole has a name"))
-                        }
-                    })
-                    .collect();
-                Ok(Expr {
-                    id: crate::ast::NodeId::NONE,
-                    kind: ExprKind::Holes { parts, cap: None },
-                    span: start,
-                })
-            }
+            Tok::Float(s) => self.float_literal(start, s),
+            Tok::Str(_) | Tok::Holes(_) => self.text_literal(),
             Tok::LParen => {
                 self.bump();
-                let inner = self.inner_expr()?;
+                let mut inner = self.inner_expr()?;
                 let end = self.expect(Tok::RParen, "`)`")?;
                 Ok(Expr {
                     id: crate::ast::NodeId::NONE,
-                    kind: inner.kind,
+                    kind: std::mem::replace(&mut inner.kind, ExprKind::Null),
                     span: start.to(end),
                 })
             }
-            Tok::Ident(_) => {
-                let name = self.name("a name")?;
-                if *self.peek() == Tok::LBrace && !self.no_record {
-                    return self.record_literal(name);
-                }
-                if self.eat(&Tok::LParen) {
-                    let args = self.call_args()?;
-                    let end = self.prev_span();
-                    return Ok(Expr {
-                        id: crate::ast::NodeId::NONE,
-                        kind: ExprKind::Call { callee: name, args },
-                        span: start.to(end),
-                    });
-                }
-                if self.at_named_bracket() {
-                    let base = Expr {
-                        id: crate::ast::NodeId::NONE,
-                        span: name.span,
-                        kind: ExprKind::Name(name),
-                    };
-                    return self.named_bracket(base);
-                }
-                if *self.peek() == Tok::LBracket {
-                    let mut indices: Vec<Expr> = Vec::new();
-                    let mut view = None;
-                    while *self.peek() == Tok::LBracket {
-                        let of = if indices.is_empty() {
-                            Expr {
-                                id: crate::ast::NodeId::NONE,
-                                span: name.span,
-                                kind: ExprKind::Name(name.clone()),
-                            }
-                        } else {
-                            Expr {
-                                id: crate::ast::NodeId::NONE,
-                                span: start.to(self.prev_span()),
-                                kind: ExprKind::Index {
-                                    base: name.clone(),
-                                    indices: indices.clone(),
-                                },
-                            }
-                        };
-                        let (index, tail) = self.bracket(of)?;
-                        if tail.is_some() {
-                            let rows = indices.clone();
-                            let array = name.clone();
-                            let rest = self.view_rest(&|ix| {
-                                let mut all = rows.clone();
-                                all.extend(ix);
-                                Expr {
-                                    id: crate::ast::NodeId::NONE,
-                                    span: array.span,
-                                    kind: ExprKind::Index {
-                                        base: array.clone(),
-                                        indices: all,
-                                    },
-                                }
-                            })?;
-                            view = Some((index, tail, rest));
-                            break;
-                        }
-                        indices.push(index);
-                    }
-                    let end = self.prev_span();
-                    let base = if indices.is_empty() {
-                        Expr {
-                            id: crate::ast::NodeId::NONE,
-                            span: name.span,
-                            kind: ExprKind::Name(name),
-                        }
-                    } else {
-                        Expr {
-                            id: crate::ast::NodeId::NONE,
-                            kind: ExprKind::Index {
-                                base: name,
-                                indices,
-                            },
-                            span: start.to(end),
-                        }
-                    };
-                    return Ok(match view {
-                        Some((first, tail, rest)) => self.make_view(base, first, tail, rest),
-                        None => base,
-                    });
-                }
-                Ok(Expr {
-                    id: crate::ast::NodeId::NONE,
-                    span: name.span,
-                    kind: ExprKind::Name(name),
-                })
-            }
+            Tok::Ident(_) => self.identifier(start),
             _ => {
                 self.error_expected("an expression");
                 Err(())
             }
         }
+    }
+
+    /// (Split out of `primary_base`, so a nested expression costs the
+    /// recursion a small frame in a debug build.)
+    #[inline(never)]
+    fn first_position(&mut self, start: Span) -> PResult<Expr> {
+        self.bump();
+        match self.last_of.last() {
+            Some(Some(_)) => Ok(Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::First,
+                span: start,
+            }),
+            Some(None) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0826",
+                        start,
+                        "`first` is a position, so it can't be a view's length",
+                    )
+                    .with_help(
+                        "use it in the view's start; the length is a count: `x[first + at__count_i for WIDTH__COUNT_I]`",
+                    ),
+                );
+                Err(())
+            }
+            None => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0826",
+                        start,
+                        "`first` is used only inside an index or a view's start",
+                    )
+                    .with_help(
+                        "write it in the brackets of the array it belongs to, `x[first]` or `x[first + i]`; a collection's first item is `q.first()`",
+                    ),
+                );
+                Err(())
+            }
+        }
+    }
+
+    /// (Split out of `primary_base`, so a nested expression costs the
+    /// recursion a small frame in a debug build.)
+    #[inline(never)]
+    fn last_position(&mut self, start: Span) -> PResult<Expr> {
+        self.bump();
+        match self.last_of.last() {
+            Some(Some(length)) => Ok(Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::Last {
+                    length: Box::new(length.clone()),
+                },
+                span: start,
+            }),
+            Some(None) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0826",
+                        start,
+                        "`last` is a position, so it can't be a view's length",
+                    )
+                    .with_help(
+                        "use it in the view's start, `x[last - 3 for 4]`, or run to the end with `x[first + i for all]`",
+                    ),
+                );
+                Err(())
+            }
+            None => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0826",
+                        start,
+                        "`last` is used only inside an index or a view's start",
+                    )
+                    .with_help(
+                        "write it in the brackets of the array it belongs to, `x[last]` or `x[last - 1]`; elsewhere, the last position is `x.length - 1`",
+                    ),
+                );
+                Err(())
+            }
+        }
+    }
+
+    /// (Split out of `primary_base`, so a nested expression costs the
+    /// recursion a small frame in a debug build.)
+    #[inline(never)]
+    fn float_literal(&mut self, start: Span, mut s: String) -> PResult<Expr> {
+        self.bump();
+        if crate::floats::literal(&s).is_none() {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0106",
+                    start,
+                    "this float literal has no binary64 value: it is too large, or so near zero that it would become 0",
+                )
+                .with_help("a float is at most about 1.8 * 10^308 in size, and the smallest that isn't zero is about 4.9 * 10^-324"),
+            );
+            s = "0.0".to_string();
+        }
+        Ok(Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Float(s),
+            span: start,
+        })
+    }
+
+    /// (Split out of `primary_base`, so a nested expression costs the
+    /// recursion a small frame in a debug build.)
+    #[inline(never)]
+    fn text_literal(&mut self) -> PResult<Expr> {
+        let (literal, span) = self.joined_literal();
+        let start = span;
+        let pieces = match literal {
+            Tok::Str(s) => {
+                return Ok(Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::Str(s),
+                    span,
+                })
+            }
+            Tok::Holes(pieces) => pieces,
+            _ => unreachable!("a text literal"),
+        };
+        // Each hole is a name, or a field path over one (LN-253).
+        let parts = pieces
+            .into_iter()
+            .map(|piece| match piece {
+                LexPart::Text(t) => HolePart::Text(t),
+                LexPart::Hole(segments) => {
+                    let mut value: Option<Expr> = None;
+                    for (text, mut span) in segments {
+                        span.file = start.file;
+                        let name = Name {
+                            id: crate::ast::NodeId::NONE,
+                            norm: text.to_ascii_lowercase(),
+                            text,
+                            span,
+                        };
+                        value = Some(match value {
+                            None => Expr {
+                                id: crate::ast::NodeId::NONE,
+                                kind: ExprKind::Name(name),
+                                span,
+                            },
+                            Some(base) => Expr {
+                                id: crate::ast::NodeId::NONE,
+                                span: base.span.to(span),
+                                kind: ExprKind::Field {
+                                    base: Box::new(base),
+                                    field: name,
+                                },
+                            },
+                        });
+                    }
+                    HolePart::Value(value.expect("a hole has a name"))
+                }
+            })
+            .collect();
+        Ok(Expr {
+            id: crate::ast::NodeId::NONE,
+            kind: ExprKind::Holes { parts, cap: None },
+            span: start,
+        })
+    }
+
+    /// (Split out of `primary_base`, so a nested expression costs the
+    /// recursion a small frame in a debug build.)
+    #[inline(never)]
+    fn identifier(&mut self, start: Span) -> PResult<Expr> {
+        let name = self.name("a name")?;
+        if *self.peek() == Tok::LBrace && !self.no_record {
+            return self.record_literal(name);
+        }
+        if self.eat(&Tok::LParen) {
+            let args = self.call_args()?;
+            let end = self.prev_span();
+            return Ok(Expr {
+                id: crate::ast::NodeId::NONE,
+                kind: ExprKind::Call { callee: name, args },
+                span: start.to(end),
+            });
+        }
+        if self.at_named_bracket() {
+            let base = Expr {
+                id: crate::ast::NodeId::NONE,
+                span: name.span,
+                kind: ExprKind::Name(name),
+            };
+            return self.named_bracket(base);
+        }
+        if *self.peek() == Tok::LBracket {
+            let mut indices: Vec<Expr> = Vec::new();
+            let mut view = None;
+            while *self.peek() == Tok::LBracket {
+                let of = if indices.is_empty() {
+                    Expr {
+                        id: crate::ast::NodeId::NONE,
+                        span: name.span,
+                        kind: ExprKind::Name(name.clone()),
+                    }
+                } else {
+                    Expr {
+                        id: crate::ast::NodeId::NONE,
+                        span: start.to(self.prev_span()),
+                        kind: ExprKind::Index {
+                            base: name.clone(),
+                            indices: indices.clone(),
+                        },
+                    }
+                };
+                let (index, tail) = self.bracket(of)?;
+                if tail.is_some() {
+                    let rows = indices.clone();
+                    let array = name.clone();
+                    let rest = self.view_rest(&|ix| {
+                        let mut all = rows.clone();
+                        all.extend(ix);
+                        Expr {
+                            id: crate::ast::NodeId::NONE,
+                            span: array.span,
+                            kind: ExprKind::Index {
+                                base: array.clone(),
+                                indices: all,
+                            },
+                        }
+                    })?;
+                    view = Some((index, tail, rest));
+                    break;
+                }
+                indices.push(index);
+            }
+            let end = self.prev_span();
+            let base = if indices.is_empty() {
+                Expr {
+                    id: crate::ast::NodeId::NONE,
+                    span: name.span,
+                    kind: ExprKind::Name(name),
+                }
+            } else {
+                Expr {
+                    id: crate::ast::NodeId::NONE,
+                    kind: ExprKind::Index {
+                        base: name,
+                        indices,
+                    },
+                    span: start.to(end),
+                }
+            };
+            return Ok(match view {
+                Some((first, tail, rest)) => self.make_view(base, first, tail, rest),
+                None => base,
+            });
+        }
+        Ok(Expr {
+            id: crate::ast::NodeId::NONE,
+            span: name.span,
+            kind: ExprKind::Name(name),
+        })
     }
 
     #[allow(dead_code)]

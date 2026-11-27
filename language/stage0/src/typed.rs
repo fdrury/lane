@@ -403,9 +403,24 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
         | ExprKind::DimLength { base, .. }
         | ExprKind::Transposed { base, .. } => number_expr(base, next),
         ExprKind::Unary { operand, .. } => number_expr(operand, next),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            number_expr(lhs, next);
-            number_expr(rhs, next);
+        // A chain's nodes are numbered down its left side in a loop, then
+        // its operands in order (LN-758): the order the recursion had.
+        ExprKind::Binary { .. } => {
+            let mut rights: Vec<&mut Expr> = Vec::new();
+            let mut cur: &mut Expr = e;
+            while let ExprKind::Binary { lhs, rhs, .. } = &mut cur.kind {
+                rights.push(rhs);
+                cur = lhs;
+                if !matches!(cur.kind, ExprKind::Binary { .. }) {
+                    number_expr(cur, next);
+                    break;
+                }
+                cur.id = NodeId(*next);
+                *next += 1;
+            }
+            for r in rights.into_iter().rev() {
+                number_expr(r, next);
+            }
         }
         ExprKind::Field { base, field } => {
             number_expr(base, next);
@@ -490,9 +505,15 @@ pub fn each_expr(program: &Program, f: &mut dyn FnMut(&Expr)) {
             | ExprKind::Last { length: base }
             | ExprKind::Convert { value: base, .. }
             | ExprKind::RangeCheck { value: base, .. } => expr(base, f),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                expr(lhs, f);
-                expr(rhs, f);
+            ExprKind::Binary { .. } => {
+                // The nodes of a chain, then its operands (LN-758).
+                let (_, nodes) = e.chain();
+                for n in nodes.iter().rev().skip(1) {
+                    f(n);
+                }
+                for o in e.operands() {
+                    expr(o, f);
+                }
             }
             ExprKind::Element { base, indices } => {
                 expr(base, f);
@@ -1285,6 +1306,17 @@ impl<'p> Typer<'p> {
 
     /// The type of `e`, recorded, after typing what is inside it.
     fn expr(&mut self, e: &'p Expr) -> Type {
+        // A chain (`a + b + c`) is a tree as deep as it is long: it is typed
+        // from its left end in a loop (LN-758).
+        if let ExprKind::Binary { .. } = &e.kind {
+            let (base, nodes) = e.chain();
+            let mut ty = self.expr(base);
+            for n in nodes {
+                let t = self.binary(n, ty);
+                ty = self.set_ty(n, t);
+            }
+            return ty;
+        }
         let ty = self.expr_kind(e);
         self.set_ty(e, ty)
     }
@@ -1295,6 +1327,44 @@ impl<'p> Typer<'p> {
             _ => None,
         };
         t.operand(literal)
+    }
+
+    /// A binary operator whose left side has the type `l`.
+    fn binary(&mut self, e: &'p Expr, l: Type) -> Type {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return Type::Unknown;
+        };
+        let r = self.expr(rhs);
+        // On arrays, element by element, with a single value beside
+        // every element (LN-590, LN-591).
+        let (le, re) = (elements(&l), elements(&r));
+        if crate::arrays::elementwise(*op) && (le.is_some() || re.is_some()) {
+            let side = |e: &Expr, t: &Type, el: &Option<(Type, Vec<Dim>)>| match el {
+                Some((elem, _)) => elem.operand(None),
+                None => self.operand(e, t),
+            };
+            let (lo, ro) = (side(lhs, &l, &le), side(rhs, &r, &re));
+            let dims = le.or(re).map(|(_, d)| d).unwrap_or_default();
+            let rule = if matches!(op, BinOp::And | BinOp::Or) {
+                types::logic(*op, lo, ro)
+            } else {
+                types::binary(*op, lo, ro)
+            };
+            return match rule {
+                Ok(o) => o.ty().array(dims),
+                Err(_) => Type::Unknown,
+            };
+        }
+        let (lo, ro) = (self.operand(lhs, &l), self.operand(rhs, &r));
+        let rule = if matches!(op, BinOp::And | BinOp::Or) {
+            types::logic(*op, lo, ro)
+        } else {
+            types::binary(*op, lo, ro)
+        };
+        match rule {
+            Ok(o) => o.ty(),
+            Err(_) => Type::Unknown,
+        }
     }
 
     fn expr_kind(&mut self, e: &'p Expr) -> Type {
@@ -1379,40 +1449,8 @@ impl<'p> Typer<'p> {
                     Err(_) => Type::Unknown,
                 }
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                let l = self.expr(lhs);
-                let r = self.expr(rhs);
-                // On arrays, element by element, with a single value beside
-                // every element (LN-590, LN-591).
-                let (le, re) = (elements(&l), elements(&r));
-                if crate::arrays::elementwise(*op) && (le.is_some() || re.is_some()) {
-                    let side = |e: &Expr, t: &Type, el: &Option<(Type, Vec<Dim>)>| match el {
-                        Some((elem, _)) => elem.operand(None),
-                        None => self.operand(e, t),
-                    };
-                    let (lo, ro) = (side(lhs, &l, &le), side(rhs, &r, &re));
-                    let dims = le.or(re).map(|(_, d)| d).unwrap_or_default();
-                    let rule = if matches!(op, BinOp::And | BinOp::Or) {
-                        types::logic(*op, lo, ro)
-                    } else {
-                        types::binary(*op, lo, ro)
-                    };
-                    return match rule {
-                        Ok(o) => o.ty().array(dims),
-                        Err(_) => Type::Unknown,
-                    };
-                }
-                let (lo, ro) = (self.operand(lhs, &l), self.operand(rhs, &r));
-                let rule = if matches!(op, BinOp::And | BinOp::Or) {
-                    types::logic(*op, lo, ro)
-                } else {
-                    types::binary(*op, lo, ro)
-                };
-                match rule {
-                    Ok(o) => o.ty(),
-                    Err(_) => Type::Unknown,
-                }
-            }
+            // A chain is typed from its left end in a loop (`expr`).
+            ExprKind::Binary { .. } => Type::Unknown,
             ExprKind::Field { base, field } => {
                 let b = self.expr(base);
                 let Type::Record(r) = b.present() else {

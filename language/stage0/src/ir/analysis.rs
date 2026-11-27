@@ -83,7 +83,7 @@ pub(super) fn mentions(e: &Expr, norm: &str) -> bool {
         ExprKind::IsNull { value, .. }
         | ExprKind::Convert { value, .. }
         | ExprKind::RangeCheck { value, .. } => mentions(value, norm),
-        ExprKind::Binary { lhs, rhs, .. } => mentions(lhs, norm) || mentions(rhs, norm),
+        ExprKind::Binary { .. } => e.operands().into_iter().any(|o| mentions(o, norm)),
         ExprKind::RecordLit { fields, .. } => fields.iter().any(|f| init(&f.init)),
         ExprKind::View {
             base,
@@ -130,9 +130,7 @@ pub(super) fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         | ExprKind::Field { base, .. }
         | ExprKind::Last { length: base } => expr_uses_restarts(base, ctx),
         ExprKind::Unary { operand, .. } => expr_uses_restarts(operand, ctx),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            expr_uses_restarts(lhs, ctx) || expr_uses_restarts(rhs, ctx)
-        }
+        ExprKind::Binary { .. } => e.operands().into_iter().any(|o| expr_uses_restarts(o, ctx)),
         ExprKind::Element { base, indices } => expr_uses_restarts(base, ctx) || any(indices),
         ExprKind::MethodCall { receiver, args, .. } => {
             expr_uses_restarts(receiver, ctx) || any(args)

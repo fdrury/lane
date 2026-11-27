@@ -85,6 +85,53 @@ fn deep_nesting_is_one_diagnostic_not_a_crash() {
     });
 }
 
+/// A chain of one operator costs the compiler no stack (LN-758): every pass
+/// reads it in a loop. 9,000 operators, each of the chaining operators, are
+/// checked and run on a 4 MiB stack; a pass that recursed once per operator
+/// needed 2.5 KiB a level in a release build and 13.6 KiB in a debug build,
+/// far more, and would overflow it (which ends the test run).
+#[test]
+fn a_chain_costs_the_passes_no_stack() {
+    const TERMS: usize = 9_000;
+    let ran = std::thread::Builder::new()
+        .stack_size(4 * 1024 * 1024)
+        .spawn(|| {
+            let chain = |term: &str, op: &str| vec![term; TERMS].join(&format!(" {op} "));
+            let numbers = |op: &str| {
+                format!(
+                    "procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {};\n    write_output(y__count_i);\n    return;\n}}\n",
+                    chain("x__count_i", op)
+                )
+            };
+            let flags = |op: &str| {
+                format!(
+                    "procedure main(void) {{\n    variable f__flag := true;\n    variable g__flag := {};\n    start context_a if {} {{\n        write_output(\"yes\");\n        leave context_a;\n    }} end context_a\n    return;\n}}\n",
+                    chain("f__flag", op),
+                    chain("f__flag", op)
+                )
+            };
+            let mut ran = Vec::new();
+            for (src, want) in [
+                (numbers("+"), "9000"),
+                (numbers("*"), "1"),
+                (flags("and"), "yes"),
+                (flags("or"), "yes"),
+            ] {
+                let mut out = Vec::new();
+                let result = crate::run_source(&src, "main", ".".into(), &mut out);
+                assert!(result.is_ok(), "{result:?}");
+                ran.push((String::from_utf8(out).unwrap(), want));
+            }
+            ran
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    for (got, want) in ran {
+        assert_eq!(got, want);
+    }
+}
+
 #[test]
 fn nesting_within_the_limit_runs_on_both_engines() {
     let out = on_compiler_stack(|| {

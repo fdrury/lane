@@ -138,19 +138,23 @@ impl Checker {
 
     /// The lengths of the array `e`, when all are known when compiling.
     pub(super) fn const_shape(&self, e: &Expr) -> Option<Vec<usize>> {
-        match &e.kind {
-            ExprKind::Binary { lhs, rhs, .. } => {
-                if self.array_rank_of(lhs).is_some() {
-                    self.const_shape(lhs)
-                } else {
-                    self.const_shape(rhs)
+        // Down to the array it is the shape of, in a loop (LN-758).
+        let mut e = e;
+        loop {
+            e = match &e.kind {
+                ExprKind::Binary { lhs, rhs, .. } => {
+                    if self.array_rank_of(lhs).is_some() {
+                        lhs
+                    } else {
+                        rhs
+                    }
                 }
-            }
-            ExprKind::Unary { operand, .. } => self.const_shape(operand),
-            ExprKind::MethodCall { receiver, .. } => self.const_shape(receiver),
-            ExprKind::Transposed { base, .. } => self.const_shape(base),
-            ExprKind::View { .. } => self.view_sizes(e),
-            _ => self.target_sizes(e).map(|(s, _)| s),
+                ExprKind::Unary { operand, .. } => operand,
+                ExprKind::MethodCall { receiver, .. } => receiver,
+                ExprKind::Transposed { base, .. } => base,
+                ExprKind::View { .. } => return self.view_sizes(e),
+                _ => return self.target_sizes(e).map(|(s, _)| s),
+            };
         }
     }
 
@@ -186,29 +190,56 @@ impl Checker {
             );
         }
         match &e.kind {
-            ExprKind::Binary { op, lhs, rhs } => {
-                if *op == BinOp::Div(Rounding::Exact) {
-                    self.division(e);
-                }
-                self.array_operand(lhs);
-                self.array_operand(rhs);
-                if let (Some(a), Some(b)) = (self.array_rank_of(lhs), self.array_rank_of(rhs)) {
-                    if a != b {
-                        self.err_help(
-                            "L0922",
-                            e.span,
-                            format!(
-                                "the arrays of `{}` have different shapes: {a} and {b} dimension(s)",
-                                op.symbol()
-                            ),
-                            "an operator works on arrays of one shape, element by element, or on an array and a single value; nothing else is spread (LN-591)",
-                        );
+            // A chain of array operations is read from its left end, in a
+            // loop (LN-758): the operators below are each an array
+            // operation where they stand.
+            ExprKind::Binary { op, .. } => {
+                let mut nodes = vec![e];
+                let mut cur = e;
+                while let ExprKind::Binary { lhs, .. } = &cur.kind {
+                    let same = matches!(&lhs.kind, ExprKind::Binary { op: o, .. } if o == op);
+                    if !same || self.array_op_rank(lhs).is_none() {
+                        break;
                     }
+                    nodes.push(lhs);
+                    cur = lhs;
+                }
+                let bottom = nodes.len() - 1;
+                for (at, n) in nodes.into_iter().enumerate().rev() {
+                    self.array_node(n, at != bottom);
                 }
             }
             ExprKind::Unary { operand, .. } => self.array_operand(operand),
             ExprKind::MethodCall { receiver, args, .. } => self.each(e, receiver, args),
             _ => {}
+        }
+    }
+
+    /// An array operator. `lhs_done`: its left side is the operation below
+    /// it in a chain, already checked.
+    fn array_node(&mut self, e: &Expr, lhs_done: bool) {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return;
+        };
+        if *op == BinOp::Div(Rounding::Exact) {
+            self.division(e);
+        }
+        if !lhs_done {
+            self.array_operand(lhs);
+        }
+        self.array_operand(rhs);
+        if let (Some(a), Some(b)) = (self.array_rank_of(lhs), self.array_rank_of(rhs)) {
+            if a != b {
+                self.err_help(
+                    "L0922",
+                    e.span,
+                    format!(
+                        "the arrays of `{}` have different shapes: {a} and {b} dimension(s)",
+                        op.symbol()
+                    ),
+                    "an operator works on arrays of one shape, element by element, or on an array and a single value; nothing else is spread (LN-591)",
+                );
+            }
         }
     }
 
@@ -660,9 +691,25 @@ impl Checker {
         singles: &mut Vec<&'e Expr>,
     ) {
         match &e.kind {
-            ExprKind::Binary { lhs, rhs, .. } if self.array_op_rank(e).is_some() => {
-                self.split_sources(lhs, sources, singles);
-                self.split_sources(rhs, sources, singles);
+            // Down a chain's left side while it is an array operation, then
+            // the operands in order, in loops (LN-758).
+            ExprKind::Binary { .. } if self.array_op_rank(e).is_some() => {
+                let mut rights = Vec::new();
+                let mut cur = e;
+                while let ExprKind::Binary { lhs, rhs, .. } = &cur.kind {
+                    rights.push(&**rhs);
+                    if matches!(lhs.kind, ExprKind::Binary { .. })
+                        && self.array_op_rank(lhs).is_some()
+                    {
+                        cur = lhs;
+                    } else {
+                        self.split_sources(lhs, sources, singles);
+                        break;
+                    }
+                }
+                for r in rights.into_iter().rev() {
+                    self.split_sources(r, sources, singles);
+                }
             }
             ExprKind::Unary { operand, .. } if self.array_op_rank(e).is_some() => {
                 self.split_sources(operand, sources, singles)
@@ -834,7 +881,7 @@ fn reads_elements(e: &Expr, root: &str) -> bool {
         | ExprKind::IsNull { value, .. } => r(value),
         ExprKind::Transposed { base, .. } | ExprKind::Field { base, .. } => r(base),
         ExprKind::Unary { operand, .. } => r(operand),
-        ExprKind::Binary { lhs, rhs, .. } => r(lhs) || r(rhs),
+        ExprKind::Binary { .. } => e.operands().into_iter().any(r),
         ExprKind::Element { base, indices } => r(base) || indices.iter().any(r),
         ExprKind::Call { args, .. } => args.iter().any(r),
         ExprKind::MethodCall { receiver, args, .. } => r(receiver) || args.iter().any(r),

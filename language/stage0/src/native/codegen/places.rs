@@ -469,22 +469,33 @@ impl<'p> Cg<'p> {
                 let v = -self.fold(self.arg(x, 0))?;
                 fits(v).then_some(v)
             }
+            // A chain from its left end, in a loop (LN-758).
             Op::Binary(op) => {
                 use BinOp::*;
                 if !matches!(op, Add | Sub | Mul | Div(_) | Rem | Mod) {
                     return None;
                 }
-                let (l, r) = (self.fold(self.arg(x, 0))?, self.fold(self.arg(x, 1))?);
-                if !fits(l) || !fits(r) {
-                    return None;
+                let mut nodes = vec![x];
+                let mut base = self.arg(x, 0);
+                while matches!(self.op(base), Op::Binary(o) if *o == op) {
+                    nodes.push(base);
+                    base = self.arg(base, 0);
                 }
-                if matches!(op, Div(_) | Rem | Mod) && r == 0 {
-                    return None;
+                let mut l = self.fold(base)?;
+                for n in nodes.into_iter().rev() {
+                    let r = self.fold(self.arg(n, 1))?;
+                    if !fits(l) || !fits(r) {
+                        return None;
+                    }
+                    if matches!(op, Div(_) | Rem | Mod) && r == 0 {
+                        return None;
+                    }
+                    l = match crate::semantics::binary(op, l as i64, r as i64)? {
+                        Ok(v) => i128::from(v),
+                        Err(_) => return None,
+                    };
                 }
-                match crate::semantics::binary(op, l as i64, r as i64)? {
-                    Ok(v) => Some(i128::from(v)),
-                    Err(_) => None,
-                }
+                Some(l)
             }
             _ => None,
         }

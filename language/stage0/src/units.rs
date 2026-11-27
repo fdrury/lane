@@ -616,9 +616,19 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::IsNull { value: base, .. }
         | ExprKind::Convert { value: base, .. }
         | ExprKind::RangeCheck { value: base, .. } => apply_expr(base, at),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            apply_expr(lhs, at);
-            apply_expr(rhs, at);
+        // A chain from its left end in a loop (LN-758), each node wrapped
+        // as it is done.
+        ExprKind::Binary { .. } => {
+            e.chain_mut(|n, is_base| {
+                if is_base {
+                    return apply_expr(n, at);
+                }
+                if let ExprKind::Binary { rhs, .. } = &mut n.kind {
+                    apply_expr(rhs, at);
+                }
+                wrap_conversion(n, at);
+            });
+            return;
         }
         ExprKind::RecordLit { fields, .. } => {
             fields.iter_mut().for_each(|f| apply_init(&mut f.init, at))
@@ -642,9 +652,14 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
             }
         }
     }
+    wrap_conversion(e, at);
+}
+
+/// `e` wrapped in the conversion `check` found it needs, if any.
+fn wrap_conversion(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
     if let Some(c) = at.get(&(e as *const Expr as usize)) {
         let span = e.span;
-        let value = std::mem::replace(
+        let mut value = std::mem::replace(
             e,
             Expr {
                 id: crate::ast::NodeId::NONE,
@@ -653,7 +668,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
             },
         );
         // `x.round_toward_negative()` becomes the conversion of `x`.
-        let value = match value.kind {
+        let value = match std::mem::replace(&mut value.kind, ExprKind::Null) {
             ExprKind::MethodCall { receiver, .. } if c.rounding != Rounding::Exact => *receiver,
             kind => Expr {
                 id: crate::ast::NodeId::NONE,
@@ -2534,7 +2549,17 @@ impl UnitChecker {
                 self.expr(operand);
                 U::Skip
             }
-            ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e),
+            // A chain is read from its left end in a loop (LN-758).
+            ExprKind::Binary { .. } => {
+                let (base, nodes) = e.chain();
+                let mut u = self.expr(base);
+                for n in nodes {
+                    if let ExprKind::Binary { op, lhs, rhs } = &n.kind {
+                        u = self.binary(*op, lhs, rhs, n, u);
+                    }
+                }
+                u
+            }
             // Already converted (`apply` ran): the value's own unit, so
             // `lane units` finds the conversion again.
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
@@ -2593,8 +2618,8 @@ impl UnitChecker {
     /// Whether `e` is an array, or an operation on arrays (LN-590).
     fn array_like(&self, e: &Expr) -> bool {
         match &e.kind {
-            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
-                self.array_like(lhs) || self.array_like(rhs)
+            ExprKind::Binary { op, .. } if crate::arrays::elementwise(*op) => {
+                e.operands().into_iter().any(|o| self.array_like(o))
             }
             ExprKind::Unary { operand, .. } => self.array_like(operand),
             ExprKind::MethodCall {
@@ -2688,9 +2713,8 @@ impl UnitChecker {
         }
     }
 
-    fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, whole: &Expr) -> U {
+    fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, whole: &Expr, l: U) -> U {
         let span = whole.span;
-        let l = self.expr(lhs);
         let r = self.expr(rhs);
         let what = format!("`{}`", op.symbol());
         // A reading only moves by differences and compares (R101).
@@ -3211,6 +3235,19 @@ pub fn show(e: &Expr) -> String {
             .map(|i| format!("[{}]", show(i)))
             .collect::<String>()
     };
+    // A chain of one operator (`a + b + c`) is written in a loop (LN-758).
+    if let ExprKind::Binary { op, .. } = &e.kind {
+        let (base, nodes) = e.chain();
+        if op.is_associative() && nodes.len() > 1 {
+            let mut out = operand(base, Some(*op));
+            for n in nodes {
+                if let ExprKind::Binary { rhs, .. } = &n.kind {
+                    out.push_str(&format!(" {} {}", op.symbol(), operand(rhs, None)));
+                }
+            }
+            return out;
+        }
+    }
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
         ExprKind::Float(s) => format!("{}f", crate::lexer::show_int(s)),

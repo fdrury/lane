@@ -395,11 +395,15 @@ impl Resolver {
             ExprKind::Call { callee, .. } => self.result_of(&callee.norm),
             // An array operation has its arrays' shape (LN-590); `.each`
             // its array's (LN-599).
-            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
-                match self.shape_of(lhs) {
-                    Shape::Plain(0) => self.shape_of(rhs),
-                    s => s,
+            ExprKind::Binary { op, .. } if crate::arrays::elementwise(*op) => {
+                let (base, nodes) = e.chain();
+                let mut shape = self.shape_of(base);
+                for n in nodes {
+                    if let (Shape::Plain(0), ExprKind::Binary { rhs, .. }) = (&shape, &n.kind) {
+                        shape = self.shape_of(rhs);
+                    }
                 }
+                shape
             }
             ExprKind::Unary { operand, .. } => self.shape_of(operand),
             ExprKind::MethodCall {
@@ -830,8 +834,13 @@ impl Resolver {
                 }
             }
             ExprKind::Unary { operand, .. } => self.expr(operand),
-            ExprKind::Binary { op, lhs, rhs } => {
-                self.expr(lhs);
+            ExprKind::Binary { .. } => e.chain_mut(|n, is_base| {
+                if is_base {
+                    return self.expr(n);
+                }
+                let ExprKind::Binary { op, lhs, rhs } = &mut n.kind else {
+                    return;
+                };
                 self.expr(rhs);
                 // The arrays of an operator name the same dimensions, in
                 // the same order (LN-590).
@@ -846,7 +855,7 @@ impl Resolver {
                         }
                     }
                 }
-            }
+            }),
             ExprKind::IsNull { value, .. } => self.expr(value),
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)

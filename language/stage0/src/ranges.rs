@@ -362,23 +362,37 @@ fn fold(e: &Expr, consts: &dyn Fn(&Name) -> Option<i128>) -> Option<i128> {
             op: UnOp::Neg,
             operand,
         } => fold(operand, consts).map(|v| -v),
-        ExprKind::Binary { op, lhs, rhs } => {
-            let (a, b) = (fold(lhs, consts)?, fold(rhs, consts)?);
-            match op {
-                BinOp::Add => a.checked_add(b),
-                BinOp::Sub => a.checked_sub(b),
-                BinOp::Mul => a.checked_mul(b),
-                BinOp::Div(rounding) if b != 0 => Some(rounding.divide(a, b)),
-                BinOp::Rem if b != 0 => Some(a % b),
-                BinOp::Mod if b != 0 => Some(((a % b) + b) % b),
-                _ => None,
+        // A chain from its left end, in a loop (LN-758).
+        ExprKind::Binary { .. } => {
+            let (base, nodes) = e.chain();
+            let mut a = fold(base, consts)?;
+            for n in nodes {
+                let ExprKind::Binary { op, rhs, .. } = &n.kind else {
+                    return None;
+                };
+                let b = fold(rhs, consts)?;
+                a = fold_op(*op, a, b)?;
             }
+            Some(a)
         }
         ExprKind::Name(n) => consts(n),
         ExprKind::Call { callee, args } if callee.norm == "to_count" && args.len() == 1 => {
             fold(&args[0], consts)
         }
         ExprKind::Convert { .. } | ExprKind::RangeCheck { .. } => None,
+        _ => None,
+    }
+}
+
+/// One operator of a constant expression.
+fn fold_op(op: BinOp, a: i128, b: i128) -> Option<i128> {
+    match op {
+        BinOp::Add => a.checked_add(b),
+        BinOp::Sub => a.checked_sub(b),
+        BinOp::Mul => a.checked_mul(b),
+        BinOp::Div(rounding) if b != 0 => Some(rounding.divide(a, b)),
+        BinOp::Rem if b != 0 => Some(a % b),
+        BinOp::Mod if b != 0 => Some(((a % b) + b) % b),
         _ => None,
     }
 }
@@ -1205,6 +1219,28 @@ impl<'p, 'g> Fa<'p, 'g> {
         fold(e, &|n| self.const_of(n))
     }
 
+    /// The highest node of a chain (`chain`'s `base` and `nodes`) that
+    /// folds to a constant, if any: worked out from the left end in one
+    /// pass, not once for each node (LN-758).
+    fn folding_prefix(&self, base: &Expr, nodes: &[&Expr]) -> Option<usize> {
+        let mut acc = self.fold(base);
+        let mut best = None;
+        for (i, n) in nodes.iter().enumerate() {
+            let ExprKind::Binary { op, rhs, .. } = &n.kind else {
+                break;
+            };
+            acc = match (acc, self.fold(rhs)) {
+                (Some(a), Some(b)) => fold_op(*op, a, b),
+                _ => None,
+            };
+            if acc.is_none() {
+                break;
+            }
+            best = Some(i);
+        }
+        best
+    }
+
     /// The local variable `n` names, by its symbol.
     fn var_of(&self, n: &Name) -> Option<usize> {
         let s = self.table.symbol_of(n)?;
@@ -1295,6 +1331,24 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// Bind the names in `e` and note the stores inside it: arguments of
     /// calls and fields of record literals.
     fn scan(&mut self, e: &'p Expr, facts: &[Fact<'p>]) {
+        self.obligation(e, facts);
+        if let ExprKind::Binary { .. } = &e.kind {
+            // A chain: its nodes' obligations down its left side, then its
+            // operands in order, in loops (LN-758).
+            let (_, nodes) = e.chain();
+            for n in nodes.iter().rev().skip(1) {
+                self.obligation(n, facts);
+            }
+            for o in e.operands() {
+                self.scan(o, facts);
+            }
+            return;
+        }
+        self.scan_inside(e, facts);
+    }
+
+    /// Note that `e` is checked, with the facts that hold where it stands.
+    fn obligation(&mut self, e: &'p Expr, facts: &[Fact<'p>]) {
         let checked = match &e.kind {
             ExprKind::Binary { op, .. } => matches!(
                 op,
@@ -1320,6 +1374,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             };
             self.obligations.push((e, shared));
         }
+    }
+
+    fn scan_inside(&mut self, e: &'p Expr, facts: &[Fact<'p>]) {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             // Names are bound by their symbols (`var_of`, `ctx_of`).
@@ -1379,10 +1436,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::Last { length: base }
             | ExprKind::Convert { value: base, .. }
             | ExprKind::RangeCheck { value: base, .. } => self.scan(base, facts),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.scan(lhs, facts);
-                self.scan(rhs, facts);
-            }
+            ExprKind::Binary { .. } => unreachable!("`scan` reads a chain"),
             ExprKind::Element { base, indices } => {
                 self.scan(base, facts);
                 for i in indices {
@@ -1463,21 +1517,16 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// The facts a condition gives when it is true (`positive`) or false.
     fn facts_of(&self, cond: &'p Expr, positive: bool, out: &mut Vec<Fact<'p>>) {
         match &cond.kind {
-            ExprKind::Binary {
-                op: BinOp::And,
-                lhs,
-                rhs,
-            } if positive => {
-                self.facts_of(lhs, true, out);
-                self.facts_of(rhs, true, out);
+            // A chain's operands in order, in a loop (LN-758).
+            ExprKind::Binary { op: BinOp::And, .. } if positive => {
+                for o in cond.operands() {
+                    self.facts_of(o, true, out);
+                }
             }
-            ExprKind::Binary {
-                op: BinOp::Or,
-                lhs,
-                rhs,
-            } if !positive => {
-                self.facts_of(lhs, false, out);
-                self.facts_of(rhs, false, out);
+            ExprKind::Binary { op: BinOp::Or, .. } if !positive => {
+                for o in cond.operands() {
+                    self.facts_of(o, false, out);
+                }
             }
             ExprKind::Unary {
                 op: UnOp::Not,
@@ -2850,9 +2899,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::Last { length: base }
             | ExprKind::Convert { value: base, .. }
             | ExprKind::RangeCheck { value: base, .. } => self.each_name(base, f),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.each_name(lhs, f);
-                self.each_name(rhs, f);
+            ExprKind::Binary { .. } => {
+                for o in e.operands() {
+                    self.each_name(o, f);
+                }
             }
             ExprKind::Element { base, indices } => {
                 self.each_name(base, f);
@@ -3241,18 +3291,20 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// The array whose lengths an array operation has: its first array.
-    fn first_array<'e>(&self, e: &'e Expr) -> &'e Expr {
-        match &e.kind {
-            ExprKind::Binary { lhs, rhs, .. } if self.array_op(e) => {
-                if matches!(self.table.ty(lhs), crate::types::Type::Array(..)) {
-                    self.first_array(lhs)
-                } else {
-                    self.first_array(rhs)
+    fn first_array<'e>(&self, mut e: &'e Expr) -> &'e Expr {
+        loop {
+            e = match &e.kind {
+                ExprKind::Binary { lhs, rhs, .. } if self.array_op(e) => {
+                    if matches!(self.table.ty(lhs), crate::types::Type::Array(..)) {
+                        lhs
+                    } else {
+                        rhs
+                    }
                 }
+                ExprKind::Unary { operand, .. } if self.array_op(e) => operand,
+                ExprKind::MethodCall { receiver, .. } if self.array_op(e) => receiver,
+                _ => return e,
             }
-            ExprKind::Unary { operand, .. } if self.array_op(e) => self.first_array(operand),
-            ExprKind::MethodCall { receiver, .. } if self.array_op(e) => self.first_array(receiver),
-            _ => e,
         }
     }
 
@@ -3362,7 +3414,9 @@ impl<'p, 'g> Fa<'p, 'g> {
                 op: UnOp::Neg,
                 operand,
             } => self.eval(operand, facts).map(Iv::neg),
-            ExprKind::Binary { op, lhs, rhs } => {
+            // A chain is worked out from its left end, in a loop (LN-758),
+            // from the highest node already worked out.
+            ExprKind::Binary { op, .. } => {
                 let arithmetic = matches!(
                     op,
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_) | BinOp::Rem | BinOp::Mod
@@ -3370,37 +3424,31 @@ impl<'p, 'g> Fa<'p, 'g> {
                 if !arithmetic {
                     return None;
                 }
-                let key = (
-                    e as *const Expr as usize,
-                    facts.as_ptr() as usize,
-                    facts.len(),
-                );
-                if let Some(memo) = self.memo.borrow().as_ref() {
-                    if let Some(iv) = memo.get(&key) {
-                        return *iv;
+                // Down the chain to the first node already worked out (or
+                // its left end), then back up.
+                let mut pending: Vec<&Expr> = Vec::new();
+                let mut cur = e;
+                let mut iv = loop {
+                    let memo = self.memo.borrow();
+                    let key = (
+                        cur as *const Expr as usize,
+                        facts.as_ptr() as usize,
+                        facts.len(),
+                    );
+                    if let Some(iv) = memo.as_ref().and_then(|m| m.get(&key)) {
+                        break *iv;
                     }
-                }
-                let iv = (|| {
-                    let (a, b) = (self.eval(lhs, facts)?, self.eval(rhs, facts)?);
-                    // A remainder the stride decides (`congruence.rs`).
-                    if let (BinOp::Rem | BinOp::Mod, Some(d)) = (op, self.fold(rhs)) {
-                        if let Some(r) = self.cong_of(lhs).rem(d) {
-                            if *op == BinOp::Mod || a.lo >= 0 {
-                                return Some(Iv::point(r));
-                            }
+                    drop(memo);
+                    match &cur.kind {
+                        ExprKind::Binary { op: o, lhs, .. } if o == op => {
+                            pending.push(cur);
+                            cur = lhs;
                         }
+                        _ => break self.eval(cur, facts),
                     }
-                    match op {
-                        BinOp::Add => Some(a.add(b)),
-                        BinOp::Sub => Some(a.sub(b)),
-                        BinOp::Mul => Some(a.mul(b)),
-                        BinOp::Div(rounding) => a.div(b, *rounding),
-                        BinOp::Rem => a.rem(b),
-                        _ => a.modulo(b),
-                    }
-                })();
-                if let Some(memo) = self.memo.borrow_mut().as_mut() {
-                    memo.insert(key, iv);
+                };
+                while let Some(n) = pending.pop() {
+                    iv = self.eval_step(n, iv, facts);
                 }
                 iv
             }
@@ -3438,6 +3486,47 @@ impl<'p, 'g> Fa<'p, 'g> {
                 .meet(Iv::new(*low as i128, *high as i128)),
             _ => None,
         }
+    }
+
+    /// The range of the operator `e` of a chain, given the range `left` of
+    /// its left side.
+    fn eval_step(&self, e: &Expr, left: Option<Iv>, facts: &[Fact]) -> Option<Iv> {
+        let ExprKind::Binary { op, lhs, rhs } = &e.kind else {
+            return None;
+        };
+        let key = (
+            e as *const Expr as usize,
+            facts.as_ptr() as usize,
+            facts.len(),
+        );
+        if let Some(memo) = self.memo.borrow().as_ref() {
+            if let Some(iv) = memo.get(&key) {
+                return *iv;
+            }
+        }
+        let iv = (|| {
+            let (a, b) = (left?, self.eval(rhs, facts)?);
+            // A remainder the stride decides (`congruence.rs`).
+            if let (BinOp::Rem | BinOp::Mod, Some(d)) = (op, self.fold(rhs)) {
+                if let Some(r) = self.cong_of(lhs).rem(d) {
+                    if *op == BinOp::Mod || a.lo >= 0 {
+                        return Some(Iv::point(r));
+                    }
+                }
+            }
+            match op {
+                BinOp::Add => Some(a.add(b)),
+                BinOp::Sub => Some(a.sub(b)),
+                BinOp::Mul => Some(a.mul(b)),
+                BinOp::Div(rounding) => a.div(b, *rounding),
+                BinOp::Rem => a.rem(b),
+                _ => a.modulo(b),
+            }
+        })();
+        if let Some(memo) = self.memo.borrow_mut().as_mut() {
+            memo.insert(key, iv);
+        }
+        iv
     }
 
     fn name_iv(&self, n: &Name, facts: &[Fact]) -> Option<Iv> {
@@ -4343,11 +4432,25 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let none = HashMap::new();
                 self.lin(sub[&n.norm], &none, coeff, out)
             }
-            ExprKind::Binary {
-                op: BinOp::Add,
-                lhs,
-                rhs,
-            } => self.lin(lhs, sub, coeff, out) && self.lin(rhs, sub, coeff, out),
+            // A chain from the highest of its nodes that folds (or its left
+            // end), in a loop (LN-758).
+            ExprKind::Binary { op: BinOp::Add, .. } => {
+                let (base, nodes) = e.chain();
+                let folds = self
+                    .folding_prefix(base, &nodes)
+                    .filter(|&i| i + 1 < nodes.len());
+                let (first, from) = match folds {
+                    Some(i) => (nodes[i], i + 1),
+                    None => (base, 0),
+                };
+                if !self.lin(first, sub, coeff, out) {
+                    return false;
+                }
+                nodes[from..].iter().all(|n| match &n.kind {
+                    ExprKind::Binary { rhs, .. } => self.lin(rhs, sub, coeff, out),
+                    _ => true,
+                })
+            }
             ExprKind::Binary {
                 op: BinOp::Sub,
                 lhs,
@@ -4848,17 +4951,21 @@ impl<'p, 'g> Fa<'p, 'g> {
     /// isn't known or is unbounded, in plain words.
     fn unknown_why(&self, e: &Expr, facts: &[Fact]) -> String {
         let bad = |x: &Expr| self.eval(x, facts).is_none_or(|iv| !iv.fits64());
+        // Down to the operand at fault, in a loop (LN-758).
+        let mut e = e;
+        loop {
+            let next = match &e.kind {
+                ExprKind::Binary { lhs, rhs, .. } if bad(lhs) => lhs,
+                ExprKind::Binary { rhs, .. } if bad(rhs) => rhs,
+                ExprKind::Unary { operand, .. } => operand,
+                _ => break,
+            };
+            e = next;
+        }
         match &e.kind {
-            ExprKind::Binary { lhs, rhs, .. } => {
-                if bad(lhs) {
-                    return self.unknown_why(lhs, facts);
-                }
-                if bad(rhs) {
-                    return self.unknown_why(rhs, facts);
-                }
+            ExprKind::Binary { .. } => {
                 format!("`{}` has no range stage 0 can calculate", show(e))
             }
-            ExprKind::Unary { operand, .. } => self.unknown_why(operand, facts),
             ExprKind::Name(n) => match self.var_of(n).map(|v| &self.vars[v].kind) {
                 Some(VarKind::Calc) => format!(
                     "`{}` has no calculated range (`lane ranges` says why)",
@@ -5190,9 +5297,10 @@ fn bits_width(e: &Expr) -> u32 {
                 }
             }
             ExprKind::Unary { operand, .. } => visit(operand, w),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                visit(lhs, w);
-                visit(rhs, w);
+            ExprKind::Binary { .. } => {
+                for o in e.operands() {
+                    visit(o, w);
+                }
             }
             _ => {}
         }

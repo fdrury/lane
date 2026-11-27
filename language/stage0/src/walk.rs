@@ -171,10 +171,7 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
         | ExprKind::DimLength { base, .. }
         | ExprKind::Transposed { base, .. } => v.expr(base),
         ExprKind::Unary { operand, .. } => v.expr(operand),
-        ExprKind::Binary { lhs, rhs, .. } => {
-            v.expr(lhs);
-            v.expr(rhs);
-        }
+        ExprKind::Binary { .. } => walk_binary(v, e),
         ExprKind::Field { base, .. } => v.expr(base),
         ExprKind::Element { base, indices } => {
             v.expr(base);
@@ -223,4 +220,62 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
         }
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => v.expr(value),
     }
+}
+
+thread_local! {
+    /// The node `walk_binary` has already visited the left side of: the
+    /// `walk_expr` that is called on it next visits its right side only.
+    static LEFT_DONE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A binary node. A chain (`a + b + c + ...`) is a tree leaning left, as
+/// deep as it is long (LN-758), so its left side is visited in a loop: the
+/// chain is taken apart, its left-hand operand visited, and then each
+/// node, from the bottom up, put back and visited with its left side
+/// done. Every node is visited, in the order the recursion visited them,
+/// and keeps its own allocation (a pass may key on a node's address).
+fn walk_binary<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
+    let already = LEFT_DONE.with(|c| c.replace(0)) == e as *const Expr as usize;
+    let ExprKind::Binary { lhs, rhs, .. } = &mut e.kind else {
+        return;
+    };
+    if already {
+        v.expr(rhs);
+        return;
+    }
+    // The nodes below this one, top down, each emptied of its left side.
+    let mut spine: Vec<Box<Expr>> = Vec::new();
+    let mut next = std::mem::replace(lhs, Box::new(hole(rhs.span)));
+    while matches!(next.kind, ExprKind::Binary { .. }) {
+        let ExprKind::Binary {
+            lhs: inner, rhs: r, ..
+        } = &mut next.kind
+        else {
+            unreachable!();
+        };
+        let below = std::mem::replace(inner, Box::new(hole(r.span)));
+        spine.push(next);
+        next = below;
+    }
+    v.expr(&mut next);
+    let mut done = next;
+    while let Some(mut node) = spine.pop() {
+        if let ExprKind::Binary { lhs: slot, .. } = &mut node.kind {
+            *slot = done;
+        }
+        LEFT_DONE.with(|c| c.set(&*node as *const Expr as usize));
+        v.expr(&mut node);
+        LEFT_DONE.with(|c| c.set(0));
+        done = node;
+    }
+    let ExprKind::Binary { lhs, rhs, .. } = &mut e.kind else {
+        return;
+    };
+    *lhs = done;
+    v.expr(rhs);
+}
+
+/// A placeholder for the left side of a node taken apart.
+fn hole(span: crate::span::Span) -> Expr {
+    Expr::new(ExprKind::Null, span)
 }

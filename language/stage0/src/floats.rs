@@ -70,9 +70,8 @@ pub fn written_float(e: &crate::ast::Expr) -> bool {
         } => written_float(operand),
         ExprKind::Binary {
             op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div(_),
-            lhs,
-            rhs,
-        } => written_float(lhs) || written_float(rhs),
+            ..
+        } => e.operands().into_iter().any(written_float),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
             written_float(value)
         }

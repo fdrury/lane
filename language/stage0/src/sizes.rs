@@ -524,11 +524,15 @@ impl Pass {
         match &e.kind {
             // An array operation has its arrays' shape (LN-590): the first
             // array's, as the operands have one shape.
-            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
-                match self.shape(lhs, false) {
-                    Shape::Scalar => self.shape(rhs, false),
-                    s => s,
+            ExprKind::Binary { op, .. } if crate::arrays::elementwise(*op) => {
+                let (base, nodes) = e.chain();
+                let mut shape = self.shape(base, false);
+                for n in nodes {
+                    if let (Shape::Scalar, ExprKind::Binary { rhs, .. }) = (&shape, &n.kind) {
+                        shape = self.shape(rhs, false);
+                    }
                 }
+                shape
             }
             ExprKind::Unary { operand, .. } => self.shape(operand, false),
             ExprKind::MethodCall {

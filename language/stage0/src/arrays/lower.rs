@@ -491,6 +491,19 @@ impl Lowerer<'_> {
     /// Replace each reduction inside `e` (innermost first) by a call of a
     /// function made for it.
     fn expr(&mut self, e: &mut Expr) {
+        // A chain (`a + b + c`) from its left end, in a loop (LN-758); no
+        // operator of it is a reduction.
+        if let ExprKind::Binary { .. } = &e.kind {
+            e.chain_mut(|n, is_base| {
+                if is_base {
+                    return self.expr(n);
+                }
+                if let ExprKind::Binary { rhs, .. } = &mut n.kind {
+                    self.expr(rhs);
+                }
+            });
+            return;
+        }
         walk_children(e, &mut |c| self.expr(c));
         // A view that only renames its dimensions (LN-596) is the view: the
         // names were for the checks.
@@ -593,9 +606,23 @@ impl Lowerer<'_> {
     fn leaves(&self, e: &Expr, out: &mut Vec<Expr>) {
         if self.is_op(e) {
             match &e.kind {
-                ExprKind::Binary { lhs, rhs, .. } => {
-                    self.leaves(lhs, out);
-                    self.leaves(rhs, out);
+                ExprKind::Binary { .. } => {
+                    // Down the left side while it is an operation, then
+                    // the operands in order (LN-758).
+                    let mut rights = Vec::new();
+                    let mut cur = e;
+                    while let ExprKind::Binary { lhs, rhs, .. } = &cur.kind {
+                        rights.push(&**rhs);
+                        if matches!(lhs.kind, ExprKind::Binary { .. }) && self.is_op(lhs) {
+                            cur = lhs;
+                        } else {
+                            self.leaves(lhs, out);
+                            break;
+                        }
+                    }
+                    for r in rights.into_iter().rev() {
+                        self.leaves(r, out);
+                    }
                 }
                 ExprKind::Unary { operand, .. } => self.leaves(operand, out),
                 ExprKind::MethodCall { receiver, .. } => self.leaves(receiver, out),
@@ -614,11 +641,34 @@ impl Lowerer<'_> {
         if self.is_op(&e) {
             let null = || ex(ExprKind::Null, span);
             match &mut e.kind {
-                ExprKind::Binary { lhs, rhs, .. } => {
-                    let l = std::mem::replace(&mut **lhs, null());
-                    **lhs = self.hoist(l, out, span);
-                    let r = std::mem::replace(&mut **rhs, null());
-                    **rhs = self.hoist(r, out, span);
+                // A chain is taken apart down its left side while that is
+                // an operation, and put back from its left end, in loops
+                // (LN-758).
+                ExprKind::Binary { .. } => {
+                    let mut spine: Vec<Expr> = Vec::new();
+                    let mut cur = e;
+                    let base = loop {
+                        let ExprKind::Binary { lhs, .. } = &mut cur.kind else {
+                            unreachable!("a binary operation");
+                        };
+                        let l = std::mem::replace(&mut **lhs, null());
+                        spine.push(cur);
+                        if matches!(l.kind, ExprKind::Binary { .. }) && self.is_op(&l) {
+                            cur = l;
+                        } else {
+                            break l;
+                        }
+                    };
+                    let mut done = self.hoist(base, out, span);
+                    while let Some(mut node) = spine.pop() {
+                        if let ExprKind::Binary { lhs, rhs, .. } = &mut node.kind {
+                            **lhs = done;
+                            let r = std::mem::replace(&mut **rhs, null());
+                            **rhs = self.hoist(r, out, span);
+                        }
+                        done = node;
+                    }
+                    return done;
                 }
                 ExprKind::Unary { operand, .. } => {
                     let o = std::mem::replace(&mut **operand, null());
@@ -667,12 +717,28 @@ impl Lowerer<'_> {
     fn element_of(&self, e: &Expr, at: &[Expr]) -> Expr {
         if self.is_op(e) {
             return match &e.kind {
-                ExprKind::Binary { op, lhs, rhs } => binary(
-                    *op,
-                    self.element_of(lhs, at),
-                    self.element_of(rhs, at),
-                    e.span,
-                ),
+                // A chain from its left end, in a loop (LN-758).
+                ExprKind::Binary { .. } => {
+                    let mut nodes = vec![e];
+                    let mut cur = e;
+                    while let ExprKind::Binary { lhs, .. } = &cur.kind {
+                        if !(matches!(lhs.kind, ExprKind::Binary { .. }) && self.is_op(lhs)) {
+                            break;
+                        }
+                        nodes.push(lhs);
+                        cur = lhs;
+                    }
+                    let ExprKind::Binary { lhs: base, .. } = &cur.kind else {
+                        unreachable!("a binary operation");
+                    };
+                    let mut done = self.element_of(base, at);
+                    for n in nodes.into_iter().rev() {
+                        if let ExprKind::Binary { op, rhs, .. } = &n.kind {
+                            done = binary(*op, done, self.element_of(rhs, at), n.span);
+                        }
+                    }
+                    done
+                }
                 ExprKind::Unary { op, operand } => ex(
                     ExprKind::Unary {
                         op: *op,
@@ -716,9 +782,36 @@ impl Lowerer<'_> {
         if self.is_op(e) {
             let mut out = e.clone();
             match &mut out.kind {
-                ExprKind::Binary { lhs, rhs, .. } => {
-                    **lhs = self.parameters(lhs, params, args)?;
-                    **rhs = self.parameters(rhs, params, args)?;
+                // A chain from its left end, in a loop (LN-758).
+                ExprKind::Binary { .. } => {
+                    let mut nodes = vec![e];
+                    let mut cur = e;
+                    while let ExprKind::Binary { lhs, .. } = &cur.kind {
+                        if !(matches!(lhs.kind, ExprKind::Binary { .. }) && self.is_op(lhs)) {
+                            break;
+                        }
+                        nodes.push(lhs);
+                        cur = lhs;
+                    }
+                    let ExprKind::Binary { lhs: base, .. } = &cur.kind else {
+                        unreachable!("a binary operation");
+                    };
+                    let mut done = self.parameters(base, params, args)?;
+                    for n in nodes.into_iter().rev() {
+                        if let ExprKind::Binary { op, rhs, .. } = &n.kind {
+                            let right = self.parameters(rhs, params, args)?;
+                            done = Expr {
+                                kind: ExprKind::Binary {
+                                    op: *op,
+                                    lhs: Box::new(done),
+                                    rhs: Box::new(right),
+                                },
+                                span: n.span,
+                                id: n.id,
+                            };
+                        }
+                    }
+                    return Some(done);
                 }
                 ExprKind::Unary { operand, .. } => {
                     **operand = self.parameters(operand, params, args)?;

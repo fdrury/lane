@@ -472,9 +472,10 @@ impl Analysis {
             | ExprKind::DimLength { base, .. }
             | ExprKind::Transposed { base, .. } => self.read(base, st),
             ExprKind::Unary { operand, .. } => self.read(operand, st),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.read(lhs, st);
-                self.read(rhs, st);
+            ExprKind::Binary { .. } => {
+                for operand in e.operands() {
+                    self.read(operand, st);
+                }
             }
             ExprKind::Field { base, .. } => self.read(base, st),
             ExprKind::Element { base, indices } => {

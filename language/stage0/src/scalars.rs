@@ -453,11 +453,82 @@ impl Pass<'_> {
             _ => this.array_op(x),
         };
         match &e.kind {
-            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
-                array(self, lhs) || array(self, rhs)
+            ExprKind::Binary { op, .. } if crate::arrays::elementwise(*op) => {
+                e.operands().into_iter().any(|o| array(self, o))
             }
             ExprKind::Unary { operand, .. } => array(self, operand),
             _ => false,
+        }
+    }
+
+    /// A binary operator whose left side has the type `l`.
+    fn binary(&mut self, e: &Expr, l: T) -> T {
+        let ExprKind::Binary { op, rhs, .. } = &e.kind else {
+            return T::Unknown;
+        };
+        // On arrays, element by element (LN-590): the elements' types meet
+        // the same rules.
+        let arrays = crate::arrays::elementwise(*op);
+        if matches!(op, BinOp::And | BinOp::Or) && l == T::Flag {
+            // Conditions, stopping early.
+            let r = self.operand_ty(rhs);
+            if !matches!(r, T::Flag | T::Unknown) {
+                self.err(
+                    rhs.span,
+                    format!("expected a condition, found a {}", r.kind()),
+                );
+            }
+            return T::Flag;
+        }
+        let r = if arrays {
+            self.operand_ty(rhs)
+        } else {
+            self.ty(rhs)
+        };
+        if l == T::Byte || r == T::Byte {
+            let compare = matches!(op, BinOp::Eq | BinOp::Ne);
+            let other = if l == T::Byte { r } else { l };
+            if compare && matches!(other, T::Byte | T::Unknown) {
+                return T::Flag;
+            }
+            if compare && !matches!(rhs.kind, ExprKind::Bits(_)) {
+                self.byte_err(
+                    e.span,
+                    format!("a byte compares only with another byte, not with a {}", other.kind()),
+                    "make a byte to compare with: `b == to_byte(\"-\")`, or compare values: `to_count(b) == n`",
+                );
+            } else if !compare {
+                self.byte_err(
+                    e.span,
+                    format!("`{}` doesn't apply to a byte", op.symbol()),
+                    "a byte is raw data: compare it with `==` or `!=`; `to_count(b)` gives its value, and `to_bits8(to_count(b))` its bits",
+                );
+            }
+            return if compare { T::Flag } else { T::Unknown };
+        }
+        let comparison = matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        );
+        if comparison && (l == T::Float || r == T::Float) {
+            self.float_err(e.span, &format!("`{}` on a float", op.symbol()));
+            return T::Flag;
+        }
+        let (Some(ls), Some(rs)) = (l.operand(), r.operand()) else {
+            return T::Unknown;
+        };
+        let result = if matches!(op, BinOp::And | BinOp::Or) {
+            types::bits(*op, ls, rs)
+        } else {
+            types::binary(*op, ls, rs)
+        };
+        match result {
+            Ok(o) => T::of(o),
+            Err(f) if matches!(f.code, "L1010" | "L1017") => {
+                self.err(e.span, f.message);
+                T::Unknown
+            }
+            Err(_) => T::Unknown,
         }
     }
 
@@ -538,76 +609,19 @@ impl Pass<'_> {
                 };
                 r
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                // On arrays, element by element (LN-590): the elements'
-                // types meet the same rules.
+            // A chain is typed from its left end in a loop (LN-758).
+            ExprKind::Binary { op, .. } => {
                 let arrays = crate::arrays::elementwise(*op);
-                let l = if arrays {
-                    self.operand_ty(lhs)
+                let (base, nodes) = e.chain();
+                let mut l = if arrays {
+                    self.operand_ty(base)
                 } else {
-                    self.ty(lhs)
+                    self.ty(base)
                 };
-                if matches!(op, BinOp::And | BinOp::Or) && l == T::Flag {
-                    // Conditions, stopping early.
-                    let r = self.operand_ty(rhs);
-                    if !matches!(r, T::Flag | T::Unknown) {
-                        self.err(
-                            rhs.span,
-                            format!("expected a condition, found a {}", r.kind()),
-                        );
-                    }
-                    return T::Flag;
+                for n in nodes {
+                    l = self.binary(n, l);
                 }
-                let r = if arrays {
-                    self.operand_ty(rhs)
-                } else {
-                    self.ty(rhs)
-                };
-                if l == T::Byte || r == T::Byte {
-                    let compare = matches!(op, BinOp::Eq | BinOp::Ne);
-                    let other = if l == T::Byte { r } else { l };
-                    if compare && matches!(other, T::Byte | T::Unknown) {
-                        return T::Flag;
-                    }
-                    if compare && !matches!(rhs.kind, ExprKind::Bits(_)) {
-                        self.byte_err(
-                            e.span,
-                            format!("a byte compares only with another byte, not with a {}", other.kind()),
-                            "make a byte to compare with: `b == to_byte(\"-\")`, or compare values: `to_count(b) == n`",
-                        );
-                    } else if !compare {
-                        self.byte_err(
-                            e.span,
-                            format!("`{}` doesn't apply to a byte", op.symbol()),
-                            "a byte is raw data: compare it with `==` or `!=`; `to_count(b)` gives its value, and `to_bits8(to_count(b))` its bits",
-                        );
-                    }
-                    return if compare { T::Flag } else { T::Unknown };
-                }
-                let comparison = matches!(
-                    op,
-                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                );
-                if comparison && (l == T::Float || r == T::Float) {
-                    self.float_err(e.span, &format!("`{}` on a float", op.symbol()));
-                    return T::Flag;
-                }
-                let (Some(ls), Some(rs)) = (l.operand(), r.operand()) else {
-                    return T::Unknown;
-                };
-                let result = if matches!(op, BinOp::And | BinOp::Or) {
-                    types::bits(*op, ls, rs)
-                } else {
-                    types::binary(*op, ls, rs)
-                };
-                match result {
-                    Ok(o) => T::of(o),
-                    Err(f) if matches!(f.code, "L1010" | "L1017") => {
-                        self.err(e.span, f.message);
-                        T::Unknown
-                    }
-                    Err(_) => T::Unknown,
-                }
+                l
             }
             ExprKind::Call { callee, args } => {
                 let ts: Vec<T> = args.iter().map(|a| self.ty(a)).collect();

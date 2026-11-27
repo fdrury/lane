@@ -530,7 +530,7 @@ impl NamedPart {
 /// knows which dimension it belongs to (R56, R99).
 pub const DIMENSION_PLACEHOLDER: &str = "#dimension";
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
@@ -538,7 +538,143 @@ pub struct Expr {
     pub id: NodeId,
 }
 
+/// A chain (`a + b + c`) is a tree leaning left, so cloning or dropping it
+/// the usual way recurses once per operator (LN-758): these go down the left
+/// side in a loop.
+impl Clone for Expr {
+    fn clone(&self) -> Expr {
+        let ExprKind::Binary { .. } = &self.kind else {
+            return Expr {
+                kind: self.kind.clone(),
+                span: self.span,
+                id: self.id,
+            };
+        };
+        let mut nodes = Vec::new();
+        let mut cur = self;
+        while let ExprKind::Binary { lhs, .. } = &cur.kind {
+            nodes.push(cur);
+            cur = lhs;
+        }
+        let mut done = cur.clone();
+        while let Some(node) = nodes.pop() {
+            let ExprKind::Binary { op, rhs, .. } = &node.kind else {
+                unreachable!();
+            };
+            done = Expr {
+                kind: ExprKind::Binary {
+                    op: *op,
+                    lhs: Box::new(done),
+                    rhs: rhs.clone(),
+                },
+                span: node.span,
+                id: node.id,
+            };
+        }
+        done
+    }
+}
+
+impl Drop for Expr {
+    fn drop(&mut self) {
+        let ExprKind::Binary { lhs, .. } = &mut self.kind else {
+            return;
+        };
+        if !matches!(lhs.kind, ExprKind::Binary { .. }) {
+            return;
+        }
+        let span = self.span;
+        let mut cur = std::mem::replace(lhs, Box::new(Expr::new(ExprKind::Null, span)));
+        while let ExprKind::Binary { lhs, .. } = &mut cur.kind {
+            if !matches!(lhs.kind, ExprKind::Binary { .. }) {
+                break;
+            }
+            let below = std::mem::replace(lhs, Box::new(Expr::new(ExprKind::Null, span)));
+            cur = below;
+        }
+    }
+}
+
 impl Expr {
+    /// A chain of one operator (`a + b + c`) is a tree leaning left, as
+    /// deep as it is long, and a pass that recurses once per operator needs
+    /// a stack as long as the chain (LN-758, LN-474). A pass reads a chain
+    /// with this instead: the leftmost operand, then the chain's nodes, the
+    /// bottom one first and `self` last. A node that is not a binary
+    /// operator is its own operand, with no nodes.
+    pub fn chain(&self) -> (&Expr, Vec<&Expr>) {
+        let mut nodes = Vec::new();
+        let mut cur = self;
+        while let ExprKind::Binary { op, lhs, .. } = &cur.kind {
+            nodes.push(cur);
+            if !matches!(&lhs.kind, ExprKind::Binary { op: o, .. } if o == op) {
+                nodes.reverse();
+                return (lhs, nodes);
+            }
+            cur = lhs;
+        }
+        (self, nodes)
+    }
+
+    /// The operands of a chain, left to right: for a pass that only visits
+    /// each in turn (see `chain`).
+    pub fn operands(&self) -> Vec<&Expr> {
+        let (base, nodes) = self.chain();
+        let mut out = vec![base];
+        for n in nodes {
+            if let ExprKind::Binary { rhs, .. } = &n.kind {
+                out.push(rhs);
+            }
+        }
+        out
+    }
+
+    /// `chain` for a pass that changes the tree: `f` is called on the
+    /// leftmost operand (with `true`), then on each node of the chain, the
+    /// bottom one first and `self` last (with `false`), each with its left
+    /// side in place and already done. The nodes keep their allocations, so
+    /// a pass that keys on a node's address still finds it.
+    pub fn chain_mut(&mut self, mut f: impl FnMut(&mut Expr, bool)) {
+        let top_op = match &self.kind {
+            ExprKind::Binary { op, .. } => *op,
+            _ => return f(self, true),
+        };
+        let same = |e: &Expr| matches!(&e.kind, ExprKind::Binary { op, .. } if *op == top_op);
+        let mut spine: Vec<Box<Expr>> = Vec::new();
+        let mut next = Self::take_left(self);
+        while same(&next) {
+            let below = Self::take_left(&mut next);
+            spine.push(next);
+            next = below;
+        }
+        f(&mut next, true);
+        let mut done = next;
+        while let Some(mut node) = spine.pop() {
+            Self::put_left(&mut node, done);
+            f(&mut node, false);
+            done = node;
+        }
+        Self::put_left(self, done);
+        f(self, false);
+    }
+
+    /// The left side of a binary node, leaving a placeholder.
+    fn take_left(node: &mut Expr) -> Box<Expr> {
+        let span = node.span;
+        match &mut node.kind {
+            ExprKind::Binary { lhs, .. } => {
+                std::mem::replace(lhs, Box::new(Expr::new(ExprKind::Null, span)))
+            }
+            _ => unreachable!("only a binary node has a left side"),
+        }
+    }
+
+    fn put_left(node: &mut Expr, left: Box<Expr>) {
+        if let ExprKind::Binary { lhs, .. } = &mut node.kind {
+            *lhs = left;
+        }
+    }
+
     /// A new node, not numbered yet.
     pub fn new(kind: ExprKind, span: Span) -> Expr {
         Expr {

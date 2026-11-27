@@ -307,19 +307,28 @@ impl<'p> Cg<'p> {
     /// Does the tree of `x` read the slot `s` anywhere (or build a list,
     /// which may)?
     pub(super) fn tree_mentions(&self, x: X, s: Slot) -> bool {
-        let here = match self.op(x) {
-            Op::Load(t)
-            | Op::LoadIndex(t, _)
-            | Op::LoadPath(t, _)
-            | Op::LengthOf(t, ..)
-            | Op::MapLoad(t)
-            | Op::MethodAt(t, ..)
-            | Op::ViewAt(t, _)
-            | Op::ViewPath(t, ..) => *t == s,
-            Op::MakeList(_) => true,
-            _ => false,
-        };
-        here || self.argv(x).into_iter().any(|a| self.tree_mentions(a, s))
+        // With a work list, not recursion: a chain is as deep as it is long
+        // (LN-758).
+        let mut work = vec![x];
+        while let Some(x) = work.pop() {
+            let here = match self.op(x) {
+                Op::Load(t)
+                | Op::LoadIndex(t, _)
+                | Op::LoadPath(t, _)
+                | Op::LengthOf(t, ..)
+                | Op::MapLoad(t)
+                | Op::MethodAt(t, ..)
+                | Op::ViewAt(t, _)
+                | Op::ViewPath(t, ..) => *t == s,
+                Op::MakeList(_) => true,
+                _ => false,
+            };
+            if here {
+                return true;
+            }
+            work.extend(self.argv(x));
+        }
+        false
     }
 
     // ----- values by slot ------------------------------------------------------
