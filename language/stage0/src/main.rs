@@ -539,15 +539,15 @@ fn usage() -> ExitCode {
 /// 8 MiB on Linux). Only touched pages are committed: the rest is address
 /// space reserved, not memory.
 ///
-/// What the ceilings need, measured on Windows x86-64: stage 0 holds a
-/// chain (`a + b + …`) as a tree leaning left, and the checker and the
-/// unit checker each recurse once per operator, about 2.5 KiB a level in
-/// a release build and 13.6 KiB in a debug build (no inlining, every local
-/// in a slot of its own). A chain of 100,000 operators
-/// (`limits::OPERATORS_CEILING`) needs about 250 MiB in release and
-/// 1.3 GiB in debug; 4096 parentheses (`limits::NESTING_CEILING`) need
-/// 20 MiB and 140 MiB. So a release build gets 1 GiB and a debug build
-/// (`cargo test`) 4 GiB, four and three times what they need.
+/// What the ceilings need, measured on Windows x86-64. A chain (`a + b +
+/// ...`) costs no recursion: every pass reads one in a loop (LN-758), so
+/// 100,000 operators (`limits::OPERATORS_CEILING`) need under 256 KiB in
+/// both builds, run or built. Nesting still recurses, once per level, in
+/// the parser and, for calls, the passes: 4096 levels
+/// (`limits::NESTING_CEILING`) of parentheses or calls need under 32 MiB
+/// in a release build and 80 MiB (parentheses) to 128 MiB (calls) in a
+/// debug build (no inlining, every local in a slot of its own; LN-835). So
+/// a release build gets 64 MiB and a debug build (`cargo test`) 256 MiB.
 ///
 /// How others do it: rustc grows its stack as it goes (the `stacker`
 /// crate), Clang moves to a new thread when its stack runs low
@@ -556,9 +556,9 @@ fn usage() -> ExitCode {
 /// self-hosted compiler has no recursion (R5): its passes read a chain in
 /// a loop, with explicit work stacks the limits bound.
 const COMPILER_STACK: usize = if cfg!(debug_assertions) {
-    4 << 30
+    256 << 20
 } else {
-    1 << 30
+    64 << 20
 };
 
 fn main() -> ExitCode {
