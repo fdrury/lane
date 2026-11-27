@@ -2110,8 +2110,7 @@ GCC's three-stage compare; diverse double-compiling (Wheeler 2009). The notes as
 - Status: fixed (484f889): the key is the input's only line, read with the shared `only_line_length__count_ni` (it rejects a missing key, a second line, and a space or control character such as a CRLF's carriage return, as a malformed line 1); 2016 days 5 and 14 use it too, and `--start example` mines "abcdef\n" natively ([AoC example removed], then 6742839)
 - Source: Lane code review, 2026-11-20
 
-`2015/day04.lane:28` reads the key with `read_file` and never cuts the newline, so it hashes `"abcdef
-[AoC example removed]"`: the answer is silently wrong. 2016 days 5 and 14 do cut it. Fix: `key[first for line_length__count_i(key)]`.
+`2015/day04.lane:28` reads the key with `read_file` and never cuts the newline, so it hashes the key and its newline: the answer is silently wrong. 2016 days 5 and 14 do cut it. Fix: `key[first for line_length__count_i(key)]`.
 
 #### LN-331: 2015 day 13 drops a last line without a newline
 - Status: fixed (7215f83): rewritten on `word_start__count_ni`, `number_in_word__count_ni` and the shared line loop, with a `Parsed_Happiness` outcome and the guests in a sorted set; a last line with no newline is read, 0 or 1 guests give 0, and a malformed line (a word out of place, an amount outside 0 to 999, a name over 16 letters, a tenth guest) is reported. `--start check` covers each case

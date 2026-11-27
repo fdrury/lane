@@ -38,6 +38,27 @@ pub(crate) fn all_present(rels: &[&str]) -> bool {
         .fold(true, |all, present| all && present)
 }
 
+/// A file of `projects/advent-of-code/testdata/<rel>` (the puzzles' worked
+/// examples with their answers, and older versions of some days), or `None`
+/// when the project is absent. Advent of Code asks that its puzzle text and
+/// examples not be redistributed, so they live only in the private
+/// project, never in the compiler's tests.
+pub(crate) fn aoc_testdata(rel: &str) -> Option<String> {
+    let dir = project_dir("advent-of-code/testdata")?;
+    let path = dir.join(rel);
+    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+}
+
+/// A worked example's input, `testdata/examples/<name>.example`.
+pub(crate) fn aoc_example(name: &str) -> Option<String> {
+    aoc_testdata(&format!("examples/{name}.example"))
+}
+
+/// A worked example's expected output, `testdata/examples/<name>.answer`.
+pub(crate) fn aoc_answer(name: &str) -> Option<String> {
+    aoc_testdata(&format!("examples/{name}.answer"))
+}
+
 /// The three project folders: the monorepo has them all, the published
 /// `lane` repository none.
 pub(crate) const PROJECTS: [&str; 3] = ["advent-of-code", "coreutils", "examples"];

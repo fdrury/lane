@@ -3120,47 +3120,40 @@ variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
 
     #[test]
     fn aoc_days_6_7_and_9_use_records_collections_and_views() {
+        // The puzzles' worked examples are in the private Advent of Code
+        // project (`testdata/examples`), not here.
+        let (Some(day06), Some(day07), Some(day09)) = (
+            crate::test_projects::aoc_example("day06"),
+            crate::test_projects::aoc_example("day07"),
+            crate::test_projects::aoc_example("day09"),
+        ) else {
+            return;
+        };
         if crate::test_projects::project_dir("advent-of-code/2015").is_none() {
             return;
         }
+        let answer = |name: &str| crate::test_projects::aoc_answer(name).unwrap();
         let dir = std::env::temp_dir().join(format!("lane-aoc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("input_day06.txt"),
-            "[AoC example removed]\n[AoC example removed]\n\
-             [AoC example removed]\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("input_day06.txt"), day06).unwrap();
         assert_eq!(
             run_day("06", "solve", dir.clone()).unwrap(),
-            "[AoC example removed]\n[AoC example removed]\n"
+            answer("day06")
         );
-        std::fs::write(
-            dir.join("input_day07.txt"),
-            "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n\
-             [AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("input_day09.txt"),
-            "[AoC example removed]\n[AoC example removed]\n[AoC example removed]\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("input_day07.txt"), day07).unwrap();
+        std::fs::write(dir.join("input_day09.txt"), day09).unwrap();
         let results = (
             run_day("07", "example", dir.clone()),
             run_day("07", "solve", dir.clone()),
             run_day("09", "solve", dir.clone()),
         );
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(
-            results.0.unwrap(),
-            "[AoC example removed]\n"
-        );
+        assert_eq!(results.0.unwrap(), answer("day07_wires"));
         // The example has no wire a, so there is no answer (R91: no
         // default).
-        assert_eq!(results.1.unwrap(), "");
-        assert_eq!(results.2.unwrap(), "[AoC example removed]\n");
+        assert_eq!(results.1.unwrap(), answer("day07_no_a"));
+        assert_eq!(results.2.unwrap(), answer("day09"));
     }
 
     /// Run day `day` of AoC 2015 as it is on disk, with its project (its
