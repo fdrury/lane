@@ -732,7 +732,7 @@ Division that can leave a remainder names its rounding, as a conversion
 does. To be built.
 
 #### LN-065: Bounded recursion syntax
-- Status: fixed (COMMIT_FEAT): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known (owner, 2026-11-25, and LN-550). Built on the VM and natively, with a frame per call: checked when compiling (L0619, L0940, L0941, L0912), when a development build runs (L1040, L1041), and proved for a proven build (L0917); the stack counts `N + 1` frames of the cycle (design notes 6.1b). Follow-ups LN-770 to LN-777
+- Status: fixed (b9b48c9): recursion allowed with an explicit maximum depth on a proof line, `-- recursion <= N;` with a `-- decreases` measure, so stack size stays known (owner, 2026-11-25, and LN-550). Built on the VM and natively, with a frame per call: checked when compiling (L0619, L0940, L0941, L0912), when a development build runs (L1040, L1041), and proved for a proven build (L0917); the stack counts `N + 1` frames of the cycle (design notes 6.1b). Follow-ups LN-770 to LN-777
 - Source: notes OQ 0a, 0d; showcase pack 1
 - Rules: R5
 
@@ -3156,7 +3156,7 @@ written. Recommended: (a). With no `assume`, (c) leaves running sums
 unprovable.
 
 #### LN-550: The recursion line
-- Status: fixed (COMMIT_FEAT): (a) `-- recursion <= N;`, decided by the owner, 2026-11-26; built with recursion (LN-065)
+- Status: fixed (b9b48c9): (a) `-- recursion <= N;`, decided by the owner, 2026-11-26; built with recursion (LN-065)
 - Source: [proposal](proposals/prover.md) 4.5; related LN-065
 - Rules: R5
 
@@ -5714,7 +5714,7 @@ L0701 and the program runs on the VM only. Suggested fix: size the
 result from its declaration (`sizes.rs`) before compiling the body.
 
 #### LN-772: A loop's `-- decreases` wasn't compiled natively
-- Status: fixed (COMMIT_FIX)
+- Status: fixed (a692ee9)
 - Source: bounded recursion, 2026-11-27
 - Rules: R77; related LN-012
 
