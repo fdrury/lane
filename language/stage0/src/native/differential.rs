@@ -3247,6 +3247,11 @@ fn showcase_programs_print_their_expected_output() {
         "state_machine",
         "state_machine__state_machine_status",
     );
+    showcase(
+        "project-euler",
+        "project_euler",
+        "project_euler__project_euler_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
