@@ -42,7 +42,9 @@ numbering, and shows the register ID beside each finding.
   - "certification Dn", "certification 4.7 item N", "certification 7.7":
     `certification.md`;
   - "notes Rn status", "notes OQ N" (section 15, open questions),
-    "notes 13.10": `design-notes.md`.
+    "notes 13.10": `design-notes.md`;
+  - "showcase pack 1" (`ring-buffer-crc`, `state-machine`, ...): the
+    programs under `projects/examples/`, and its README.
 
 ## Summary
 
@@ -59,7 +61,7 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | coreutils | 163-185 | 13 | 10 | 0 | 0 | 0 | 23 |
 | Documentation | 186-187 | 2 | 0 | 0 | 0 | 0 | 2 |
 | Added later | 188-205 | 2 | 14 | 3 | 0 | 0 | 18 |
-| **Total** | | **147** | **43** | **129** | **110** | **7** | **436** |
+| **Total** | | **157** | **43** | **129** | **110** | **7** | **446** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -219,7 +221,7 @@ relies on an order nobody wrote.
 
 #### LN-008: `compare`'s syntax is open, and it isn't built
 - Status: decided (owner, 2026-11-25): `compare` is a third head beside `if`, `for` and `on`
-- Source: notes R20 status, OQ 6, 13.7; learnability (two dispatch shapes, simplification 6)
+- Source: notes R20 status, OQ 6, 13.7; learnability (two dispatch shapes, simplification 6); showcase pack 1
 - Rules: R17, R20, R81
 
 The three-way `compare` is decided, but not its syntax, and stage 0
@@ -636,7 +638,7 @@ initializer.
 
 #### LN-054: Record literals are long
 - Status: open
-- Source: AoC 2015 finding 23
+- Source: AoC 2015 finding 23; showcase pack 1
 - Rules: R87
 
 A literal names every field, one per line, so a two-field record takes
@@ -728,7 +730,7 @@ does. To be built.
 
 #### LN-065: Bounded recursion syntax
 - Status: decided in principle (owner, 2026-11-25): recursion allowed with an explicit maximum depth on a proof line, so stack size stays known; syntax to settle
-- Source: notes OQ 0a, 0d
+- Source: notes OQ 0a, 0d; showcase pack 1
 - Rules: R5
 
 A contract-style line such as `recursion at most 64;`, with a measure
@@ -1548,7 +1550,7 @@ a code mini-language such as `{x:>6.2}`. Recommended: (a).
 
 #### LN-237: Setting formats once for a project
 - Status: decided (owner, 2026-11-20): formats are declared in the bakery, and only bakery formats can be used in text holes; the bakery syntax itself is to be revisited (LN-249)
-- Source: [proposal](proposals/text-formatting-and-programs.md) 2.7; related LN-196
+- Source: [proposal](proposals/text-formatting-and-programs.md) 2.7; related LN-196; showcase pack 1
 - Rules: R43, R53
 
 Options: (a) global defaults in the bakery; (b) a format attached to a
@@ -2669,6 +2671,8 @@ Like C's `int i`, `count` is a name the docs suggest, not a type the language sh
 - Source: owner, 2026-11-21
 
 Paused to save effort: Advent of Code (2015 and 2016 done) and coreutils (48 tools). Queue, in no order: Tokeneer (the public SPARK case study), a PID controller, a Kalman filter, CAN frame decoding, a state machine, a ring buffer and CRC, a Computer Language Benchmarks Game subset (n-body, spectral-norm, mandelbrot, fannkuch-redux, fasta), Rosetta Code tasks, Project Euler.
+
+Pack 1 is in `projects/examples/`: a ring buffer and CRC, a state machine, Project Euler 1 to 10, ten Rosetta Code tasks, and fannkuch-redux; its findings are LN-700 to LN-709. Still queued: Tokeneer, a PID controller, a Kalman filter, CAN frame decoding, and the other Benchmarks Game programs.
 
 #### LN-473: Library and module wording
 - Status: decided (owner, 2026-11-26): one word, "package" (as Ada: a `.liner` spec and a `.lane` body); "library" and "module" are dropped
@@ -4023,7 +4027,7 @@ GNU's tests check that both exist and exit 0.
 
 #### LN-400: A procedure can't fill its caller's buffer, so readers and writers can't be helpers
 - Status: open
-- Source: coreutils third chunk (`sort -o`, `comm`, `join`, `md5sum -c`)
+- Source: coreutils third chunk (`sort -o`, `comm`, `join`, `md5sum -c`); showcase pack 1
 - Rules: R37, R53, 7.2; related LN-312, LN-015
 
 Parameters are read-only (R37), so a helper can't add bytes to a
@@ -4070,7 +4074,7 @@ statement it ends, as it does after it.
 
 #### LN-402: Clashes of case-insensitive names don't name the other declaration
 - Status: open
-- Source: coreutils third chunk (`sort`, `expand`, `split`)
+- Source: coreutils third chunk (`sort`, `expand`, `split`); showcase pack 1
 - Rules: R31, R73, R80; related LN-004
 
 Names ignore case, so `function key_limit__count_i(...)` clashes with
@@ -4297,7 +4301,7 @@ L0834 on the operands' types, so every `xor` of flags is caught.
 
 #### LN-456: Recursive grammars become hand-written stack machines
 - Status: open
-- Source: coreutils fourth chunk (`expr`, `test`)
+- Source: coreutils fourth chunk (`expr`, `test`); showcase pack 1
 - Rules: R5; notes 6.1b
 
 GNU's `expr` parses with eight small mutually recursive functions
@@ -4492,6 +4496,226 @@ columns lost the shape LN-433 keeps, so the turned argument's later
 dimension had length 0 on the VM and 3 natively; the copy now keeps it
 (`value::transposed`, `TURNED_EMPTY_VIEW`). Suggested fix: generate
 mapped arguments, among them of empty views.
+
+---
+
+## Showcase pack 1
+
+The first showcase programs of LN-472, in `projects/examples/`: a ring
+buffer with CRC-32 and CRC-16/CCITT-FALSE, a pedestrian crossing state
+machine, Project Euler 1 to 10, ten Rosetta Code tasks, and
+fannkuch-redux. All five run the same on the VM and natively, each
+checked against an expected output. Points they meet again that already
+have entries: record literals one field per line (LN-054: the crossing
+script's 40 steps take 160 lines), `compare` not built (LN-008: the
+crossing's timer and binary search write the three ways as `if`, `else
+if`, `else`), a user function's result copying a whole record
+(LN-400: each byte pushed copies the ring buffer), a constant clashing
+with a function in another case (LN-402: `HEX_DIGITS__TEXT` against
+`hex_digits__text`, `GCD__COUNT_I` against `gcd__count_i`), recursion
+turned into explicit stacks (LN-065, LN-456: Hanoi and Ackermann), and
+bit patterns and choices needing a format in a hole (LN-237, LN-459:
+the CRC program writes its own hex digits, the crossing its own name
+tables).
+
+#### LN-700: A choice's members can't be walked through or counted
+- Status: open
+- Source: showcase pack 1 (`state-machine`)
+- Rules: R76, R80, R102
+
+The crossing's coverage check visits every state with every event, so
+it lists the members again by hand, and nothing checks the list is
+complete; the number of transitions is a hand-written 24:
+```
+constant ALL_STATES__CROSSING_STATE[6] := {
+    CARS_GREEN__CROSSING_STATE,
+    ...
+};
+constant TRANSITIONS__COUNT_I := 24;
+```
+A seventh state would compile and be missed by the check. Compared: Ada
+has `for S in State loop`, `State'First`, `State'Last` and
+`State'Pos`; C adds a `STATE_COUNT` member by convention and loops to
+it; Rust needs a hand-written array or a derive crate (`strum`'s
+`EnumIter`). Suggested fix: a for-each over a choice itself (`start
+context_x for state__crossing_state in Crossing_State`), in member
+order, and the member count as a constant expression usable in sizes
+(`Crossing_State.length`).
+
+#### LN-701: Conversions between bit widths, characters and bytes go through a number
+- Status: open
+- Source: showcase pack 1 (`ring-buffer-crc`)
+- Rules: R63, notes 13.10 (bytes); related LN-405
+
+Widening a 16-bit CRC to show it with a 32-bit helper, and putting a
+character into a byte ring, each take two conversions:
+```
+to_bits32(to_count(crc__bits16))
+to_byte(character_code(message__text[first + sent__count_i]))
+```
+Compared: C widens `uint16_t` to `uint32_t` implicitly and converts
+`char` freely; Ada converts between modular types with
+`Unsigned_32 (X)` and gets a character's code with `Character'Pos`;
+Rust has the lossless `u32::from(x)` and `c as u8` or `s.as_bytes()`.
+Suggested fix: let `to_bits32` and the others take a narrower bit
+pattern or a byte directly (zero-extending; a wider one stays an
+error), and give `to_byte` a character, so a lossless conversion is one
+call.
+
+#### LN-702: A count-down loop's counter must hold one past its last value
+- Status: open
+- Source: showcase pack 1 (`project-euler`, problem 4)
+- Rules: R22, R77; related LN-010 (`a .. b`)
+
+`restarts()` counts only up, so a loop over the factors 999 down to 100
+keeps its own counter, whose range must include 99, the value after the
+last pass, which is never a factor:
+```
+variable a__count_i range 99 to LARGEST_FACTOR__COUNT_I := LARGEST_FACTOR__COUNT_I;
+start context_a if a__count_i >= SMALLEST_FACTOR__COUNT_I {
+    ...
+    a__count_i := a__count_i - 1;
+```
+The alternative, `LARGEST - context_a.restarts()`, puts the arithmetic
+in every use. Compared: Ada's `for A in reverse 100 .. 999 loop` gives
+`A` exactly the loop's range; Rust's `for a in (100..=999).rev()` too;
+C's `for (a = 999; a >= 100; a--)` has Lane's problem (and with
+`unsigned` and 0, a wrap-around). Suggested fix: with the decided `a ..
+b` ranges, a for-each over a range in either direction (`for
+a__count_i in 999 .. 100 descending`), whose item has the range's
+bounds and no value outside them.
+
+#### LN-703: A division known to be exact still names a rounding
+- Status: open
+- Source: showcase pack 1 (`project-euler` problems 3 and 5, `rosetta-code` LCM)
+- Rules: R65, R104
+
+A factor is divided out only after `rem` shows it divides, and an LCM
+divides by a GCD, which divides by definition, yet each says how it
+rounds:
+```
+start context_divide if (rest__count_i rem factor__count_i) == 0 {
+    rest__count_i := (rest__count_i / factor__count_i).round_toward_zero();
+```
+The rounding a reader sees there is never used, and nothing checks that
+the division is exact. Compared: C, Rust and Ada truncate silently, so
+the same line hides the same assumption. Suggested fix: an exact
+division, `(a / b).exact()`, which the prover must show leaves no
+remainder (directly after a `rem ... == 0` test it can) and a
+development build checks, as a sixth form beside the five roundings.
+
+#### LN-704: A range can't be bounded by a parameter's length
+- Status: open
+- Source: showcase pack 1 (`ring-buffer-crc`)
+- Rules: R22, R75; related LN-034
+
+A function taking any message counts the bytes it has sent, and that
+count can't exceed the message's length, but the range can't say so:
+`variable sent__count_i range 0 to message__text.length := 0;` is
+L0722 ("a range bound must be a constant"). The function now invents a
+limit, `MESSAGE_LIMIT__COUNT_I := 64`, and a `requires` on the message,
+so it refuses longer messages it could handle. Compared: Ada declares
+`Sent : Natural range 0 .. Message'Length;` with a bound fixed when the
+call starts; Rust and C use a machine-width index and check (or don't)
+at each access. Suggested fix: allow `x.length` of a `name[]`
+parameter as a range bound, fixed at the call, with the width taken
+from the stated maximum length LN-034 requires.
+
+#### LN-705: A table of short texts needs a named text type per width
+- Status: open
+- Source: showcase pack 1 (`state-machine`, `rosetta-code`)
+- Rules: R21, R95, R102
+
+The crossing's trace names each state and event, and the Roman
+numerals need their symbols ("M", "CM", ...). Each table needs its own
+named text type in a recipe, at the longest name's width:
+```
+type state_name is text[11];
+type event_name is text[10];
+type roman_symbol is text[2];
+```
+Changing a name to a longer one means changing the recipe too.
+Compared: C writes `const char *names[] = {"green", ...};`, Rust
+`&[&str]`, both of any lengths; Ada has the same fixed-width problem and
+uses `access constant String` or `Unbounded_String`. Suggested fix:
+let a constant array of text take its element width from its longest
+literal, as R109 does for one text (`constant NAMES__TEXT[Crossing_State]
+:= { ... };`), with no recipe type.
+
+#### LN-706: R108 makes constants that only restate a number
+- Status: open
+- Source: showcase pack 1 (`project-euler`, `rosetta-code`, `benchmarks-game`)
+- Rules: R108; related LN-188
+
+Where the number is the meaning, its name can only repeat it:
+`THREE__COUNT_I := 3` and `FIVE__COUNT_I := 5` (Problem 1 is about
+multiples of 3 and 5), `EVEN__COUNT_I := 2` for `n rem 2` (twice),
+`HALVES__COUNT_I := 2` for a binary search's middle, `DOUBLED__COUNT_I
+:= 2` in the Luhn test: six of the pack's 52 numeric constants,
+against 46 that name a real quantity (a limit, a published check
+value). Compared: MISRA C has no such rule; JSF AV C++ Rule 151 asks for
+symbolic values, as Lane does; Ada, Rust and SPARK leave it to style.
+Suggested fix: keep R108, and add a few
+built-in names for the arithmetic idioms (`is_even(n)`, `half(n)`
+with its rounding, `twice(n)`), or allow `2` beside `0` and `1`.
+
+#### LN-707: A program that can't fail still declares a status choice
+- Status: open
+- Source: showcase pack 1 (`project-euler`, `rosetta-code`)
+- Rules: R45, R122; related LN-260
+
+The start-naming convention (`procedure project_euler__project_euler_status(void)`)
+gives every start a status, so a program that only prints declares a
+choice of one member and its encoding, eight lines of recipe to exit
+with 0:
+```
+choice Project_Euler_Status {
+    ANSWERED__PROJECT_EULER_STATUS,
+}
+encoding exit_code of Project_Euler_Status { ANSWERED__PROJECT_EULER_STATUS is 0, }
+```
+Compared: C's `int main` returns 0, Rust's `fn main()` and an Ada main
+procedure exit with success by default. Suggested fix: once the bakery
+names each start (R45), drop the convention, so a start that can't fail
+is a plain `procedure name(void)`, which R122 already allows.
+
+#### LN-708: Native fannkuch-redux is 16 times faster than the VM, but slow
+- Status: open
+- Source: showcase pack 1 (`benchmarks-game`)
+- Rules: R86, R100; notes 13.7
+
+fannkuch-redux for 10 elements (3.6 million permutations) takes 4.7 s
+natively and 77 s on the VM (release build). The listing keeps only 13
+checks (9 of them bounds checks in the inner loops), so the time is the
+code itself: about 1.3 µs per permutation, where the benchmark's C and
+Rust programs are generally reported at tens of nanoseconds (not
+measured here). The native back end compiles stack-machine templates
+with values in memory. Suggested fix: keep loop counters and array
+bases in registers, which the benchmark loops (short, with small
+arrays) would show first; rerun this program at 10 and 12 elements as
+the measure.
+
+#### LN-709: Reacting to a pair of choices needs nested `on`s
+- Status: open
+- Source: showcase pack 1 (`state-machine`)
+- Rules: R81
+
+The crossing's transitions depend on a state and an event, so each of
+the 6 states holds an `on` over the 4 events. A lamp fault does the same
+in five states, and is written five times:
+```
+LAMP_FAULT__CROSSING_EVENT {
+    return entered__crossing(FAULT__CROSSING_STATE, false);
+}
+```
+Compared: Rust matches a pair, `match (state, event) { (_, LampFault)
+=> ..., (Green, Tick) => ... }`, but its `_` hides a state added later;
+Ada's `case` takes one value, so it nests as Lane does; C nests
+`switch`. Suggested fix: `on` over several values, each branch listing
+member tuples and every tuple covered exactly once, with a member list
+allowed in each position and no wildcard (`(CARS_GREEN, CARS_AMBER,
+WALK, WALK_ENDING, ALL_RED) LAMP_FAULT { ... }`), so adding a member
+still fails to compile until it is handled.
 
 ---
 

@@ -59,6 +59,7 @@ those standards want, and builds it in:
 | `language/examples/` | Small example programs |
 | `editors/` | Syntax colouring for VS Code, Vim, and Notepad++ (see its README) |
 | `projects/advent-of-code/` | Advent of Code solutions in Lane (2015 practice; see its README) |
+| `projects/examples/` | Showcase programs: ring buffer and CRC, a state machine, Project Euler, Rosetta Code, fannkuch-redux (see its README) |
 | `projects/` | Other Lane programs (coreutils later) |
 
 ## Stage 0 compiler
