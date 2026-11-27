@@ -387,6 +387,7 @@ impl Pass<'_> {
     fn ty(&mut self, e: &Expr) -> T {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Stop { .. } => T::Unknown,
             ExprKind::Transposed { base, .. } => self.ty(base),
             ExprKind::Int(_) => T::Number,
             ExprKind::Float(_) => T::Float,

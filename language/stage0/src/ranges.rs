@@ -1110,6 +1110,9 @@ impl<'p, 'g> Fa<'p, 'g> {
         if let Dest::Var(v) = dest {
             self.vars[v].sites.push(id);
         }
+        // An array operation is stored element by element (LN-590): each
+        // element is checked, as a single value is.
+        let aggregate = aggregate && !self.array_op(value);
         self.sites.push(Site {
             value,
             facts: facts.to_vec(),
@@ -1284,6 +1287,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             | ExprKind::Decimal(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
+            | ExprKind::Stop { .. }
             | ExprKind::Null
             | ExprKind::First => {}
         }
@@ -2825,6 +2829,85 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
     }
 
+    /// Whether `e` is an array operation (LN-590): an operator on arrays,
+    /// or `.each`, whose value is an array.
+    fn array_op(&self, e: &Expr) -> bool {
+        let shape = match &e.kind {
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => true,
+            ExprKind::MethodCall { method, .. } => method.norm == crate::arrays::EACH,
+            ExprKind::RangeCheck { value, .. } | ExprKind::Convert { value, .. } => {
+                return self.array_op(value)
+            }
+            _ => false,
+        };
+        shape && matches!(self.table.ty(e), crate::types::Type::Array(..))
+    }
+
+    /// The array whose lengths an array operation has: its first array.
+    fn first_array<'e>(&self, e: &'e Expr) -> &'e Expr {
+        match &e.kind {
+            ExprKind::Binary { lhs, rhs, .. } if self.array_op(e) => {
+                if matches!(self.table.ty(lhs), crate::types::Type::Array(..)) {
+                    self.first_array(lhs)
+                } else {
+                    self.first_array(rhs)
+                }
+            }
+            ExprKind::Unary { operand, .. } if self.array_op(e) => self.first_array(operand),
+            ExprKind::MethodCall { receiver, .. } if self.array_op(e) => self.first_array(receiver),
+            _ => e,
+        }
+    }
+
+    /// How many elements an array has: the product of its lengths.
+    fn element_count(&self, e: &Expr, facts: &[Fact]) -> Iv {
+        let leaf = self.first_array(e);
+        let mut n = Iv::point(1);
+        let dims = self.dim_ivs(leaf, facts);
+        if dims.is_empty() {
+            return self.unknown_len();
+        }
+        for d in dims {
+            n = n.mul(Iv::new(d.lo.max(0), d.hi));
+        }
+        n
+    }
+
+    /// The range of a reduction (LN-592) or of `.each`'s elements (LN-599),
+    /// from the elements' declared ranges and the array's lengths: a sum
+    /// of `n` elements in `lo .. hi` lies in `n * lo .. n * hi`.
+    fn array_method_iv(
+        &self,
+        receiver: &Expr,
+        method: &Name,
+        args: &[Expr],
+        facts: &[Fact],
+    ) -> Option<Option<Iv>> {
+        use crate::arrays::Reduction;
+        if !matches!(self.table.ty(receiver), crate::types::Type::Array(..)) {
+            return None;
+        }
+        if method.norm == crate::arrays::EACH {
+            return Some(match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Name(f)) => self.fn_result(&f.norm),
+                _ => None,
+            });
+        }
+        let r = Reduction::find(&method.norm, args.len())?;
+        Some(match r {
+            Reduction::Sum => {
+                let elem = self.eval(receiver, facts);
+                elem.map(|x| self.element_count(receiver, facts).mul(x))
+            }
+            Reduction::Minimum | Reduction::Maximum => self.eval(receiver, facts),
+            Reduction::CountOf => {
+                let n = self.element_count(receiver, facts);
+                Some(Iv::new(0, n.hi.max(0)))
+            }
+            Reduction::AllOf | Reduction::AnyOf => None,
+        })
+    }
+
     fn eval(&self, e: &Expr, facts: &[Fact]) -> Option<Iv> {
         match &e.kind {
             ExprKind::Int(s) => s.parse::<i128>().ok().map(Iv::point),
@@ -2855,10 +2938,15 @@ impl<'p, 'g> Fa<'p, 'g> {
                 receiver,
                 method,
                 args,
-            } => match crate::builtins::Method::find(&method.norm) {
-                Some(m) => self.method_iv(receiver, m, args, facts),
-                None => self.fn_result(&method.norm),
-            },
+            } => {
+                if let Some(iv) = self.array_method_iv(receiver, method, args, facts) {
+                    return iv;
+                }
+                match crate::builtins::Method::find(&method.norm) {
+                    Some(m) => self.method_iv(receiver, m, args, facts),
+                    None => self.fn_result(&method.norm),
+                }
+            }
             ExprKind::Restarts(n) => {
                 let c = self.ctx_of(n)?;
                 self.restarts_iv(c, facts)

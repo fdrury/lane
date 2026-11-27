@@ -522,6 +522,18 @@ impl Pass {
             _ => Shape::Scalar,
         };
         match &e.kind {
+            // An array operation has its arrays' shape (LN-590): the first
+            // array's, as the operands have one shape.
+            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
+                match self.shape(lhs, false) {
+                    Shape::Scalar => self.shape(rhs, false),
+                    s => s,
+                }
+            }
+            ExprKind::Unary { operand, .. } => self.shape(operand, false),
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if method.norm == crate::arrays::EACH => self.shape(receiver, false),
             ExprKind::Str(s) if text => Shape::Sized(vec![Dim::N(s.len().max(1) as i128)]),
             ExprKind::Holes { parts, .. } => match self.holes_cap(parts) {
                 Some(n) => Shape::Sized(vec![Dim::N(n.max(1) as i128)]),

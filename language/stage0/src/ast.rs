@@ -288,6 +288,14 @@ pub enum ExprKind {
         dest: String,
         audit: Option<String>,
     },
+    /// A stop with a fixed error, never written: an array operation whose
+    /// operands' lengths are known only when the program runs checks them
+    /// before its pass (`arrays::lower`) and stops here when they differ
+    /// (L1011). It stands for a value it never gives.
+    Stop {
+        code: &'static str,
+        message: String,
+    },
 }
 
 /// How a conversion (R25) or a whole-number division (R104) rounds.

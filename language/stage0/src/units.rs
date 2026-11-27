@@ -581,6 +581,7 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_)
+        | ExprKind::Stop { .. }
         | ExprKind::Null
         | ExprKind::First
         | ExprKind::Restarts(_) => {}
@@ -2391,6 +2392,7 @@ impl UnitChecker {
     fn expr(&mut self, e: &Expr) -> U {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Stop { .. } => U::Skip,
             ExprKind::Transposed { base, .. } => self.expr(base),
             ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Float(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
@@ -2468,6 +2470,13 @@ impl UnitChecker {
                     text: rounded_text(receiver, &method.text),
                 });
                 u
+            }
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if self.array_method(receiver, method, args) => {
+                self.reduction_u(e, receiver, method, args)
             }
             ExprKind::MethodCall {
                 receiver,
@@ -2560,6 +2569,104 @@ impl UnitChecker {
                     }
                 }
                 b
+            }
+        }
+    }
+
+    /// Whether `e` is an array, or an operation on arrays (LN-590).
+    fn array_like(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Binary { op, lhs, rhs } if crate::arrays::elementwise(*op) => {
+                self.array_like(lhs) || self.array_like(rhs)
+            }
+            ExprKind::Unary { operand, .. } => self.array_like(operand),
+            ExprKind::MethodCall {
+                receiver, method, ..
+            } if method.norm == crate::arrays::EACH => self.array_like(receiver),
+            _ => self.rank(e) > 0,
+        }
+    }
+
+    /// Whether `receiver.method(args)` is a reduction or `.each` of an
+    /// array (LN-592, LN-599); `minimum` and `maximum` of two numbers are
+    /// the built-ins (R85).
+    fn array_method(&self, receiver: &Expr, method: &Name, args: &[Expr]) -> bool {
+        let named =
+            crate::arrays::Reduction::named(&method.norm) || method.norm == crate::arrays::EACH;
+        let builtin = matches!(method.norm.as_str(), "minimum" | "maximum") && !args.is_empty();
+        named && !builtin && self.array_like(receiver)
+    }
+
+    /// The unit of a reduction (LN-592): a sum, a minimum, and a maximum
+    /// have the elements' unit (a sum of readings is refused, as adding
+    /// two readings is, R101); a count is a `count`; `.all_of` and
+    /// `.any_of` give a flag; the value compared with has the elements'
+    /// unit. `.each(f, extra...)` gives `f`'s unit, each element stored in
+    /// `f`'s first parameter and each extra argument in the next (LN-599).
+    fn reduction_u(&mut self, call: &Expr, receiver: &Expr, method: &Name, args: &[Expr]) -> U {
+        use crate::arrays::Reduction;
+        let elem = self.expr(receiver);
+        if method.norm == crate::arrays::EACH {
+            let Some(ExprKind::Name(f)) = args.first().map(|a| &a.kind) else {
+                return U::Skip;
+            };
+            let Some(sig) = self.signatures.get(&f.norm) else {
+                return U::Skip;
+            };
+            let params: Vec<(String, String)> = sig.params.clone();
+            let name = sig.text.clone();
+            if let Some((norm, text)) = params.first() {
+                let want = self.name_u(norm);
+                self.store(
+                    &want,
+                    &elem,
+                    receiver,
+                    &format!("parameter `{text}` of `{name}`, for each element"),
+                    None,
+                    Dest::Fixed,
+                );
+            }
+            for (a, (norm, text)) in args.iter().skip(1).zip(params.iter().skip(1)) {
+                let got = self.expr(a);
+                let want = self.name_u(norm);
+                self.store(
+                    &want,
+                    &got,
+                    a,
+                    &format!("parameter `{text}` of `{name}`"),
+                    None,
+                    Dest::Converts,
+                );
+            }
+            return self.name_u(&f.norm);
+        }
+        let Some(r) = Reduction::find(&method.norm, args.len()) else {
+            for a in args {
+                self.expr(a);
+            }
+            return U::Skip;
+        };
+        match r {
+            Reduction::Sum if elem.reading() => {
+                self.reading_operand(call, ("adds", "added"), &elem);
+                U::Skip
+            }
+            Reduction::Sum | Reduction::Minimum | Reduction::Maximum => elem,
+            Reduction::CountOf | Reduction::AllOf | Reduction::AnyOf => {
+                let got = self.expr(&args[0]);
+                self.store(
+                    &elem,
+                    &got,
+                    &args[0],
+                    &format!("an element of `{}`", show(receiver)),
+                    None,
+                    Dest::Fixed,
+                );
+                if r == Reduction::CountOf {
+                    count_u()
+                } else {
+                    U::Skip
+                }
             }
         }
     }
@@ -3090,6 +3197,7 @@ pub fn show(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Int(s) | ExprKind::Decimal(s) => crate::lexer::show_int(s),
         ExprKind::Float(s) => format!("{}f", crate::lexer::show_int(s)),
+        ExprKind::Stop { .. } => "stop".into(),
         ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => show(value),
         ExprKind::Bits(v) => crate::lexer::show_hex(*v),
         ExprKind::Bool(b) => b.to_string(),

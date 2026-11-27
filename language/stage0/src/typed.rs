@@ -369,6 +369,7 @@ fn number_expr(e: &mut Expr, next: &mut u32) {
         | ExprKind::Decimal(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)
+        | ExprKind::Stop { .. }
         | ExprKind::Null
         | ExprKind::First => {}
         ExprKind::Name(n) | ExprKind::Restarts(n) => num_name(n, next),
@@ -1274,6 +1275,8 @@ impl<'p> Typer<'p> {
 
     fn expr_kind(&mut self, e: &'p Expr) -> Type {
         match &e.kind {
+            // It never gives a value (`arrays::lower`).
+            ExprKind::Stop { .. } => Type::Void,
             // Dimension k is the array's `order[k]` (LN-475).
             ExprKind::Transposed { base, order, .. } => match self.expr(base) {
                 Type::Array(elem, dims) if dims.len() == order.len() => {
@@ -1340,6 +1343,13 @@ impl<'p> Typer<'p> {
             }
             ExprKind::Unary { op, operand } => {
                 let t = self.expr(operand);
+                // On an array, element by element (LN-590).
+                if let Some((elem, dims)) = elements(&t) {
+                    return match types::unary(*op, elem.operand(None)) {
+                        Ok(o) => o.ty().array(dims),
+                        Err(_) => Type::Unknown,
+                    };
+                }
                 match types::unary(*op, self.operand(operand, &t)) {
                     Ok(o) => o.ty(),
                     Err(_) => Type::Unknown,
@@ -1348,6 +1358,26 @@ impl<'p> Typer<'p> {
             ExprKind::Binary { op, lhs, rhs } => {
                 let l = self.expr(lhs);
                 let r = self.expr(rhs);
+                // On arrays, element by element, with a single value beside
+                // every element (LN-590, LN-591).
+                let (le, re) = (elements(&l), elements(&r));
+                if crate::arrays::elementwise(*op) && (le.is_some() || re.is_some()) {
+                    let side = |e: &Expr, t: &Type, el: &Option<(Type, Vec<Dim>)>| match el {
+                        Some((elem, _)) => elem.operand(None),
+                        None => self.operand(e, t),
+                    };
+                    let (lo, ro) = (side(lhs, &l, &le), side(rhs, &r, &re));
+                    let dims = le.or(re).map(|(_, d)| d).unwrap_or_default();
+                    let rule = if matches!(op, BinOp::And | BinOp::Or) {
+                        types::logic(*op, lo, ro)
+                    } else {
+                        types::binary(*op, lo, ro)
+                    };
+                    return match rule {
+                        Ok(o) => o.ty().array(dims),
+                        Err(_) => Type::Unknown,
+                    };
+                }
                 let (lo, ro) = (self.operand(lhs, &l), self.operand(rhs, &r));
                 let rule = if matches!(op, BinOp::And | BinOp::Or) {
                     types::logic(*op, lo, ro)
@@ -1388,6 +1418,25 @@ impl<'p> Typer<'p> {
                 let mut arg_types = vec![r.clone()];
                 for a in args {
                     arg_types.push(self.expr(a));
+                }
+                // A reduction or `.each` of an array (LN-592, LN-599).
+                if let Some((elem, dims)) = elements(&r) {
+                    if let Some(red) = crate::arrays::Reduction::find(&method.norm, args.len()) {
+                        return reduction_type(red, elem, &dims);
+                    }
+                    if method.norm == crate::arrays::EACH {
+                        let result = match args.first().map(|a| &a.kind) {
+                            Some(ExprKind::Name(f)) => match self.resolve(f) {
+                                Some(id) => self.callee_type(id),
+                                None => Type::Unknown,
+                            },
+                            _ => Type::Unknown,
+                        };
+                        return match result {
+                            Type::Unknown => Type::Unknown,
+                            t => t.array(dims),
+                        };
+                    }
                 }
                 if let Some(m) = Method::find(&method.norm) {
                     return method_type(m, &r);
@@ -1549,6 +1598,34 @@ impl<'p> Typer<'p> {
                 }
             }
         }
+    }
+}
+
+/// An array that array operations work on (LN-590): its element and its
+/// sizes. Text (an array of characters) is text, read and compared whole.
+pub fn elements(t: &Type) -> Option<(Type, Vec<Dim>)> {
+    match t {
+        Type::Array(elem, dims) if !matches!(**elem, Type::Character) && !dims.is_empty() => {
+            Some(((**elem).clone(), dims.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether an array of these sizes has an element: every size known when
+/// compiling, and none 0.
+pub fn surely_filled(dims: &[Dim]) -> bool {
+    dims.iter().all(|d| matches!(d, Dim::Fixed(n) if *n > 0))
+}
+
+/// The type a reduction of an array of `elem` gives (LN-592, LN-593).
+pub fn reduction_type(r: crate::arrays::Reduction, elem: Type, dims: &[Dim]) -> Type {
+    use crate::arrays::Reduction;
+    match r {
+        Reduction::Sum | Reduction::CountOf => Type::Whole,
+        Reduction::AllOf | Reduction::AnyOf => Type::Flag,
+        Reduction::Minimum | Reduction::Maximum if surely_filled(dims) => elem,
+        Reduction::Minimum | Reduction::Maximum => Type::Nullable(Box::new(elem)),
     }
 }
 

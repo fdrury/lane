@@ -140,6 +140,7 @@ pub fn walk_expr<V: VisitMut + ?Sized>(v: &mut V, e: &mut Expr) {
         | ExprKind::Str(_)
         | ExprKind::Name(_)
         | ExprKind::Restarts(_)
+        | ExprKind::Stop { .. }
         | ExprKind::Null
         | ExprKind::First => {}
         ExprKind::Holes { parts, .. } => {

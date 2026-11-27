@@ -116,6 +116,7 @@ pub(super) fn expr_uses_restarts(e: &Expr, ctx: &str) -> bool {
         | ExprKind::Float(_)
         | ExprKind::Str(_)
         | ExprKind::Name(_)
+        | ExprKind::Stop { .. }
         | ExprKind::Null
         | ExprKind::First => false,
         ExprKind::Holes { parts, .. } => {

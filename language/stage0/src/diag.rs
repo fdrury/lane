@@ -1475,18 +1475,21 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0639",
-        "Dimensions mapped in a call",
+        "Dimensions mapped or renamed",
         "An argument may take the parameter's names for its dimensions (LN-475): \
       `total__count_i(grid__count_i[x is row, y is column])` passes `grid__count_i`, \
       declared `[x: 4, y: 3]`, to `grid__count_i[row:, column:]`, with `x` as `row`. Every \
       dimension is mapped once, the mappings are written in any order, and an order other \
       than the array's turns it: `[y is row, x is column]` passes it transposed, a view with \
-      its steps swapped natively, never a copy. A mapping stands only as an argument, \
-      written in the call, and only with other mappings: not beside a position or a range \
-      (take the view and pass that), and not as a value of its own, since an array isn't \
-      renamed by storing it. Compared: Ada's named associations map a parameter's name to \
-      an argument; NumPy's `transpose` and Fortran's `TRANSPOSE` reorder by position, and \
-      Fortran's makes a copy; xarray's `rename` and `transpose` work by name, as Lane does.",
+      its steps swapped natively, never a copy. Anywhere else, or beside a position or a \
+      range, `x is row` renames a dimension a view keeps whole (LN-596): \
+      `grid__count_i + other__count_i[row is x, col is y]` adds an array named `[row, \
+      col]` to one named `[x, y]`, moving no data; `[row: first, col is y]` mixes. A view \
+      keeps its dimensions in their declared order, so only an argument with every \
+      dimension mapped turns the array; an array without named dimensions has none to \
+      rename. Compared: Ada's named associations map a parameter's name to an argument; \
+      NumPy's `transpose` and Fortran's `TRANSPOSE` reorder by position, and Fortran's \
+      makes a copy; xarray's `rename` and `transpose` work by name, as Lane does.",
     ),
     (
         "L0638",
@@ -2233,6 +2236,98 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       is reported once, however many ways it can stop.\n\
       Fix: read files with `open_file` and `read_chunk` and handle their outcomes. \
       (`argument` has no outcome form yet: LN-360.)",
+    ),
+    (
+        "L0880",
+        "Array operation out of place",
+        "An operator works on whole arrays and views, one element at a time (LN-590): \
+      `c__count_i := a__count_i + b__count_i;`. Its result is an array that is never \
+      stored by itself: it is computed element by element into the place that uses it, \
+      so no array is built for it (R5). It stands on the right of `:=` to an array or a \
+      view, in a local declaration, as an operand of another array operation, or before a \
+      reduction: `(hot__flag and on__flag).count_of(true)`. It is not an argument, a \
+      result, a condition, or text to write, and not the value of a declaration outside \
+      a procedure. Fortran builds a temporary for an array expression passed as an \
+      argument; NumPy allocates one per operator; Lane asks for the place.\n\
+      Fix: store it first (`variable total__count_i[N__COUNT_I] range ... := a__count_i + \
+      b__count_i;`), then pass the name; or reduce it to one value with `.sum()`, \
+      `.minimum()`, `.maximum()`, `.count_of(v)`, `.all_of(v)`, or `.any_of(v)`.",
+    ),
+    (
+        "L0881",
+        "Elements an operator can't work on",
+        "Array operators work on elements that are numbers, flags, or bit patterns, the \
+      values the operators work on one at a time (LN-590). Records and choices compare \
+      only whole, with `==` and `!=`, so they have no arithmetic or order; an array that \
+      may hold `null` must have each element checked first (R82); text is read and \
+      compared whole (R21).\n\
+      Fix: for records and choices, count or test elements with `.count_of(v)`, \
+      `.all_of(v)`, or `.any_of(v)`; for nullable elements, copy the present ones into an \
+      array that holds none, checking each with `on`.",
+    ),
+    (
+        "L0882",
+        "Arrays of different shapes",
+        "The arrays of an array operation have one shape: the same number of dimensions, \
+      with the same names in the same order (R56), and the same length in each (LN-590). \
+      One single value may stand beside an array, and stands for every element; nothing \
+      else is spread (LN-591): a row is not added to every row of a grid. Lengths known \
+      when compiling are compared then; lengths known only when the program runs are \
+      compared before the pass (L1011). NumPy spreads a smaller array along matching \
+      dimensions by position, a frequent source of silent shape bugs; Fortran requires \
+      conformable arrays or a scalar, as Lane does.\n\
+      Fix: make the views the same length (the message says both), or write one \
+      operation per row with views.",
+    ),
+    (
+        "L0883",
+        "Array operation overlapping its target",
+        "An array operation writes its target element by element. If a source is a view of \
+      the same array at another offset, an element would be read after it was written, or \
+      before, depending on the order the elements are visited, which a reader can't see \
+      (LN-595). A source may be the target itself (`grid__count_i := grid__count_i + \
+      1;`, each element read and written in the same step), or a view the constants keep \
+      apart from it, in some dimension. Fortran gives the result as if the sources were \
+      copied first, which needs a hidden copy; Lane refuses instead (R5).\n\
+      Fix: to shift elements along an array, write the loop, which shows the order; or \
+      copy the source into another array first.",
+    ),
+    (
+        "L0884",
+        "Single value read from the target",
+        "An array operation reads each element as it writes it. A single value in it, or a \
+      position in one of its brackets, that reads the array being written could see an \
+      element already written (LN-595): `c__count_i := c__count_i - c__count_i[first];` \
+      would subtract the new first element from every later one. Its lengths (`.length`, \
+      `last`) never change, so they may be read.\n\
+      Fix: name the value first, `constant FIRST__COUNT_I := c__count_i[first];`, then use \
+      the name.",
+    ),
+    (
+        "L0885",
+        "Reduction of something else",
+        "A reduction turns an array into one value (LN-592): `.sum()`, `.minimum()`, and \
+      `.maximum()` of whole numbers, and `.count_of(v)`, `.all_of(v)`, and `.any_of(v)` of \
+      any elements that compare with `==`. It works on an array, a row, a field, a view, \
+      or an array operation, never on a single value or a collection; `minimum(a, b)` and \
+      `maximum(a, b)` of two numbers are the built-ins. `.minimum()` and `.maximum()` give \
+      null for an empty array unless the lengths are known above 0 when compiling \
+      (LN-593): `_ni` then, as `find` gives.\n\
+      Fix: reduce an array or a view; to count other elements, use `.count_of(v)`.",
+    ),
+    (
+        "L0886",
+        "`each` needs a function",
+        "`x.each(f)` applies the function `f` to every element of `x`, giving an array of \
+      the same shape (LN-599): `limited__volts_i := readings__volts_i.each(clamped__volts_i, \
+      LIMIT__VOLTS_I);`. `f` is named, not called: a function of this program, pure \
+      (R37), whose first parameter takes one element; any arguments after its name are \
+      passed unchanged to every call, one for each further parameter. There are no \
+      lambdas: a function has a name, a contract, and a unit for its result. A procedure \
+      may change things, so it is never applied this way, and a built-in is not yet. \
+      Rust's `map` and Python's `map` take a closure; Ada and C write the loop.\n\
+      Fix: declare the function, `function clamped__volts_i(v__volts_i range ..., \
+      limit__volts_i range ...) range ... { ... }`, and pass its name.",
     ),
     (
         "L0870",

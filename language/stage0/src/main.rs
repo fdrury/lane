@@ -12,6 +12,7 @@
 //!   lane preheat
 //!   lane help
 
+mod arrays;
 mod ast;
 mod bakery;
 mod bitpack;
@@ -45,6 +46,8 @@ mod sizes;
 mod span;
 mod start;
 mod taster;
+#[cfg(test)]
+mod tests_arrays;
 #[cfg(test)]
 mod tests_assignment;
 #[cfg(test)]
@@ -306,6 +309,8 @@ pub fn check_parsed_with(
     if certain {
         let found = scalars::check(&program, &program.typed);
         c.diags.splice(certain_at..certain_at, found);
+        // LN-590: an array operation's lengths known when compiling.
+        c.diags.extend(arrays::check(&program));
     }
     // Ranges (R22, R98) are checked on the program as the engines will
     // see it; what reaches them is a range check around a stored value
@@ -359,6 +364,11 @@ pub fn check_parsed_with(
         a.code == b.code && a.file == b.file && a.span == b.span && a.message == b.message
     });
     ranges::apply(&mut program, &range_plan);
+    // LN-590: each array operation becomes the loop it stands for, so
+    // the VM and native code run the same loops.
+    if !diags.iter().any(|d| d.severity == Severity::Error) {
+        arrays::lower(&mut program);
+    }
     // R112: the engines give a variable declared with no value a starting
     // value nobody reads.
     definite::lower(&mut program);
@@ -1904,6 +1914,8 @@ procedure main(void) {
     fn every_code_used_has_an_explanation() {
         let sources = [
             include_str!("check.rs"),
+            include_str!("check/array_ops.rs"),
+            include_str!("arrays/lower.rs"),
             include_str!("dims.rs"),
             include_str!("parser.rs"),
             include_str!("lexer.rs"),
@@ -5336,10 +5348,10 @@ c
         for (src, code, _) in row_errors() {
             assert_eq!(run(&src).unwrap_err(), vec![code], "{src}");
         }
-        // A row is no number (L0609); a dimension the array lacks is
-        // L0634 (R56).
+        // A row plus a number is an array operation, which is no argument
+        // (L0880, LN-590); a dimension the array lacks is L0634 (R56).
         let src = main_with("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    write_output(g__count_i[x: first + 1, y: all] + 1);\n    write_output(g__count_i[x: first + 1, y: first + 1, z: first]);\n    write_output(\"\\n\");\n");
-        assert_eq!(codes(&src), vec!["L0609", "L0634"]);
+        assert_eq!(codes(&src), vec!["L0880", "L0634"]);
     }
 
     #[test]

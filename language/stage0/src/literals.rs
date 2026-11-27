@@ -218,6 +218,7 @@ impl Checker {
             | ExprKind::Holes { .. }
             | ExprKind::Name(_)
             | ExprKind::Restarts(_)
+            | ExprKind::Stop { .. }
             | ExprKind::Null
             | ExprKind::First => {}
             ExprKind::Index { indices, .. } => {

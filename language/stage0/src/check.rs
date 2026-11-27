@@ -39,6 +39,8 @@ use crate::span::Span;
 use crate::start::EXIT_CODE;
 use crate::types::Type;
 
+mod array_ops;
+
 /// The single-value type a plain unit gives (an element's, for text).
 fn scalar_of_unit(unit: &str) -> Type {
     match unit {
@@ -275,6 +277,10 @@ pub struct Checker {
     /// not declared, so their uses find the function; the follow-on errors
     /// that only come from that (L0608, L0614) are not reported.
     clashed: HashSet<String>,
+    /// The array operation that may stand where it is being checked (the
+    /// right side of an assignment, an operand, a reduction's array), by
+    /// its node's address (LN-590, `array_ops.rs`).
+    array_at: Option<usize>,
     pub diags: Vec<Diagnostic>,
 }
 
@@ -308,6 +314,7 @@ impl Checker {
             killed: Vec::new(),
             texts: HashMap::new(),
             clashed: HashSet::new(),
+            array_at: None,
             diags: Vec::new(),
         }
     }
@@ -784,6 +791,7 @@ impl Checker {
         let proven = |e: &Expr| proofs && path_of(e).is_some_and(|p| self.proven.contains(&p));
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Stop { .. } => Ty::unknown(),
             // Units are checked after this checker (a conversion is never
             // written, R25).
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
@@ -792,6 +800,21 @@ impl Checker {
             // An array passed with its dimensions mapped (LN-475): the
             // same elements and as many dimensions.
             ExprKind::Transposed { base, .. } => self.ty_of(base, proofs),
+            // An array operation (LN-590) and `.each` (LN-599): an array.
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::MethodCall { .. }
+                if self.array_op_rank(e).is_some() =>
+            {
+                let rank = self.array_op_rank(e).expect("checked");
+                self.array_op_ty(e, rank)
+            }
+            // A reduction (LN-592): one value.
+            ExprKind::MethodCall {
+                receiver,
+                method,
+                args,
+            } if self.reduction_ty(receiver, method, args).is_some() => {
+                self.reduction_ty(receiver, method, args).expect("checked")
+            }
             ExprKind::Int(_) => Ty::scalar(Type::Whole, 0),
             ExprKind::Bits(_) => Ty::scalar(Type::Bits(0), 0),
             ExprKind::Bool(_) => Ty::scalar(Type::Flag, 0),
@@ -1169,6 +1192,7 @@ impl Checker {
     fn declare_global(&mut self, name: &Name, sym: Sym) {
         if builtins::find(&name.norm).is_some()
             || Method::find(&name.norm).is_some()
+            || crate::arrays::HELPERS.contains(&name.norm.as_str())
             || Rounding::from_method(&name.norm).is_some()
         {
             self.err(
@@ -2910,6 +2934,32 @@ impl Checker {
                 self.holes_in_single(e, what);
                 self.check_store(want, e, what, true);
             }
+            // An array operation (LN-590), in a block: element by element.
+            (Init::Expr(e), Some(_)) if self.array_op_rank(e).is_some() => {
+                if self.scopes.is_empty() {
+                    self.err_help(
+                        "L0880",
+                        e.span,
+                        format!("`{what}` is declared outside any procedure, and an array operation runs inside one"),
+                        "declare it with a list or a fill, and assign the operation in a procedure; or reduce it to one value",
+                    );
+                }
+                self.allow_array(e);
+                self.expr(e);
+                let rank = self.array_op_rank(e).expect("checked");
+                if rank != sizes.len() {
+                    self.err_help(
+                        "L0882",
+                        e.span,
+                        format!(
+                            "`{what}` has {} dimension(s), and this array operation gives {rank}",
+                            sizes.len()
+                        ),
+                        "an array operation is stored into an array of its own shape",
+                    );
+                }
+                self.check_store(want, e, what, true);
+            }
             // A string literal initializes a one-dimensional character array.
             (
                 Init::Expr(
@@ -2955,6 +3005,7 @@ impl Checker {
                             | ExprKind::Element { .. }
                             | ExprKind::MethodCall { .. }
                             | ExprKind::View { .. }
+                            | ExprKind::Transposed { .. }
                             | ExprKind::Null,
                         ..
                     },
@@ -3820,6 +3871,14 @@ impl Checker {
                 self.declare_local(&d.name, sym);
             }
             StmtKind::AssignList { target, init } => self.assign_list(target, init),
+            StmtKind::Assign { target, value } if self.array_op_rank(value).is_some() => {
+                // An array operation, element by element (LN-590).
+                self.place(target);
+                self.allow_array(value);
+                self.expr(value);
+                let rank = self.array_op_rank(value).expect("checked");
+                self.array_assignment(target, value, rank);
+            }
             StmtKind::Assign { target, value } => {
                 self.place(target);
                 // A whole array may be assigned (`b := a;`), as from a call,
@@ -5600,11 +5659,12 @@ impl Checker {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
+            ExprKind::Stop { .. } => {}
             ExprKind::Convert { value, .. } | ExprKind::RangeCheck { value, .. } => {
                 self.expr(value)
             }
-            // Its array is passed whole, as an argument is.
-            ExprKind::Transposed { base, .. } => self.arg(base),
+            // Its array is passed whole, as an argument is, or viewed (LN-596).
+            ExprKind::Transposed { base, .. } => self.read(base),
             ExprKind::Int(_)
             | ExprKind::Bits(_)
             | ExprKind::Bool(_)
@@ -5826,6 +5886,7 @@ impl Checker {
                 }
             }
             ExprKind::Call { callee, args } => self.call(callee, args, e.span, false, false),
+            ExprKind::MethodCall { .. } if self.array_method(e) => {}
             ExprKind::MethodCall {
                 receiver,
                 method,
@@ -5903,6 +5964,9 @@ impl Checker {
                 },
                 _ => self.read(base),
             },
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } if self.array_op_rank(e).is_some() => {
+                self.array_operation(e)
+            }
             ExprKind::Unary { operand, op } => {
                 self.value(operand);
                 let t = self.ty_of(operand, true);
@@ -6387,6 +6451,7 @@ fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {
         | ExprKind::Decimal(_)
         | ExprKind::Float(_)
         | ExprKind::Str(_)
+        | ExprKind::Stop { .. }
         | ExprKind::Null
         | ExprKind::First
         | ExprKind::Restarts(_) => {}
@@ -6901,6 +6966,7 @@ impl Lower {
             | ExprKind::Str(_)
             | ExprKind::Holes { .. }
             | ExprKind::Name(_)
+            | ExprKind::Stop { .. }
             | ExprKind::Null
             | ExprKind::First
             | ExprKind::Restarts(_) => {}

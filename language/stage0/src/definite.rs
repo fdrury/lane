@@ -511,6 +511,7 @@ impl Analysis {
             | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Restarts(_)
+            | ExprKind::Stop { .. }
             | ExprKind::Null
             | ExprKind::First => {}
         }

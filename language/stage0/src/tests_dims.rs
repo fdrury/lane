@@ -445,8 +445,10 @@ fn mapped_dimensions_run_the_same_on_every_engine() {
     assert_eq!(run(&[], TURNED_EMPTY_VIEW), Ok("3\n".to_string()));
 }
 
-/// L0639 and its neighbours: a mapping stands only as an argument, maps
-/// every dimension once, to names used once, and nothing else.
+/// L0639 and its neighbours: a mapping that turns the array stands only as
+/// an argument, mapping every dimension once, to names used once; beside a
+/// position or a range, or stored, a mapping renames a view's dimensions
+/// in their order (LN-596).
 #[test]
 fn a_mapping_maps_every_dimension_as_an_argument() {
     let program = |arg: &str| {
@@ -471,8 +473,13 @@ fn a_mapping_maps_every_dimension_as_an_argument() {
         codes(&program("grid__count_i[x is row, z is column]")),
         vec!["L0634"]
     );
+    // A row of `x`, renamed `row`, has one dimension, not two.
     assert_eq!(
         codes(&program("grid__count_i[x is row, y: first]")),
+        vec!["L0411"]
+    );
+    assert_eq!(
+        codes(&program("grid__count_i[y is column, x: first for 1]")),
         vec!["L0639"]
     );
     // The names must still be the parameter's.
@@ -480,9 +487,14 @@ fn a_mapping_maps_every_dimension_as_an_argument() {
         codes(&program("grid__count_i[x is a, y is b]")),
         vec!["L0637"]
     );
-    // Only an argument maps: an array isn't renamed by storing it.
+    // Stored, a mapping renames the view (LN-596); only an argument turns
+    // the array.
     let stored = main_with(&format!(
         "{GRID}    variable copy__count_i[row: 4, column: 3] range 0 to 9 := grid__count_i[x is row, y is column];\n"
     ));
-    assert_eq!(codes(&stored).first(), Some(&"L0639"));
+    assert!(codes(&stored).is_empty(), "{:?}", codes(&stored));
+    let turned = main_with(&format!(
+        "{GRID}    variable copy__count_i[row: 3, column: 4] range 0 to 9 := grid__count_i[y is row, x is column];\n"
+    ));
+    assert_eq!(codes(&turned), vec!["L0639"]);
 }

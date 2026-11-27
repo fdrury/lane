@@ -1543,6 +1543,11 @@ impl Compiler<'_> {
         match &e.kind {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Holes { parts, cap } => self.holes(parts, *cap, e.span),
+            // An array operation's lengths differ (`arrays::lower`).
+            ExprKind::Stop { code, message } => {
+                let id = self.failure(code, message.clone(), false);
+                self.emit(Op::Fail(id), e.span);
+            }
             ExprKind::Convert {
                 value,
                 num,
