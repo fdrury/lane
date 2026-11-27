@@ -89,7 +89,7 @@ The extension is a plain folder, so there is nothing to build.
    When you are done, the file
    `.vscode/extensions/lane-language/package.json` must exist.
 3. Start VS Code and open any `.lane` file, for example
-   `projects/advent-of-code/2015/day01.lane`.
+   `language/examples/temperature.lane`.
 4. Check the bottom-right corner of the window: it should say **Lane**.
    If it says "Plain Text", click it and choose **Lane**, or check that
    step 2 put `package.json` directly inside `lane-language`.
