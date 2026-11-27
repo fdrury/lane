@@ -689,7 +689,10 @@ impl Compiler<'_> {
         self.cov_quiet(true);
         for c in &f.requires {
             self.expr(c);
-            let msg = format!("precondition of `{}` failed at the call", f.name.text);
+            let msg = match &f.generated {
+                Some(said) => said.clone(),
+                None => format!("precondition of `{}` failed at the call", f.name.text),
+            };
             let id = self.failure("L1013", msg, true);
             self.emit(Op::Check(id), c.span);
         }

@@ -137,7 +137,7 @@ keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
         | "if" | "in" | "is" | "last" | "leave" | "lib" | "local"
         | "mod" | "not" | "null" | "of" | "offset" | "on" | "or"
         | "order" | "outcome" | "procedure" | "range" | "reading" | "record"
-        | "rem" | "requires" | "restart" | "return" | "start" | "to"
+        | "rem" | "requires" | "reserved" | "restart" | "return" | "start" | "to"
         | "true" | "type" | "unit" | "use" | "variable" | "void"
         | "xor" | reserved_word .
 
@@ -681,11 +681,44 @@ Payloads = Payload | "(" Payload { "," Payload } ")" .
 (* A payload: a name, its sizes, and its range. *)
 Payload = name [ Sizes ] [ Range ] .
 
-(* A choice's outside values (R80, R122; provisional, LN-301): `encoding
-   exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`. Each value is
-   a whole-number literal: recipes have no constants. Checked: every
-   member once, each value in 0 to 255 for `exit_code` (L0836). *)
-EncodingDeclaration = "encoding" name "of" name "{" { name "is" whole_number "," } "}" .
+(* What a choice or a record is at one boundary (R80, R122, LN-301), one
+   line each, every line ending with `,`: `encoding exit_code of
+   Head_Status { SUCCESS__HEAD_STATUS := 0, }` gives a choice's members
+   their values; `encoding chassis_can of Wheel_Speed { byte[8], ... }` is
+   a record's bit layout (LN-207). Numbers are whole-number literals:
+   recipes have no constants. Checked: a choice's encoding lists every
+   member once, each value in 0 to 255 for `exit_code`, and at any other
+   boundary each code once, with `null` lines for codes that mean `null`
+   (L0836); a record's is checked by L0880 to L0883. *)
+EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
+
+(* One line of an encoding: a member's value `SUCCESS__HEAD_STATUS :=
+   0,`; a code that means `null`, `null := 3,`; a word about the whole
+   frame, `byte[8],` or `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`; a field's
+   place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
+   uses, `reserved := bits[first + 15 for all],` (LN-278). Checked: a
+   record's encoding starts with its shape, byte order, and bit numbering
+   (L0880); `is` for `:=` is L0836. *)
+EncodingLine = ( name [ FrameSize | ":=" EncodedValue ]
+               | "null" ":=" whole_number
+               | "reserved" ":=" BitPlace ) "," .
+
+(* A frame of bytes: `byte[8]` (L0880). *)
+FrameSize = "[" whole_number "]" .
+
+(* A member's value, or a field's place with an optional signedness
+   (`TWOS_COMPLEMENT__SIGNEDNESS`) and bias (`offset 1`, `offset -40`).
+   Checked: the field's values fit its bits and every raw value decodes
+   (L0882). *)
+EncodedValue = whole_number | BitPlace [ name ] [ "offset" [ "-" ] whole_number ] .
+
+(* A run of the frame's bits: `bits[first + 3 for 12]`, `bits[last]`,
+   `bits[first + 15 for all]`, from an anchor (R99), in the encoding's
+   bit numbering. Checked: the word is `bits`; the run lies inside the
+   frame, and no two lines share a bit, and every bit is a field's or
+   reserved (L0881). *)
+BitPlace = name "[" ( "first" | "last" ) [ ( "+" | "-" ) whole_number ]
+           [ "for" ( whole_number | "all" ) ] "]" .
 
 (* A named text type (R95): `type wire_name is text[2];`. Checked: the
    base is `text`. *)

@@ -1399,8 +1399,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       status means, and, separately, an encoding that gives each member its exit code at \
       the boundary (R80), both in a recipe:\n\n\
       choice Head_Status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
-      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS is 0,\n    \
-      FAILED__HEAD_STATUS is 1,\n}\n\n\
+      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      FAILED__HEAD_STATUS := 1,\n}\n\n\
       The start, `procedure head__head_status(void)`, ends with `return \
       FAILED__HEAD_STATUS;` to fail, and helpers give their status back to it as members of \
       the same choice: `procedure copied__head_status(...)`. A start is named after its \
@@ -1521,18 +1521,126 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0836",
         "An encoding of a choice",
         "A choice's members have no numbers of their own (R80): where a value leaves the \
-      program, an encoding declared in a recipe gives each member its outside value. Stage 0 \
-      knows one boundary, `exit_code`, the status a process exits with, read when the start \
-      gives a member of the choice (R122, L0631):\n\n\
-      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS is 0,\n    \
-      FAILED__HEAD_STATUS is 1,\n}\n\n\
-      The choice must be declared; every member is listed exactly once, one per line, each \
-      with a whole number written out (recipes have no constants); members may share a \
-      value and come in any order; an exit code lies in 0 to 255, since operating systems \
-      keep 8 bits of it; and a choice has one encoding at each boundary. The syntax is \
-      provisional. Ada's representation clause, `for Head_Status use (Success => 0, Failed \
-      => 1);`, is the model: the values are declared apart from the type, where C's `enum \
-      { A = 0 }` and Rust's `#[repr(u8)] enum S { A = 0 }` number the type itself.",
+      program, an encoding declared in a recipe gives each member its outside value, one \
+      line each, written `:=` as in a keyed list (LN-301). The boundary `exit_code` is the \
+      status a process exits with, read when the start gives a member of the choice (R122, \
+      L0631):\n\n\
+      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      FAILED__HEAD_STATUS := 1,\n}\n\n\
+      The choice (or record, L0880) must be declared; every member is listed exactly once, \
+      one per line, each with a whole number written out (recipes have no constants), in \
+      any order; and a type has one encoding at each boundary. An exit code lies in 0 to \
+      255, since operating systems keep 8 bits of it, and members may share one. Any other \
+      boundary is a bit encoding's (a bus, a register): a code is the raw bits of a choice \
+      field read as a whole number, so each code is written once, and `null := 3,` names a \
+      code that decodes to `null` in a nullable field (LN-276):\n\n\
+      encoding chassis_can of Wheel_Direction {\n    STANDSTILL__WHEEL_DIRECTION := 0,\n    \
+      FORWARD__WHEEL_DIRECTION := 1,\n    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n\
+      `is` for `:=` is refused with the fix. Ada's representation clause, `for Head_Status \
+      use (Success => 0, Failed => 1);`, is the model: the values are declared apart from \
+      the type, where C's `enum { A = 0 }` and Rust's `#[repr(u8)] enum S { A = 0 }` \
+      number the type itself.",
+    ),
+    (
+        "L0880",
+        "A bit encoding's frame: its shape, byte order, and bit numbering",
+        "An encoding of a record is a bit layout at one boundary (LN-207): the record stays \
+      ordinary, and the encoding says where each field's bits are in a frame. Its first \
+      three lines say what the frame is, each once and in this order: its shape, `byte[8]` \
+      for 8 bytes (1 to 65_536); its byte order, `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER` or \
+      `MOST_SIGNIFICANT_FIRST__BYTE_ORDER`; and its bit numbering, \
+      `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` or \
+      `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING` (words of the encoding, spelled as \
+      members of `Byte_Order` and `Bit_Numbering` are). Lane never assumes either, and never takes the \
+      target's (LN-274):\n\n\
+      encoding chassis_can of Wheel_Speed {\n    byte[8],\n    \
+      LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    \
+      braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    \
+      speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    \
+      reserved := bits[first + 15 for all],\n}\n\n\
+      The numbering says where each position is: position p is in byte p / 8, at bit p mod \
+      8 counted from the byte's least significant bit or from its most significant. The \
+      byte order says which end of a field's run is its most significant bit: with \
+      `LEAST_SIGNIFICANT_FIRST` the run's first position holds the field's least \
+      significant bit, with `MOST_SIGNIFICANT_FIRST` its most significant. All four pairs \
+      are allowed. `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT` is Intel order \
+      (DBC `@1`), and `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` is Motorola \
+      and network order (DBC `@0`, RFC diagrams); in the two mixed pairs a field's bits run \
+      against its bytes' own order, as in a bit stream sent least significant bit first. \
+      Positions are Lane's own: a DBC Motorola start bit s is position 8 * (s / 8) + 7 - s \
+      mod 8. Ada separates the two the same way (`Bit_Order`, and GNAT's \
+      `Scalar_Storage_Order`), `packed_struct` writes `bit_numbering` and `endian`, and C \
+      leaves both to the compiler.",
+    ),
+    (
+        "L0881",
+        "Where a field's bits are",
+        "Each line of a record's bit encoding places a field, or reserved bits, on a run of \
+      the frame's positions, written as a view is (R84, R99): `bits[first + 3 for 12]` is \
+      12 bits from position 3, `bits[first]` and `bits[last]` one bit, `bits[first + 15 for \
+      all]` the bits from 15 to the end, all in the encoding's bit numbering (L0880). \
+      Numbers are written out, since recipes have no constants. Every run lies inside the \
+      frame (a `byte[8]` frame has positions 0 to 63); no two lines share a bit, as no two \
+      branches of an `on` share a member; and every bit belongs to a field or to a \
+      `reserved` line (LN-278), so nothing about the frame is left to guess. Reserved bits \
+      are written 0 by `encoded` and ignored by `decoded`, as DBC's unused bits and SVD's \
+      reserved bits want: a receiver that refused a frame with a 1 there would break when \
+      the sender adds a signal. A bit that must be checked is a field the program compares. \
+      Ada's representation clause and SVD check overlap the same way; C's bit-fields leave \
+      the layout to the compiler, and Erlang's bit syntax takes positions from the order of \
+      its segments.",
+    ),
+    (
+        "L0882",
+        "A field's values and its bits",
+        "Each field placed in a bit encoding must fit its bits, and every raw value its bits \
+      can hold must decode (LN-276), so `encoded` never loses a value and `decoded` can't \
+      fail. By kind:\n\
+      - a flag takes one bit; a `byte` 8; a `bits8`, `bits16`, or `bits32` its own width;\n\
+      - a whole number (`_i`) takes up to 62 bits, and its declared range is exactly the \
+      values its raw patterns hold: 0 to 2^w - 1 for w bits, or -2^(w-1) to 2^(w-1) - 1 \
+      with `TWOS_COMPLEMENT__SIGNEDNESS` after the place, each moved by an `offset`, the \
+      value a raw 0 stands for (a bias such as a prescaler's +1, LN-277). A range wider \
+      than the bits doesn't fit; a narrower one leaves raw values with no meaning. A range \
+      with negative values says how they are stored; `UNSIGNED__SIGNEDNESS` is what no \
+      word means, so it isn't written;\n\
+      - the scale is the field's unit, never a factor on the line: a field in \
+      `sixteenth_kilometres_per_hour` (`unit sixteenth_kilometres_per_hour equals 1/16 * \
+      kilometres_per_hour;`) holds the raw count, and converts where it is stored (R25);\n\
+      - a choice uses the choice's encoding at the same boundary (L0836): each code fits \
+      the bits, and every raw value is a member's code or a `null` code, which needs a \
+      nullable field (`_n`).\n\
+      Nullable numbers, fixed-point and other numbers, records, text, arrays, and `bits64` \
+      can't be placed yet. Ada and SVD check that a field fits its bits; DBC and C don't \
+      check that every raw value means something.",
+    ),
+    (
+        "L0883",
+        "A bit encoding lists every field once",
+        "A record's bit encoding has one line for each field of the record, in any order, \
+      and nothing else but its frame lines (L0880) and `reserved` lines: an encoding can't \
+      drop a field, or name one the record doesn't have, or give a member a value (that is \
+      a choice's encoding, L0836). A choice field needs the choice's own encoding at the \
+      same boundary, which gives each member its code. One record may have an encoding at \
+      each boundary: an Intel bus and a Motorola bus, a register and its test bench.",
+    ),
+    (
+        "L0884",
+        "`encoded` and `decoded`",
+        "`encoded(value, boundary)` gives the frame a record is at a boundary, a `byte` array \
+      of the encoding's size, and `decoded(frame, boundary)` gives the record a frame holds \
+      (LN-279). The boundary is named at each use, and the record must have an encoding \
+      there (L0880):\n\n\
+      constant WHEEL__WHEEL_SPEED := decoded(message__byte, chassis_can);\n\
+      constant FRAME__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);\n\n\
+      `decoded` takes its record's type from where its value goes, as every value's type \
+      comes from a name: it is the whole value of a declaration, an assignment, or a \
+      `return`. `encoded` reads the record's type from the value: a name, a field, a call, \
+      or a record literal, never `null`. A frame of another length stops the program \
+      (L1013). Every raw value decodes (L0882), so `decoded` can't fail otherwise. The \
+      compiler writes the shifts and masks as Lane functions, which every engine and \
+      native code run alike; `lane ir` shows them. `encoded` and `decoded` are built-in \
+      names.",
     ),
     (
         "L0817",

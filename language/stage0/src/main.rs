@@ -14,6 +14,7 @@
 
 mod ast;
 mod bakery;
+mod bitpack;
 mod builtins;
 mod check;
 mod collections;
@@ -46,6 +47,8 @@ mod start;
 mod taster;
 #[cfg(test)]
 mod tests_assignment;
+#[cfg(test)]
+mod tests_bitpack;
 #[cfg(test)]
 mod tests_days_6_10;
 #[cfg(test)]
@@ -261,6 +264,10 @@ pub fn check_parsed_with(
     items.append(&mut program.items);
     program.items = items;
     program.imported = imported;
+    // LN-207: bit encodings of records are checked, and each `encoded` and
+    // `decoded` becomes a call of a Lane function written for it, which
+    // everything below checks as it checks the program's own.
+    let expanded = bitpack::expand(&mut program);
     // R56: named dimensions are checked, and every named index becomes
     // the positional form the rest of the compiler reads.
     diags.extend(dims::resolve(&mut program));
@@ -328,13 +335,23 @@ pub fn check_parsed_with(
         .filter(|(a, b)| syntax_lines.iter().any(|l| l >= a && l <= b))
         .collect();
     const CASCADE: &[&str] = &["L0502", "L0503", "L0504", "L0508", "L0605", "L0860"];
+    // An `encoded` or `decoded` left as written (its encoding has errors,
+    // or the call does) is reported once, by `bitpack`, not again as an
+    // unknown name.
+    let inside = |s: span::Span, o: &span::Span| {
+        s.file == o.file
+            && (s.line, s.col) >= (o.line, o.col)
+            && (s.end_line, s.end_col) <= (o.end_line, o.end_col)
+    };
     diags.extend(c.diags.into_iter().filter(|d| {
         !(d.file.is_none()
             && CASCADE.contains(&d.code)
             && broken
                 .iter()
                 .any(|(a, b)| d.span.line >= *a && d.span.line <= *b))
+            && !(d.file.is_none() && expanded.untouched.iter().any(|o| inside(d.span, o)))
     }));
+    diags.extend(expanded.diags);
     diags.sort_by_key(|d| (d.file.clone(), d.span.file, d.span.line, d.span.col));
     // A place read and written by one statement (`x[i] += 2;`) is checked
     // twice; report each problem once.
@@ -1892,6 +1909,7 @@ procedure main(void) {
             include_str!("lexer.rs"),
             include_str!("names.rs"),
             include_str!("units.rs"),
+            include_str!("bitpack.rs"),
             include_str!("value.rs"),
             include_str!("operators.rs"),
             include_str!("builtins.rs"),

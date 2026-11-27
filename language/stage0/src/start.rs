@@ -3,8 +3,8 @@
 //! gives one, is a status the program declares: a member of a choice
 //! (`choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`)
 //! with an encoding to process exit codes, declared in a recipe
-//! (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0,
-//! FAILED__HEAD_STATUS is 1, }`). A start that gives nothing exits with 0
+//! (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0,
+//! FAILED__HEAD_STATUS := 1, }`). A start that gives nothing exits with 0
 //! when it ends normally; a run-time error exits with 1.
 //!
 //! Elsewhere: C's `int main` and Zig's `u8` main give a plain integer;
@@ -112,9 +112,7 @@ fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic>
         }
     };
     let encoding = program.items.iter().find_map(|i| match i {
-        Item::Encoding(e) if e.target.norm == EXIT_CODE && e.choice.norm == choice.name.norm => {
-            Some(e)
-        }
+        Item::Encoding(e) if e.target.norm == EXIT_CODE && e.of.norm == choice.name.norm => Some(e),
         _ => None,
     });
     let Some(encoding) = encoding else {
@@ -134,7 +132,7 @@ fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic>
                 .members
                 .iter()
                 .enumerate()
-                .map(|(k, m)| format!("{} is {},", m.text, k.min(1)))
+                .map(|(k, m)| format!("{} := {},", m.text, k.min(1)))
                 .collect::<Vec<_>>()
                 .join(" ")
         )));
@@ -188,9 +186,9 @@ mod tests {
 }
 
 encoding exit_code of Main_Status {
-    SUCCESS__MAIN_STATUS is 0,
-    FAILED__MAIN_STATUS is 1,
-    MISSING__MAIN_STATUS is 3,
+    SUCCESS__MAIN_STATUS := 0,
+    FAILED__MAIN_STATUS := 1,
+    MISSING__MAIN_STATUS := 3,
 }
 ";
 
@@ -307,7 +305,7 @@ procedure quiet(void) {
             d.help
                 .as_deref()
                 .unwrap()
-                .contains("`encoding exit_code of Plain_Status { DONE__PLAIN_STATUS is 0, }`"),
+                .contains("`encoding exit_code of Plain_Status { DONE__PLAIN_STATUS := 0, }`"),
             "{:?}",
             d.help
         );
@@ -354,37 +352,67 @@ procedure quiet(void) {
         // Members may share a value, and come in any order.
         assert_eq!(
             encoding_codes(&with(
-                "    FAILED__TOOL_STATUS is 0,\n    SUCCESS__TOOL_STATUS is 0,\n"
+                "    FAILED__TOOL_STATUS := 0,\n    SUCCESS__TOOL_STATUS := 0,\n"
             )),
             vec![]
         );
+        // Any other boundary is a bit encoding's, whose codes decode: each
+        // once, with `null` lines for codes that mean nothing.
+        assert_eq!(
+            encoding_codes(&format!(
+                "{choice}\nencoding wire of Tool_Status {{\n    FAILED__TOOL_STATUS := 0,\n    SUCCESS__TOOL_STATUS := 2,\n    null := 1,\n    null := 3,\n}}\n"
+            )),
+            vec![]
+        );
+        // `is`, the spelling before LN-301, names `:=`.
+        assert_eq!(
+            encoding_codes(&with(
+                "    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS := 1,\n"
+            )),
+            vec![(
+                "L0836",
+                "an encoding's line gives its value with `:=`".to_string()
+            )]
+        );
         let cases = [
             (
-                with("    SUCCESS__TOOL_STATUS is 0,\n"),
+                with("    SUCCESS__TOOL_STATUS := 0,\n"),
                 "the `exit_code` encoding of `Tool_Status` must give every member a value: missing `FAILED__TOOL_STATUS`",
             ),
             (
-                with("    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 256,\n"),
+                with("    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 256,\n"),
                 "`FAILED__TOOL_STATUS` is encoded as an exit code beyond 0 to 255",
             ),
             (
-                with("    SUCCESS__TOOL_STATUS is 0,\n    SUCCESS__TOOL_STATUS is 1,\n    FAILED__TOOL_STATUS is 1,\n"),
+                with("    SUCCESS__TOOL_STATUS := 0,\n    SUCCESS__TOOL_STATUS := 1,\n    FAILED__TOOL_STATUS := 1,\n"),
                 "`SUCCESS__TOOL_STATUS` is encoded twice (first on line 7)",
             ),
             (
-                with("    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 1,\n    LOST__TOOL_STATUS is 2,\n"),
+                with("    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n    LOST__TOOL_STATUS := 2,\n"),
                 "`LOST__TOOL_STATUS` is not a member of `Tool_Status`",
             ),
             (
-                format!("{choice}\nencoding exit_code of Other_Status {{\n    A__OTHER_STATUS is 0,\n}}\n"),
-                "`Other_Status` is not declared: an encoding encodes a choice",
+                format!("{choice}\nencoding exit_code of Other_Status {{\n    A__OTHER_STATUS := 0,\n}}\n"),
+                "`Other_Status` is not declared: an encoding encodes a choice or a record",
             ),
             (
-                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 1,\n}}\n"),
-                "stage 0 knows one encoding, `exit_code`, not `wire`",
+                with("    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n    null := 2,\n"),
+                "an exit code can't stand for `null`",
             ),
             (
-                format!("{}\nencoding exit_code of Tool_Status {{\n    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 1,\n}}\n", with("    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 1,\n")),
+                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 0,\n}}\n"),
+                "`FAILED__TOOL_STATUS` has the code 0, which `SUCCESS__TOOL_STATUS` already has",
+            ),
+            (
+                format!("{choice}\nencoding wire of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n    null := 1,\n}}\n"),
+                "`null` has the code 1, which `FAILED__TOOL_STATUS` already has",
+            ),
+            (
+                format!("{choice}\nencoding wire of Tool_Status {{\n    byte[8],\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n}}\n"),
+                "`byte` is a line of a record's bit encoding, and `Tool_Status` is a choice",
+            ),
+            (
+                format!("{}\nencoding exit_code of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n}}\n", with("    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1,\n")),
                 "`Tool_Status` already has an `exit_code` encoding (line 6)",
             ),
         ];
@@ -397,13 +425,13 @@ procedure quiet(void) {
         }
         // Declared in a recipe only, and laid out as a choice is.
         let (_, diags) = crate::front_end_with(
-            "encoding exit_code of Tool_Status {\n    SUCCESS__TOOL_STATUS is 0,\n}\n\nprocedure main(void) {\n    return;\n}\n",
+            "encoding exit_code of Tool_Status {\n    SUCCESS__TOOL_STATUS := 0,\n}\n\nprocedure main(void) {\n    return;\n}\n",
             &[],
         );
         assert!(diags.iter().any(|d| d.code == "L0802"), "{diags:?}");
         assert_eq!(
             encoding_codes(&format!(
-                "{choice}\nencoding exit_code of Tool_Status {{\n    SUCCESS__TOOL_STATUS is 0,\n    FAILED__TOOL_STATUS is 1\n}}\n"
+                "{choice}\nencoding exit_code of Tool_Status {{\n    SUCCESS__TOOL_STATUS := 0,\n    FAILED__TOOL_STATUS := 1\n}}\n"
             ))
             .iter()
             .map(|d| d.0)

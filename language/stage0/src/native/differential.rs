@@ -3463,12 +3463,12 @@ const STATUS_RECIPE: &str = "choice Main_Status {
 }
 
 encoding exit_code of Main_Status {
-    SUCCESS__MAIN_STATUS is 0,
-    EMPTY__MAIN_STATUS is 1,
-    DONE_EMPTY__MAIN_STATUS is 2,
-    DONE__MAIN_STATUS is 3,
-    HIGHEST__MAIN_STATUS is 255,
-    ALSO_DONE__MAIN_STATUS is 3,
+    SUCCESS__MAIN_STATUS := 0,
+    EMPTY__MAIN_STATUS := 1,
+    DONE_EMPTY__MAIN_STATUS := 2,
+    DONE__MAIN_STATUS := 3,
+    HIGHEST__MAIN_STATUS := 255,
+    ALSO_DONE__MAIN_STATUS := 3,
 }
 ";
 

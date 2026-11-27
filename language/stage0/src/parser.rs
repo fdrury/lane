@@ -742,8 +742,15 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`
-    /// (R80, R122; provisional): one member per line, each with its value.
+    /// An encoding (R80, R122, LN-301), one line each, every line ending
+    /// with `,`. Of a choice: `encoding exit_code of Head_Status {
+    /// SUCCESS__HEAD_STATUS := 0, ... }`, and `null := 3,` for a code that
+    /// decodes to `null`. Of a record, a bit layout (LN-207): `byte[8],`,
+    /// the byte order and bit numbering as bare names, then
+    /// `speed__count_i := bits[first + 3 for 12],` per field (with an
+    /// optional signedness and `offset`), and `reserved := bits[...],`.
+    /// The checker decides what each line may say (`check.rs`,
+    /// `bitpack.rs`); the parser only reads them.
     fn encoding_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `encoding`
         let target = self.name("what the encoding is for, such as `exit_code`")?;
@@ -751,62 +758,223 @@ impl<'a> Parser<'a> {
             Kw::Of,
             "`of` (an encoding is `encoding exit_code of Choice_Name { ... }`)",
         )?;
-        let choice = self.name("the choice it encodes, such as `Head_Status`")?;
+        let of = self.name("the choice or record it encodes, such as `Head_Status`")?;
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut prev_line = open.line;
-        let mut members = Vec::new();
+        let mut enc = EncodingDecl {
+            target,
+            of,
+            members: Vec::new(),
+            nulls: Vec::new(),
+            frame: Vec::new(),
+            fields: Vec::new(),
+            file: None,
+            span: start,
+        };
+        let mut lines = 0;
         while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
-            let name = self.name("a member of the choice, such as `SUCCESS__HEAD_STATUS`")?;
-            if name.span.line == prev_line {
+            let first = self.span();
+            if first.line == prev_line {
                 self.diags.push(Diagnostic::error(
                     "L0603",
-                    name.span,
-                    "each member goes on its own line",
+                    first,
+                    "each line of an encoding goes on its own line",
                 ));
             }
-            self.expect_kw(
-                Kw::Is,
-                "`is` and the member's value: `SUCCESS__HEAD_STATUS is 0,`",
-            )?;
-            let value_span = self.span();
-            let Tok::Int(digits) = self.peek().clone() else {
-                self.error_expected("a whole number, such as `0` (recipes have no constants)");
-                return Err(());
-            };
-            self.bump();
-            prev_line = value_span.end_line;
+            self.encoding_line(&mut enc)?;
+            lines += 1;
+            let last = self.prev_span();
+            prev_line = last.end_line;
             if !self.eat(&Tok::Comma) {
                 if *self.peek() == Tok::RBrace {
                     self.diags.push(
-                        Diagnostic::error("L0602", value_span, "missing trailing comma")
-                            .with_help("every member ends with `,`, including the last"),
+                        Diagnostic::error("L0602", last, "missing trailing comma").with_help(
+                            "every line of an encoding ends with `,`, including the last",
+                        ),
                     );
                 } else {
-                    self.error_expected("`,` after the member's value");
+                    self.error_expected("`,` at the end of the line");
                     return Err(());
                 }
             }
-            members.push(EncodedMember {
-                name,
-                value: digits.replace('_', "").parse().ok(),
-                value_span,
-            });
         }
         let close = self.expect(Tok::RBrace, "`}`")?;
-        if close.line == prev_line && !members.is_empty() {
+        if close.line == prev_line && lines > 0 {
             self.diags.push(Diagnostic::error(
                 "L0603",
                 close,
                 "the closing `}` goes on its own line",
             ));
         }
-        Ok(Item::Encoding(EncodingDecl {
-            target,
-            choice,
-            members,
-            file: None,
+        enc.span = start.to(close);
+        Ok(Item::Encoding(enc))
+    }
+
+    /// `:=` in an encoding's line; `is`, its spelling before LN-301, is
+    /// reported and read as `:=`.
+    fn encoding_assign(&mut self, example: &str) -> PResult<()> {
+        if self.at_kw(Kw::Is) {
+            let span = self.bump().span;
+            self.diags.push(
+                Diagnostic::error(
+                    "L0836",
+                    span,
+                    "an encoding's line gives its value with `:=`",
+                )
+                .with_help(format!("write `{example}`, as a keyed list does (LN-301)")),
+            );
+            return Ok(());
+        }
+        self.expect(Tok::Assign, &format!("`:=` and the value: `{example}`"))?;
+        Ok(())
+    }
+
+    /// A whole number written in an encoding: its value (`None` beyond 128
+    /// bits) and where.
+    fn encoding_number(&mut self, what: &str) -> PResult<(Option<i128>, Span)> {
+        let span = self.span();
+        let Tok::Int(digits) = self.peek().clone() else {
+            self.error_expected(what);
+            return Err(());
+        };
+        self.bump();
+        Ok((digits.replace('_', "").parse().ok(), span))
+    }
+
+    /// One line of an encoding, without its comma.
+    fn encoding_line(&mut self, enc: &mut EncodingDecl) -> PResult<()> {
+        let start = self.span();
+        if self.eat_kw(Kw::Null) {
+            self.encoding_assign("null := 3,")?;
+            let (value, value_span) =
+                self.encoding_number("a whole number, the raw code that means `null`")?;
+            enc.nulls.push(EncodedNull {
+                span: start,
+                value,
+                value_span,
+            });
+            return Ok(());
+        }
+        if self.eat_kw(Kw::Reserved) {
+            self.encoding_assign("reserved := bits[first + 15 for all],")?;
+            let place = self.bit_place()?;
+            enc.fields.push(PlacedField {
+                name: None,
+                place,
+                signedness: None,
+                offset: None,
+                span: start.to(self.prev_span()),
+            });
+            return Ok(());
+        }
+        let name = self.name(
+            "a member, a field, `null`, `reserved`, or a word about the frame such as `byte[8]`",
+        )?;
+        if self.eat(&Tok::LBracket) {
+            let size = self.encoding_number("the frame's size in bytes, such as `8`")?;
+            self.expect(Tok::RBracket, "`]`")?;
+            enc.frame.push(FrameWord {
+                name,
+                size: Some(size),
+            });
+            return Ok(());
+        }
+        if matches!(self.peek(), Tok::Comma | Tok::RBrace) {
+            enc.frame.push(FrameWord { name, size: None });
+            return Ok(());
+        }
+        self.encoding_assign("SUCCESS__HEAD_STATUS := 0,")?;
+        if let Tok::Int(_) = self.peek() {
+            let (value, value_span) =
+                self.encoding_number("a whole number (recipes have no constants)")?;
+            enc.members.push(EncodedMember {
+                name,
+                value,
+                value_span,
+            });
+            return Ok(());
+        }
+        let place = self.bit_place()?;
+        let signedness = match self.peek() {
+            Tok::Ident(_) => Some(self.name("a signedness")?),
+            _ => None,
+        };
+        let offset = if self.eat_kw(Kw::Offset) {
+            let negative = self.eat(&Tok::Minus);
+            let (value, span) = self.encoding_number("the offset, a whole number such as `1`")?;
+            let value = if negative { value.map(|v| -v) } else { value };
+            Some((value, span))
+        } else {
+            None
+        };
+        enc.fields.push(PlacedField {
+            name: Some(name),
+            place,
+            signedness,
+            offset,
+            span: start.to(self.prev_span()),
+        });
+        Ok(())
+    }
+
+    /// `bits[first + 3 for 12]`, `bits[last]`, `bits[first + 15 for all]`:
+    /// an anchor (R99), an optional count after `+` or `-`, and an
+    /// optional length after `for`, all written as numbers (recipes have
+    /// no constants).
+    fn bit_place(&mut self) -> PResult<BitPlace> {
+        let start = self.span();
+        let word =
+            self.name("`bits[...]`, where the field's bits are: `bits[first + 3 for 12]`")?;
+        if word.norm != "bits" {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0881",
+                    word.span,
+                    format!("expected `bits[...]`, found `{}`", word.text),
+                )
+                .with_help("a field's line says where its bits are: `speed__count_i := bits[first + 3 for 12],`"),
+            );
+            return Err(());
+        }
+        self.expect(Tok::LBracket, "`[` after `bits`")?;
+        let from_last = if self.eat_kw(Kw::Last) {
+            true
+        } else {
+            self.expect_kw(
+                Kw::First,
+                "`first` or `last`: a position is written from an anchor (R99)",
+            )?;
+            false
+        };
+        let mut plus = 0;
+        let sign = if self.eat(&Tok::Plus) {
+            Some(1)
+        } else if self.eat(&Tok::Minus) {
+            Some(-1)
+        } else {
+            None
+        };
+        if let Some(sign) = sign {
+            let (value, _) = self.encoding_number("a whole number, the count from the anchor")?;
+            plus = sign * value.unwrap_or(i128::MAX);
+        }
+        let length = if self.eat_kw(Kw::For) {
+            if self.eat_kw(Kw::All) {
+                Some(None)
+            } else {
+                let (value, _) = self.encoding_number("the run's length in bits, or `all`")?;
+                Some(Some(value.unwrap_or(i128::MAX)))
+            }
+        } else {
+            None
+        };
+        let close = self.expect(Tok::RBracket, "`]`")?;
+        Ok(BitPlace {
+            from_last,
+            plus,
+            length,
             span: start.to(close),
-        }))
+        })
     }
 
     /// `record Name { field; ... }` or `choice Name { MEMBER__NAME, ... }`.
@@ -1517,6 +1685,7 @@ impl<'a> Parser<'a> {
                 span: start.to(end),
                 result_dims: None,
                 result_names: Vec::new(),
+                generated: None,
             });
         }
         let body = self.block()?;
@@ -1534,6 +1703,7 @@ impl<'a> Parser<'a> {
             span,
             result_dims: None,
             result_names: Vec::new(),
+            generated: None,
         })
     }
 

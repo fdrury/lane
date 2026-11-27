@@ -248,6 +248,9 @@ pub struct Checker {
     /// a procedure's result may be read (R37).
     whole_call: Option<Span>,
     current: String,
+    /// The current function was written by the compiler (`bitpack.rs`):
+    /// every token shares one span, so layout rules have nothing to check.
+    generated: bool,
     /// The type of the current function's result.
     result: Option<Ty>,
     calls: HashMap<String, Vec<(String, Span)>>,
@@ -292,6 +295,7 @@ impl Checker {
             in_function: false,
             whole_call: None,
             current: String::new(),
+            generated: false,
             result: None,
             calls: HashMap::new(),
             comment_lines,
@@ -2094,53 +2098,104 @@ impl Checker {
         }
     }
 
-    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`
-    /// (R80, R122; provisional): a declared choice, a boundary stage 0
-    /// knows, every member exactly once, and each value one the boundary
-    /// can carry (an exit code is 0 to 255). Members may share a value.
+    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }`
+    /// (R80, R122, LN-301): a declared choice or record, one encoding of it
+    /// at each boundary. A record's is a bit layout, which `bitpack.rs`
+    /// checks. A choice's lists every member exactly once, each with a
+    /// value the boundary can carry: at `exit_code`, 0 to 255, and members
+    /// may share one; at any other boundary (a bit encoding's, LN-276), a
+    /// whole number of 0 or more, every code once, and `null := 3,` lines
+    /// for codes that decode to `null`.
     fn check_encoding(&mut self, e: &EncodingDecl, encoded: &mut HashMap<(String, String), Span>) {
-        if e.target.norm != EXIT_CODE {
-            self.err_help(
-                "L0836",
-                e.target.span,
-                format!(
-                    "stage 0 knows one encoding, `exit_code`, not `{}`",
-                    e.target.text
-                ),
-                "an encoding gives a choice's members their values at one boundary: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`, for the start's result (R122)",
-            );
-            return;
-        }
-        let Some(choice) = self.choices.get(&e.choice.norm).cloned() else {
-            let what = if self.records.contains_key(&e.choice.norm)
-                || self.outcomes.contains_key(&e.choice.norm)
-            {
-                "is not a choice"
+        let is_record = self.records.contains_key(&e.of.norm);
+        let Some(choice) = self.choices.get(&e.of.norm).cloned() else {
+            if is_record {
+                self.check_encoding_once(e, encoded, "record");
+                return;
+            }
+            let what = if self.outcomes.contains_key(&e.of.norm) {
+                "is an outcome"
             } else {
                 "is not declared"
             };
             self.err_help(
                 "L0836",
-                e.choice.span,
-                format!("`{}` {what}: an encoding encodes a choice", e.choice.text),
+                e.of.span,
+                format!(
+                    "`{}` {what}: an encoding encodes a choice or a record",
+                    e.of.text
+                ),
                 "declare the choice in a recipe, `choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`, then its encoding",
             );
             return;
         };
-        let key = (e.target.norm.clone(), e.choice.norm.clone());
-        if let Some(first) = encoded.get(&key) {
-            self.err_help(
-                "L0836",
-                e.choice.span,
-                format!(
-                    "`{}` already has an `{}` encoding (line {})",
-                    choice.text, e.target.text, first.line
-                ),
-                "a choice has one encoding at each boundary: merge them",
-            );
+        if !self.check_encoding_once(e, encoded, "choice") {
             return;
         }
-        encoded.insert(key, e.choice.span);
+        let exit_code = e.target.norm == EXIT_CODE;
+        if let Some(word) = e.frame.first() {
+            self.err_help(
+                "L0836",
+                word.name.span,
+                format!(
+                    "`{}` is a line of a record's bit encoding, and `{}` is a choice",
+                    word.name.text, choice.text
+                ),
+                "a choice's encoding gives each member its value, `SUCCESS__HEAD_STATUS := 0,`, one per line",
+            );
+        }
+        if let Some(field) = e.fields.first() {
+            self.err_help(
+                "L0836",
+                field.span,
+                format!(
+                    "a choice's encoding gives values, not bits: `{}` is a choice",
+                    choice.text
+                ),
+                "where a choice's bits go is a line of the record that holds it; here, give each member its value, `SUCCESS__HEAD_STATUS := 0,`",
+            );
+        }
+        if exit_code {
+            if let Some(null) = e.nulls.first() {
+                self.err_help(
+                    "L0836",
+                    null.span,
+                    "an exit code can't stand for `null`",
+                    "the start gives a member of the choice, never `null`: drop this line",
+                );
+            }
+        }
+        // Each code has one meaning when it is decoded (LN-276).
+        let mut codes: HashMap<i128, String> = HashMap::new();
+        let mut code = |this: &mut Self, value: Option<i128>, at: Span, what: String| {
+            let Some(v) = value.filter(|v| *v >= 0) else {
+                this.err_help(
+                    "L0836",
+                    at,
+                    format!("{what} is encoded as a negative or overlong number"),
+                    "a code is the raw bits read as a whole number of 0 or more",
+                );
+                return;
+            };
+            if let Some(first) = codes.get(&v) {
+                this.err_help(
+                    "L0836",
+                    at,
+                    format!("{what} has the code {v}, which {first} already has"),
+                    "a code decodes to one value, so each is written once; give one of them another code",
+                );
+                return;
+            }
+            codes.insert(v, what);
+        };
+        if !exit_code {
+            for m in &e.members {
+                code(self, m.value, m.value_span, format!("`{}`", m.name.text));
+            }
+            for n in &e.nulls {
+                code(self, n.value, n.value_span, "`null`".to_string());
+            }
+        }
         let mut seen: HashMap<String, Span> = HashMap::new();
         for m in &e.members {
             if !choice.members.iter().any(|c| c.norm == m.name.norm) {
@@ -2173,7 +2228,7 @@ impl Checker {
                 continue;
             }
             seen.insert(m.name.norm.clone(), m.name.span);
-            if !m.value.is_some_and(|v| (0..=255).contains(&v)) {
+            if exit_code && !m.value.is_some_and(|v| (0..=255).contains(&v)) {
                 self.err_help(
                     "L0836",
                     m.value_span,
@@ -2194,16 +2249,54 @@ impl Checker {
         if !missing.is_empty() {
             self.err_help(
                 "L0836",
-                e.choice.span,
+                e.of.span,
                 format!(
                     "the `{}` encoding of `{}` must give every member a value: missing {}",
                     e.target.text,
                     choice.text,
                     missing.join(", ")
                 ),
-                "list each member once, `MEMBER__CHOICE is 0,`, one per line; members may share a value",
+                if exit_code {
+                    "list each member once, `MEMBER__CHOICE := 0,`, one per line; members may share a value"
+                } else {
+                    "list each member once, `MEMBER__CHOICE := 0,`, one per line, each with its own code"
+                },
             );
         }
+    }
+
+    /// One encoding of a type at each boundary (R80): the first is
+    /// recorded, a second is L0836. `exit_code` encodes a choice only.
+    fn check_encoding_once(
+        &mut self,
+        e: &EncodingDecl,
+        encoded: &mut HashMap<(String, String), Span>,
+        kind: &str,
+    ) -> bool {
+        if kind == "record" && e.target.norm == EXIT_CODE {
+            self.err_help(
+                "L0836",
+                e.target.span,
+                format!("`exit_code` encodes a choice, and `{}` is a record", e.of.text),
+                "a program's status is a member of a choice (R122); a record's encoding is a bit layout at a boundary of its own, such as `encoding chassis_can of Wheel_Speed { ... }`",
+            );
+            return false;
+        }
+        let key = (e.target.norm.clone(), e.of.norm.clone());
+        if let Some(first) = encoded.get(&key) {
+            self.err_help(
+                "L0836",
+                e.of.span,
+                format!(
+                    "`{}` already has an `{}` encoding (line {})",
+                    e.of.text, e.target.text, first.line
+                ),
+                format!("a {kind} has one encoding at each boundary: merge them"),
+            );
+            return false;
+        }
+        encoded.insert(key, e.of.span);
+        true
     }
 
     /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,
@@ -3379,6 +3472,7 @@ impl Checker {
         self.scopes.push(HashMap::new());
         self.in_function = !f.is_procedure;
         self.current = f.name.norm.clone();
+        self.generated = f.generated.is_some();
         self.proven.clear();
         self.killed.clear();
         self.result = f
@@ -3451,6 +3545,7 @@ impl Checker {
         self.check_returns(&f.body, f.result.is_some());
         self.scopes.pop();
         self.in_function = false;
+        self.generated = false;
         self.result = None;
     }
 
@@ -6024,15 +6119,17 @@ impl Checker {
 
     /// `Type { field := value, ... }`: every field exactly once (R87).
     fn record_literal(&mut self, ty: &Name, fields: &[FieldInit], close: Span) {
-        // Layout: one field per line, the closing brace on its own line.
+        // Layout: one field per line, the closing brace on its own line
+        // (not in a function the compiler wrote, whose tokens share a line).
         let mut prev_line = ty.span.line;
-        for f in fields {
+        let generated = self.generated;
+        for f in fields.iter().filter(|_| !generated) {
             if f.name.span.line == prev_line {
                 self.err("L0603", f.name.span, "each field goes on its own line");
             }
             prev_line = f.span.end_line;
         }
-        if !fields.is_empty() && close.line == prev_line {
+        if !self.generated && !fields.is_empty() && close.line == prev_line {
             self.err("L0603", close, "the closing `}` goes on its own line");
         }
         let Some(rec) = self.records.get(&ty.norm).cloned() else {

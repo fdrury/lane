@@ -1,0 +1,638 @@
+//! Tests of bit encodings of records (LN-207, `bitpack.rs`): the classic
+//! frames (an Intel signal, a Motorola signal crossing a byte, a signed
+//! signal, a scaled one, reserved bits, a register with a bias), round
+//! trips, the two mixed orders, and every compile-time rule. Each program
+//! runs on the VM and natively, with the same output (`tests::run_in`).
+
+use crate::diag::Severity;
+use crate::tests::{run_in, run_shown};
+use crate::Recipe;
+
+/// The proposal's worked examples (`proposals/bit-packing.md` 3.1), and a
+/// few more.
+pub(crate) const TYPES: &str = "unit metres;
+unit seconds;
+unit metres_per_second is metres / seconds;
+unit kilometres_per_hour equals 1000/3600 * metres_per_second;
+// The speed signal's step: one count is 1/16 km/h (DBC factor 0.0625).
+unit sixteenth_kilometres_per_hour equals 1/16 * kilometres_per_hour;
+
+choice Wheel_Direction {
+    STANDSTILL__WHEEL_DIRECTION,
+    FORWARD__WHEEL_DIRECTION,
+    REVERSE__WHEEL_DIRECTION,
+}
+
+choice Timer_Mode {
+    ONE_SHOT__TIMER_MODE,
+    PERIODIC__TIMER_MODE,
+    CAPTURE__TIMER_MODE,
+}
+
+record Wheel_Speed {
+    braking__flag;
+    direction__wheel_direction_n;
+    speed__sixteenth_kilometres_per_hour_i range 0 to 4095;
+}
+
+// Intel order, as the chassis bus sends it (DBC `3|12@1+`).
+encoding chassis_can of Wheel_Speed {
+    byte[8],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    braking__flag := bits[first],
+    direction__wheel_direction_n := bits[first + 1 for 2],
+    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
+    reserved := bits[first + 15 for all],
+}
+
+encoding chassis_can of Wheel_Direction {
+    STANDSTILL__WHEEL_DIRECTION := 0,
+    FORWARD__WHEEL_DIRECTION := 1,
+    REVERSE__WHEEL_DIRECTION := 2,
+    null := 3,
+}
+
+// Motorola order, as the body bus sends it (DBC `4|12@0+`).
+encoding body_can of Wheel_Speed {
+    byte[8],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
+    braking__flag := bits[first],
+    direction__wheel_direction_n := bits[first + 1 for 2],
+    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
+    reserved := bits[first + 15 for all],
+}
+
+encoding body_can of Wheel_Direction {
+    STANDSTILL__WHEEL_DIRECTION := 0,
+    FORWARD__WHEEL_DIRECTION := 1,
+    REVERSE__WHEEL_DIRECTION := 2,
+    null := 3,
+}
+
+// Signed signals in Motorola order, with an alive counter and a checksum.
+record Steering {
+    counter__count_i range 0 to 15;
+    angle__count_i range -32_768 to 32_767;
+    rate__count_i range -2048 to 2047;
+    checksum__byte;
+}
+
+encoding body_can of Steering {
+    byte[6],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
+    counter__count_i := bits[first for 4],
+    angle__count_i := bits[first + 4 for 16] TWOS_COMPLEMENT__SIGNEDNESS,
+    rate__count_i := bits[first + 20 for 12] TWOS_COMPLEMENT__SIGNEDNESS,
+    checksum__byte := bits[first + 32 for 8],
+    reserved := bits[first + 40 for all],
+}
+
+// A timer's control register, as datasheets number it.
+record Timer_Control {
+    enabled__flag;
+    mode__timer_mode_n;
+    divider__count_i range 1 to 256;
+    pending__flag;
+}
+
+encoding timer_register of Timer_Control {
+    byte[4],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    enabled__flag := bits[first],
+    mode__timer_mode_n := bits[first + 1 for 2],
+    reserved := bits[first + 3 for 5],
+    divider__count_i := bits[first + 8 for 8] offset 1,
+    reserved := bits[first + 16 for 15],
+    pending__flag := bits[last],
+}
+
+encoding timer_register of Timer_Mode {
+    ONE_SHOT__TIMER_MODE := 0,
+    PERIODIC__TIMER_MODE := 1,
+    CAPTURE__TIMER_MODE := 2,
+    null := 3,
+}
+
+// The two mixed pairs: a field's bits run against its bytes' order.
+record Mixed {
+    level__count_i range 0 to 1023;
+    tag__bits8;
+}
+
+encoding lsb_stream of Mixed {
+    byte[3],
+    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
+    level__count_i := bits[first + 3 for 10],
+    tag__bits8 := bits[first + 13 for 8],
+    reserved := bits[first + 21 for all],
+    reserved := bits[first for 3],
+}
+
+encoding msb_stream of Mixed {
+    byte[3],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    reserved := bits[first for 3],
+    level__count_i := bits[first + 3 for 10],
+    tag__bits8 := bits[first + 13 for 8],
+    reserved := bits[first + 21 for all],
+}
+";
+
+fn types() -> Vec<Recipe> {
+    types_with(TYPES)
+}
+
+fn types_with(source: &str) -> Vec<Recipe> {
+    vec![Recipe {
+        file: "frames.recipe".into(),
+        source: source.into(),
+    }]
+}
+
+/// Writes a frame's bytes on one line.
+const SHOW: &str = "procedure show(frame__byte[]) {
+    start context_bytes for byte__byte in frame__byte {
+        write_output(to_count(byte__byte));
+        write_output(\" \");
+        restart context_bytes;
+    } end context_bytes
+    write_output(\"\\n\");
+    return;
+}
+
+// A nullable direction as its code, to print it.
+function direction_code__count_i(direction__wheel_direction_n) range 0 to 3 {
+    constant REVERSE_CODE__COUNT_I := 2;
+    constant NONE_CODE__COUNT_I := 3;
+    return NONE_CODE__COUNT_I if direction__wheel_direction_n is null;
+    return 0 if direction__wheel_direction_n == STANDSTILL__WHEEL_DIRECTION;
+    return 1 if direction__wheel_direction_n == FORWARD__WHEEL_DIRECTION;
+    return REVERSE_CODE__COUNT_I;
+}
+";
+
+/// Runs `main` on the VM and natively, after checking that the program
+/// compiles without a word (the written functions say nothing either).
+fn run(main: &str) -> Result<String, Vec<&'static str>> {
+    run_with(&types(), main)
+}
+
+fn run_with(recipes: &[Recipe], main: &str) -> Result<String, Vec<&'static str>> {
+    let src = format!("{SHOW}\n{main}");
+    let (_, diags) = crate::front_end_with(&src, recipes);
+    let errors = diags.iter().any(|d| d.severity == Severity::Error);
+    assert!(errors || diags.is_empty(), "{diags:#?}");
+    run_in(recipes, &src, "main", ".".into())
+}
+
+/// The compile-time diagnostics of `main` with these recipes: (code,
+/// message).
+fn problems(recipe: &str, main: &str) -> Vec<(&'static str, String)> {
+    let src = format!("{SHOW}\n{main}");
+    let (_, diags) = crate::front_end_with(&src, &types_with(recipe));
+    diags
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, d.message))
+        .collect()
+}
+
+const NOTHING: &str = "procedure main(void) {\n    return;\n}\n";
+
+#[test]
+fn an_intel_and_a_motorola_signal_are_where_dbc_puts_them() {
+    // The proposal's example: braking, reverse, and 3194/16 km/h. Intel:
+    // byte 0 is S4..S0 D1 D0 B, byte 1 is 0 S11..S5. Motorola: byte 0 is B
+    // D1 D0 S11..S7, byte 1 is S6..S0 0, so the speed crosses the byte
+    // boundary from the top of byte 0 to the top of byte 1.
+    let out = run("procedure main(void) {
+    constant SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I := 3194;
+    constant WHEEL__WHEEL_SPEED := Wheel_Speed {
+        braking__flag := true,
+        direction__wheel_direction_n := REVERSE__WHEEL_DIRECTION,
+        speed__sixteenth_kilometres_per_hour_i := SPEED__SIXTEENTH_KILOMETRES_PER_HOUR_I,
+    };
+    constant INTEL__BYTE := encoded(WHEEL__WHEEL_SPEED, chassis_can);
+    constant MOTOROLA__BYTE := encoded(WHEEL__WHEEL_SPEED, body_can);
+    show(INTEL__BYTE);
+    show(MOTOROLA__BYTE);
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(out, "213 99 0 0 0 0 0 0 \n216 244 0 0 0 0 0 0 \n");
+}
+
+#[test]
+fn a_motorola_frame_decodes_and_its_scale_is_the_unit() {
+    // 0x5F 0xFE: braking off, reverse, speed 4095, the largest, which is
+    // 255.9375 km/h; stored into whole km/h it rounds as written (R25).
+    // Reserved bits set to 1 are ignored when decoding, and written 0.
+    let out = run("procedure main(void) {
+    constant TOP__COUNT_I := 95;
+    constant NEXT__COUNT_I := 255;
+    variable frame__byte[8] := { all to_byte(NEXT__COUNT_I) };
+    variable wheel__wheel_speed;
+    variable speed__kilometres_per_hour_i range 0 to 256;
+    frame__byte[first] := to_byte(TOP__COUNT_I);
+    frame__byte[first + 1] := to_byte(NEXT__COUNT_I);
+    wheel__wheel_speed := decoded(frame__byte, body_can);
+    speed__kilometres_per_hour_i := wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
+    write_output(\"{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i} {speed__kilometres_per_hour_i} \");
+    write_output(direction_code__count_i(wheel__wheel_speed.direction__wheel_direction_n));
+    write_output(\"\\n\");
+    show(encoded(wheel__wheel_speed, body_can));
+    show(encoded(wheel__wheel_speed, chassis_can));
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(
+        out,
+        "4095 256 2\n95 254 0 0 0 0 0 0 \n252 127 0 0 0 0 0 0 \n"
+    );
+}
+
+#[test]
+fn signed_signals_round_trip_in_twos_complement() {
+    // -300 is 0xFED4 in 16 bits, -1 is 0xFFF in 12: in Motorola order the
+    // counter 9, the angle, the rate, and the checksum 0xA5 are the bytes
+    // 1001_1111 1110_1101 0100_1111 1111_1111 1010_0101 0.
+    let out = run("procedure main(void) {
+    constant ANGLE__COUNT_I := -300;
+    constant COUNTER__COUNT_I := 9;
+    constant CHECKSUM__COUNT_I := 165;
+    constant STEERING__STEERING := Steering {
+        counter__count_i := COUNTER__COUNT_I,
+        angle__count_i := ANGLE__COUNT_I,
+        rate__count_i := -1,
+        checksum__byte := to_byte(CHECKSUM__COUNT_I),
+    };
+    constant FRAME__BYTE := encoded(STEERING__STEERING, body_can);
+    constant BACK__STEERING := decoded(FRAME__BYTE, body_can);
+    show(FRAME__BYTE);
+    write_output(\"{BACK__STEERING.counter__count_i} {BACK__STEERING.angle__count_i} {BACK__STEERING.rate__count_i} \");
+    write_output(to_count(BACK__STEERING.checksum__byte));
+    write_output(\"\\n\");
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(out, "159 237 79 255 165 0 \n9 -300 -1 165\n");
+}
+
+#[test]
+fn every_value_round_trips_through_both_orders() {
+    // Every speed, through Intel and Motorola, and every angle's sign and
+    // size through two's complement: none comes back changed.
+    let out = run("function wheel_round_trips__flag(speed__sixteenth_kilometres_per_hour_i range 0 to 4095) {
+    constant WHEEL__WHEEL_SPEED := Wheel_Speed {
+        braking__flag := false,
+        direction__wheel_direction_n := FORWARD__WHEEL_DIRECTION,
+        speed__sixteenth_kilometres_per_hour_i := speed__sixteenth_kilometres_per_hour_i,
+    };
+    constant INTEL__WHEEL_SPEED := decoded(encoded(WHEEL__WHEEL_SPEED, chassis_can), chassis_can);
+    constant MOTOROLA__WHEEL_SPEED := decoded(encoded(WHEEL__WHEEL_SPEED, body_can), body_can);
+    return (INTEL__WHEEL_SPEED.speed__sixteenth_kilometres_per_hour_i == speed__sixteenth_kilometres_per_hour_i)
+            and (MOTOROLA__WHEEL_SPEED.speed__sixteenth_kilometres_per_hour_i == speed__sixteenth_kilometres_per_hour_i)
+            and (direction_code__count_i(INTEL__WHEEL_SPEED.direction__wheel_direction_n) == 1)
+            and (direction_code__count_i(MOTOROLA__WHEEL_SPEED.direction__wheel_direction_n) == 1)
+            and (not INTEL__WHEEL_SPEED.braking__flag)
+            and (not MOTOROLA__WHEEL_SPEED.braking__flag);
+}
+
+function angle_round_trips__flag(angle__count_i range -32_768 to 32_767) {
+    constant STEERING__STEERING := Steering {
+        counter__count_i := 0,
+        angle__count_i := angle__count_i,
+        rate__count_i := 0,
+        checksum__byte := to_byte(0),
+    };
+    constant BACK__STEERING := decoded(encoded(STEERING__STEERING, body_can), body_can);
+    return BACK__STEERING.angle__count_i == angle__count_i;
+}
+
+procedure main(void) {
+    constant SPEEDS__COUNT_I := 4096;
+    constant ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I := 1;
+    constant ANGLE_STEP__COUNT_I := 7;
+    constant LOWEST__COUNT_I := -32_768;
+    constant ANGLES__COUNT_I := 9363;
+    variable failures__count_i range 0 to 20_000 := 0;
+    start context_speed if context_speed.restarts() < SPEEDS__COUNT_I {
+        start context_check if not wheel_round_trips__flag(context_speed.restarts() * ONE__SIXTEENTH_KILOMETRES_PER_HOUR_I) {
+            failures__count_i := failures__count_i + 1;
+            leave context_check;
+        } end context_check
+        restart context_speed;
+    } end context_speed
+    start context_angle if context_angle.restarts() < ANGLES__COUNT_I {
+        start context_check if not angle_round_trips__flag(LOWEST__COUNT_I + (context_angle.restarts() * ANGLE_STEP__COUNT_I)) {
+            failures__count_i := failures__count_i + 1;
+            leave context_check;
+        } end context_check
+        restart context_angle;
+    } end context_angle
+    write_output(\"{failures__count_i}\\n\");
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(out, "0\n");
+}
+
+#[test]
+fn a_register_has_a_bias_a_null_code_and_reserved_bits() {
+    // Enabled, periodic, divide by 256 (written 255: the raw 0 is 1),
+    // pending: bytes 0b011, 255, 0, 0x80. A register read with every
+    // reserved bit set decodes the same fields, and is written back with
+    // them 0; mode 3 decodes to `null`, and `null` is written 3.
+    let out = run("procedure main(void) {
+    constant DIVIDER__COUNT_I := 256;
+    constant ALL_SET__COUNT_I := 255;
+    constant LOW_BYTE__COUNT_I := 251;
+    constant MODE_NONE__COUNT_I := 7;
+    constant TOP_BYTE__COUNT_I := 127;
+    constant TIMER__TIMER_CONTROL := Timer_Control {
+        enabled__flag := true,
+        mode__timer_mode_n := PERIODIC__TIMER_MODE,
+        divider__count_i := DIVIDER__COUNT_I,
+        pending__flag := true,
+    };
+    variable register__byte[4] := { all to_byte(ALL_SET__COUNT_I) };
+    variable read__timer_control;
+    show(encoded(TIMER__TIMER_CONTROL, timer_register));
+    register__byte[first] := to_byte(LOW_BYTE__COUNT_I);
+    register__byte[first + 1] := to_byte(0);
+    register__byte[last] := to_byte(TOP_BYTE__COUNT_I);
+    read__timer_control := decoded(register__byte, timer_register);
+    write_output(\"{read__timer_control.divider__count_i}\\n\");
+    show(encoded(read__timer_control, timer_register));
+    register__byte[first] := to_byte(MODE_NONE__COUNT_I);
+    register__byte[first + 1] := to_byte(ALL_SET__COUNT_I);
+    read__timer_control := decoded(register__byte, timer_register);
+    start context_mode if read__timer_control.mode__timer_mode_n is null {
+        write_output(\"no mode\\n\");
+        leave context_mode;
+    } else {
+        write_output(\"a mode\\n\");
+        leave context_mode;
+    } end context_mode
+    show(encoded(read__timer_control, timer_register));
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(out, "3 255 0 128 \n1\n3 0 0 0 \nno mode\n7 255 0 0 \n");
+}
+
+#[test]
+fn the_mixed_orders_run_each_field_against_its_bytes() {
+    // 513 is 10_0000_0001 and the tag 0x81 is 1000_0001. Least
+    // significant first, numbered from each byte's top: the level's bit 0
+    // is position 3 (byte 0's bit 4) and its bit 9 position 12 (byte 1's
+    // bit 3); the tag's bit 0 is byte 1's bit 2 and its bit 7 byte 2's bit
+    // 3. Most significant first, numbered from each byte's bottom: the
+    // level's bit 9 is byte 0's bit 3 and its bit 0 byte 1's bit 4; the
+    // tag's bit 7 is byte 1's bit 5 and its bit 0 byte 2's bit 4.
+    let out = run("procedure main(void) {
+    constant LEVEL__COUNT_I := 513;
+    constant MIXED__MIXED := Mixed {
+        level__count_i := LEVEL__COUNT_I,
+        tag__bits8 := 0x81,
+    };
+    constant LSB__MIXED := decoded(encoded(MIXED__MIXED, lsb_stream), lsb_stream);
+    constant MSB__MIXED := decoded(encoded(MIXED__MIXED, msb_stream), msb_stream);
+    show(encoded(MIXED__MIXED, lsb_stream));
+    show(encoded(MIXED__MIXED, msb_stream));
+    write_output(\"{LSB__MIXED.level__count_i} {MSB__MIXED.level__count_i} \");
+    write_output(to_count(LSB__MIXED.tag__bits8));
+    write_output(\" \");
+    write_output(to_count(MSB__MIXED.tag__bits8));
+    write_output(\"\\n\");
+    return;
+}
+")
+    .unwrap();
+    assert_eq!(out, "16 12 8 \n8 48 16 \n513 513 129 129\n");
+}
+
+#[test]
+fn a_frame_of_another_length_stops_at_the_call() {
+    let src = format!(
+        "{SHOW}\nprocedure main(void) {{
+    variable frame__byte[7] := {{ all 0x00 }};
+    variable wheel__wheel_speed;
+    wheel__wheel_speed := decoded(frame__byte, chassis_can);
+    write_output(\"{{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i}}\\n\");
+    return;
+}}
+"
+    );
+    let (_, r) = run_shown(&types(), &src, "main", ".".into());
+    let d = r.unwrap_err();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].code, "L1013");
+    assert_eq!(
+        d[0].message,
+        "`decoded(..., chassis_can)` takes a frame of exactly 8 bytes for `Wheel_Speed`"
+    );
+    // The call's own line, where the frame was given.
+    let line = src
+        .lines()
+        .position(|l| l.contains("decoded(frame__byte"))
+        .unwrap() as u32
+        + 1;
+    assert_eq!(d[0].span.line, line);
+}
+
+/// `TYPES` with `from` replaced by `to` (which must be there).
+fn changed(from: &str, to: &str) -> String {
+    assert!(TYPES.contains(from), "{from}");
+    TYPES.replacen(from, to, 1)
+}
+
+#[test]
+fn a_layout_is_checked_whole() {
+    let speed = "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can of Wheel_Direction";
+    let cases: Vec<(String, &str, &str)> = vec![
+        (
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 14 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            "L0881",
+            "`reserved` and `speed__sixteenth_kilometres_per_hour_i` (line 33) both claim position 14",
+        ),
+        (
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            "L0881",
+            "the `chassis_can` encoding of `Wheel_Speed` leaves 1 of its 64 bits to no field",
+        ),
+        (
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 60 for 12],\n    reserved := bits[first + 3 for 57],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            "L0881",
+            "`speed__sixteenth_kilometres_per_hour_i` reaches past the frame: positions 60 to 71, and a frame of 8 bytes has positions 0 to 63",
+        ),
+        (
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 to 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 to 5000;"),
+            "L0882",
+            "`speed__sixteenth_kilometres_per_hour_i` holds 0 to 5000, which doesn't fit its 12 bits: they hold 0 to 4095",
+        ),
+        (
+            changed("speed__sixteenth_kilometres_per_hour_i range 0 to 4095;", "speed__sixteenth_kilometres_per_hour_i range 0 to 4000;"),
+            "L0882",
+            "raw values of `speed__sixteenth_kilometres_per_hour_i` would decode outside its range: its 12 bits hold 0 to 4095, and it holds 0 to 4000",
+        ),
+        (
+            changed("    angle__count_i := bits[first + 4 for 16] TWOS_COMPLEMENT__SIGNEDNESS,", "    angle__count_i := bits[first + 4 for 16],"),
+            "L0882",
+            "`angle__count_i` holds -32_768 to 32_767, which doesn't fit its 16 bits: they hold 0 to 65_535",
+        ),
+        (
+            changed("    angle__count_i := bits[first + 4 for 16] TWOS_COMPLEMENT__SIGNEDNESS,", "    angle__count_i := bits[first + 4 for 16] UNSIGNED__SIGNEDNESS,"),
+            "L0882",
+            "`UNSIGNED__SIGNEDNESS` is what a line without a signedness means",
+        ),
+        (
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first for 2],\n    direction__wheel_direction_n := bits[first + 2 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 4 for 12],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
+            "L0882",
+            "`braking__flag` is a flag, which takes 1 bit, and its run holds 2",
+        ),
+        (
+            changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n    null := 4,\n}\n\n// Motorola"),
+            "L0882",
+            "`null`'s code 4 doesn't fit `direction__wheel_direction_n`'s 2 bits, which hold 0 to 3",
+        ),
+        (
+            changed("    REVERSE__WHEEL_DIRECTION := 2,\n    null := 3,\n}\n\n// Motorola", "    REVERSE__WHEEL_DIRECTION := 2,\n}\n\n// Motorola"),
+            "L0882",
+            "raw value 3 of `direction__wheel_direction_n` decodes to no member",
+        ),
+        (
+            changed("    direction__wheel_direction_n;\n    speed__", "    direction__wheel_direction;\n    speed__").replace("direction__wheel_direction_n := bits", "direction__wheel_direction := bits"),
+            "L0882",
+            "the `chassis_can` encoding of `Wheel_Direction` has codes that mean `null`, and `direction__wheel_direction` isn't nullable",
+        ),
+        (
+            changed("    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking", "    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking"),
+            "L0880",
+            "the `chassis_can` encoding of `Wheel_Speed` doesn't say its byte order",
+        ),
+        (
+            changed("    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    braking", "    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    braking"),
+            "L0880",
+            "the `chassis_can` encoding of `Wheel_Speed` doesn't say its bit numbering",
+        ),
+        (
+            changed("    byte[4],\n", "    bits32,\n"),
+            "L0880",
+            "a frame that is one bit pattern (`bits32`) isn't built yet (LN-645)",
+        ),
+        (
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    reserved := bits[first + 3 for all],\n}\n\nencoding chassis_can"),
+            "L0883",
+            "the `chassis_can` encoding of `Wheel_Speed` must place every field: missing `speed__sixteenth_kilometres_per_hour_i`",
+        ),
+        (
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    reserved := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    gear__count_i := bits[first + 15],\n    reserved := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
+            "L0883",
+            "`gear__count_i` is not a field of `Wheel_Speed`",
+        ),
+        (
+            changed("encoding timer_register of Timer_Mode {", "encoding other_register of Timer_Mode {"),
+            "L0883",
+            "`Timer_Mode` has no `timer_register` encoding, which gives each member of the field `mode__timer_mode_n` its code",
+        ),
+    ];
+    for (recipe, code, message) in cases {
+        // A field of both buses' records is reported in each encoding.
+        let found = problems(&recipe, NOTHING);
+        assert!(
+            found.contains(&(code, message.to_string())) && found.iter().all(|f| f.0 == code),
+            "{found:#?}\n{recipe}"
+        );
+    }
+    // A record's encoding is never an exit code.
+    let found = problems(
+        &format!("{TYPES}\nencoding exit_code of Mixed {{\n    byte[1],\n}}\n"),
+        NOTHING,
+    );
+    assert_eq!(
+        found,
+        vec![(
+            "L0836",
+            "`exit_code` encodes a choice, and `Mixed` is a record".to_string()
+        )]
+    );
+}
+
+#[test]
+fn encoded_and_decoded_name_their_boundary_and_their_type() {
+    let cases = [
+        (
+            "procedure main(void) {
+    show(encoded(Mixed {
+        level__count_i := 0,
+        tag__bits8 := 0x0,
+    }, wire));
+    return;
+}
+",
+            "no record has an encoding at `wire`",
+        ),
+        (
+            "procedure main(void) {
+    variable frame__byte[3] := { all 0x00 };
+    variable level__count_i range 0 to 1023;
+    level__count_i := decoded(frame__byte, lsb_stream);
+    write_output(level__count_i);
+    return;
+}
+",
+            "`decoded` gives the record its destination names, and `level__count_i` names `count_i`, which has no `lsb_stream` encoding",
+        ),
+        (
+            "procedure main(void) {
+    variable frame__byte[3] := { all 0x00 };
+    write_output(decoded(frame__byte, lsb_stream).level__count_i);
+    return;
+}
+",
+            "`decoded` takes its record's type from where its value goes",
+        ),
+        (
+            "procedure send(mixed__mixed_n) {
+    show(encoded(mixed__mixed_n, lsb_stream));
+    return;
+}
+
+procedure main(void) {
+    send(null);
+    return;
+}
+",
+            "`mixed__mixed_n` may be `null`, which has no frame",
+        ),
+        (
+            "procedure main(void) {
+    variable frame__byte[3] := { all 0x00 };
+    variable mixed__mixed;
+    mixed__mixed := decoded(frame__byte);
+    return;
+}
+",
+            "`decoded` takes the frame and a boundary",
+        ),
+    ];
+    for (main, message) in cases {
+        assert_eq!(
+            problems(TYPES, main),
+            vec![("L0884", message.to_string())],
+            "{main}"
+        );
+    }
+}

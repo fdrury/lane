@@ -829,6 +829,10 @@ pub struct Function {
     /// its `return`s (`dims.rs`); empty otherwise. Imported functions
     /// carry theirs from their module.
     pub result_names: Vec<Name>,
+    /// Written by the compiler, not the programmer: a function `encoded`
+    /// or `decoded` calls (`bitpack.rs`), every token at the call's span.
+    /// Holds what a failed precondition says, for the call's line.
+    pub generated: Option<String>,
 }
 
 /// A field of a record: a value name, with constant array sizes.
@@ -864,25 +868,44 @@ pub struct ChoiceDecl {
     pub span: Span,
 }
 
-/// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, }`,
-/// declared in a recipe (R80, R122; provisional): the value each member of
-/// a choice has where it leaves the program. A choice's members have no
-/// values of their own (R80); an encoding gives them one at one boundary.
-/// The only boundary stage 0 knows is `exit_code`, the process's exit
-/// status, read when the start gives a member of the choice.
+/// An encoding, declared in a recipe (R80, R122, LN-301): what a Lane
+/// value is at one boundary, apart from its type.
+///
+/// Of a choice: each member's outside value, and in a bit encoding the
+/// codes that mean `null`:
+/// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
+/// The boundary `exit_code` is the process's exit status, read when the
+/// start gives a member of the choice.
+///
+/// Of a record: a bit layout (LN-207, LN-273 to LN-279). The frame's shape,
+/// byte order, and bit numbering, then where each field's bits are:
+/// `encoding chassis_can of Wheel_Speed { byte[8],
+/// LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
+/// ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+/// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],
+/// reserved := bits[first + 15 for all], }`. `bitpack.rs` checks it and
+/// writes the functions that `encoded` and `decoded` call.
 #[derive(Debug, Clone)]
 pub struct EncodingDecl {
-    /// The boundary: `exit_code`.
+    /// The boundary: `exit_code`, `chassis_can`.
     pub target: Name,
-    /// The choice it encodes.
-    pub choice: Name,
-    /// Each member with its value, as written.
+    /// The choice or record it encodes.
+    pub of: Name,
+    /// Each choice member with its value, as written: `NAME := 0,`.
     pub members: Vec<EncodedMember>,
+    /// The codes that decode to `null`: `null := 3,`.
+    pub nulls: Vec<EncodedNull>,
+    /// The lines about the whole frame, in the order written: its shape
+    /// (`byte[8]`), byte order, and bit numbering.
+    pub frame: Vec<FrameWord>,
+    /// Each field's place, and each run of reserved bits, in the order
+    /// written.
+    pub fields: Vec<PlacedField>,
     pub file: Option<String>,
     pub span: Span,
 }
 
-/// `SUCCESS__HEAD_STATUS is 0,` in an encoding.
+/// `SUCCESS__HEAD_STATUS := 0,` in an encoding.
 #[derive(Debug, Clone)]
 pub struct EncodedMember {
     pub name: Name,
@@ -890,6 +913,56 @@ pub struct EncodedMember {
     /// constants), or `None` when it doesn't fit 128 bits.
     pub value: Option<i128>,
     pub value_span: Span,
+}
+
+/// `null := 3,` in a choice's encoding: a raw code that decodes to `null`
+/// (LN-276).
+#[derive(Debug, Clone)]
+pub struct EncodedNull {
+    pub span: Span,
+    pub value: Option<i128>,
+    pub value_span: Span,
+}
+
+/// A line of a bit encoding that is one word, perhaps with a size:
+/// `byte[8],`, `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`.
+#[derive(Debug, Clone)]
+pub struct FrameWord {
+    pub name: Name,
+    /// The size in brackets as written (`None` inside when it doesn't fit
+    /// 128 bits), and where.
+    pub size: Option<(Option<i128>, Span)>,
+}
+
+/// `speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],` or
+/// `reserved := bits[first + 15 for all],` in a record's bit encoding.
+#[derive(Debug, Clone)]
+pub struct PlacedField {
+    /// The record's field, or `None` for reserved bits (LN-278).
+    pub name: Option<Name>,
+    pub place: BitPlace,
+    /// A signedness written after the place: `TWOS_COMPLEMENT__SIGNEDNESS`.
+    pub signedness: Option<Name>,
+    /// `offset 1` or `offset -40`: the value a raw 0 stands for (a bias,
+    /// LN-277), and where it is written.
+    pub offset: Option<(Option<i128>, Span)>,
+    /// The whole line.
+    pub span: Span,
+}
+
+/// `bits[first + 3 for 12]`, `bits[last]`, `bits[first + 15 for all]`: a
+/// run of positions in the frame, from an anchor (R99).
+#[derive(Debug, Clone)]
+pub struct BitPlace {
+    /// Counted from `last` rather than `first`.
+    pub from_last: bool,
+    /// The count added to the anchor: 0 when none is written, negative
+    /// after `-`. A number too long for 128 bits reads as the largest.
+    pub plus: i128,
+    /// The run's length: `None` for one bit, `Some(None)` for `for all`
+    /// (to the end of the frame), `Some(Some(n))` for `for n`.
+    pub length: Option<Option<i128>>,
+    pub span: Span,
 }
 
 /// `type wire_name is text[2];`, declared in a recipe (R95): a value whose

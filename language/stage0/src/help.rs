@@ -41,8 +41,8 @@ COMMANDS
       program declares, a choice, and its recipe gives each member an
       exit code (R122):
         choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
-        encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0,
-            FAILED__HEAD_STATUS is 1, }
+        encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0,
+            FAILED__HEAD_STATUS := 1, }
       (one member per line), and `procedure head__head_status(void)`
       ends with `return FAILED__HEAD_STATUS;` to fail. A start that gives
       nothing exits with 0; a failed run-time check exits with 70. Paths that the
