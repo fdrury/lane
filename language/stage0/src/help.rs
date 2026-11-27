@@ -29,8 +29,9 @@ COMMANDS
                      also compiles the program as `build --proven`
                      would, and reports every run-time check that
                      remains unproven (L0853) and every proof line it
-                     can't prove (L0909, L0916, L0917), without
-                     building.
+                     can't prove (L0916, L0917), without building; a
+                     precondition not shown at its call is an error in
+                     every build (L0909).
 
   run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks]
       Checks the program, then runs it on the Lane virtual machine: a

@@ -1469,12 +1469,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0917",
         "A proof line not proved, in a proven build",
         "A proven build proves every run-time check and every proof line written (LN-552). \
-      Stage 0 proves a `-- requires` at each call (L0909), an `-- ensures` when the \
-      ranges show it at each `return`, a loop measure that is a sum of stepped variables \
-      (prover phase 2), and a recursion's measure and depth where the ranges show them; \
-      loop invariants and predicates need the decision procedure (phase 3), so a proven \
-      build refuses them for now. A development build checks each one when the \
-      program runs (L1014, L1023, L1024, L1025).",
+      Stage 0 shows a `-- requires` at each call in every build (L0909); a proven build \
+      proves an `-- ensures` where the ranges or the decision procedure show it at each \
+      `return`, a loop measure that is a sum of stepped variables (prover phase 2), a \
+      loop invariant where a loop of one block starts and after each `restart`, a \
+      predicate after every store (phase 3), and a recursion's measure and depth where \
+      the ranges show them. A development build checks each one when the program runs \
+      (L1014, L1023, L1024, L1025).",
     ),
     (
         "L0950",

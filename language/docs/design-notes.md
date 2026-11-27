@@ -210,12 +210,12 @@ meaning.
 | R107 | The standard library includes a state machine library. | Decided; design to come (LN-139) |
 | R108 | Number literals appear only in constant declarations, ranges, and sizes; inside other expressions only `0` and `1` are allowed (so `-1` too). Every other number is a named constant. Character and text literals are allowed anywhere. | Decided; implemented in stage 0 (5.1, L0851), with the edge cases decided there; the Advent of Code, coreutils, and example programs named their 565 literals with about 344 constants (+560 lines, 3.4%), and the test programs theirs (LN-188) |
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
-| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains join the fixed rules (built, prover phase 2: relations, congruences, loop exits, inferred loop bounds, 5.2a); the decision procedure only accepts or rejects; the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
+| R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains join the fixed rules (built, prover phase 2: relations, congruences, loop exits, inferred loop bounds, 5.2a); the decision procedure only accepts or rejects (built, prover phase 3: it shows proof lines, never removes a check, 5.2a); the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
 | R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0909, L0916, L0917), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1), checked at run time on every engine and natively with SSE2 scalar instructions; proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
@@ -1165,6 +1165,60 @@ it can't prove stays, and `--proven` refuses it (R115).
   where the block starts; the listing gives the pass bound for timing
   analysis. Otherwise a development build checks it when it runs (L1024)
   and a proven build refuses it (L0917).
+- **The decision procedure (prover phase 3, `decide.rs`,
+  `ranges/solve.rs`; LN-540).** What the fixed rules leave open at a
+  proof line (a callee's `-- requires` at a call, an `-- ensures` at a
+  `return`, a loop's written `-- invariant`, a variable's predicate) is
+  put to Lane's own procedure as a refutation: the facts known at the
+  point and the line denied, as clauses of linear constraints `Σ c·a + k
+  <= 0` over *atoms*. An atom is a value the procedure can't take apart,
+  named by its text with each callee's parameter replaced by its
+  argument: a variable, a length or used size, a call of a pure function
+  (R37), a field, an element, a product or quotient of two values, a
+  character (its code, 0 to 255), a flag (0 or 1), a choice (its
+  member's position). Only locals, constants, choices, and pure calls
+  may appear in one, so equal text is one value wherever a fact holds (a
+  store ends every fact that reads what it stores). Each atom brings its
+  interval from the ranges; a call of a function with an `-- ensures`
+  brings that line with its arguments and result put in (as LN-600: a
+  development build checks it at the callee's `return`); two calls of
+  one function bring Ackermann's clause (some argument differs, or the
+  results are equal); `minimum`, `maximum`, and `absolute_value` their
+  definitions; a quotient or remainder by a constant above 0, of a value
+  at least 0, is exact (`k·q <= a <= k·q + k - 1`). Beside the facts of
+  5.2a, the ranges keep for it the conditions they can't hold as
+  relations (`or`, `!=`, flags, calls, fields), the value a local was
+  given (`FULL := groups(kind)`), the members an `on` branch fixes, and
+  the relations carried across `x := x + e` (the old `x` written as the
+  new one less `e`); a text given a literal has the literal's used size.
+  The procedure splits on clauses as DPLL does, with the arithmetic as
+  its theory (a clause whose every case is refuted refutes the node; one
+  case left is propagated), and refutes each branch by Fourier–Motzkin
+  elimination with integer tightening (a constraint whose coefficients
+  share a factor is divided by it, its constant rounded up:
+  Chvátal–Gomory). Every limit is a count (40,000 steps, 600 tries, 400
+  constraints, 64 atoms per problem), never a time, as SPARK's `--steps`;
+  everything is in a fixed order, so every machine gives the same answer
+  (R110). How others do it: Z3 decides linear integer arithmetic with a
+  simplex, branch-and-bound, cuts, and GCD tests, and congruence closure
+  in an E-graph; Alt-Ergo with a simplex and Fourier–Motzkin, and
+  CC(X); the Omega test (Pugh) makes Fourier–Motzkin exact for whole
+  numbers by its dark shadow and splinters; Why3 hands each condition to
+  such provers; SPARK's proof levels (`--level=0` to `4`) choose which
+  provers run and for how many steps. Fourier–Motzkin with tightening is
+  the smallest of these whose every derived constraint is a sum with
+  whole multipliers (Farkas) or a tightening, the certificate's `sum` and
+  `cut` steps; it is complete over the rationals and sound over whole
+  numbers, and where only the dark shadow would refute a branch it says
+  "not shown" (LN-860). It only gates (R110, LN-542): a line it shows
+  changes no code; a development build checks every line when it runs
+  either way; the line it shows goes into the certificate.
+  **Loop invariants** (LN-807) are proved where a loop of one block first
+  starts (what is known before it, and its arm's condition) and after
+  each `restart` (what is known there, and the condition again), so by
+  induction at every start; **predicates** after every store into their
+  variable, the variable standing for the value stored. Loops of several
+  blocks are LN-865.
 - **Checked narrowing (LN-547, `narrow.rs`).** `start context_x on
   narrow(raw to dest) { FITS__NARROWED { ... } TOO_LOW__NARROWED,
   TOO_HIGH__NARROWED { ... } } end context_x` becomes, before the checks
@@ -1211,13 +1265,14 @@ it can't prove stays, and `--proven` refuses it (R115).
   Frama-C's WP makes it a goal at the call. A development build keeps the
   callee's check whatever the verdict (12.1); a proven build refuses a
   call not shown (L0909). The relations show what intervals can't (`x
-  <= y`, `used <= items.length`), and congruences a remainder. `lane
-  ranges` lists each call and each `-- ensures` with its verdict and
-  reason. After phase 2 the ranges show 34 of the 82 calls with a
-  `-- requires` in the Advent of Code and the showcase examples: too few
-  left unshown for an unshown precondition to be an error in a
-  development build (LN-601), so R115's split stays and the 48 left are
-  LN-803.
+  <= y`, `used <= items.length`), congruences a remainder, and the
+  decision procedure the rest it can (above). `lane ranges` lists each
+  call and each `-- ensures` with its verdict and reason. A precondition
+  not shown at its call is an error in every build (L0909, LN-601): the
+  caller guards the call or states what it needs in its own
+  `-- requires`. All 134 calls with a `-- requires` in the Advent of
+  Code, the coreutils, and the showcase examples are shown (LN-803:
+  before phase 3, 38 of 109).
 - **Certificates and the checker (LN-321; interim, LN-541).** `lane
   proof <file> --start <procedure>` writes the build's certificate
   (`proofcheck.rs`): the format's version, the SHA-256 of the `lane ir`
@@ -1239,7 +1294,14 @@ it can't prove stays, and `--proven` refuses it (R115).
   prover grows, not part of that argument, and reads the IR in memory
   rather than the IR text (LN-603). The relational proofs aren't in the
   certificate yet, so the checker re-verifies the checks they leave out
-  only where its intervals can (LN-802).
+  only where its intervals can (LN-802). Each proof line the decision
+  procedure shows is a `decided` entry: its atoms, the hypotheses its
+  proof uses (as clauses, each with where it comes from), the line
+  denied, and the proof (`split hK` and its cases; `sN sum(m h, ...)`,
+  `sN cut(x, d)`, and `contradiction x` in each case). The checker
+  replays every step in its own exact arithmetic and checks each split
+  covers its clause; it takes the hypotheses as given (LN-863). On the
+  Advent of Code's `solve`s every decided entry replays.
 - **Reports.** `lane ranges` lists every overflow, division, bounds, and
   view check of the program with its proof or why it couldn't be
   proved, after the range checks; the native listing (`lane build
@@ -1250,7 +1312,9 @@ it can't prove stays, and `--proven` refuses it (R115).
   elements of an array ("sorted" needs quantifiers, LN-551). The search
   is bounded, not closed, and relations made on one path end where two
   paths meet, with no join (LN-805). A result relates to its arguments
-  only through a written `-- ensures` (LN-806). Facts don't survive a
+  only through a written `-- ensures` (LN-806). The decision procedure is
+  complete over the rationals only (LN-860), and sees no store into an
+  array (LN-861). Facts don't survive a
   loop head for what the loop stores, and a store in an arm that may
   fall through ends them. The sizes, relations, and congruences from
   callers are merged, not per call (no context sensitivity). `range ?`
@@ -3069,9 +3133,10 @@ Only reading the clock is built in. Timing budgets
   natively alike. The ranges show each `-- requires` at each call with
   the arguments put in (5.2a; `lane ranges` lists every call), and each
   `-- ensures` at every `return`. A proven build has no code for proof
-  lines and refuses each one not proved (L0909 at a call, L0917
-  otherwise: a loop measure is proved when it is a sum of stepped
-  variables, 5.2a; loop invariants and predicates wait for phase 3). A
+  lines and refuses each one not proved (L0917: a loop measure is proved
+  when it is a sum of stepped variables, loop invariants and predicates
+  by the ranges or the decision procedure, 5.2a); a precondition not
+  shown at its call is an error in every build (L0909, LN-601). A
   loop with no bound and no measure is L0955. A recursive routine's
   measure is checked as each routine of its cycle is called (L1040),
   and its depth too (L1041); the ranges prove both for a proven build,

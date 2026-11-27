@@ -65,8 +65,9 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Publication | 753-757 | 2 | 2 | 0 | 1 | 0 | 5 |
 | Bounded recursion | 770-777 | 5 | 2 | 0 | 1 | 0 | 8 |
 | Prover phase 2 | 800-809 | 10 | 0 | 0 | 0 | 0 | 10 |
+| Prover phase 3 | 860-867 | 8 | 0 | 0 | 0 | 0 | 8 |
 | Native optimisation | 830-834 | 2 | 1 | 0 | 2 | 0 | 5 |
-| **Total** | | **208** | **61** | **89** | **164** | **7** | **529** |
+| **Total** | | **215** | **61** | **88** | **166** | **7** | **537** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -3043,7 +3044,7 @@ reported as warnings in a development build and errors in a proven one.
 The parser's nesting limit (LN-474) is separate.
 
 #### LN-540: The prover's engine
-- Status: decided (owner, 2026-11-26): (b) relational domains plus Lane's own decision procedure in Rust, with step limits; an external solver later only as hints
+- Status: decided (owner, 2026-11-26): (b) relational domains plus Lane's own decision procedure in Rust, with step limits; an external solver later only as hints. Built: the relations (prover phase 2, af42491) and the decision procedure (prover phase 3: `decide.rs`, `ranges/solve.rs`, notes 5.2a); what it leaves is LN-860 to LN-867
 - Source: [proposal](proposals/prover.md) 3; related LN-016, LN-080
 - Rules: R15, R52, R110
 
@@ -3210,7 +3211,7 @@ each `-- ensures` that compares the result with an expression of the
 arguments.
 
 #### LN-601: A call whose precondition isn't shown, in a development build
-- Status: decided (owner, 2026-11-27): avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build. Measured after phase 2 (af42491): 34 of 82 calls shown, 48 not, too many for the error, so R115's split stays; the 48 are LN-803
+- Status: fixed (prover phase 3): a precondition not shown at its call is an error in every build (L0909, from the ranges, notes 5.2a). Decided by the owner, 2026-11-27: avoid run-time checks; build prover phase 2 (relations) so preconditions can be shown, then make an unshown precondition a compile error in every build. After phase 2, 48 calls were left (LN-803); after phase 3 and the guards and contracts it asked for, none in the Advent of Code, the coreutils, and the showcase examples
 - Source: prover phase 1, 2026-11-27
 - Rules: R100, R115; related LN-206
 
@@ -3339,7 +3340,7 @@ rebuild facts from conditions, which is LN-602. Lower priority while the
 prover itself is what gets qualified (LN-541).
 
 #### LN-803: Preconditions still not shown after the relations
-- Status: open
+- Status: fixed (prover phase 3): all 134 calls with a `-- requires` in the Advent of Code, the coreutils, and the showcase examples are shown (101, 26, and 7), by the decision procedure, the relations it brought, and guards and contracts written in the callers; LN-601's error is on
 - Source: prover phase 2, 2026-11-27 (LN-601's measurement)
 - Rules: R100, R115; related LN-601
 
@@ -3393,9 +3394,39 @@ The 71, sorted by what each needs:
 - **A quantifier (3).** Every character of a text is a letter or a hex
   digit (2015 day 11, 2016 day 14): "for all k" (LN-551).
 
-Proposed (prover phase 3): the decision procedure, the missing
-relations, and guards and contracts written in the callers, then
-measure again.
+What closed them (prover phase 3):
+- **The decision procedure (`decide.rs`, `ranges/solve.rs`)** took the
+  17 of its own and most of the 37 missing relations at once: a call, a
+  field, a product, or a `.size()` is an atom equal to itself; a flag
+  function's `-- ensures` is read where its call is a condition; a
+  choice's `on` branch fixes it; a local given a value (`FULL :=
+  groups(kind)`) equals it; and a literal's used size is its length.
+  Two rules came to the relations: an imported function's contracts
+  carry its module's constants as numbers, and its calls the callee's
+  declared range (`fold_signatures`); and a function's array result has
+  its length (`result_dims`).
+- **Contracts written** (the 14, and 8 calls the procedure needed a line
+  for): `-- ensures` on the flag functions that guard calls (`is_digit`,
+  `passcode`, `row`, `running`, `wide_kind`), on `block_size`,
+  `characters_per_group`, and `hex_length`; `-- requires` on the key's
+  size where the MD5 helpers are called (2015 day 4; 2016 days 5 and
+  14, with the key limited to 42 characters, 55 less the 13 digits a
+  number may have), on `md5_digest`, and on `compressed` (its block is
+  its kind's size).
+- **Guards and validation written** (the 3 quantifiers and 5 others):
+  2015 day 11 checks its input is lowercase letters, and converts only
+  letters; 2016 day 14 skips a run of a character that isn't a hex
+  digit; 2016 day 21 returns at a reversal with `x > y` and at a
+  password of size 0; `encodings` tests a short group's size; and
+  `sums` takes a digest's size from its kind, but BLAKE2b's. Six of
+  these never fire, and say so: a quantifier would show them dead
+  (LN-864).
+
+Before and after, `lane ranges` (every file): the Advent of Code 32 of
+83 calls shown, then 101 of 101; the coreutils 2 of 19, then 26 of 26;
+the examples 4 of 7, then 7 of 7. `lane check --proven`: L0909 47 in
+the Advent of Code's 50 `solve`s and 99 in the 35 coreutils tools,
+then none.
 
 #### LN-804: Loops with no bound and no measure
 - Status: open
@@ -3443,7 +3474,7 @@ the function, and crosses modules), and infer summaries only if writing
 them proves a burden.
 
 #### LN-807: Written loop invariants are assumed, not yet proved
-- Status: open
+- Status: fixed in part (prover phase 3): a loop of one block entered by one arm (or a plain block) has each written invariant proved where the block first starts and after each `restart`, by the ranges or the decision procedure (notes 5.2a); a proven build no longer refuses one so proved. Loops of several blocks, and invariants that need values from before a pass the stores don't carry, are LN-865
 - Source: prover phase 2, 2026-11-27
 - Rules: R110, R115; related LN-549, LN-552
 
@@ -3477,6 +3508,117 @@ L0955 doesn't ask for it there. The coreutils' read loops (`on
 read_chunk(...) { DATA__READ_RESULT { ... restart } ... }`) are of this
 kind. LN-604's option (b), lines before the first arm for the context
 as a whole, would let them carry one.
+
+#### LN-860: The decision procedure is complete over the rationals only
+- Status: open
+- Source: prover phase 3, 2026-11-27; `decide.rs`
+- Rules: R110; related LN-540
+
+Fourier–Motzkin elimination with integer tightening refutes every set of
+linear constraints with no rational solution, and some with a rational
+but no whole one (`2x = 1`). The Omega test (Pugh) is exact for whole
+numbers by adding the dark shadow and splinters; Z3 uses a simplex with
+branch-and-bound and cuts. Where only those would refute a branch, the
+procedure answers "not shown", never a wrong "shown". Numbers stay
+below 2^96 (a combination past that is left out), where the proposal
+planned big whole numbers. Proposed: the dark shadow and splinters when
+a program needs them; big numbers if a contract's constants grow.
+
+#### LN-861: Arrays after a store aren't read over the write
+- Status: open
+- Source: prover phase 3, 2026-11-27; `decide.rs`, `ranges/solve.rs`
+- Rules: related LN-540, LN-551
+
+`decide::read_over_write` gives an element after a store its clauses
+(the stored value at that position, the old one elsewhere), but the
+ranges end every fact about an array at a store into it, so the
+procedure never sees a store to reason across. No precondition in the
+corpus needed it. Proposed: keep the store as a fact (the array, the
+position, the value) until the array is stored again, when a program
+needs it.
+
+#### LN-862: An imported function's `-- ensures` reaches only the functions imported
+- Status: open
+- Source: prover phase 3, 2026-11-27; `ranges.rs` (`fold_signatures`)
+- Rules: R43; related LN-600, LN-806
+
+A callee's line may call a function of its module that the caller
+doesn't import (`decimal_digits` in `digest_word`'s `-- requires`). Its
+declared range now goes with the call (a range check that can't fail),
+but its `-- ensures` lines don't: only the functions a program imports
+bring theirs. Proposed: carry the `-- ensures` of the functions an
+imported contract calls along with it, as the ranges are.
+
+#### LN-863: The checker takes a decided line's hypotheses as given
+- Status: open
+- Source: prover phase 3, 2026-11-27; `proofcheck.rs`
+- Rules: related LN-541, LN-602, LN-802
+
+A `decided` entry of the certificate holds the hypotheses the procedure
+used, as clauses, with where each comes from, and its proof; the
+checker replays the proof in its own arithmetic and checks each split
+covers its clause, but doesn't rebuild the hypotheses from the IR (the
+conditions, stores, and contracts on the path), nor check that the
+denied goal is the line's denial. So a replay shows the arithmetic
+right, not that the facts are the program's: LN-541's option (b), as an
+interim aid. Proposed: with LN-602, rebuild the facts from the IR.
+
+#### LN-864: Guards that never fire, written so the prover can show a call
+- Status: open
+- Source: prover phase 3, 2026-11-27 (LN-803)
+- Rules: R100; related LN-551, LN-601
+
+Six guards written for LN-803 never fire: 2016 day 14 skips a run of a
+character that isn't a hex digit, though a hash holds only hex digits;
+2016 day 21 returns at a reversal with `x > y`, though every step fits
+the password, and at a password of size 0 (three places), though a step
+moves letters and drops none; `encodings` tests that a short group is
+shorter than a full one, which it always is. Each says so in a comment.
+R100 calls a check that can't fire dead code; these are dead only by
+facts about every element of a text ("all hex digits", "a step fits"),
+which need quantifiers (LN-551, phase 4) or record predicates (LN-546).
+Proposed: remove each when the prover can show what it guards.
+
+#### LN-865: Loop invariants need a loop of one block, and values stores keep
+- Status: open
+- Source: prover phase 3, 2026-11-27 (LN-807)
+- Rules: R110, R115; related LN-604, LN-809
+
+A written loop invariant is proved where the loop's one block first
+starts and after each `restart`. A loop of several arms, a for-each, or
+an `on` that restarts isn't proved yet (LN-604, LN-809). Across a store,
+the facts about the variable stored end, except across `x := x + e` (`e`
+linear, not reading `x`), whose relations are carried with the old `x`
+written as the new one less `e` (`Bound::Moved`, read by the procedure
+only). Verification conditions over the IR with each store's old value
+named (SPARK's `'Loop_Entry` and Why3's labels) would carry the rest.
+
+#### LN-866: Tests of the run-time precondition check need the error turned off
+- Status: open
+- Source: prover phase 3, 2026-11-27 (LN-601)
+- Rules: R110; related LN-542
+
+A development build still checks each `-- requires` when its callee runs
+(L1013, R110: a proof changes no code), but L0909 now refuses any call
+whose precondition isn't shown, so no program can reach that check
+unless a proof is wrong. The tests that make it fire (a module's error,
+a record's contract, a bitpack frame of the wrong length) turn L0909 off
+on their thread (`ranges::allow_unshown_here`, test builds only).
+Options: (a) as built; (b) drop the run-time check once the prover is
+qualified (LN-541), as SPARK drops checks it proves; (c) keep it and
+audit it as `--audit-checks` does the others.
+
+#### LN-867: A bitpack frame's length is a precondition every caller must show
+- Status: open
+- Source: prover phase 3, 2026-11-27 (LN-601)
+- Rules: R38; related LN-207, LN-601
+
+`decoded(frame, codec)` requires a frame of exactly the codec's bytes; a
+frame of another length used to stop at the call (L1013), and is now
+refused when compiling where the frame's length isn't shown (L0909). A
+frame read from outside the program needs its length checked first, as
+validation (R100). Options: (a) as built; (b) an outcome for a frame of
+the wrong length, as checked narrowing has (LN-547).
 
 #### LN-582: The operators-per-expression limit is a bakery setting
 - Status: fixed (c5ed8b8): `limits { operators: 20_000, }`, from 1 to 100,000 (L0121, LN-525)

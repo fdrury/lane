@@ -348,7 +348,7 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                     c.text, c.function, c.why
                 ),
             )
-            .with_help("stage 0 proves a postcondition only where the ranges show it at every `return`; the decision procedure comes in prover phase 3 (LN-540)"),
+            .with_help("a postcondition is proved where the ranges or the decision procedure show it at every `return` (`lane ranges` says why not); write what the function needs as its `-- requires`, or narrow a range, so the facts at each `return` imply it"),
             ContractKind::Measure => Diagnostic::error(
                 "L0917",
                 c.span,
@@ -394,7 +394,7 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
                     p.span,
                     format!("this {what} isn't proved in a proven build yet"),
                 )
-                .with_help("a loop measure is proved when it is a sum of variables each stepped toward 0, one on every pass (`lane ranges` says why not); loop invariants and predicates need the decision procedure (prover phase 3); a development build checks them when it runs"),
+                .with_help("a loop measure is proved when it is a sum of variables each stepped toward 0, one on every pass; a loop invariant where a loop of one block starts and after each `restart`, and a predicate after every store, by the ranges or the decision procedure (`lane ranges` says why not); a development build checks them when it runs"),
             );
         }
         for u in &program.ranges.unbounded {

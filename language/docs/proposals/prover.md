@@ -1,8 +1,9 @@
 # Proposal: the prover
 
 Status: **decided** (owner, 2026-11-26; LN-540 to LN-553, each in the
-[findings register](../findings.md)); **phases 1 and 2 built** in stage 0
-(section 6; what phase 2 leaves is LN-800 to LN-809). It answers the
+[findings register](../findings.md)); **phases 1 and 2 built** in stage 0,
+and **phase 3's decision procedure** (section 6; what phase 2 leaves is
+LN-800 to LN-809, what phase 3 leaves LN-860 to LN-867). It answers the
 owner's decisions of 2026-11-26: start the
 prover, with flow contracts (LN-016); checked narrowing with an
 outcome, and per-variable predicates, with no `assume` (LN-017,
@@ -836,8 +837,11 @@ check can't fail. On the 50 Advent of Code `solve` entry points it
 re-verifies 708 of 2,374 left-out checks; the rest need facts from
 conditions, lengths, and counters, which its domain doesn't have yet
 (LN-602). It reads the IR in memory, not yet the `lane ir` text
-(LN-603). The steps of 5.2 (`sum`, `cut`, `split`) come with the
-decision procedure in phase 3.
+(LN-603). The steps of 5.2 came with the decision procedure (phase 3):
+each proof line it shows is a `decided` entry (its atoms, the
+hypotheses it uses as clauses, the line denied, then `split`, `sum`,
+`cut`, and `contradiction` lines), which the checker replays in its own
+arithmetic, taking the hypotheses as given (LN-863).
 
 ### 5.2 What a certificate holds
 
@@ -1017,7 +1021,10 @@ range checks (245); on the coreutils 1,169 of 5,330 (1,336) and 513 of
 (LN-802), preconditions the relations still can't show (LN-803), the
 171 loops in the corpus that need a measure (LN-804), result summaries
 without a written `-- ensures` (LN-806), proving written loop
-invariants (LN-807), and flow on the IR (LN-605).
+invariants (LN-807, done in part by phase 3), and flow on the IR
+(LN-605). Phase 3 showed the preconditions LN-803 lists, with guards
+and contracts written in the callers, and made an unshown one an error
+in every build (LN-601).
 
 ### Phase 3: contracts proper
 
@@ -1027,6 +1034,34 @@ invariants (LN-807), and flow on the IR (LN-605).
 | Verification conditions from the IR; `-- ensures`, `-- invariant` in loops, room in a collection (LN-032) | 8 to 12 hours | 20 to 30 million |
 | Predicates: `-- invariant` on declarations and records | 4 to 6 hours | 10 to 15 million |
 | `-- recursion`: built ahead of this phase, with native frames per call (design notes 6.1b) | done | done |
+
+Built (design notes 5.2a; `decide.rs`, `ranges/solve.rs`): the
+procedure decides clauses of linear whole-number constraints over
+atoms, by a DPLL-style case split with the arithmetic as its theory and
+Fourier–Motzkin elimination with integer tightening at each node, with
+step limits; pure calls equal for equal arguments (one atom per text,
+and Ackermann's clause for two calls of one function, the clauses
+congruence closure gives); a callee's `-- ensures` read where its call
+appears; choices, characters, and flags as small whole numbers; exact
+division by a constant. It is called where the fixed rules leave a
+callee's `-- requires` at a call, an `-- ensures` at a `return`, a
+loop's written invariant, or a predicate open, and its proofs go into
+the certificate as `decided` entries the checker replays. The weighing
+of section 3 held in the building: the Omega test's exactness (dark
+shadow, splinters) and a simplex (Z3, Alt-Ergo) weren't needed for the
+corpus, and Fourier–Motzkin's derivations are the certificate's `sum`
+and `cut` steps as they are; SPARK's proof levels pick provers and
+step counts, where Lane has one procedure and one set of counts, so
+every machine and every build agrees (R110). On the corpus: all 134
+calls with a `-- requires` shown (38 of 109 before), so an unshown one
+is now an error in every build (LN-601, LN-803); `lane check --proven`
+reports no L0909 (47 in the Advent of Code and 99 in the coreutils
+before). Left: exactness for whole numbers and big numbers (LN-860),
+arrays after a store (LN-861), callees' `-- ensures` through imports
+(LN-862), the checker's hypotheses (LN-863), guards that never fire
+until quantifiers come (LN-864), loops of several blocks (LN-865),
+verification conditions over the IR, and predicates in records
+(LN-546).
 
 ### Phase 4: later
 
