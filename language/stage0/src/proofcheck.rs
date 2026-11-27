@@ -44,6 +44,20 @@
 //!    (`--audit-checks`) and the random programs remain the other checks
 //!    on those.
 //!
+//! 3. **Decided lines** (prover phase 3). Each proof line the decision
+//!    procedure shows (`decide.rs`: a callee's `-- requires` at a call, an
+//!    `-- ensures` at a `return`, a loop's invariant, a predicate) is a
+//!    `decided` entry: its atoms, its hypotheses as clauses of linear
+//!    constraints `Σ c·a + k <= 0` with where each comes from, the line
+//!    denied, and the proof: case splits over clauses, and in each case
+//!    sums with whole multipliers above 0 (Farkas) and tightenings
+//!    (divide by a common factor, round the constant up) ending in
+//!    `k <= 0` with `k > 0`. The checker replays every step in its own
+//!    exact arithmetic and checks each split names a clause and covers
+//!    all its cases. It takes the hypotheses as given: rebuilding them
+//!    from the IR is LN-602's work, so a replayed proof shows the
+//!    arithmetic right, not that the facts are the program's (LN-863).
+//!
 //! The checker answers for one build: the IR of the program from its
 //! start. It reads the IR in memory, not the `lane ir` text; the hash ties
 //! the certificate to that text.
@@ -152,6 +166,8 @@ pub struct Certificate {
     pub claims: BTreeMap<Target, (i64, i64)>,
     /// Each obligation: its number, kind, and instruction.
     pub obligations: Vec<(u32, String, u32)>,
+    /// Each decided line: its number, and its lines after the header.
+    pub decided: Vec<(u32, Vec<String>)>,
 }
 
 /// The kind of a left-out check, as a certificate names it.
@@ -186,6 +202,7 @@ pub fn write(
     ir: &Program,
     ir_text: &str,
     start: &str,
+    contracts: &[crate::ranges::ContractEntry],
     file_of: &dyn Fn(crate::span::Span) -> String,
 ) -> String {
     let mut out = String::new();
@@ -253,6 +270,35 @@ pub fn write(
             proof.replace('\n', " ")
         );
     }
+    let _ = writeln!(
+        out,
+        "\n; decided: each proof line the decision procedure shows, with its hypotheses and proof"
+    );
+    let mut d = 0;
+    for c in contracts {
+        let Some(cert) = &c.certificate else { continue };
+        let kind = match c.kind {
+            crate::ranges::ContractKind::Requires => "requires",
+            crate::ranges::ContractKind::Ensures => "ensures",
+            crate::ranges::ContractKind::Invariant => "invariant",
+            crate::ranges::ContractKind::Predicate => "predicate",
+            _ => "other",
+        };
+        for block in cert.split(crate::ranges::NEXT) {
+            d += 1;
+            let _ = writeln!(
+                out,
+                "decided D{d} {kind} at {}:{}:{}  ; `{}`: `{}`",
+                file_of(c.span),
+                c.span.line,
+                c.span.col,
+                c.function,
+                c.text.replace('\n', " ")
+            );
+            out.push_str(block);
+            let _ = writeln!(out, "  end");
+        }
+    }
     out
 }
 
@@ -274,7 +320,18 @@ pub fn read(text: &str) -> Result<Certificate, String> {
         let (lo, hi) = s.split_once("..")?;
         Some((lo.parse().ok()?, hi.parse().ok()?))
     };
+    let mut open: Option<(u32, Vec<String>)> = None;
     for (k, l) in lines {
+        // Inside a decided entry: its lines, up to `end`.
+        if let Some((n, body)) = &mut open {
+            if l == "end" {
+                c.decided.push((*n, std::mem::take(body)));
+                open = None;
+            } else {
+                body.push(l.to_string());
+            }
+            continue;
+        }
         let words: Vec<&str> = l.split_whitespace().collect();
         match words.as_slice() {
             ["ir", hash] => {
@@ -324,10 +381,200 @@ pub fn read(text: &str) -> Result<Certificate, String> {
                 let at: u32 = at.parse().map_err(|_| bad(k, l))?;
                 c.obligations.push((n, kind.to_string(), at));
             }
+            ["decided", d, _kind, "at", _place] => {
+                let n: u32 = d
+                    .strip_prefix('D')
+                    .and_then(|x| x.parse().ok())
+                    .ok_or_else(|| bad(k, l))?;
+                open = Some((n, Vec::new()));
+            }
             _ => return Err(bad(k, l)),
         }
     }
+    if let Some((n, _)) = open {
+        return Err(format!("decided D{n} has no `end`"));
+    }
     Ok(c)
+}
+
+// ----- decided lines: the decision procedure's proofs, replayed -----------
+
+/// `Σ c·a + k`, by atom number: the checker's own linear forms, sharing
+/// nothing with `decide.rs`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Form {
+    terms: BTreeMap<u32, i128>,
+    k: i128,
+}
+
+impl Form {
+    /// `self + m·o`, exact, or `None` past 128 bits.
+    fn add(&self, o: &Form, m: i128) -> Option<Form> {
+        let mut terms = self.terms.clone();
+        for (a, c) in &o.terms {
+            let e = terms.entry(*a).or_insert(0);
+            *e = e.checked_add(c.checked_mul(m)?)?;
+            if *e == 0 {
+                terms.remove(a);
+            }
+        }
+        Some(Form {
+            terms,
+            k: self.k.checked_add(o.k.checked_mul(m)?)?,
+        })
+    }
+}
+
+/// `+2*a1 -1*a3 +5 <= 0`.
+fn read_form(s: &str) -> Option<Form> {
+    let s = s.strip_suffix("<= 0")?.trim();
+    let mut f = Form::default();
+    for word in s.split_whitespace() {
+        match word.split_once("*a") {
+            Some((c, a)) => {
+                let c: i128 = c.parse().ok()?;
+                let a: u32 = a.parse().ok()?;
+                if c == 0 || f.terms.insert(a, c).is_some() {
+                    return None;
+                }
+            }
+            None => f.k = f.k.checked_add(word.parse().ok()?)?,
+        }
+    }
+    Some(f)
+}
+
+/// A decided line's proof, replayed: `Ok` if every step holds.
+fn replay(lines: &[String]) -> Result<(), String> {
+    let mut hyps: BTreeMap<String, Vec<Form>> = BTreeMap::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let words: Vec<&str> = lines[at].splitn(3, ' ').collect();
+        match words.as_slice() {
+            ["atom", ..] => {}
+            ["hyp" | "goal", h, clause] => {
+                let clause: Option<Vec<Form>> = if *clause == "false" {
+                    Some(Vec::new())
+                } else {
+                    clause.split(" or ").map(read_form).collect()
+                };
+                let clause = clause.ok_or_else(|| format!("can't read `{}`", lines[at]))?;
+                hyps.insert(h.to_string(), clause);
+            }
+            _ => break,
+        }
+        at += 1;
+    }
+    let mut cases: Vec<(String, usize)> = Vec::new();
+    let end = replay_tree(lines, &mut at, &hyps, &mut cases)?;
+    if end != lines.len() {
+        return Err(format!("`{}` after the proof", lines[end]));
+    }
+    Ok(())
+}
+
+/// One subtree from line `at`: a split and its cases, or a leaf's steps.
+fn replay_tree(
+    lines: &[String],
+    at: &mut usize,
+    hyps: &BTreeMap<String, Vec<Form>>,
+    cases: &mut Vec<(String, usize)>,
+) -> Result<usize, String> {
+    let line = lines.get(*at).ok_or("a proof that stops early")?;
+    if let Some(h) = line.strip_prefix("split ") {
+        let clause = hyps.get(h).ok_or_else(|| format!("no hypothesis {h}"))?;
+        *at += 1;
+        for j in 0..clause.len() {
+            if lines.get(*at).map(String::as_str) != Some(&format!("case {}", j + 1)) {
+                return Err(format!("split {h} lacks its case {}", j + 1));
+            }
+            *at += 1;
+            cases.push((h.to_string(), j));
+            replay_tree(lines, at, hyps, cases)?;
+            cases.pop();
+        }
+        return Ok(*at);
+    }
+    // A leaf: `sN sum(...)` and `sN cut(x, d)`, then `contradiction x`.
+    let mut steps: Vec<Form> = Vec::new();
+    let get = |name: &str, steps: &Vec<Form>| -> Result<Form, String> {
+        if let Some(k) = name.strip_prefix('s') {
+            let k: usize = k.parse().map_err(|_| format!("no step {name}"))?;
+            return steps
+                .get(k.wrapping_sub(1))
+                .cloned()
+                .ok_or_else(|| format!("no step {name} yet"));
+        }
+        match name.split_once('.') {
+            Some((h, j)) => {
+                let j: usize = j.parse().map_err(|_| format!("no case {name}"))?;
+                if !cases.iter().any(|(c, k)| c == h && *k + 1 == j) {
+                    return Err(format!("{name} isn't a case this branch is in"));
+                }
+                hyps.get(h)
+                    .and_then(|c| c.get(j - 1))
+                    .cloned()
+                    .ok_or_else(|| format!("no case {name}"))
+            }
+            None => match hyps.get(name).map(Vec::as_slice) {
+                Some([one]) => Ok(one.clone()),
+                _ => Err(format!("{name} isn't a hypothesis of one constraint")),
+            },
+        }
+    };
+    loop {
+        let line = lines.get(*at).ok_or("a leaf with no `contradiction`")?;
+        *at += 1;
+        if let Some(x) = line.strip_prefix("contradiction ") {
+            // A false hypothesis (an empty clause) refutes by itself.
+            if hyps.get(x).is_some_and(Vec::is_empty) {
+                return Ok(*at);
+            }
+            let f = get(x, &steps)?;
+            if !f.terms.is_empty() || f.k <= 0 {
+                return Err(format!("{x} isn't a contradiction"));
+            }
+            return Ok(*at);
+        }
+        let (name, body) = line
+            .split_once(' ')
+            .ok_or_else(|| format!("can't read `{line}`"))?;
+        if name != format!("s{}", steps.len() + 1) {
+            return Err(format!("step `{name}` out of order"));
+        }
+        let f = if let Some(parts) = body.strip_prefix("sum(").and_then(|b| b.strip_suffix(')')) {
+            let mut acc = Form::default();
+            for part in parts.split(", ") {
+                let (m, src) = part
+                    .split_once(' ')
+                    .ok_or_else(|| format!("can't read `{part}`"))?;
+                let m: i128 = m.parse().map_err(|_| format!("can't read `{part}`"))?;
+                if m <= 0 {
+                    return Err(format!("a multiplier {m} not above 0"));
+                }
+                acc = acc
+                    .add(&get(src, &steps)?, m)
+                    .ok_or("a sum past 128 bits")?;
+            }
+            acc
+        } else if let Some(args) = body.strip_prefix("cut(").and_then(|b| b.strip_suffix(')')) {
+            let (src, d) = args
+                .split_once(", ")
+                .ok_or_else(|| format!("can't read `{body}`"))?;
+            let d: i128 = d.parse().map_err(|_| format!("can't read `{body}`"))?;
+            let f = get(src, &steps)?;
+            if d <= 0 || f.terms.values().any(|c| c % d != 0) {
+                return Err(format!("{d} doesn't divide every coefficient of {src}"));
+            }
+            Form {
+                terms: f.terms.iter().map(|(a, c)| (*a, c / d)).collect(),
+                k: f.k.div_euclid(d) + i128::from(f.k.rem_euclid(d) != 0),
+            }
+        } else {
+            return Err(format!("can't read `{line}`"));
+        };
+        steps.push(f);
+    }
 }
 
 // ----- the checker's own intervals ----------------------------------------
@@ -386,6 +633,9 @@ const I64: (i128, i128) = (i64::MIN as i128, i64::MAX as i128);
 pub struct Verdict {
     pub obligations: usize,
     pub verified: usize,
+    /// Decided lines, and those whose proofs replay.
+    pub decided: usize,
+    pub replayed: usize,
     /// Obligations not re-verified, by kind.
     pub unverified: BTreeMap<String, usize>,
     pub claims: usize,
@@ -450,6 +700,11 @@ pub fn check(ir: &Program, ir_text: &str, cert: &Certificate) -> Result<Verdict,
             .collect(),
         ..Verdict::default()
     };
+    for (n, lines) in &cert.decided {
+        v.decided += 1;
+        replay(lines).map_err(|e| format!("decided D{n}: {e}"))?;
+        v.replayed += 1;
+    }
     let operands = ir.operands(0, ir.code.len() as u32);
     for (_, kind, at) in &cert.obligations {
         let at = *at as usize;
@@ -710,6 +965,11 @@ pub fn summary(v: &Verdict) -> String {
     }
     let _ = writeln!(
         out,
+        "{} decided line(s): {} replayed",
+        v.decided, v.replayed
+    );
+    let _ = writeln!(
+        out,
         "{} claim(s): {} kept, {} the checker couldn't keep{}",
         v.claims,
         v.claims - v.dropped.len(),
@@ -800,7 +1060,13 @@ pub fn command(args: &[String]) -> std::process::ExitCode {
                 return ExitCode::from(crate::diag::exit::NO_INPUT);
             }
         },
-        None => write(&ir, &text, &entry, &file_of),
+        None => write(
+            &ir,
+            &text,
+            &entry,
+            &loaded.program.ranges.contracts,
+            &file_of,
+        ),
     };
     if given.is_none() {
         let path = output.unwrap_or_else(|| {
@@ -857,7 +1123,9 @@ mod tests {
         );
         let ir = crate::ir::lower(&program);
         let text = crate::ir::print(&ir, "main.lane", "main");
-        let cert = write(&ir, &text, "main", &|_| "main.lane".to_string());
+        let cert = write(&ir, &text, "main", &program.ranges.contracts, &|_| {
+            "main.lane".to_string()
+        });
         (ir, text, cert)
     }
 
@@ -929,7 +1197,7 @@ procedure main(void) {
         let Some(root) = crate::test_projects::project_dir("advent-of-code") else {
             return;
         };
-        let (mut days, mut obligations, mut verified) = (0, 0, 0);
+        let (mut days, mut obligations, mut verified, mut decided) = (0, 0, 0, 0);
         for year in ["2015", "2016"] {
             let mut files: Vec<_> = std::fs::read_dir(root.join(year))
                 .unwrap()
@@ -945,17 +1213,28 @@ procedure main(void) {
                 }
                 let ir = crate::ir::lower(&loaded.program);
                 let text = crate::ir::print(&ir, "day.lane", "solve");
-                let cert = write(&ir, &text, "solve", &|_| String::new());
+                let cert = write(
+                    &ir,
+                    &text,
+                    "solve",
+                    &loaded.program.ranges.contracts,
+                    &|_| String::new(),
+                );
                 let v = read(&cert)
                     .and_then(|c| check(&ir, &text, &c))
                     .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 days += 1;
                 obligations += v.obligations;
                 verified += v.verified;
+                decided += v.decided;
+                assert_eq!(v.replayed, v.decided, "{}", path.display());
             }
         }
-        println!("{days} days: {verified} of {obligations} obligations re-verified");
+        println!(
+            "{days} days: {verified} of {obligations} obligations re-verified; {decided} decided lines replayed"
+        );
         assert!(days >= 50, "{days}");
         assert!(verified > 0);
+        assert!(decided > 0);
     }
 }

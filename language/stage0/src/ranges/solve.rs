@@ -941,7 +941,7 @@ impl<'a, 'p, 'g> Tr<'a, 'p, 'g> {
         }
         let here = Env::default();
         let subject = match (&f.subject, &f.bound) {
-            (Subject::Rel, Bound::Lin(r)) => {
+            (Subject::Rel, Bound::Lin(r) | Bound::Moved(r)) => {
                 let mut lin = Lin::konst(r.lin.k);
                 for &(t, c) in &r.lin.terms {
                     lin = lin.plus(&Lin::atom(self.term(t)?), c)?;
@@ -1103,21 +1103,6 @@ impl<'p> Fa<'p, '_> {
                 goal: true,
             });
         }
-        if std::env::var_os("LANE_DECIDE_TRACE").is_some() {
-            eprintln!("decide: {}", super::shown(c));
-            for (k, key) in t.keys.iter().enumerate() {
-                eprintln!("  atom a{k} {key}");
-            }
-            for h in &hyps {
-                let cl: Vec<String> = h.clause.iter().map(Lin::show).collect();
-                eprintln!(
-                    "  {} {}  ; {}",
-                    if h.goal { "goal" } else { "hyp" },
-                    cl.join(" or "),
-                    h.why
-                );
-            }
-        }
         let proof = decide::refute(&hyps, &decide::LIMITS)?;
         Ok(certificate(&t.keys, &hyps, &proof))
     }
@@ -1227,4 +1212,155 @@ fn certificate(keys: &[String], hyps: &[Hyp], proof: &Proof) -> (String, String)
         if steps == 1 { "" } else { "s" },
     );
     (reason, block)
+}
+
+impl<'p> Fa<'p, '_> {
+    /// Show `c` where `facts` are known: the fixed rules first, then the
+    /// decision procedure. The reason and, for the latter, the
+    /// certificate's block.
+    fn show_line(
+        &self,
+        c: &Expr,
+        sub: &HashMap<String, &Expr>,
+        facts: &[Fact<'p>],
+    ) -> Result<(String, Option<String>), String> {
+        match self.holds(c, sub, facts) {
+            Ok(p) => Ok((p, None)),
+            Err(w) => match self.decide_line(c, sub, facts, false) {
+                Ok((p, cert)) => Ok((p, Some(cert))),
+                Err(v) => Err(format!("{w}; {v}")),
+            },
+        }
+    }
+
+    /// Written loop invariants (LN-807) and variables' predicates
+    /// (LN-546), proved (prover phase 3). A loop's invariant where its one
+    /// block first starts (what is known before the loop, and its arm's
+    /// condition) and where it starts again after each `restart` (what is
+    /// known there, and the condition again): by induction it holds at
+    /// every start. A predicate after every store into its variable, the
+    /// variable standing for the value stored. A development build checks
+    /// both when it runs either way (L1023, L1025; R110).
+    pub(super) fn decide_invariants(&self, report: &mut super::Report) {
+        let fname = self
+            .title
+            .split_once(' ')
+            .map_or(self.title.clone(), |(_, n)| n.to_string());
+        let none: HashMap<String, &Expr> = HashMap::new();
+        for ctx in &self.ctxs {
+            let [block] = ctx.blocks.as_slice() else {
+                continue;
+            };
+            let lines: Vec<&crate::ast::Proof> = block
+                .loop_proofs()
+                .filter(|p| p.kind == ProofKind::Invariant)
+                .collect();
+            for p in lines {
+                let verdict = match &ctx.first {
+                    None => Err("the loop isn't of one block entered by one arm".to_string()),
+                    Some((first, cond)) => {
+                        let mut places: Vec<Vec<Fact<'p>>> = vec![first.clone()];
+                        for at in &ctx.restarts {
+                            let mut f = at.clone();
+                            if let Some(c) = cond {
+                                let mut new = Vec::new();
+                                self.facts_of(c, true, &mut new);
+                                self.add_facts(new, &mut f);
+                            }
+                            places.push(f);
+                        }
+                        let mut whys = Vec::new();
+                        let mut certs = Vec::new();
+                        let mut bad = None;
+                        for (k, f) in places.iter().enumerate() {
+                            match self.show_line(&p.expr, &none, f) {
+                                Ok((why, cert)) => {
+                                    if !whys.contains(&why) {
+                                        whys.push(why);
+                                    }
+                                    certs.extend(cert);
+                                }
+                                Err(w) => {
+                                    let place = if k == 0 {
+                                        "where the loop starts".to_string()
+                                    } else {
+                                        format!("after `restart` number {k}")
+                                    };
+                                    bad = Some(format!("{place}: {w}"));
+                                    break;
+                                }
+                            }
+                        }
+                        match bad {
+                            Some(w) => Err(w),
+                            None => Ok((
+                                format!(
+                                    "where the loop starts and after each `restart`: {}",
+                                    whys.join("; ")
+                                ),
+                                certs,
+                            )),
+                        }
+                    }
+                };
+                let (proof, why, certificate) = match verdict {
+                    Ok((p, certs)) => (
+                        Some(p),
+                        String::new(),
+                        (!certs.is_empty()).then(|| certs.join(super::NEXT)),
+                    ),
+                    Err(w) => (None, w, None),
+                };
+                report.contracts.push(super::ContractEntry {
+                    span: p.span,
+                    kind: super::ContractKind::Invariant,
+                    function: fname.clone(),
+                    text: super::shown(&p.expr),
+                    proof,
+                    why,
+                    certificate,
+                });
+            }
+        }
+        for &(v, p) in &self.predicates {
+            let var = &self.vars[v];
+            let mut verdict: Result<(Vec<String>, Vec<String>), String> =
+                Ok((Vec::new(), Vec::new()));
+            if var.sites.is_empty() {
+                verdict = Err("no store into it is followed (a whole number's stores are)".into());
+            }
+            for &s in &var.sites {
+                let site = &self.sites[s];
+                let mut sub: HashMap<String, &Expr> = HashMap::new();
+                sub.insert(var.name.norm.clone(), site.value);
+                verdict = match (verdict, self.show_line(&p.expr, &sub, &site.facts)) {
+                    (Ok((mut whys, mut certs)), Ok((why, cert))) => {
+                        if !whys.contains(&why) {
+                            whys.push(why);
+                        }
+                        certs.extend(cert);
+                        Ok((whys, certs))
+                    }
+                    (Err(w), _) | (_, Err(w)) => Err(w),
+                };
+            }
+            let (proof, why, certificate) = match verdict {
+                Ok((whys, certs)) => (
+                    Some(format!("after every store: {}", whys.join("; "))),
+                    String::new(),
+                    (!certs.is_empty()).then(|| certs.join(super::NEXT)),
+                ),
+                Err(w) => (None, w, None),
+            };
+            report.contracts.push(super::ContractEntry {
+                span: p.span,
+                kind: super::ContractKind::Predicate,
+                function: var.name.text.clone(),
+                text: super::shown(&p.expr),
+                proof,
+                why,
+                certificate,
+            });
+        }
+    }
 }

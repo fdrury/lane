@@ -335,8 +335,11 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
         out.push(match c.kind {
             // An error in every build already (L0909, LN-601).
             ContractKind::Requires => continue,
-            // A loop's measure: below, with the loop's other lines.
-            ContractKind::Decreases => continue,
+            // A loop's lines and predicates: below, with the loop's other
+            // lines.
+            ContractKind::Decreases | ContractKind::Invariant | ContractKind::Predicate => {
+                continue
+            }
             ContractKind::Ensures => Diagnostic::error(
                 "L0917",
                 c.span,
@@ -364,9 +367,19 @@ pub fn proof_lines(program: &Program, entry: &str) -> Vec<Diagnostic> {
         let mut lines = Vec::new();
         proofs_in(&f.body, &mut lines);
         for p in lines {
-            let proved = program.ranges.contracts.iter().any(|c| {
-                c.kind == ContractKind::Decreases && c.span == p.span && c.proof.is_some()
-            });
+            let kind = match (p.kind, &p.of) {
+                (ProofKind::Decreases, _) => ContractKind::Decreases,
+                (ProofKind::Invariant, None) => ContractKind::Invariant,
+                (ProofKind::Invariant, Some(_)) => ContractKind::Predicate,
+            };
+            // Proved where every entry shows it (a predicate's every store).
+            let mut entries = program
+                .ranges
+                .contracts
+                .iter()
+                .filter(|c| c.kind == kind && c.span == p.span)
+                .peekable();
+            let proved = entries.peek().is_some() && entries.all(|c| c.proof.is_some());
             if proved {
                 continue;
             }

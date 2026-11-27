@@ -630,6 +630,12 @@ pub enum ContractKind {
     /// A loop's `-- decreases` measure: at least 0 where its block starts,
     /// and smaller at each `restart` (LN-012, LN-548).
     Decreases,
+    /// A loop's written `-- invariant`: where its block first starts, and
+    /// where it starts again after each `restart` (LN-807).
+    Invariant,
+    /// A variable's predicate, `-- invariant` after its declaration: after
+    /// every store into it (LN-546).
+    Predicate,
 }
 
 /// A loop that isn't bounded by construction (no for-each, no
@@ -657,9 +663,15 @@ pub struct ContractEntry {
     /// Why it couldn't be shown, in plain words.
     pub why: String,
     /// Shown by the decision procedure (`solve.rs`): its atoms,
-    /// hypotheses, and proof, for the certificate (`lane proof`).
+    /// hypotheses, and proof, for the certificate (`lane proof`); one block
+    /// for each place shown (each `return`, store, or loop entry), the
+    /// blocks parted by `NEXT`.
     pub certificate: Option<String>,
 }
+
+/// The line that parts one place's proof from the next in a
+/// `ContractEntry::certificate`.
+pub const NEXT: &str = "  next\n";
 
 impl Report {
     /// Why the check `what` at `span` can never fail, if the ranges prove
@@ -1007,6 +1019,7 @@ impl Fact<'_> {
             (Bound::Lin(a), Bound::Lin(b)) => Rc::ptr_eq(a, b),
             (Bound::Cond(a, p, _), Bound::Cond(b, q, _)) => std::ptr::eq(*a, *b) && p == q,
             (Bound::Def(a), Bound::Def(b)) => std::ptr::eq(*a, *b),
+            (Bound::Moved(a), Bound::Moved(b)) => Rc::ptr_eq(a, b),
             (Bound::OneOf(a, x, _), Bound::OneOf(b, y, _)) => std::ptr::eq(*a, *b) && x == y,
             _ => false,
         };
@@ -1047,6 +1060,10 @@ enum Bound<'p> {
     /// with the variables it reads (subject `Subject::Rel`), read only by
     /// the decision procedure.
     OneOf(&'p Expr, Rc<[String]>, Rc<[usize]>),
+    /// A relation carried across `x := x + e` (subject `Subject::Rel`):
+    /// one that held before, with the old `x` written as the new one less
+    /// `e`; read only by the decision procedure.
+    Moved(Rc<relations::Relation>),
 }
 
 /// Something known at a point of the program: `subject rel bound`.
@@ -1116,6 +1133,10 @@ struct Ctx<'p> {
     /// A for-each's array's length, when nothing it reads is stored in
     /// the loop: `restarts()` is below it (`relations.rs`).
     each_len: Option<relations::Lin>,
+    /// For a loop of one block (an arm with no `else`, or a plain block):
+    /// what is known where the block first starts, and its arm's condition,
+    /// to prove its written invariants (`solve.rs`, LN-807).
+    first: Option<(Vec<Fact<'p>>, Option<&'p Expr>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1209,6 +1230,8 @@ struct Fa<'p, 'g> {
     congs: Vec<Option<congruence::Cong>>,
     /// The routine's name, lowercased.
     fnorm: String,
+    /// Each variable's predicates (LN-546), to prove at its stores.
+    predicates: Vec<(usize, &'p Proof)>,
 }
 
 impl<'p, 'g> Fa<'p, 'g> {
@@ -1251,6 +1274,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             congs: Vec::new(),
             fnorm: String::new(),
             proving: std::cell::Cell::new(false),
+            predicates: Vec::new(),
         }
     }
 
@@ -1820,7 +1844,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             Subject::Restarts(_) => false,
             Subject::Elem(a, _, vars) => stored(*a) || vars.iter().any(|&w| stored(w)),
             Subject::Rel => match &f.bound {
-                Bound::Lin(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
+                Bound::Lin(r) | Bound::Moved(r) => r.lin.terms.iter().any(|(t, _)| t.reads(stored)),
                 Bound::Cond(_, _, vars) | Bound::OneOf(_, _, vars) => {
                     vars.iter().any(|&w| stored(w))
                 }
@@ -1944,6 +1968,18 @@ impl<'p, 'g> Fa<'p, 'g> {
     fn block(&mut self, b: &'p Block, facts: &mut Vec<Fact<'p>>) {
         for s in &b.stmts {
             self.stmt(s, facts);
+            // A declaration's predicates, to prove at its stores.
+            if let StmtKind::Decl(d) = &s.kind {
+                let v = self
+                    .table
+                    .symbol_of(&d.name)
+                    .and_then(|sym| self.sym_vars.get(&sym).copied());
+                if let Some(v) = v {
+                    for p in b.predicates_of(d) {
+                        self.predicates.push((v, p));
+                    }
+                }
+            }
         }
     }
 
@@ -2100,11 +2136,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                 self.scan(value, facts);
                 self.assign(target, value, facts);
                 if let Some(v) = self.root(target) {
+                    let moved = if matches!(target.kind, ExprKind::Name(_)) {
+                        self.moved_relations(v, value, facts)
+                    } else {
+                        Vec::new()
+                    };
                     self.kill(v, facts);
                     if matches!(target.kind, ExprKind::Name(_)) {
                         self.value_facts(v, value, facts);
                         self.def_facts(v, value, facts);
                     }
+                    facts.extend(moved);
                 }
             }
             StmtKind::AssignList { target, init } => {
@@ -2262,6 +2304,7 @@ impl<'p, 'g> Fa<'p, 'g> {
             blocks: blocks.clone(),
             each_len,
             start: None,
+            first: None,
         });
         self.stack.push(id);
         if let Some(fe) = each {
@@ -2334,6 +2377,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                 let mut new = Vec::new();
                 self.facts_of(&arm.cond, true, &mut new);
                 let mut inside = at.clone();
+                if arms.len() == 1 && default.is_none() {
+                    let mut first = facts.clone();
+                    self.add_facts(new.clone(), &mut first);
+                    self.ctxs[id].first = Some((first, Some(&arm.cond)));
+                }
                 self.add_facts(new, &mut inside);
                 self.assume_invariants(&arm.body, &mut inside);
                 if arms.len() == 1 && default.is_none() {
@@ -2349,6 +2397,9 @@ impl<'p, 'g> Fa<'p, 'g> {
             if let Some(d) = default {
                 let mut at = entry.clone();
                 at.extend(negated.iter().cloned());
+                if arms.is_empty() {
+                    self.ctxs[id].first = Some((facts.clone(), None));
+                }
                 self.assume_invariants(d, &mut at);
                 if arms.is_empty() {
                     self.ctxs[id].start = Some(at.clone());
@@ -2836,7 +2887,11 @@ impl<'p, 'g> Fa<'p, 'g> {
                 bound,
                 shift,
             } => Iv::new(-INF, self.induction(*ctx, *var, *rel, bound, *shift)),
-            Bound::Lin(_) | Bound::Cond(..) | Bound::Def(_) | Bound::OneOf(..) => Iv::full(),
+            Bound::Lin(_)
+            | Bound::Cond(..)
+            | Bound::Def(_)
+            | Bound::OneOf(..)
+            | Bound::Moved(_) => Iv::full(),
         }
     }
 
@@ -3219,7 +3274,8 @@ impl<'p, 'g> Fa<'p, 'g> {
                     | Bound::Lin(_)
                     | Bound::Cond(..)
                     | Bound::Def(_)
-                    | Bound::OneOf(..) => continue,
+                    | Bound::OneOf(..)
+                    | Bound::Moved(_) => continue,
                 };
                 let less = match f.rel {
                     Rel::Lt => 1,
@@ -4484,12 +4540,7 @@ impl<'p, 'g> Fa<'p, 'g> {
                 kind: ContractKind::Ensures,
                 function: fname.clone(),
                 text: shown(c),
-                certificate: (proof.is_some() && !certs.is_empty()).then(|| {
-                    certs.join(
-                        "  ; at the next `return`
-",
-                    )
-                }),
+                certificate: (proof.is_some() && !certs.is_empty()).then(|| certs.join(NEXT)),
                 proof,
                 why,
             });
@@ -5228,6 +5279,7 @@ impl<'p, 'g> Fa<'p, 'g> {
         }
         self.decide_recursion(report);
         self.decide_loops(report);
+        self.decide_invariants(report);
         self.proving.set(false);
         self.ub_cache.borrow_mut().clear();
         // Loop invariants inferred for running sums and counters (LN-549):
@@ -6681,6 +6733,8 @@ pub fn listing(report: &Report, file_of: &dyn Fn(Span) -> String) -> String {
             let kind = match c.kind {
                 ContractKind::Requires => "requires at this call",
                 ContractKind::Ensures => "ensures",
+                ContractKind::Invariant => "loop invariant",
+                ContractKind::Predicate => "predicate",
                 ContractKind::Measure => "recursion measure",
                 ContractKind::Depth => "recursion depth",
                 ContractKind::Decreases => "loop measure",

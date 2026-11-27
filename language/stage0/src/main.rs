@@ -62,6 +62,8 @@ mod tests_bitpack;
 #[cfg(test)]
 mod tests_days_6_10;
 #[cfg(test)]
+mod tests_decide;
+#[cfg(test)]
 mod tests_dims;
 #[cfg(test)]
 mod tests_findings_2016;

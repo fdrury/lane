@@ -593,6 +593,63 @@ impl Search<'_, '_, '_> {
 }
 
 impl<'p> Fa<'p, '_> {
+    /// Before `x := x + e` (`e` not reading `x`, its unknown part bounded
+    /// by its interval): each relation known about `x`, carried across the
+    /// store with the old `x` written as the new `x` less `e`. Sound since
+    /// nothing else `e` reads is stored; read only by the decision
+    /// procedure (`Bound::Moved`), so the fixed rules don't change.
+    pub(super) fn moved_relations(
+        &self,
+        v: usize,
+        e: &'p Expr,
+        facts: &[Fact<'p>],
+    ) -> Vec<Fact<'p>> {
+        if !self.term_var(v) || !self.mentions(e, v) {
+            return Vec::new();
+        }
+        let Some((value, rest)) = self.lin_of(e, facts) else {
+            return Vec::new();
+        };
+        let x = Term::Var(v);
+        if value.terms.iter().find(|(t, _)| *t == x).map(|(_, c)| *c) != Some(1) || !rest.bounded()
+        {
+            return Vec::new();
+        }
+        // `e` without `x`: what the store adds.
+        let added = value.plus(&Lin::term(x), -1);
+        let name = self.vars[v].name.text.clone();
+        let mut rels = Vec::new();
+        for f in facts {
+            self.fact_relations(f, &mut rels);
+        }
+        let mut out = Vec::new();
+        for r in rels {
+            let Some(&(_, c)) = r.lin.terms.iter().find(|(t, _)| *t == x) else {
+                continue;
+            };
+            // c·x_old = c·x_new - c·added - c·r, and -c·r is at least m.
+            let m = if c > 0 {
+                mul_b(-c, rest.hi)
+            } else {
+                mul_b(-c, rest.lo)
+            };
+            let lin = r.lin.plus(&added, -c).plus(&Lin::konst(m), 1);
+            if !lin.usable() || lin.terms.is_empty() {
+                continue;
+            }
+            out.push(Fact {
+                subject: Subject::Rel,
+                rel: Rel::Le,
+                bound: Bound::Moved(Rc::new(Relation {
+                    lin,
+                    why: format!("{} before `{name} := {}`", r.why, show(e)),
+                })),
+                stale: false,
+            });
+        }
+        out
+    }
+
     /// The relations a store gives: `x := e`, read right after it. `e`
     /// linear in terms gives `x = e`; a call of a function with an
     /// `-- ensures` about its result gives that line with the arguments
