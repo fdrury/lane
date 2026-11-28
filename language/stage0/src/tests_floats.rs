@@ -429,6 +429,59 @@ unit fahrenheit is reading of rankine offset 45_967/100;
     (recipes, src, want)
 }
 
+/// LN-901: a plain number is named in `count`, which scales any unit, on
+/// either side of `*` and on the right of `/`, for floats and for whole
+/// numbers; the quotient of two values of one unit is `count`, and scales
+/// in turn. `count + metres` stays an error.
+#[test]
+fn count_scales_floats_and_whole_numbers() {
+    let recipes = vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;\n".into(),
+    }];
+    let src = program(
+        "constant HALF__COUNT_F := 0.5f;
+constant LENGTH__METRES_F := 3.0f;
+constant THREE__COUNT_I := 3;
+constant WIDTH__METRES_I := 4;",
+        "    variable a__metres_f := HALF__COUNT_F * LENGTH__METRES_F;
+    variable b__metres_f := LENGTH__METRES_F * HALF__COUNT_F;
+    variable c__metres_f := LENGTH__METRES_F / HALF__COUNT_F;
+    variable gain__count_f := a__metres_f / LENGTH__METRES_F;
+    variable d__metres_f := gain__count_f * LENGTH__METRES_F;
+    variable e__metres_i range ? := THREE__COUNT_I * WIDTH__METRES_I;
+    variable f__metres_i range ? := WIDTH__METRES_I * THREE__COUNT_I;
+    write_output(\"{a__metres_f} {b__metres_f} {c__metres_f} {d__metres_f} {e__metres_i} {f__metres_i}\\n\");
+",
+    );
+    let codes_in = |src: &str| -> Vec<&'static str> {
+        crate::front_end_with(src, &recipes)
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    assert_eq!(codes_in(&src), Vec::<&str>::new());
+    assert_eq!(
+        run_in(&recipes, &src, "main", ".".into()).unwrap(),
+        "1.5 1.5 6.0 1.5 12 12\n"
+    );
+    let added = program(
+        "constant HALF__COUNT_F := 0.5f;\nconstant LENGTH__METRES_F := 3.0f;",
+        "    variable a__metres_f := HALF__COUNT_F + LENGTH__METRES_F;\n",
+    );
+    assert_eq!(codes_in(&added), vec!["L0712"]);
+    // A ratio unit nobody declared points to `count`.
+    let ratio = program("constant HALF__RATIO_F := 0.5f;", "");
+    let diags = crate::front_end_with(&ratio, &recipes).1;
+    assert_eq!(diags.len(), 1, "{diags:#?}");
+    assert_eq!(diags[0].code, "L0710");
+    assert!(diags[0]
+        .help
+        .as_deref()
+        .is_some_and(|h| h.contains("`HALF__COUNT_F`")));
+}
+
 #[test]
 fn a_float_takes_no_range() {
     let src = main_with("    variable x__count_f range 0 to 1 := 1.0f;\n");

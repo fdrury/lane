@@ -486,7 +486,14 @@ be held in `knots` or `metres_per_second`.
 - **Reference frames** (body, NED, ECEF) are part of vector and rotation
   types (section 10.2).
 - **Counts (implemented):** `count` is dimensionless, so it scales any
-  unit (`count * metres` is metres) while `count + metres` is an error.
+  unit (`count * metres` is metres, either way round, and `metres /
+  count` is metres) while `count + metres` is an error. That is how a
+  float or a whole number is scaled by a plain number: name the number
+  in `count` (`constant HALF__COUNT_F := 0.5f;`, then
+  `HALF__COUNT_F * d__metres_f` is metres), and the quotient of two
+  values of one unit is `count` (LN-901). There is no separate ratio
+  unit, as in SI, where a ratio of like quantities is the number one;
+  F# units of measure call it `1` and Boost.Units `dimensionless`.
   There is no standard recipe (R96).
 
 ### 4.5 Unit conversion (R25, R101)

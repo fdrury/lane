@@ -1598,6 +1598,17 @@ impl UnitChecker {
                 Some(def) => format!(
                     "declare it in a recipe: `unit {word} is {def};` (with the units it is made of), or `unit {word};` as a unit of its own"
                 ),
+                // LN-901: a plain number is a `count`, which scales any unit.
+                None if matches!(
+                    word,
+                    "ratio" | "fraction" | "factor" | "scale" | "gain" | "percent" | "number"
+                ) =>
+                {
+                    format!(
+                        "a plain number with no unit is a `count`, which scales any unit (`count * metres` is metres): name it `{}`; or declare `unit {word};` in a recipe",
+                        renamed(name, "count").unwrap_or_default()
+                    )
+                }
                 None => format!("declare it in a recipe: `unit {word};`"),
             };
             self.err(
