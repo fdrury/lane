@@ -605,7 +605,9 @@ queue item.
   `div` of the magnitude, and the rounding applied to the magnitude by
   the remainder and the sign. A result that doesn't fit is L1009
   ("arithmetic overflow converting feet to metres"; 64 bits natively, as
-  for all whole numbers). Only `_i` values run today.
+  for all whole numbers). A fixed-point value converts the same way, its
+  delta part of its scale, so one conversion changes unit and delta with
+  one rounding (5.1, LN-108); floats don't convert yet (L0882).
 - **Not yet:** quantity kinds (torque and energy share a dimension, so
   they would convert today if declared that way), and SI prefixes.
 
@@ -688,8 +690,14 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   dimension, and a different scale or offset converts (R25, R101);
   `*` and `/` combine units. Its **range** (R22, R98) is part of its
   declaration: what may be stored, checked by the range checker (5.2),
-  not how it is held or which operators apply. `_q` and `_r` are not
-  supported by any engine yet.
+  not how it is held or which operators apply. `_r` is not supported by
+  any engine yet.
+- **Fixed point** (`_q`, LN-108, 5.1): a whole number of steps of its
+  declared delta, held and computed as a whole number on every engine.
+  The delta is part of its unit's scale for the unit checker, so `+`,
+  `-` and comparisons need one delta (L0306) and a change of delta
+  converts where a value is stored (R25); the stored whole number is
+  what the ranges see.
 - **Float** (`_f`, R59, R116): an IEEE 754 binary64 number, never NaN
   or infinite, on every engine. Its unit is checked as a whole number's
   is; it takes no range (L0721, LN-623). It never meets a whole number in
@@ -796,10 +804,92 @@ with the table beside it.
 Every number's name ends with a letter that says which one it uses
 (R70).
 1. **Integers** (`_i`), ranged.
-2. **Fixed-point** (`_q`): value = stored integer × a compile-time scale
-   (+ an optional offset). A scale of 2^-n gives binary fixed point;
-   10^-n gives decimal (exactly 0.01). The offset form matches CAN/DBC
-   encoding.
+2. **Fixed point** (`_q`, LN-108), implemented in stage 0 on the VM and
+   natively. A value is a stored whole number times its **delta**, the
+   step between neighbouring values:
+   ```
+   constant KP__NEWTONS_PER_METRES_PER_SECOND_Q delta 0.01 := 100.0;
+   variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 := 0;
+   function rate__metres_per_second_q(d__metres_q range 0.0 to 500.0 delta 1/256)
+           range 0.0 to 50.0 delta 0.001 {
+   ```
+   - **The delta** is part of the type, so every `_q` declaration states
+     it: after the range, or after the name and sizes of a constant
+     (which takes no range); parameters, results, fields, payloads, and
+     `range ? delta 0.01` locals too. A missing delta, or one on
+     anything else, is L0303. It is exact and written as a decimal
+     (`0.01`, `0.05`, `0.25`) or a fraction (`1/256`); it must be 1/N
+     for N from 2 to 10^18 whose only prime factors are 2 and 5 (L0304),
+     so every value has an exact, finite decimal. The range is in the
+     value's unit, and with the delta gives the stored whole numbers
+     (`0.0 to 60.0 delta 0.001` is 0 to 60_000, 16 bits) and so the
+     width (5.2); every engine holds them in 64 bits for now.
+   - **Binary or decimal: both, chosen by the delta.** Ada has both
+     kinds (ordinary fixed point, whose `small` is a power of two unless
+     a clause says otherwise, and decimal fixed point, `delta 0.01
+     digits 9`), and its rationale is the guide: decimal steps for
+     quantities people write and exchange in decimals (money, sensor
+     scalings, a CAN signal's factor of 0.1 or 0.05, all exact), binary
+     steps where rescaling must be cheap (a shift: DSP code and the
+     FPGA target, LN-890). Embedded C (ISO/IEC TR 18037 `_Fract` and
+     `_Accum`), Rust's `fixed` (`I16F16`), MATLAB (word and fraction
+     lengths) and the AUTOSAR fixed-point library (IFX, shifts named in
+     each function) are binary only. Prefer decimal for engineering
+     values; choose binary where the cost of a rescale matters. Lane
+     drops Ada's one surprise: the step written is the step held (Ada's
+     `delta 0.1` holds sixteenths unless `small` is given).
+   - **Literals** follow R108: a decimal or whole literal only where a
+     number is named (a constant's value, a range's bounds, the delta),
+     each a multiple of the delta (L0305); in an expression only `0`,
+     `1`, and `-1`. A literal takes the unit, and the delta, of where it
+     goes (`x__volts_q + 1` adds 1.00 V at delta 0.01), except in `*` and
+     `/`, where it is a count. A decimal literal where a whole number is
+     wanted is L0305.
+   - **Arithmetic** is the stored whole numbers' arithmetic (5.3), so it
+     is exact and every intermediate fits 64 bits or stops with L1009
+     unless the ranges prove it fits (5.2a), and the prover's facts
+     carry over unchanged.
+     - `+`, `-`, comparisons, `minimum`, `maximum`, `compare`, `rem`, and
+       `mod` need one unit and one delta on both sides (L0306): as with
+       units (R25), nothing converts inside an operation. `==` is allowed
+       (R17): a fixed-point value is exact.
+     - `*` by a whole number keeps the delta (`step__count_i *
+       DT__SECONDS_Q` is exact); `*` of two fixed-point values is exact at
+       the product of the deltas and rounds only where it is stored.
+     - `/` by a whole number keeps the dividend's delta and names its
+       rounding (R104). `/` by a fixed-point value is computed at its
+       destination's unit and delta and rounded once, as written:
+       `rate__metres_per_second_per_second_q := (change__metres_per_second_q /
+       dt__seconds_q).round_nearest_even();` computes `(a × P) / (b × Q)`
+       with P/Q fixed when compiling. It must be the whole value stored
+       (L0309), since only the destination says its delta.
+     - Overflow is an error, never saturation or wrapping: TR 18037 and
+       MATLAB offer saturation, and the IFX library saturates, which
+       hides a fault a safety case has to explain.
+   - **Conversions** are R25's: at a destination, a value whose unit or
+     delta differs is multiplied by the exact factor (the unit factor
+     times the ratio of the deltas, and a reading's offset, R101) in one
+     operation, implicit when exact and otherwise rounded by the method
+     written after the value (L0715). So delta 0.01 to 0.001 is implicit,
+     0.001 to 0.01 names its rounding, and a product rounds once to where
+     it goes: `p__newtons_q := (KP__..._Q * error__..._q).round_nearest_even();`.
+     A whole number becomes fixed point only by `to_fixed(n)` (exact, at
+     delta 1 until stored; L0308 without it), and fixed point becomes a
+     whole number only by a rounding method stored into `_i`
+     (`x__volts_q.round_toward_zero()`). Nothing converts to or from a
+     float, and `to_count` and `to_float` take whole numbers (L0308).
+   - **Shown** in a hole or by `write_output` as its exact decimal, with
+     as many places as the delta needs (the larger power of 2 or 5 in
+     N): `12.50` at 0.01, `0.00390625` at 1/256, `-0.5` at 0.5; a range
+     check's message (L1020) shows its value and bounds the same way.
+   - **Natively** the stored whole numbers use the whole-number
+     instructions, and a conversion is the 128-bit one of 4.5, so the VM
+     and native code agree bit for bit (`native/agree.rs`, and the random
+     programs compute with fixed point too).
+   - **Not yet:** fixed point in collections and bit encodings (L0310),
+     conversion to and from floats, an offset form (a CAN signal's
+     offset is an encoding's, LN-207, or a reading's, R101), and
+     wrapping fixed point for angles (LN-028).
 3. **Bounded fractions** (`_r`): a fraction whose denominator has a
    declared maximum. The exact design is open (see Open questions).
 4. **Floating point** (`_f`), allowed but discouraged (R59): a lint
@@ -1419,8 +1509,8 @@ it can't prove stays, and `--proven` refuses it (R115).
   `rem` and `mod` (R64) give the remainder of rounding toward zero and,
   for a positive divisor, toward negative infinity; they need no method.
   Division by zero must be proven impossible (stage 0: L0625 for
-  constants, L1002 at run time). Fixed-point division rounds to the
-  destination's resolution (rounding rule for fixed point still open).
+  constants, L1002 at run time). A division by a fixed-point value is
+  computed at its destination's delta and rounded once (5.1, L0309).
   C, Java, Rust, Swift, Go, and Ada truncate silently, Python's `//`
   floors silently, MATLAB's `idivide` takes the rounding as an option
   (default truncation), and Zig makes signed `/` an error unless the
@@ -2651,11 +2741,12 @@ constant LABEL__TEXT := "volts";
     (5.1), since showing it exactly rounds nothing. Whether a float's
     plain form should instead be the shortest text that reads back as
     the same float (`0.1`, as Rust, Python, and Java show it) is LN-960.
-    These are the only defaults (LN-253). A byte, a `_q` or `_r` number,
-    a bit pattern, a flag, a choice, and a record have none, and are
-    L0860. Flags and choices could have had a default (`true`, the
-    member's name), but a flag's `true` rarely says what it means to a
-    reader of the output, and a choice member's name is a source
+    A fixed-point value (`_q`) shows its exact decimal at its delta
+    (`12.50` at 0.01, 5.1). These are the only defaults (LN-253). A byte,
+    an `_r` number, a bit pattern, a flag, a choice, and a record have
+    none, and are L0860. Flags and choices could have had a default
+    (`true`, the member's name), but a flag's `true` rarely says what it
+    means to a reader of the output, and a choice member's name is a source
     identifier (`NORTH__HEADING`), so both wait for a format the program
     names, as bytes do (LN-962). An array, a collection, or an outcome
     has no plain form at all: write its items, or `on` its members.
@@ -3992,8 +4083,8 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   column the element of each row (10.4, LN-272).
 
 - **Not yet:** quantity kinds and domain types in
-  recipes, fixed point, `compare`, and the prover (LN-070, LN-108,
-  LN-008, LN-080).
+  recipes, bounded fractions (`_r`), and the prover (LN-070, LN-066,
+  LN-080).
 - **Speed:** a release build is about 5× faster than debug.
 
 ### 13.8 Developer experience and targets (owner priority)
