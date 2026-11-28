@@ -3286,6 +3286,11 @@ fn showcase_programs_print_their_expected_output() {
         "benchmarks_game",
         "benchmarks_game__benchmarks_game_status",
     );
+    showcase(
+        "pid-controller",
+        "pid_controller",
+        "pid_controller__pid_controller_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared

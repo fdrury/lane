@@ -5942,6 +5942,41 @@ lines fewer, whose forms are then checked only by hand; (c) a page of
 rules and a second page of examples. Recommended: (a), since a model
 copies checked code more reliably than it follows prose.
 
+#### LN-891: The card lists `minimum`, `maximum` and `absolute_value` without float rules
+- Status: open
+- Source: reference card (LN-480), written into a PID controller (`projects/examples/pid-controller/WRITING-LOG.md`)
+- Rules: L0881, L0834
+
+Section 4 lists `minimum`, `maximum` and `absolute_value` as built-ins, and says floats are compared only with `compare`. A float clamp written `minimum(maximum(x, 0.0f), LIMIT)` gets L0881 for each call, since `minimum` and `maximum` of a float count as comparisons, and `absolute_value` of a float gets L0834. The card should say these three are for whole numbers, and show a float clamp written with `compare`.
+
+#### LN-892: The card does not give the text a float hole shows
+- Status: open
+- Source: reference card (LN-480), PID controller log
+- Rules: none
+
+Section 8 says a hole shows a float, but gives no format: decimals, leading zero, sign. The PID controller did not use a float hole. It rounds to hundredths and prints each part as a whole number, so the output does not depend on a format nobody documented. A writer needs the format, or a statement that holes are not for output.
+
+#### LN-893: The card does not say how a float becomes a plain count
+- Status: open
+- Source: reference card (LN-480), PID controller log
+- Rules: L0713, L0851
+
+Section 4 says `to_count(x)` strips a unit and that a float meets a whole number through a rounding method. It does not say that rounding keeps the unit (`(seconds * 100.0f).round_nearest_even()` is still seconds, L0713), or how to scale a float by a plain number, since a literal like `100.0f` must be named (L0851). What worked: `constant CENTIS__COUNT_F := 100.0f;` then `to_count((x * CENTIS__COUNT_F).round_nearest_even())`. Section 4 should show this pattern, and list which rounding methods apply to floats.
+
+#### LN-894: The card does not cover `lane build` or the executable
+- Status: open
+- Source: reference card (LN-480), PID controller log
+- Rules: none
+
+Section 1 covers only `lane run`. `lane build f.lane --start proc` writes `f.exe` beside the source (`-o` names it), and the card says nothing of this. The PID controller gave the same bytes from `lane run` and from its executable, but a writer who needs a native program must find `lane help` first.
+
+#### LN-895: The card does not say that units cancel in a product or quotient
+- Status: open
+- Source: reference card (LN-480), PID controller log
+- Rules: none
+
+Section 4 says `*` and `/` combine units. It does not say they cancel: `((TARGET - speed) * dt) / TIME_CONSTANT` checks as metres per second, with the seconds cancelling, and a `unit` line may use a product (`unit newton_seconds_per_metres_per_second is (newtons * seconds) / metres_per_second;`). The card should state the cancelling, with one example, since most physics code depends on it.
+
 ---
 
 ## Array operations
