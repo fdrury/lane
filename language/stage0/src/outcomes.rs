@@ -99,6 +99,7 @@ pub fn lower(program: &mut Program) {
             dims: Vec::new(),
             names: Vec::new(),
             range: None,
+            delta: None,
         }];
         for p in o.members.iter().flat_map(|m| &m.payloads) {
             fields.push(FieldDecl {
@@ -108,6 +109,8 @@ pub fn lower(program: &mut Program) {
                 names: p.names.clone(),
                 // A whole-number payload keeps its range (R22).
                 range: p.range.clone(),
+                // A fixed-point payload keeps its delta (LN-108).
+                delta: p.delta.clone(),
             });
         }
         program.items.push(Item::Record(RecordDecl {

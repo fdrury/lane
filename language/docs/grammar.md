@@ -141,7 +141,7 @@ name = word - keyword .
 (* The keywords, reserved everywhere: none is ever a name (R93). They are
    the lexer's `KEYWORDS` table, which `lane keywords` prints. *)
 keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
-        | "decreases" | "derives" | "descending" | "else" | "encoding"
+        | "decreases" | "delta" | "derives" | "descending" | "else" | "encoding"
         | "end" | "ensures" | "equals" | "false" | "first" | "for"
         | "from" | "function" | "gives" | "if" | "in" | "invariant"
         | "is" | "last" | "leave" | "lib" | "local" | "mod" | "narrow"
@@ -341,10 +341,12 @@ LocalVariable = "variable" DeclaredName [ ":=" Initializer ] ";" .
 (* A declaration in a block. *)
 LocalDeclaration = ConstantDeclaration | LocalVariable .
 
-(* A declared name with its sizes, then its range, then a set's order,
-   in that order (L0722). Checked: whole numbers declare a range where
-   R22 requires one (L0720-L0725). *)
-DeclaredName = name [ Sizes ] [ Range ] [ Order ] .
+(* A declared name with its sizes, then its range, then a fixed-point
+   value's delta, then a set's order, in that order (L0722). Checked:
+   whole and fixed-point numbers declare a range where R22 requires one
+   (L0720-L0725); every fixed-point (`_q`) value declares a delta, a
+   constant's after its name and sizes, and nothing else does (L0303). *)
+DeclaredName = name [ Sizes ] [ Range ] [ Delta ] [ Order ] .
 
 (* An array's sizes, or a collection's capacity, in one bracket: one
    size `[64]`, a choice's name `[Heading]` (R102), or every dimension
@@ -361,6 +363,13 @@ Sizes = "[" Expression [ ":" Expression { "," name ":" Expression } ] "]" .
    followed by its body's `{`. Checked: the bounds are constant and in
    order (L0722); `?` only on locals (L0721), and calculable (L0723). *)
 Range = "range" ( "?" | HeaderExpression "to" HeaderExpression ) .
+
+(* A fixed-point value's delta, the step between its values (LN-108):
+   `delta 0.01`, `delta 1/256`. A header expression, as a range's bounds
+   are. Checked: it is 1/N for an N from 2 to 10^18 with no prime factor
+   but 2 and 5 (L0304); a fixed-point range's bounds are numbers that are
+   multiples of it, or fixed-point constants of the same delta (L0305). *)
+Delta = "delta" HeaderExpression .
 
 (* A set's sort order (R103): `order (count__count_i descending,
    letter__character ascending)`, or `order (descending)`. Checked: every
@@ -411,7 +420,7 @@ Routine = RoutineHeader { RoutineProof } Block .
    procedure's carries one only if it gives a result (R37); one name
    only (L0407); `function void` is a procedure (L0208). *)
 RoutineHeader = ( "function" | "procedure" ) name "(" Parameters ")"
-                [ Range ] [ Order ] .
+                [ Range ] [ Delta ] [ Order ] .
 
 (* `void` for none (an empty `()` is L0201), or a list. *)
 Parameters = "void" | ParameterList .
@@ -422,7 +431,7 @@ ParameterList = Parameter { "," Parameter } .
 
 (* A parameter, always by value: there are no `in`/`out` modes (R37,
    L0624). Checked: whole numbers declare a range (R22). *)
-Parameter = name [ ParameterShape ] [ Range ] [ Order ] .
+Parameter = name [ ParameterShape ] [ Range ] [ Delta ] [ Order ] .
 
 (* An array parameter takes any length (R75): `name[]`, or every
    dimension named with no size, `grid__flag[x:, y:]` (R56). Checked: a
@@ -731,9 +740,9 @@ RecipeItem = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
 (* A record, `record Wheel_State { ... }` (R79), one field per line. *)
 RecordDeclaration = "record" name "{" { FieldDeclaration } "}" .
 
-(* A field, its sizes and range. Checked: whole numbers declare a range
-   (R22). *)
-FieldDeclaration = name [ Sizes ] [ Range ] ";" .
+(* A field, its sizes, range, and delta. Checked: whole and fixed-point
+   numbers declare a range (R22), and fixed-point ones a delta (L0303). *)
+FieldDeclaration = name [ Sizes ] [ Range ] [ Delta ] ";" .
 
 (* A choice (R80): members with no values, each with a comma (L0602),
    numbered in order. *)
@@ -750,8 +759,8 @@ OutcomeMember = name [ "gives" Payloads ] "," .
 (* One payload, or several in parentheses. *)
 Payloads = Payload | "(" Payload { "," Payload } ")" .
 
-(* A payload: a name, its sizes, and its range. *)
-Payload = name [ Sizes ] [ Range ] .
+(* A payload: a name, its sizes, its range, and its delta. *)
+Payload = name [ Sizes ] [ Range ] [ Delta ] .
 
 (* What a choice or a record is at one boundary (R80, R122, LN-301), one
    line each, every line ending with `,`: `encoding exit_code of

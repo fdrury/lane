@@ -795,7 +795,7 @@ fn floats_match_the_vm() {
 
 #[test]
 fn unsupported_programs_fail_to_build() {
-    let src = "procedure main(void) {\n    constant START_SPEED__COUNT_Q := 3;\n    variable speed__count_q := START_SPEED__COUNT_Q;\n    write_output(speed__count_q);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    constant START_SPEED__COUNT_R := 3;\n    variable speed__count_r := START_SPEED__COUNT_R;\n    write_output(speed__count_r);\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     let e = build("procedure main(void) {\n    return;\n}\n", "solve").unwrap_err();

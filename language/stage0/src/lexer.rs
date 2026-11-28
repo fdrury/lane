@@ -89,6 +89,10 @@ pub enum Kw {
     // Checked narrowing (LN-547, K9): `start context_x on narrow(raw to
     // dest) { FITS__NARROWED { ... } ... } end context_x`.
     Narrow,
+    // A fixed-point value's step (LN-108), after its range: `range 0.0 to
+    // 120.0 delta 0.01`, or after a constant's name: `constant
+    // GAIN__RATIO_Q delta 1/256 := 0.5;`.
+    Delta,
 }
 
 impl Kw {
@@ -252,6 +256,8 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `range ?` for a local whose range the compiler calculates.
     current("range", KeywordKind::Declaration, Kw::Range),
     current("to", KeywordKind::Declaration, Kw::To),
+    // A fixed-point value's step (LN-108): `range 0.0 to 120.0 delta 0.01`.
+    current("delta", KeywordKind::Declaration, Kw::Delta),
     // A set's sort order (R103), after its name and capacity:
     // `variable common__letter_count_set[26] order (count__count_i
     // descending, letter__character ascending) := {};`, or `order
@@ -1197,7 +1203,7 @@ mod tests {
     /// Every `Kw` variant. The exhaustive match in `position` stops this list
     /// from silently missing a new variant: adding one fails to compile until
     /// it is placed here too.
-    const ALL_KW: [Kw; 61] = [
+    const ALL_KW: [Kw; 62] = [
         Kw::Constant,
         Kw::Variable,
         Kw::Function,
@@ -1259,6 +1265,7 @@ mod tests {
         Kw::Derives,
         Kw::From,
         Kw::Narrow,
+        Kw::Delta,
     ];
 
     fn position(k: Kw) -> usize {
@@ -1324,6 +1331,7 @@ mod tests {
             Kw::Derives => 58,
             Kw::From => 59,
             Kw::Narrow => 60,
+            Kw::Delta => 61,
         }
     }
 

@@ -690,12 +690,12 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Op::Holes(id) => {
-                    let (texts, cap) = &self.ir.holes[*id as usize];
+                    let (texts, cap, dens) = &self.ir.holes[*id as usize];
                     let n = texts.iter().filter(|t| t.is_none()).count();
                     let values = self.stack.split_off(self.stack.len() - n);
                     let texts: Vec<Option<&str>> = texts.iter().map(|t| t.as_deref()).collect();
                     let plans = &self.ir.hole_plans[*id as usize];
-                    let v = collections::holes_text(&texts, values, *cap, plans);
+                    let v = collections::holes_text(&texts, values, *cap, plans, dens);
                     self.stack.push(v);
                 }
                 Op::Convert(id) => {
@@ -705,9 +705,12 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::RangeCheck(id) => {
-                    let (low, high, dest, audit) = &self.ir.ranges[*id as usize];
+                    let (low, high, dest, audit, den) = &self.ir.ranges[*id as usize];
                     let v = self.pop();
-                    let v = match (operators::range_check(v, *low, *high, dest, span), audit) {
+                    let v = match (
+                        operators::range_check(v, (*low, *high, *den), dest, span),
+                        audit,
+                    ) {
                         (Err(d), Some(proof)) => {
                             return Err(crate::ranges::audit_error("range", proof, &d))
                         }

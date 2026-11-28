@@ -51,7 +51,8 @@ fn scalar_of_unit(unit: &str) -> Type {
         "bits32" => Type::Bits(32),
         "bits64" => Type::Bits(64),
         "byte" => Type::Byte,
-        u if u.ends_with("_i") => Type::Whole,
+        // A fixed-point value is its stored whole number (LN-108).
+        u if u.ends_with("_i") || u.ends_with("_q") => Type::Whole,
         u if u.ends_with("_f") => Type::Float,
         _ => Type::Unknown,
     }
@@ -1195,10 +1196,12 @@ impl Checker {
         {
             return Some(p);
         }
-        let inexact = ["_q", "_r", "_f"].iter().any(|s| unit.ends_with(s));
+        // A fixed-point value is exact, but no collection holds one yet
+        // (L0310, LN-108).
+        let inexact = ["_r", "_f"].iter().any(|s| unit.ends_with(s));
         if exact && inexact {
             return Some(
-                "keys must be exact: `_q`, `_r`, and `_f` numbers carry error, so they can't be ordered or looked up reliably (use `_i`)"
+                "keys must be exact: `_r` and `_f` numbers carry error, so they can't be ordered or looked up reliably (use `_i`)"
                     .into(),
             );
         }
@@ -3472,7 +3475,7 @@ impl Checker {
         for part in parts {
             let (h, format) = match part {
                 HolePart::Text(_) => continue,
-                HolePart::Value(h) => (h, None),
+                HolePart::Value(h) | HolePart::Fixed(h, _) => (h, None),
                 HolePart::Formatted(h, f) => (h, Some(f)),
             };
             self.read(h);
@@ -3661,7 +3664,8 @@ impl Checker {
             1 if text => Ok(()),
             0 if names::number_unit(unit).is_some() => {
                 // A float shows its exact value (`floats::show`).
-                if unit.ends_with("_i") || unit.ends_with("_f") {
+                // A fixed-point value shows its exact decimal (`fixed::show`).
+                if unit.ends_with("_i") || unit.ends_with("_f") || unit.ends_with("_q") {
                     Ok(())
                 } else {
                     later(format!(

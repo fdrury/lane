@@ -202,13 +202,16 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         record[0].message.contains("no format shows one"),
         "{record:#?}"
     );
-    let fixed = diags("procedure show(speed__count_q) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
+    let fraction = diags("procedure show(speed__count_r) {\n    write_output(\"{speed__count_r}\");\n    return;\n}\n");
     assert!(
-        fixed
+        fraction
             .iter()
-            .any(|d| d.code == "L0860" && d.message.contains("`_q` number")),
-        "{fixed:#?}"
+            .any(|d| d.code == "L0860" && d.message.contains("`_r` number")),
+        "{fraction:#?}"
     );
+    // A fixed-point value shows its exact decimal (LN-108).
+    let fixed = diags("procedure show(speed__count_q range 0.0 to 9.0 delta 0.01) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
+    assert!(fixed.is_empty(), "{fixed:#?}");
 }
 
 #[test]

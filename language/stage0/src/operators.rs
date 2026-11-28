@@ -268,13 +268,31 @@ pub(crate) fn bits_op(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
 /// A range check (R22, R98): a whole number
 /// stored into `dest`, whose range is `low..=high`, must lie in it
 /// (L1020). `null` passes.
-pub(crate) fn range_check(v: Value, low: i64, high: i64, dest: &str, span: Span) -> R<Value> {
+pub(crate) fn range_check(
+    v: Value,
+    (low, high, den): (i64, i64, u64),
+    dest: &str,
+    span: Span,
+) -> R<Value> {
     if let Value::Int(n) = v {
         if n < low || n > high {
+            // A fixed-point value and its bounds show as decimals (LN-108).
+            let show = |k: i64| {
+                if den > 0 {
+                    crate::fixed::show(k, den)
+                } else {
+                    k.to_string()
+                }
+            };
             return Err(rt(
                 "L1020",
                 span,
-                format!("{n} is outside the range {low} to {high} of {dest}"),
+                format!(
+                    "{} is outside the range {} to {} of {dest}",
+                    show(n),
+                    show(low),
+                    show(high)
+                ),
             ));
         }
     }

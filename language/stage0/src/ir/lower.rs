@@ -1803,7 +1803,7 @@ impl Compiler<'_> {
         for p in parts {
             match p {
                 HolePart::Text(t) => texts.push(Some(t.clone())),
-                HolePart::Value(v) => {
+                HolePart::Value(v) | HolePart::Fixed(v, _) => {
                     self.expr(v);
                     texts.push(None);
                     plans.push(None);
@@ -1820,7 +1820,7 @@ impl Compiler<'_> {
                 }
             }
         }
-        self.ir.holes.push((texts, cap));
+        self.ir.holes.push((texts, cap, HolePart::dens(parts)));
         self.ir.hole_plans.push(plans);
         let id = (self.ir.holes.len() - 1) as u32;
         self.emit(Op::Holes(id), span);
@@ -1874,11 +1874,12 @@ impl Compiler<'_> {
                 high,
                 dest,
                 audit,
+                den,
             } => {
                 self.expr(value);
                 self.ir
                     .ranges
-                    .push((*low, *high, dest.clone(), audit.clone()));
+                    .push((*low, *high, dest.clone(), audit.clone(), *den));
                 let id = (self.ir.ranges.len() - 1) as u32;
                 self.emit(Op::RangeCheck(id), e.span);
             }

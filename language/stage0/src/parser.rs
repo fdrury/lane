@@ -1010,6 +1010,7 @@ impl<'a> Parser<'a> {
                 let fname = self.name("a field name")?;
                 let (dims, names) = self.sizes(&fname)?;
                 let range = self.opt_range()?;
+                let delta = self.opt_delta()?;
                 let end = self.expect(Tok::Semi, "`;` after the field")?;
                 prev_line = end.end_line;
                 fields.push(FieldDecl {
@@ -1017,6 +1018,7 @@ impl<'a> Parser<'a> {
                     dims,
                     names,
                     range,
+                    delta,
                     span: fstart.to(end),
                 });
             }
@@ -1218,12 +1220,14 @@ impl<'a> Parser<'a> {
                     let p = self.name("the payload's name, such as `instruction__instruction`")?;
                     let (dims, names) = self.sizes(&p)?;
                     let range = self.opt_range()?;
+                    let delta = self.opt_delta()?;
                     prev_line = self.prev_span().end_line;
                     payloads.push(Payload {
                         name: p,
                         dims,
                         names,
                         range,
+                        delta,
                     });
                     if !several || !self.eat(&Tok::Comma) {
                         break;
@@ -1285,6 +1289,7 @@ impl<'a> Parser<'a> {
             );
             return Err(());
         }
+        let delta = self.opt_delta()?;
         let order = self.opt_order()?;
         // R112: a variable may be declared with no value; the checker
         // proves it is assigned before it is read, and says where a
@@ -1324,6 +1329,7 @@ impl<'a> Parser<'a> {
             dims,
             names,
             range,
+            delta,
             order,
             init,
             no_value: false,
@@ -1403,6 +1409,21 @@ impl<'a> Parser<'a> {
             span: start.to(high.span),
             low,
             high,
+        }))
+    }
+
+    /// `delta 0.01` or `delta 1/256` (LN-108), if the next word is
+    /// `delta`: a fixed-point value's step, a header expression as a
+    /// range's bounds are. The unit checker says whether it is a delta.
+    fn opt_delta(&mut self) -> PResult<Option<Delta>> {
+        if !self.at_kw(Kw::Delta) {
+            return Ok(None);
+        }
+        let start = self.bump().span;
+        let value = self.header_expr()?;
+        Ok(Some(Delta {
+            span: start.to(value.span),
+            value,
         }))
     }
 
@@ -1622,12 +1643,14 @@ impl<'a> Parser<'a> {
                     );
                 }
                 let range = self.opt_range()?;
+                let delta = self.opt_delta()?;
                 let order = self.opt_order()?;
                 params.push(Param {
                     name: pname,
                     dims,
                     names,
                     range,
+                    delta,
                     order,
                 });
                 if self.eat(&Tok::Comma) {
@@ -1643,6 +1666,7 @@ impl<'a> Parser<'a> {
             }
         }
         let result_range = self.opt_range()?;
+        let result_delta = self.opt_delta()?;
         let result_order = self.opt_order()?;
         let mut lines = RoutineProofs::default();
         let no_contracts = spec && *self.peek() == Tok::Semi;
@@ -1683,6 +1707,7 @@ impl<'a> Parser<'a> {
                 name,
                 params,
                 result_range,
+                result_delta,
                 result_order,
                 requires,
                 ensures,
@@ -1709,6 +1734,7 @@ impl<'a> Parser<'a> {
             name,
             params,
             result_range,
+            result_delta,
             result_order,
             requires,
             ensures,

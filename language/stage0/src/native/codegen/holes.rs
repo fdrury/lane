@@ -16,7 +16,9 @@ use crate::native::format_runtime::RAW;
 /// gives a hole's value, with the hole's bakery format if it names one.
 pub(super) enum HolePart {
     Text(String),
-    Value(X),
+    /// A hole's value, and the N of its fixed-point delta 1/N (0: not
+    /// fixed point, LN-108).
+    Value(X, u64),
     Formatted(X, Plan),
 }
 
@@ -28,16 +30,18 @@ impl<'p> Cg<'p> {
         };
         let mut values = self.argv(x).into_iter();
         let mut plans = self.ir.hole_plans[*id as usize].iter();
-        self.ir.holes[*id as usize]
-            .0
+        let (texts, _, dens) = &self.ir.holes[*id as usize];
+        let mut dens = dens.iter().copied();
+        texts
             .iter()
             .map(|p| match p {
                 Some(t) => HolePart::Text(t.clone()),
                 None => {
                     let value = values.next().expect("a hole");
+                    let den = dens.next().unwrap_or(0);
                     match plans.next() {
                         Some(Some(plan)) => HolePart::Formatted(value, plan.clone()),
-                        _ => HolePart::Value(value),
+                        _ => HolePart::Value(value, den),
                     }
                 }
             })
@@ -156,7 +160,7 @@ impl<'p> Cg<'p> {
                     self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
                     self.holes_out(error);
                 }
-                HolePart::Value(h) if self.hole_is_text(h)? => {
+                HolePart::Value(h, _) if self.hole_is_text(h)? => {
                     let (p, n) = self.hole_text(h)?;
                     self.a.load(W64, Rcx, p.mem(0));
                     self.a.load(W64, Rdx, n.mem(0));
@@ -169,7 +173,20 @@ impl<'p> Cg<'p> {
                         self.a.call(self.rt.out_text);
                     }
                 }
-                HolePart::Value(h) => {
+                // A fixed-point value's exact decimal (`fixed::show`).
+                HolePart::Value(h, den) if den > 0 => {
+                    self.expr(h)?;
+                    let text = self.rt.float_text;
+                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.lea(Rdx, Mem::Symbol(text, 0));
+                    self.fixed_args(den);
+                    self.a.call(self.rt.fmt_fixed);
+                    self.a.lea(Rcx, Mem::Symbol(text, 0));
+                    self.a.mov_rr(W64, Rdx, Rax);
+                    self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
+                    self.holes_out(error);
+                }
+                HolePart::Value(h, _) => {
                     let v = self.expr(h)?;
                     match v.sc {
                         Sc::Int => {
@@ -217,6 +234,13 @@ impl<'p> Cg<'p> {
             }
         }
         Ok(())
+    }
+
+    /// r8, r10 = the N of a delta 1/N and its p places, for `fmt_fixed`
+    /// (LN-108).
+    pub(super) fn fixed_args(&mut self, den: u64) {
+        self.imm(R8, den as i64);
+        self.imm(R10, i64::from(crate::fixed::places(den)));
     }
 
     /// Whether a hole holds text: an array of characters, or a named text
@@ -318,7 +342,7 @@ impl<'p> Cg<'p> {
                     self.a.store(W64, cursor.mem(0), Rax);
                     continue;
                 }
-                HolePart::Value(h) if self.hole_is_text(h)? => {
+                HolePart::Value(h, _) if self.hole_is_text(h)? => {
                     let (p, n) = self.hole_text(h)?;
                     self.a.load(W64, Rcx, p.mem(0));
                     self.a.load(W64, Rdx, n.mem(0));
@@ -326,7 +350,17 @@ impl<'p> Cg<'p> {
                     self.a.mov_rr(W64, Rsi, Rcx);
                     self.a.mov_rr(W64, Rcx, Rax);
                 }
-                HolePart::Value(h) => {
+                // A fixed-point value's exact decimal, written in place.
+                HolePart::Value(h, den) if den > 0 => {
+                    self.expr(h)?;
+                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.load(W64, Rdx, cursor.mem(0));
+                    self.fixed_args(den);
+                    self.a.call(self.rt.fmt_fixed);
+                    self.a.store(W64, cursor.mem(0), Rax);
+                    continue;
+                }
+                HolePart::Value(h, _) => {
                     let v = self.expr(h)?;
                     match v.sc {
                         Sc::Int => {

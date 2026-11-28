@@ -294,7 +294,7 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
             ))
         }
         Op::RangeCheck(id) => {
-            let (low, high, dest, _) = &ir.ranges[*id as usize];
+            let (low, high, dest, _, _) = &ir.ranges[*id as usize];
             with(format!("{low}..{high} {dest}"))
         }
         Op::CovStmt(n)

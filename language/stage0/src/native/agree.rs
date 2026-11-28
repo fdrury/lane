@@ -5,9 +5,11 @@
 //! and the exit status must match the VM's exactly.
 //!
 //! A program that native code doesn't support yet (L0701) runs on the VM
-//! alone, unless it uses floats (R116): those always build, so that every
-//! float a test computes is computed by both engines and compared to the
-//! bit (each result's exact decimal is in the output, `floats::show`). A build that stops with the VM's own run-time type error
+//! alone, unless it uses floats (R116) or fixed point (LN-108): those
+//! always build, so that every float and fixed-point value a test computes
+//! is computed by both engines and compared to the bit (each result's
+//! exact decimal is in the output, `floats::show` and `fixed::show`). A
+//! build that stops with the VM's own run-time type error
 //! (L1010, L1017: certain from types, so nothing is compiled, R100) must
 //! stop with the error the VM stopped with. `differential.rs` also runs
 //! its programs as Linux executables in WSL.
@@ -55,6 +57,7 @@ pub(crate) fn vm_and_native(
         }
     }
     let floats = checked && program.typed.uses_floats(&program);
+    let fixed = checked && program.typed.uses_fixed(&program);
     // Built before the VM runs, so the build sees the program the VM gets.
     let built =
         checked.then(|| super::codegen::build_files_for(&program, entry, files, Target::host()));
@@ -78,11 +81,11 @@ pub(crate) fn vm_and_native(
         // Stopped before running (a check error, or no such start): there
         // is nothing to build.
         None => {}
-        // Native code doesn't support this program yet; floats it always
-        // does.
+        // Native code doesn't support this program yet; floats and fixed
+        // point it always does.
         Some(Err(d)) if d.code == "L0701" => assert!(
-            !floats,
-            "a program with floats must build natively:
+            !floats && !fixed,
+            "a program with floats or fixed point must build natively:
 {}",
             render(&d)
         ),

@@ -251,14 +251,14 @@ fn plain_unit(unit: &str, name: &Name) -> CR<Option<Implied>> {
         "bits16" => Implied::Sc(Sc::Bits(16)),
         "bits32" => Implied::Sc(Sc::Bits(32)),
         "bits64" => Implied::Sc(Sc::Bits(64)),
-        u if u.ends_with("_i") => Implied::Sc(Sc::Int),
+        // A fixed-point value is its stored whole number (LN-108).
+        u if u.ends_with("_i") || u.ends_with("_q") => Implied::Sc(Sc::Int),
         u if u.ends_with("_f") => Implied::Sc(Sc::Float),
-        u if u.ends_with("_q") || u.ends_with("_r") => {
+        u if u.ends_with("_r") => {
             return Err(unsupported(
                 name.span,
                 format!(
-                    "`{}`: fixed point and fractions (`_q`, `_r`) are not supported by the \
-                     native back end yet",
+                    "`{}`: fractions (`_r`) are not supported by the native back end yet",
                     name.text
                 ),
             ))
@@ -560,6 +560,9 @@ enum Pre {
     /// The address of a second failure record (`fail_bounds`' message for
     /// an empty array).
     Record(Reg, Symbol),
+    /// The fixed-point value in rax (LN-108) at delta 1/N, formatted as its
+    /// exact decimal: rdx = the text, r8 = its length.
+    Fixed(u64),
 }
 
 struct Stub {
@@ -1576,6 +1579,16 @@ impl<'p> Cg<'p> {
                     Pre::Load(r, loc) => self.load_loc(r, loc),
                     Pre::Mov(d, s) => self.a.mov_rr(W64, d, s),
                     Pre::Record(r, s) => self.a.lea(r, Mem::Symbol(s, 0)),
+                    Pre::Fixed(den) => {
+                        let text = self.rt.float_text;
+                        self.a.mov_rr(W64, Rcx, Rax);
+                        self.a.lea(Rdx, Mem::Symbol(text, 0));
+                        self.fixed_args(den);
+                        self.a.call(self.rt.fmt_fixed);
+                        self.a.lea(Rdx, Mem::Symbol(text, 0));
+                        self.a.mov_rr(W64, R8, Rax);
+                        self.a.alu_rr(Alu::Sub, W64, R8, Rdx);
+                    }
                 }
             }
             self.a.lea(Rcx, Mem::Symbol(s.record, 0));
@@ -2564,7 +2577,7 @@ impl<'p> Cg<'p> {
             }
             Op::RangeCheck(id) => {
                 let value = self.arg(e, 0);
-                let (low, high, dest, audit) = &self.ir.ranges[id as usize];
+                let (low, high, dest, audit, den) = &self.ir.ranges[id as usize];
                 if audit.is_some() {
                     // `--audit-checks`: a check proved to never fail stays
                     // out of native code.
@@ -2572,7 +2585,7 @@ impl<'p> Cg<'p> {
                 }
                 // A nullable whole number: checked when present, as the VM
                 // does (`null` passes).
-                let (low, high) = (*low, *high);
+                let (low, high, den) = (*low, *high, *den);
                 let o = self.obj(value)?;
                 if self.nullable_base(o.sc) != Some(Sc::Int) {
                     return Err(trap(
@@ -2587,7 +2600,7 @@ impl<'p> Cg<'p> {
                 self.a.test_rr(W32, Rcx, Rcx);
                 self.a.jcc(Cond::E, skip);
                 self.a.load(W64, Rax, Mem::Base(Rax, 0));
-                self.range_check(low, high, dest, span);
+                self.range_check((low, high, den), dest, span);
                 self.a.bind(skip);
                 Ok(o)
             }
@@ -3316,13 +3329,13 @@ impl<'p> Cg<'p> {
             }
             Op::RangeCheck(id) => {
                 let value = self.arg(e, 0);
-                let (low, high, dest, audit) = &self.ir.ranges[id as usize];
+                let (low, high, dest, audit, den) = &self.ir.ranges[id as usize];
                 // `--audit-checks`: a check proved to never fail stays out of
                 // native code.
                 if audit.is_some() {
                     return self.expr(value);
                 }
-                let (low, high) = (*low, *high);
+                let (low, high, den) = (*low, *high, *den);
                 let v = self.expr(value)?;
                 if v.sc != Sc::Int {
                     return Err(trap(
@@ -3331,7 +3344,7 @@ impl<'p> Cg<'p> {
                         format!("only whole numbers have a range, found a {}", v.sc.kind()),
                     ));
                 }
-                self.range_check(low, high, dest, span);
+                self.range_check((low, high, den), dest, span);
                 Ok(Val::of(Sc::Int))
             }
             Op::Const(k) => match &self.ir.consts[k as usize] {
@@ -3926,12 +3939,25 @@ impl<'p> Cg<'p> {
     /// The whole number in rax, stored where the range is `low..=high`
     /// (R22): a compare and a branch each way to the shared failure
     /// routine, with the VM's message (L1020). rax is kept; rcx is used.
-    fn range_check(&mut self, low: i64, high: i64, dest: &str, span: Span) {
-        let msg = format!(
-            "{} is outside the range {low} to {high} of {dest}",
-            ph('d', 0)
-        );
-        let stub = self.fail_stub("L1020", span, &msg, vec![Pre::Mov(Rdx, Rax)]);
+    /// A fixed-point destination's (`den` above 0, LN-108) shows the value
+    /// and its bounds as decimals: the value formatted by `fmt_fixed` in the
+    /// stub, as the VM's `fixed::show`.
+    fn range_check(&mut self, (low, high, den): (i64, i64, u64), dest: &str, span: Span) {
+        let stub = if den > 0 {
+            let msg = format!(
+                "{} is outside the range {} to {} of {dest}",
+                ph('t', 0),
+                crate::fixed::show(low, den),
+                crate::fixed::show(high, den)
+            );
+            self.fail_stub("L1020", span, &msg, vec![Pre::Fixed(den)])
+        } else {
+            let msg = format!(
+                "{} is outside the range {low} to {high} of {dest}",
+                ph('d', 0)
+            );
+            self.fail_stub("L1020", span, &msg, vec![Pre::Mov(Rdx, Rax)])
+        };
         let old = self.tag_item(Ins::Check("L1020"));
         for (bound, cond) in [(low, Cond::L), (high, Cond::G)] {
             match i32::try_from(bound) {

@@ -163,6 +163,7 @@ fn local(name: &Name, init: Expr, constant: bool, span: Span) -> Stmt {
             dims: Vec::new(),
             names: Vec::new(),
             range: None,
+            delta: None,
             order: None,
             init: Some(Init::Expr(init)),
             no_value: false,
@@ -860,6 +861,7 @@ impl Lowerer<'_> {
             dims: vec![None; rank],
             names,
             range: None,
+            delta: None,
             order: None,
         });
         args.push(e.clone());
@@ -892,6 +894,7 @@ impl Lowerer<'_> {
                     dims: Vec::new(),
                     names: Vec::new(),
                     range: None,
+                    delta: None,
                     order: None,
                 });
                 call_args.push(v.clone());
@@ -1025,6 +1028,7 @@ impl Lowerer<'_> {
             name: fname.clone(),
             params,
             result_range: None,
+            result_delta: None,
             result_order: None,
             requires: Vec::new(),
             ensures: Vec::new(),

@@ -21,7 +21,7 @@ syn case match
 syn keyword laneDeclaration constant variable function procedure void record choice type unit equals
 " Imports (R26) and outcomes (R38).
 syn keyword laneDeclaration use local lib outcome gives
-syn keyword laneDeclaration range to
+syn keyword laneDeclaration range to delta
 syn keyword laneDeclaration order ascending descending encoding unused
 " A reading scale (R101): `unit celsius is reading of kelvin offset 27_315/100;`.
 syn keyword laneDeclaration reading of offset

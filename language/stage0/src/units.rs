@@ -199,6 +199,11 @@ enum U {
         zero: Option<Ratio>,
         how: String,
         null: bool,
+        /// A fixed-point value's delta is 1/`den` (LN-108); 0 for a whole
+        /// number or a float. The value is a stored whole number of steps
+        /// of `scale / den`, so a change of delta converts at a
+        /// destination as a change of scale does (R25).
+        den: u64,
     },
 }
 
@@ -209,6 +214,7 @@ fn count_u() -> U {
         zero: None,
         how: "count".into(),
         null: false,
+        den: 0,
     }
 }
 
@@ -216,6 +222,36 @@ impl U {
     /// Whether this is a reading (R101).
     fn reading(&self) -> bool {
         matches!(self, U::Dim { zero: Some(_), .. })
+    }
+
+    /// A fixed-point value's delta's N (LN-108); 0 for anything else.
+    fn den(&self) -> u64 {
+        match self {
+            U::Dim { den, .. } => *den,
+            _ => 0,
+        }
+    }
+
+    /// The same unit at another delta.
+    fn with_den(self, den: u64) -> U {
+        match self {
+            U::Dim {
+                dim,
+                scale,
+                zero,
+                how,
+                null,
+                ..
+            } => U::Dim {
+                dim,
+                scale,
+                zero,
+                how,
+                null,
+                den,
+            },
+            u => u,
+        }
     }
 }
 
@@ -341,12 +377,36 @@ pub struct Report {
     /// Each hole whose format converts to a unit (LN-484): the address of
     /// its `HoleFormat`, and `(num, add, den)`.
     pub holes: Vec<(usize, (i64, i64, i64))>,
+    /// Fixed point (LN-108), by node address: literals stored as whole
+    /// numbers of steps, quotients by fixed-point values computed at their
+    /// destination's delta (`(a × P) / (b × Q)`), values shown with their
+    /// delta (a hole, or a value written whole), and `to_fixed` calls,
+    /// which give their argument.
+    literals: Vec<(usize, i64)>,
+    fused: Vec<(usize, i64, i64)>,
+    shown: Vec<(usize, u64)>,
+    written: Vec<(usize, u64)>,
+    erased: Vec<usize>,
+    /// Each value stored into a fixed-point destination, by address, with
+    /// the N of the destination's delta 1/N: its range check, if any,
+    /// shows decimals.
+    stores: Vec<(usize, u64)>,
 }
 
-/// A function's or procedure's parameters (normalized and as written).
+impl Report {
+    /// The values stored into fixed-point destinations (LN-108), by
+    /// address, with the N of each destination's delta.
+    pub fn fixed_stores(&self) -> HashMap<usize, u64> {
+        self.stores.iter().copied().collect()
+    }
+}
+
+/// A function's or procedure's parameters (normalized and as written),
+/// and each fixed-point parameter's delta (LN-108).
 struct Signature {
     text: String,
     params: Vec<(String, String)>,
+    dens: Vec<Option<u64>>,
 }
 
 struct UnitChecker {
@@ -377,6 +437,24 @@ struct UnitChecker {
     pending: Vec<Pending>,
     /// Holes whose format converts (`Report::holes`).
     holes: Vec<(usize, (i64, i64, i64))>,
+    /// Fixed point (LN-108): the N of each fixed-point name's delta 1/N,
+    /// for module-level values, record fields, and functions' results,
+    /// then for the current routine's parameters and locals (names never
+    /// shadow, so one map each serves).
+    deltas: HashMap<String, u64>,
+    local_deltas: HashMap<String, u64>,
+    /// In a routine's body (its locals are its own).
+    in_routine: bool,
+    /// Quotients by fixed-point values not yet stored (L0309), and decimal
+    /// literals not yet stored or compared (L0305), by address.
+    quotients: HashMap<usize, Quotient>,
+    decimals: HashMap<usize, Span>,
+    literals: Vec<(usize, i64)>,
+    fused: Vec<(usize, i64, i64)>,
+    shown: Vec<(usize, u64)>,
+    written: Vec<(usize, u64)>,
+    erased: Vec<usize>,
+    stores: Vec<(usize, u64)>,
 }
 
 //// The recipes' units, for working out a format's conversion before the
@@ -461,6 +539,17 @@ impl UnitChecker {
             target: None,
             pending: Vec::new(),
             holes: Vec::new(),
+            deltas: HashMap::new(),
+            local_deltas: HashMap::new(),
+            in_routine: false,
+            quotients: HashMap::new(),
+            decimals: HashMap::new(),
+            literals: Vec::new(),
+            fused: Vec::new(),
+            shown: Vec::new(),
+            written: Vec::new(),
+            erased: Vec::new(),
+            stores: Vec::new(),
         }
     }
 }
@@ -493,10 +582,27 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                             .iter()
                             .map(|p| (p.name.norm.clone(), p.name.text.clone()))
                             .collect(),
+                        dens: f.params.iter().map(|p| delta_den(&p.delta)).collect(),
                     },
                 );
+                if let Some(den) = delta_den(&f.result_delta) {
+                    c.deltas.insert(f.name.norm.clone(), den);
+                }
+            }
+            // LN-108: the deltas of module-level values and record fields.
+            Item::Decl(d) => {
+                if let Some(den) = delta_den(&d.delta) {
+                    c.deltas.insert(d.name.norm.clone(), den);
+                }
             }
             _ => {}
+        }
+        if let Item::Record(r) = item {
+            for f in &r.fields {
+                if let Some(den) = delta_den(&f.delta) {
+                    c.deltas.insert(f.name.norm.clone(), den);
+                }
+            }
         }
     }
     c.declare_units(program);
@@ -506,6 +612,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
                 let start = c.diags.len();
                 for f in &r.fields {
                     c.declared_name(&f.name);
+                    c.fixed_decl(&f.name, f.delta.as_ref(), f.range.as_ref());
                 }
                 for d in &mut c.diags[start..] {
                     d.file.clone_from(&r.file);
@@ -515,6 +622,28 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             Item::Function(f) => c.function(f),
             _ => {}
         }
+    }
+    // LN-108: a quotient by a fixed-point value no destination took, and a
+    // decimal literal that is never fixed point.
+    let mut left: Vec<(usize, Quotient)> = c.quotients.drain().collect();
+    left.sort_by_key(|(_, q)| (q.span.line, q.span.col));
+    for (_, q) in left {
+        c.err(
+            "L0309",
+            q.span,
+            "this quotient divides by a fixed-point value, so its delta is its destination's, and it has none here".into(),
+            "store the quotient first, as the whole value of a declaration, assignment, argument, or result: `variable rate__metres_per_second_q range ? delta 0.001 := (d__metres_q / t__seconds_q).round_nearest_even();` (LN-108)".into(),
+        );
+    }
+    let mut decimals: Vec<Span> = c.decimals.drain().map(|(_, s)| s).collect();
+    decimals.sort_by_key(|s| (s.line, s.col));
+    for span in decimals {
+        c.err(
+            "L0305",
+            span,
+            "a decimal number is a fixed-point value, but nothing here gives it a delta".into(),
+            "write a decimal number only where a fixed-point (`_q`) value is stored or compared, and a whole number elsewhere (LN-108)".into(),
+        );
     }
     // A rounding method no conversion took (R25).
     for p in std::mem::take(&mut c.pending) {
@@ -559,8 +688,20 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
         conversions: c.conversions,
         implicit: c.implicit,
         holes: c.holes,
+        literals: c.literals,
+        fused: c.fused,
+        shown: c.shown,
+        written: c.written,
+        erased: c.erased,
+        stores: c.stores,
     };
     (c.diags, report)
+}
+
+/// The N of a well-formed delta 1/N (LN-108); the checker reports any
+/// other (L0304).
+fn delta_den(d: &Option<Delta>) -> Option<u64> {
+    d.as_ref().and_then(|d| crate::fixed::den(d).ok())
 }
 
 /// Wrap every value that `report` converts in `ExprKind::Convert`, so the
@@ -571,10 +712,37 @@ pub fn apply(program: &mut Program, report: &Report) {
         let mut h = HoleConversions(report.holes.iter().copied().collect());
         crate::walk::walk_items(&mut h, &mut program.items);
     }
-    if report.implicit.is_empty() {
-        return;
+    let at = Rewrites {
+        convert: report.implicit.iter().map(|i| (i.at, i)).collect(),
+        literals: report.literals.iter().copied().collect(),
+        fused: report
+            .fused
+            .iter()
+            .map(|&(at, p, q)| (at, (p, q)))
+            .collect(),
+        shown: report.shown.iter().copied().collect(),
+        written: report.written.iter().copied().collect(),
+        erased: report.erased.iter().copied().collect(),
+    };
+    for item in &mut program.items {
+        // LN-108: a fixed-point range's bounds are its stored whole numbers
+        // (a declaration's in `apply_decl`, with the locals'). An imported
+        // signature's are already: its module was checked first.
+        match item {
+            Item::Function(f) => {
+                fixed_bounds(&mut f.result_range, &f.result_delta);
+                for p in &mut f.params {
+                    fixed_bounds(&mut p.range, &p.delta);
+                }
+            }
+            Item::Record(r) => {
+                for f in &mut r.fields {
+                    fixed_bounds(&mut f.range, &f.delta);
+                }
+            }
+            _ => {}
+        }
     }
-    let at: HashMap<usize, &Implicit> = report.implicit.iter().map(|i| (i.at, i)).collect();
     for item in &mut program.items {
         match item {
             Item::Decl(d) => apply_decl(d, &at),
@@ -592,6 +760,48 @@ pub fn apply(program: &mut Program, report: &Report) {
             }
             _ => {}
         }
+    }
+}
+
+/// What `apply` changes, by node address.
+struct Rewrites<'r> {
+    convert: HashMap<usize, &'r Implicit>,
+    literals: HashMap<usize, i64>,
+    fused: HashMap<usize, (i64, i64)>,
+    shown: HashMap<usize, u64>,
+    written: HashMap<usize, u64>,
+    erased: HashSet<usize>,
+}
+
+/// A fixed-point declaration's literal range bounds as its stored whole
+/// numbers (LN-108); a bound that isn't a multiple of the delta is
+/// reported by the checker (L0305) and left as it is.
+fn fixed_bounds(range: &mut Option<RangeSpec>, delta: &Option<Delta>) {
+    let (Some(den), Some(RangeSpec::Bounds { low, high, .. })) = (delta_den(delta), range) else {
+        return;
+    };
+    for bound in [low, high] {
+        if literal_number(bound) {
+            if let Ok(k) = crate::fixed::stored(bound, den) {
+                *bound = whole_literal(k, bound.span);
+            }
+        }
+    }
+}
+
+/// The whole number `k` as a literal: digits, negated if below zero.
+fn whole_literal(k: i64, span: Span) -> Expr {
+    let digits = Expr::new(ExprKind::Int(k.unsigned_abs().to_string()), span);
+    if k < 0 {
+        Expr::new(
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand: Box::new(digits),
+            },
+            span,
+        )
+    } else {
+        digits
     }
 }
 
@@ -614,21 +824,22 @@ impl crate::walk::VisitMut for HoleConversions {
     }
 }
 
-fn apply_init(init: &mut Init, at: &HashMap<usize, &Implicit>) {
+fn apply_init(init: &mut Init, at: &Rewrites) {
     match init {
         Init::Expr(e) | Init::Fill { value: e, .. } => apply_expr(e, at),
         Init::List { items, .. } => items.iter_mut().for_each(|i| apply_init(i, at)),
     }
 }
 
-fn apply_decl(d: &mut Decl, at: &HashMap<usize, &Implicit>) {
+fn apply_decl(d: &mut Decl, at: &Rewrites) {
+    fixed_bounds(&mut d.range, &d.delta);
     d.dims.iter_mut().for_each(|e| apply_expr(e, at));
     if let Some(init) = &mut d.init {
         apply_init(init, at);
     }
 }
 
-fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
+fn apply_block(b: &mut Block, at: &Rewrites) {
     for p in &mut b.proofs {
         apply_expr(&mut p.expr, at);
     }
@@ -688,7 +899,7 @@ fn apply_block(b: &mut Block, at: &HashMap<usize, &Implicit>) {
 
 /// Children first, so wrapping a node moves only that node (its children
 /// are boxed, so their addresses stay as `check` saw them).
-fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
+fn apply_expr(e: &mut Expr, at: &Rewrites) {
     match &mut e.kind {
         ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
         ExprKind::Int(_)
@@ -703,7 +914,16 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
         | ExprKind::First
         | ExprKind::Restarts(_) => {}
         ExprKind::Holes { parts, .. } => {
-            HolePart::values_mut(parts).for_each(|h| apply_expr(h, at))
+            HolePart::values_mut(parts).for_each(|h| apply_expr(h, at));
+            // LN-108: a fixed-point hole shows its value at its delta.
+            for part in parts.iter_mut() {
+                let HolePart::Value(h) = part else { continue };
+                if let Some(&den) = at.shown.get(&(h as *const Expr as usize)) {
+                    let span = h.span;
+                    let h = std::mem::replace(h, Expr::new(ExprKind::Null, span));
+                    *part = HolePart::Fixed(h, den);
+                }
+            }
         }
         ExprKind::Index { indices, .. } => indices.iter_mut().for_each(|i| apply_expr(i, at)),
         ExprKind::Call { args, .. } => args.iter_mut().for_each(|a| apply_expr(a, at)),
@@ -764,8 +984,54 @@ fn apply_expr(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
 }
 
 /// `e` wrapped in the conversion `check` found it needs, if any.
-fn wrap_conversion(e: &mut Expr, at: &HashMap<usize, &Implicit>) {
-    if let Some(c) = at.get(&(e as *const Expr as usize)) {
+fn wrap_conversion(e: &mut Expr, at: &Rewrites) {
+    let addr = e as *const Expr as usize;
+    let span = e.span;
+    // LN-108: a literal stored at a fixed-point delta, as its whole number
+    // of steps.
+    if let Some(&k) = at.literals.get(&addr) {
+        *e = whole_literal(k, span);
+    }
+    // `to_fixed(n)` is `n`: the stored whole number at delta 1.
+    if at.erased.contains(&addr) {
+        if let ExprKind::Call { args, .. } = &mut e.kind {
+            if let Some(arg) = args.pop() {
+                *e = arg;
+            }
+        }
+    }
+    // A quotient by a fixed-point value, at its destination's delta:
+    // `(a × P) / (b × Q)`, rounded once as its division says.
+    if let Some(&(p, q)) = at.fused.get(&addr) {
+        if let ExprKind::Binary { lhs, rhs, .. } = &mut e.kind {
+            for (side, k) in [(lhs, p), (rhs, q)] {
+                if k != 1 {
+                    let inner = std::mem::replace(&mut **side, Expr::new(ExprKind::Null, span));
+                    **side = Expr::new(
+                        ExprKind::Binary {
+                            op: BinOp::Mul,
+                            lhs: Box::new(inner),
+                            rhs: Box::new(whole_literal(k, span)),
+                        },
+                        span,
+                    );
+                }
+            }
+        }
+    }
+    // A fixed-point value written whole (`write_output(x)`) is written as
+    // a hole shows it.
+    if let Some(&den) = at.written.get(&addr) {
+        let value = std::mem::replace(e, Expr::new(ExprKind::Null, span));
+        *e = Expr::new(
+            ExprKind::Holes {
+                parts: vec![HolePart::Fixed(value, den)],
+                cap: Some(crate::fixed::SHOWN_MAX),
+            },
+            span,
+        );
+    }
+    if let Some(c) = at.convert.get(&addr) {
         let span = e.span;
         let mut value = std::mem::replace(
             e,
@@ -1414,6 +1680,7 @@ impl UnitChecker {
                 zero: None,
                 how: "count".into(),
                 null,
+                den: 0,
             };
         }
         match self.by_name.get(word) {
@@ -1423,13 +1690,12 @@ impl UnitChecker {
                 zero: self.declared[k].point.as_ref().map(|p| p.zero),
                 how: word.to_string(),
                 null,
+                den: 0,
             },
             _ => U::Skip,
         }
     }
 
-    /// The unit a value name gives its value. A collection has none; see
-    /// `collection`.
     /// A hole whose format names a unit (LN-484): the value converts
     /// there, exactly or by the format's rounding (R25). L0343 if it
     /// can't; L0342 if it can round where the format names no rounding.
@@ -1536,9 +1802,30 @@ impl UnitChecker {
         );
     }
 
+    /// The unit a value name gives its value. A collection has none; see
+    /// `collection`. A fixed-point name's delta is its declaration's
+    /// (LN-108): the current routine's parameters and locals first, then
+    /// module-level values, record fields, and functions' results.
     fn name_u(&self, norm: &str) -> U {
-        match names::unit(norm) {
+        let den = self
+            .local_deltas
+            .get(norm)
+            .or_else(|| self.deltas.get(norm));
+        self.name_u_at(norm, den.copied())
+    }
+
+    /// `name_u`, with a fixed-point name's delta given (a parameter's, at a
+    /// call). A fixed-point name with no delta (L0303) isn't checked.
+    fn name_u_at(&self, norm: &str, den: Option<u64>) -> U {
+        let u = match names::unit(norm) {
             Some(unit) if names::collection(unit).is_none() => self.number_u(unit),
+            _ => return U::Skip,
+        };
+        if !crate::fixed::is_fixed_name(norm) {
+            return u;
+        }
+        match den {
+            Some(den) if den > 0 => u.with_den(den),
             _ => U::Skip,
         }
     }
@@ -1798,6 +2085,12 @@ impl UnitChecker {
         if rounding.is_some() {
             self.pending.retain(|p| p.at != at);
         }
+        if want.den() > 0 {
+            self.stores.push((at, want.den()));
+        }
+        if self.fixed_store(want, got, (value, shown), rounding, dest, kind) {
+            return;
+        }
         let outcome = self.convert_into(want, got, (shown, at), dest, target, kind, rounding);
         let Some(r) = rounding else { return };
         let why = match outcome {
@@ -1816,6 +2109,257 @@ impl UnitChecker {
                 "remove `.{}()`: only a conversion that can round says how to round (R25)",
                 r.method()
             ),
+        );
+    }
+
+    /// What a destination does with fixed point (LN-108), before any
+    /// conversion: a literal becomes the stored whole number of the
+    /// destination's delta (L0305 if it isn't a multiple of it); a quotient
+    /// by a fixed-point value is computed at the destination's unit and
+    /// delta (L0309 where nothing gives one); a whole number becomes fixed
+    /// point only through `to_fixed` (L0308). `true` when the store is
+    /// done; otherwise it converts as any value does. `value.1` is the
+    /// value without its rounding method.
+    fn fixed_store(
+        &mut self,
+        want: &U,
+        got: &U,
+        (value, shown): (&Expr, &Expr),
+        rounding: Option<Rounding>,
+        dest: &str,
+        kind: Dest,
+    ) -> bool {
+        let shown_at = shown as *const Expr as usize;
+        let wden = want.den();
+        if matches!(got, U::Flex) && literal_number(shown) {
+            self.forget_decimal(shown);
+            if wden > 0 && rounding.is_none() {
+                match crate::fixed::stored(shown, wden) {
+                    Ok(k) => self.literals.push((shown_at, k)),
+                    Err(why) => self.err(
+                        "L0305",
+                        shown.span,
+                        format!(
+                            "`{}` can't be stored in {dest} at delta {}: {why}",
+                            show(shown),
+                            crate::fixed::delta_text(wden)
+                        ),
+                        "a fixed-point literal is a multiple of its destination's delta (LN-108)"
+                            .into(),
+                    ),
+                }
+                return true;
+            }
+            if matches!(shown.kind, ExprKind::Decimal(_))
+                || matches!(&shown.kind, ExprKind::Unary { operand, .. } if matches!(operand.kind, ExprKind::Decimal(_)))
+            {
+                if matches!(want, U::Dim { .. }) {
+                    self.err(
+                        "L0305",
+                        shown.span,
+                        format!(
+                            "`{}` is a decimal number, but {dest} holds whole numbers",
+                            show(shown)
+                        ),
+                        "a decimal number is a fixed-point (`_q`) value; name the destination `_q` with its delta, or write a whole number".into(),
+                    );
+                }
+                return true;
+            }
+            return false;
+        }
+        if wden > 0 && matches!(got, U::Flex) {
+            self.err(
+                "L0308",
+                shown.span,
+                format!(
+                    "`{}` is a whole number, but {dest} is fixed point",
+                    show(shown)
+                ),
+                "store it in a whole number (`_i`) first, then make it fixed point with `to_fixed(...)` (LN-108)".into(),
+            );
+            return true;
+        }
+        if let Some(q) = self.quotients.remove(&shown_at) {
+            return self.fixed_quotient(want, got, shown, q, rounding, dest, kind);
+        }
+        if let (U::Dim { dim: w, .. }, U::Dim { dim: g, den: 0, .. }) = (want, got) {
+            if wden > 0 && w == g {
+                self.err(
+                    "L0308",
+                    value.span,
+                    format!(
+                        "`{}` is a whole number, but {dest} is fixed point",
+                        show(shown)
+                    ),
+                    format!(
+                        "make it fixed point with `to_fixed({})` (exact), as a whole number becomes a float only with `to_float` (LN-108)",
+                        show(shown)
+                    ),
+                );
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A quotient by a fixed-point value stored (LN-108): computed as
+    /// `(a × P) / (b × Q)`, rounded once as its division says, where P/Q
+    /// takes it from the operands' units and deltas to the destination's.
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_quotient(
+        &mut self,
+        want: &U,
+        got: &U,
+        shown: &Expr,
+        q: Quotient,
+        rounding: Option<Rounding>,
+        dest: &str,
+        kind: Dest,
+    ) -> bool {
+        if kind != Dest::Converts {
+            self.unstored_quotient(q.span, shown);
+            return true;
+        }
+        let (
+            U::Dim {
+                dim: w,
+                scale: ws,
+                zero: None,
+                den: wden,
+                ..
+            },
+            U::Dim {
+                dim: g, scale: gs, ..
+            },
+        ) = (want, got)
+        else {
+            return false;
+        };
+        if w != g {
+            return false;
+        }
+        if let Some(r) = rounding {
+            self.err(
+                "L0715",
+                shown.span,
+                format!(
+                    "`{}` has nothing to round: a quotient by a fixed-point value is computed at {dest}'s delta and rounded once, as its division says",
+                    rounded_text(shown, r.method())
+                ),
+                format!("remove `.{}()`", r.method()),
+            );
+            return true;
+        }
+        let factor = gs
+            .div(*ws)
+            .and_then(|f| f.mul(q.extra))
+            .and_then(|f| f.mul(Ratio::new(i128::from((*wden).max(1)), 1)?));
+        let run =
+            factor.and_then(|f| Some((i64::try_from(f.num).ok()?, i64::try_from(f.den).ok()?)));
+        match run {
+            Some((p, d)) => self.fused.push((shown as *const Expr as usize, p, d)),
+            None => self.err(
+                "L0713",
+                shown.span,
+                format!(
+                    "`{}` stored in {dest} needs a factor too large to run",
+                    show(shown)
+                ),
+                "divide values whose units and deltas are closer to the destination's".into(),
+            ),
+        }
+        true
+    }
+
+    /// L0309: a quotient by a fixed-point value that isn't the whole value
+    /// stored.
+    fn unstored_quotient(&mut self, span: Span, e: &Expr) {
+        self.err(
+            "L0309",
+            span,
+            format!(
+                "`{}` divides by a fixed-point value, so its delta is its destination's, and it has none here",
+                show(e)
+            ),
+            "store the quotient first, as the whole value of a declaration, assignment, argument, or result: `variable rate__metres_per_second_q range ? delta 0.001 := (d__metres_q / t__seconds_q).round_nearest_even();` (LN-108)".into(),
+        );
+    }
+
+    /// A literal or a parsed number meeting a value of unit `x` in `+`,
+    /// `-`, or a comparison: it takes the unit, and a fixed-point value's
+    /// delta, so a literal becomes the stored whole number of that delta
+    /// (LN-108), and a number parsed from text is L0308.
+    fn flex_meets(&mut self, flex: &Expr, x: &U, whole: &Expr) {
+        let at = flex as *const Expr as usize;
+        let den = x.den();
+        if !literal_number(flex) {
+            if den > 0 {
+                self.err(
+                    "L0308",
+                    flex.span,
+                    format!(
+                        "`{}` is a whole number, and `{}` mixes it with a fixed-point value",
+                        show(flex),
+                        show(whole)
+                    ),
+                    "store it in a whole number (`_i`) first, then make it fixed point with `to_fixed(...)` (LN-108)".into(),
+                );
+            }
+            return;
+        }
+        if den == 0 {
+            return;
+        }
+        self.forget_decimal(flex);
+        match crate::fixed::stored(flex, den) {
+            Ok(k) => self.literals.push((at, k)),
+            Err(why) => self.err(
+                "L0305",
+                flex.span,
+                format!(
+                    "`{}` in `{}` is at delta {}: {why}",
+                    show(flex),
+                    show(whole),
+                    crate::fixed::delta_text(den)
+                ),
+                "a fixed-point literal is a multiple of the delta of what it meets (LN-108)".into(),
+            ),
+        }
+    }
+
+    /// A decimal literal (maybe negated) that has found its delta.
+    fn forget_decimal(&mut self, e: &Expr) {
+        self.decimals.remove(&(e as *const Expr as usize));
+        if let ExprKind::Unary { operand, .. } = &e.kind {
+            self.decimals.remove(&(&**operand as *const Expr as usize));
+        }
+    }
+
+    /// L0306: an operation on fixed-point values of two deltas, or on a
+    /// fixed-point value and a whole number of one unit (LN-108).
+    fn mixed_deltas(&mut self, what: &str, whole: &Expr, l: (&Expr, u64), r: (&Expr, u64)) {
+        let side = |(e, den): (&Expr, u64)| {
+            if den == 0 {
+                format!("`{}` is a whole number", show(e))
+            } else {
+                format!("`{}` steps by {}", show(e), crate::fixed::delta_text(den))
+            }
+        };
+        let help = if l.1 == 0 || r.1 == 0 {
+            "make the whole number fixed point first with `to_fixed(...)`, stored where the delta is the other side's (LN-108)".to_string()
+        } else {
+            "convert one first by storing it where the delta is the other's, with a rounding method if the delta grows: deltas convert only where a value is stored (R25, LN-108)".to_string()
+        };
+        self.err(
+            "L0306",
+            whole.span,
+            format!(
+                "{what} needs one delta on both sides: {}, but {}",
+                side(l),
+                side(r)
+            ),
+            help,
         );
     }
 
@@ -1838,6 +2382,7 @@ impl UnitChecker {
                 scale: ws,
                 zero: wz,
                 null: wnull,
+                den: wden,
                 ..
             },
             U::Dim {
@@ -1846,15 +2391,18 @@ impl UnitChecker {
                 zero: gz,
                 how,
                 null: gnull,
+                den: gden,
             },
         ) = (want, got)
         else {
             return Stored::Same;
         };
-        if w == g && ws == gs && wz == gz {
+        if w == g && ws == gs && wz == gz && wden == gden {
             return Stored::Same;
         }
         let (from, to) = (self.name_of(g, *gs, *gz), self.name_of(w, *ws, *wz));
+        // With a fixed-point delta (LN-108), for the conversion's report.
+        let (from_at, to_at) = (at_delta(from.clone(), *gden), at_delta(to.clone(), *wden));
         if w != g {
             let msg = format!(
                 "{}, but {dest} is {to}",
@@ -1900,9 +2448,19 @@ impl UnitChecker {
         let float = crate::floats::written_float(value);
         // The same dimension at another scale or zero: a conversion (R25,
         // R101). A reading's zero moves too: `w = v * gs/ws + (gz - wz)/ws`.
-        let factor = gs.div(*ws);
+        // A fixed-point value is a whole number of steps of `scale / den`
+        // (LN-108), so its delta is part of its scale.
+        let steps = |den: u64| Ratio::new(i128::from(den.max(1)), 1).expect("a positive den");
+        let (gstep, wstep) = (steps(*gden), steps(*wden));
+        let factor = gs
+            .div(*ws)
+            .and_then(|f| f.mul(wstep))
+            .and_then(|f| f.div(gstep));
         let offset = match (gz, wz) {
-            (Some(a), Some(b)) => a.sub(*b).and_then(|d| d.div(*ws)),
+            (Some(a), Some(b)) => a
+                .sub(*b)
+                .and_then(|d| d.div(*ws))
+                .and_then(|d| d.mul(wstep)),
             _ => Some(Ratio { num: 0, den: 1 }),
         };
         let run = factor.zip(offset).and_then(|(f, o)| runnable(f, o));
@@ -1944,7 +2502,7 @@ impl UnitChecker {
             _ if den == 1 => {
                 if rounding.is_some() {
                     return Stored::Exact(format!(
-                        "{from} converts to {to} exactly ({arithmetic})"
+                        "{from_at} converts to {to_at} exactly ({arithmetic})"
                     ));
                 }
                 Rounding::Exact
@@ -1956,7 +2514,7 @@ impl UnitChecker {
                     "L0715",
                     value.span,
                     format!(
-                        "`{x}` converted to {to} can round ({arithmetic}); say how: `{}`, {}",
+                        "`{x}` converted to {to_at} can round ({arithmetic}); say how: `{}`, {}",
                         rounded_text(value, Rounding::TowardNegative.method()),
                         Rounding::others_text(Rounding::TowardNegative)
                     ),
@@ -1969,8 +2527,8 @@ impl UnitChecker {
             span: value.span,
             text: format!("`{}`", show(value)),
             dest: dest.to_string(),
-            from,
-            to,
+            from: from_at,
+            to: to_at,
             factor,
             offset,
             rounding,
@@ -1995,14 +2553,21 @@ impl UnitChecker {
         let span = whole.span;
         match (l.1, r.1) {
             (U::Skip, _) | (_, U::Skip) => U::Skip,
-            (U::Flex, x) => x,
-            (x, U::Flex) => not_null(x),
+            (U::Flex, x) => {
+                self.flex_meets(l.0, &x, whole);
+                x
+            }
+            (x, U::Flex) => {
+                self.flex_meets(r.0, &x, whole);
+                not_null(x)
+            }
             (
                 U::Dim {
                     dim: a,
                     scale: sa,
                     zero: za,
                     how: ha,
+                    den: da,
                     ..
                 },
                 U::Dim {
@@ -2011,16 +2576,22 @@ impl UnitChecker {
                     zero: zb,
                     how: hb,
                     null,
+                    den: db,
                 },
             ) => {
-                if a == b && sa == sb && za == zb {
+                if a == b && sa == sb && za == zb && da == db {
                     return U::Dim {
                         dim: a,
                         scale: sa,
                         zero: za,
                         how: ha,
                         null,
+                        den: da,
                     };
+                }
+                if a == b && sa == sb && za == zb {
+                    self.mixed_deltas(what, whole, (l.0, da), (r.0, db));
+                    return U::Skip;
                 }
                 if a == b && za.is_some() != zb.is_some() {
                     let (reading, difference) = if za.is_some() {
@@ -2093,13 +2664,18 @@ impl UnitChecker {
                 };
                 match self.same(&what, whole, l, r) {
                     U::Dim {
-                        dim, scale, null, ..
+                        dim,
+                        scale,
+                        null,
+                        den,
+                        ..
                     } => U::Dim {
                         dim,
                         scale,
                         zero: None,
                         how,
                         null,
+                        den,
                     },
                     u => u,
                 }
@@ -2108,22 +2684,27 @@ impl UnitChecker {
             (false, true) if add => self.shift(whole, r, l),
             // `100 - t__celsius_i`: the literal is a reading too, so this is
             // a difference.
-            (false, true) if matches!(l.1, U::Flex) => match r.1 {
-                U::Dim {
-                    dim,
-                    scale,
-                    how,
-                    null,
-                    ..
-                } => U::Dim {
-                    dim,
-                    scale,
-                    zero: None,
-                    how: format!("{how} - {how}"),
-                    null,
-                },
-                u => u,
-            },
+            (false, true) if matches!(l.1, U::Flex) => {
+                self.flex_meets(l.0, &r.1, whole);
+                match r.1 {
+                    U::Dim {
+                        dim,
+                        scale,
+                        how,
+                        null,
+                        den,
+                        ..
+                    } => U::Dim {
+                        dim,
+                        scale,
+                        zero: None,
+                        how: format!("{how} - {how}"),
+                        null,
+                        den,
+                    },
+                    u => u,
+                }
+            }
             (false, _) => {
                 let reading = self.unit_text(&r.1);
                 let difference = self.unit_text(&l.1);
@@ -2151,39 +2732,58 @@ impl UnitChecker {
                 zero,
                 how,
                 null,
+                den,
             },
             by_u,
         ) = (reading.1, by.1)
         else {
             return U::Skip;
         };
-        let (bd, bs, bhow, bnull) = match by_u {
+        let (bd, bs, bhow, bnull, bden) = match by_u {
             U::Dim {
                 dim,
                 scale,
                 how,
                 null,
+                den,
                 ..
-            } => (dim, scale, how, null),
+            } => (dim, scale, how, null, den),
             // A literal is a difference here.
             _ => {
+                if den > 0 {
+                    let at = U::Dim {
+                        dim: dim.clone(),
+                        scale,
+                        zero: None,
+                        how: how.clone(),
+                        null: false,
+                        den,
+                    };
+                    self.flex_meets(by.0, &at, whole);
+                }
                 return U::Dim {
                     dim,
                     scale,
                     zero,
                     how,
                     null: false,
-                }
+                    den,
+                };
             }
         };
-        if bd == dim && bs == scale {
+        if bd == dim && bs == scale && bden == den {
             return U::Dim {
                 dim,
                 scale,
                 zero,
                 how,
                 null: null || bnull,
+                den,
             };
+        }
+        if bd == dim && bs == scale {
+            self.mixed_deltas("`+` or `-`", whole, (reading.0, den), (by.0, bden));
+            return U::Skip;
         }
         let rname = self.name_of(&dim, scale, zero);
         let difference = self.difference_of(&dim, scale);
@@ -2343,9 +2943,22 @@ impl UnitChecker {
             scale,
             zero,
             how,
+            den,
             ..
         } = &u
         {
+            if *den > 0 {
+                self.err(
+                    "L0308",
+                    e.span,
+                    format!(
+                        "{what} counts positions, so it is a whole number, but `{}` is fixed point",
+                        show(e)
+                    ),
+                    "round it to a whole number first, stored in a `_i` name: `variable k__count_i range ? := x__count_q.round_toward_zero();` (LN-108)".into(),
+                );
+                return;
+            }
             if !dim.is_empty() || *scale != Ratio::ONE || zero.is_some() {
                 let msg = format!(
                     "{what} counts positions, so it is `count`, but {}",
@@ -2376,8 +2989,134 @@ impl UnitChecker {
         }
     }
 
+    /// A declaration's delta (LN-108): a fixed-point name needs one, and
+    /// nothing else takes one (L0303); it is 1/N for an N from 2 to 10^18
+    /// with no prime factor but 2 and 5 (L0304); a range's bounds are
+    /// multiples of it, written as numbers or as fixed-point constants of
+    /// the same delta (L0305). Fixed point isn't held in collections yet
+    /// (L0310). The N, if the delta is good.
+    fn fixed_decl(
+        &mut self,
+        name: &Name,
+        delta: Option<&Delta>,
+        range: Option<&RangeSpec>,
+    ) -> Option<u64> {
+        let unit = names::unit(&name.norm)?;
+        if let Some((_, inner)) = names::collection(unit) {
+            let parts = names::map_parts(inner).map_or(vec![inner], |(k, v)| vec![k, v]);
+            if parts.iter().any(|p| crate::fixed::is_fixed_unit(p)) {
+                self.err(
+                    "L0310",
+                    name.span,
+                    format!(
+                        "`{}` is a collection of fixed-point values, which stage 0 doesn't hold yet",
+                        name.text
+                    ),
+                    "hold the values in an array, or as whole numbers of steps in a `_i` collection (LN-108)".into(),
+                );
+                return None;
+            }
+        }
+        if !crate::fixed::is_fixed_unit(unit) {
+            if let Some(d) = delta {
+                self.err(
+                    "L0303",
+                    d.span,
+                    format!(
+                        "`{}` isn't fixed point, so it takes no delta",
+                        name.text
+                    ),
+                    "only a fixed-point (`_q`) value has a delta, the step between its values; remove it, or name the value `_q` (LN-108)".into(),
+                );
+            }
+            return None;
+        }
+        let Some(d) = delta else {
+            self.err(
+                "L0303",
+                name.span,
+                format!(
+                    "fixed-point `{}` needs its delta, the step between its values",
+                    name.text
+                ),
+                "write it after the range (a constant's after its name): `range 0.0 to 120.0 delta 0.01`, or `delta 1/256` for binary steps (LN-108)".into(),
+            );
+            return None;
+        };
+        let den = match crate::fixed::den(d) {
+            Ok(den) => den,
+            Err(why) => {
+                self.err(
+                    "L0304",
+                    d.value.span,
+                    format!("`{}` isn't a delta: {why}", show(&d.value)),
+                    "write a decimal such as `0.01` or `0.05`, or a fraction such as `1/256` (LN-108)".into(),
+                );
+                return None;
+            }
+        };
+        if let Some(RangeSpec::Bounds { low, high, .. }) = range {
+            for bound in [low, high] {
+                self.fixed_bound(bound, den);
+            }
+        }
+        Some(den)
+    }
+
+    /// A fixed-point range's bound (L0305): a number that is a multiple of
+    /// the delta, or a fixed-point constant (maybe negated) of that delta,
+    /// so the bound's stored whole number is known.
+    fn fixed_bound(&mut self, bound: &Expr, den: u64) {
+        if literal_number(bound) {
+            if let Err(why) = crate::fixed::stored(bound, den) {
+                self.err(
+                    "L0305",
+                    bound.span,
+                    format!(
+                        "the bound `{}` at delta {}: {why}",
+                        show(bound),
+                        crate::fixed::delta_text(den)
+                    ),
+                    "a fixed-point range's bounds are multiples of its delta (LN-108)".into(),
+                );
+            }
+            return;
+        }
+        let named = match &bound.kind {
+            ExprKind::Unary {
+                op: UnOp::Neg,
+                operand,
+            } => operand,
+            _ => bound,
+        };
+        if let ExprKind::Name(n) = &named.kind {
+            let found = self
+                .local_deltas
+                .get(&n.norm)
+                .or_else(|| self.deltas.get(&n.norm));
+            if crate::fixed::is_fixed_name(&n.norm) && found == Some(&den) {
+                return;
+            }
+        }
+        self.err(
+            "L0305",
+            bound.span,
+            format!(
+                "the bound `{}` of a fixed-point range is neither a number nor a fixed-point constant at delta {}",
+                show(bound),
+                crate::fixed::delta_text(den)
+            ),
+            "write a number, or name a fixed-point constant with the same delta (LN-108)".into(),
+        );
+    }
+
     fn decl(&mut self, d: &Decl) {
         self.declared_name(&d.name);
+        if let Some(den) = self.fixed_decl(&d.name, d.delta.as_ref(), d.range.as_ref()) {
+            if self.in_routine {
+                self.local_deltas.insert(d.name.norm.clone(), den);
+            }
+        }
         let collection = self.collection(&d.name.norm);
         for dim in &d.dims {
             let what = if collection.is_some() {
@@ -2416,10 +3155,23 @@ impl UnitChecker {
     fn function(&mut self, f: &Function) {
         if f.result.is_some() {
             self.declared_name(&f.name);
+            self.fixed_decl(&f.name, f.result_delta.as_ref(), f.result_range.as_ref());
+        } else if let Some(d) = &f.result_delta {
+            self.err(
+                "L0303",
+                d.span,
+                format!("`{}` gives no result, so it takes no delta", f.name.text),
+                "only a fixed-point (`_q`) value has a delta (LN-108)".into(),
+            );
         }
         self.locals.clear();
+        self.local_deltas.clear();
+        self.in_routine = true;
         for p in &f.params {
             self.declared_name(&p.name);
+            if let Some(den) = self.fixed_decl(&p.name, p.delta.as_ref(), p.range.as_ref()) {
+                self.local_deltas.insert(p.name.norm.clone(), den);
+            }
             for dim in p.dims.iter().flatten() {
                 self.index(dim, "an array size");
             }
@@ -2437,6 +3189,8 @@ impl UnitChecker {
         self.block(&f.body);
         self.result = None;
         self.locals.clear();
+        self.local_deltas.clear();
+        self.in_routine = false;
     }
 
     // ----- arrays, which are never converted whole ---------------------------
@@ -2609,6 +3363,10 @@ impl UnitChecker {
                         Some((_, item, _)) => item,
                         None => self.expr(&each.array),
                     };
+                    // LN-108: a fixed-point item steps by its array's delta.
+                    if from.den() > 0 && crate::fixed::is_fixed_name(&each.item.norm) {
+                        self.local_deltas.insert(each.item.norm.clone(), from.den());
+                    }
                     let want = self.name_u(&each.item.norm);
                     let msg_dest = format!("its item `{}`", each.item.text);
                     let target = Expr {
@@ -2650,19 +3408,42 @@ impl UnitChecker {
             ExprKind::Named { .. } => unreachable!("dims::resolve lowers every named index first"),
             ExprKind::Stop { .. } => U::Skip,
             ExprKind::Transposed { base, .. } => self.expr(base),
-            ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Float(_) => U::Flex,
+            // A decimal number is fixed point: it needs a delta from where it
+            // is stored or what it meets (LN-108, L0305 if nothing gives one).
+            ExprKind::Decimal(_) => {
+                self.decimals.insert(e as *const Expr as usize, e.span);
+                U::Flex
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
             // A hole shows its value as it is (LN-253), or converted to
-            // the unit its format names (LN-484).
+            // the unit its format names (LN-484). A fixed-point value
+            // shows its exact decimal at its delta (LN-108), and takes no
+            // format yet (L0310).
             ExprKind::Holes { parts, .. } => {
                 for p in parts {
                     match p {
                         HolePart::Text(_) => {}
-                        HolePart::Value(h) => {
-                            self.expr(h);
+                        HolePart::Value(h) | HolePart::Fixed(h, _) => {
+                            let u = self.expr(h);
+                            if u.den() > 0 {
+                                self.shown.push((h as *const Expr as usize, u.den()));
+                            }
                         }
                         HolePart::Formatted(h, hf) => {
                             let got = self.expr(h);
+                            if got.den() > 0 {
+                                self.err(
+                                    "L0310",
+                                    hf.name.span,
+                                    format!(
+                                        "`{}` is fixed point, which takes no format yet",
+                                        show(h)
+                                    ),
+                                    "show it without a format, its exact decimal at its delta, or store it at the delta it should show first (LN-108)".into(),
+                                );
+                                continue;
+                            }
                             self.hole_unit(h, hf, got);
                         }
                     }
@@ -2973,6 +3754,26 @@ impl UnitChecker {
             BinOp::Mul | BinOp::Div(_) => {
                 let sign = if op == BinOp::Mul { 1 } else { -1 };
                 let symbol = if op == BinOp::Mul { "×" } else { "/" };
+                // LN-108: a quotient by a fixed-point value waits for the
+                // destination that gives its delta.
+                let quotient = |c: &mut Self, dividend: u64, divisor: u64| -> u64 {
+                    if sign == -1 && divisor > 0 {
+                        let extra = Ratio::new(i128::from(divisor), i128::from(dividend.max(1)))
+                            .expect("a positive N");
+                        c.quotients.insert(
+                            whole as *const Expr as usize,
+                            Quotient {
+                                span: whole.span,
+                                extra,
+                            },
+                        );
+                        return 1;
+                    }
+                    if sign == 1 && (dividend > 0 || divisor > 0) {
+                        return dividend.max(1).saturating_mul(divisor.max(1));
+                    }
+                    dividend
+                };
                 match (l, r) {
                     (U::Skip, _) | (_, U::Skip) => U::Skip,
                     (U::Flex, U::Flex) => U::Flex,
@@ -2981,7 +3782,11 @@ impl UnitChecker {
                     (
                         U::Flex,
                         U::Dim {
-                            dim, scale, how, ..
+                            dim,
+                            scale,
+                            how,
+                            den,
+                            ..
                         },
                     ) => U::Dim {
                         dim: combine(&Dim::new(), &dim, -1),
@@ -2992,18 +3797,21 @@ impl UnitChecker {
                         zero: None,
                         how: format!("count / {}", group(&how)),
                         null: false,
+                        den: quotient(self, 0, den),
                     },
                     (
                         U::Dim {
                             dim: a,
                             scale: sa,
                             how: ha,
+                            den: da,
                             ..
                         },
                         U::Dim {
                             dim: b,
                             scale: sb,
                             how: hb,
+                            den: db,
                             ..
                         },
                     ) => {
@@ -3012,7 +3820,9 @@ impl UnitChecker {
                         let Some(scale) = scale else {
                             return U::Skip;
                         };
+                        let den = quotient(self, da, db);
                         U::Dim {
+                            den,
                             dim: combine(&a, &b, sign),
                             scale,
                             zero: None,
@@ -3032,22 +3842,37 @@ impl UnitChecker {
             }
             BinOp::Rem | BinOp::Mod => match (l, r) {
                 (U::Skip, _) | (_, U::Skip) => U::Skip,
-                (l, U::Flex) => l,
-                (U::Flex, r) => r,
+                // A literal takes a fixed-point side's delta (LN-108).
+                (l, U::Flex) => {
+                    self.flex_meets(rhs, &l, whole);
+                    l
+                }
+                (U::Flex, r) => {
+                    self.flex_meets(lhs, &r, whole);
+                    r
+                }
                 (
                     U::Dim {
                         dim: a,
                         scale: sa,
                         how: ha,
+                        den: da,
                         ..
                     },
                     U::Dim {
                         dim: b,
                         scale: sb,
                         how: hb,
+                        den: db,
                         ..
                     },
                 ) => {
+                    // LN-108: a fixed-point remainder needs one delta on both
+                    // sides, since a count would divide the stored steps.
+                    if (da > 0 || db > 0) && da != db && (a == b || b.is_empty()) {
+                        self.mixed_deltas(&what, whole, (lhs, da), (rhs, db));
+                        return U::Skip;
+                    }
                     if (b.is_empty() && sb == Ratio::ONE) || (a == b && sa == sb) {
                         return U::Dim {
                             dim: a,
@@ -3055,6 +3880,7 @@ impl UnitChecker {
                             zero: None,
                             how: ha,
                             null: false,
+                            den: da,
                         };
                     }
                     if a == b {
@@ -3097,9 +3923,10 @@ impl UnitChecker {
         let units: Vec<U> = args.iter().map(|a| self.expr(a)).collect();
         if let Some(sig) = self.signatures.get(&callee.norm) {
             let params: Vec<(String, String)> = sig.params.clone();
+            let dens = sig.dens.clone();
             let name = sig.text.clone();
-            for ((a, got), (norm, text)) in args.iter().zip(&units).zip(&params) {
-                let want = self.name_u(norm);
+            for (k, ((a, got), (norm, text))) in args.iter().zip(&units).zip(&params).enumerate() {
+                let want = self.name_u_at(norm, dens.get(k).copied().flatten());
                 self.store(
                     &want,
                     got,
@@ -3116,7 +3943,68 @@ impl UnitChecker {
     fn builtin(&mut self, name: &str, args: &[&Expr], call: &Expr) -> U {
         let units: Vec<U> = args.iter().map(|a| self.expr(a)).collect();
         let arg = |k: usize| units.get(k).cloned().unwrap_or(U::Skip);
+        // LN-108: these take whole numbers, so a fixed-point value would be
+        // read as its stored steps.
+        let takes_whole = [
+            "character_from_code",
+            "to_bits8",
+            "to_bits16",
+            "to_bits32",
+            "to_bits64",
+            "to_byte",
+            "to_count",
+            "to_float",
+            "to_fixed",
+        ];
+        if takes_whole.contains(&name) && arg(0).den() > 0 {
+            let a = args[0];
+            let help = if name == "to_fixed" {
+                "it is fixed point already; store it where the delta differs to convert it (LN-108)"
+                    .to_string()
+            } else {
+                format!(
+                    "round it to a whole number first, stored in a `_i` name (`x__count_q.round_toward_zero()`), then call `{name}` (LN-108)"
+                )
+            };
+            self.err(
+                "L0308",
+                a.span,
+                format!(
+                    "`{name}` takes a whole number, but `{}` is fixed point",
+                    show(a)
+                ),
+                help,
+            );
+            return U::Skip;
+        }
         match name {
+            // A whole number as fixed point at delta 1 (LN-108): the call
+            // is its argument, converted where it is stored.
+            "to_fixed" => {
+                self.erased.push(call as *const Expr as usize);
+                match arg(0) {
+                    u @ U::Dim { .. } => u.with_den(1),
+                    U::Flex => {
+                        self.err(
+                            "L0308",
+                            args[0].span,
+                            format!(
+                                "`{}` takes a whole number with a unit, not a literal",
+                                show(call)
+                            ),
+                            "write the literal as a fixed-point constant: `constant ONE__VOLTS_Q delta 0.01 := 1.0;` (LN-108)".into(),
+                        );
+                        U::Skip
+                    }
+                    u => u,
+                }
+            }
+            // A fixed-point value written whole shows its decimal.
+            "write_output" | "write_error" if arg(0).den() > 0 => {
+                self.written
+                    .push((args[0] as *const Expr as usize, arg(0).den()));
+                U::Skip
+            }
             "file_length" | "character_code" => count_u(),
             "character_from_code"
             | "to_bits8"
@@ -3203,6 +4091,7 @@ impl UnitChecker {
             zero: None,
             how,
             null,
+            ..
         } = u
         else {
             return u;
@@ -3252,6 +4141,7 @@ impl UnitChecker {
             zero: None,
             how: format!("square root of {how}"),
             null,
+            den: 0,
         }
     }
 
@@ -3338,6 +4228,7 @@ fn with_null(u: U, null: bool) -> U {
             scale,
             zero,
             how,
+            den,
             ..
         } => U::Dim {
             dim,
@@ -3345,6 +4236,7 @@ fn with_null(u: U, null: bool) -> U {
             zero,
             how,
             null,
+            den,
         },
         u => u,
     }
@@ -3375,6 +4267,38 @@ fn runnable(factor: Ratio, offset: Ratio) -> Option<(i64, i64, i64)> {
         i64::try_from(add).ok()?,
         i64::try_from(den).ok()?,
     ))
+}
+
+/// A unit's name with a fixed-point delta (LN-108): `volts at delta 0.01`;
+/// the name alone for a whole number or a float.
+fn at_delta(name: String, den: u64) -> String {
+    if den == 0 {
+        name
+    } else {
+        format!("{name} at delta {}", crate::fixed::delta_text(den))
+    }
+}
+
+/// A number literal, as written: digits or a decimal, maybe negated.
+fn literal_number(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Decimal(_) => true,
+        ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+        } => matches!(operand.kind, ExprKind::Int(_) | ExprKind::Decimal(_)),
+        _ => false,
+    }
+}
+
+/// A quotient by a fixed-point value, waiting for the destination that
+/// gives its delta (LN-108, L0309 if none does). `extra` is what the
+/// operands' deltas add to the units' factor: the divisor's N over the
+/// dividend's.
+#[derive(Debug, Clone, Copy)]
+struct Quotient {
+    span: Span,
+    extra: Ratio,
 }
 
 /// `x.round_toward_negative()`, with parentheses around an operation:
@@ -3581,7 +4505,9 @@ pub fn show(e: &Expr) -> String {
                         let inner = &quoted[1..quoted.len() - 1];
                         out.push_str(&inner.replace('{', "{{").replace('}', "}}"));
                     }
-                    HolePart::Value(v) => out.push_str(&format!("{{{}}}", show(v))),
+                    HolePart::Value(v) | HolePart::Fixed(v, _) => {
+                        out.push_str(&format!("{{{}}}", show(v)))
+                    }
                     HolePart::Formatted(v, f) => {
                         out.push_str(&format!("{{{}:{}}}", show(v), f.name.text))
                     }

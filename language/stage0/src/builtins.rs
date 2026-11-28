@@ -123,6 +123,15 @@ pub const ALL: &[Builtin] = &[
         is_procedure: false,
         arity: 1,
     },
+    // Fixed point (LN-108, `fixed.rs`): a whole number as a fixed-point
+    // value of delta 1, exact, converted to its destination's delta where
+    // it is stored. The unit checker removes the call (the stored whole
+    // number is the number itself), so no engine sees it.
+    Builtin {
+        name: "to_fixed",
+        is_procedure: false,
+        arity: 1,
+    },
     // `on compare(a, b)` (R20): only that head writes it, since `compare`
     // is a keyword.
     Builtin {

@@ -281,12 +281,17 @@ pub enum ExprKind {
     /// ranges proved never fails and left out; the engines evaluate it
     /// anyway, and one that fails is a soundness failure (L1090). `audit`
     /// is the proof. Native code leaves an audited check out.
+    ///
+    /// `den` is the N of a fixed-point destination's delta 1/N (0 for a
+    /// whole number, LN-108): `low`, `high`, and the value are whole
+    /// numbers of steps, and the message shows them as decimals.
     RangeCheck {
         value: Box<Expr>,
         low: i64,
         high: i64,
         dest: String,
         audit: Option<String>,
+        den: u64,
     },
     /// A stop with a fixed error, never written: an array operation whose
     /// operands' lengths are known only when the program runs checks them
@@ -437,6 +442,12 @@ pub enum HolePart {
     Value(Expr),
     /// `{name:money}` (LN-484): a value shown with a bakery format.
     Formatted(Expr, Box<HoleFormat>),
+    /// A fixed-point hole (LN-108), never written: the unit checker marks
+    /// a hole whose value is fixed point with the N of its delta 1/N, so
+    /// the engines show its exact decimal (`fixed::show`). A fixed-point
+    /// value written whole (`write_output(x)`) becomes a literal of this one
+    /// hole.
+    Fixed(Expr, u64),
 }
 
 /// The format a hole names (LN-484), found in the bakery of the file's
@@ -456,14 +467,14 @@ impl HolePart {
     /// The holes of a literal's parts, in order.
     pub fn values(parts: &[HolePart]) -> impl Iterator<Item = &Expr> {
         parts.iter().filter_map(|p| match p {
-            HolePart::Value(e) | HolePart::Formatted(e, _) => Some(e),
+            HolePart::Value(e) | HolePart::Formatted(e, _) | HolePart::Fixed(e, _) => Some(e),
             HolePart::Text(_) => None,
         })
     }
 
     pub fn values_mut(parts: &mut [HolePart]) -> impl Iterator<Item = &mut Expr> {
         parts.iter_mut().filter_map(|p| match p {
-            HolePart::Value(e) | HolePart::Formatted(e, _) => Some(e),
+            HolePart::Value(e) | HolePart::Formatted(e, _) | HolePart::Fixed(e, _) => Some(e),
             HolePart::Text(_) => None,
         })
     }
@@ -474,6 +485,19 @@ impl HolePart {
             HolePart::Formatted(_, f) => Some(f),
             _ => None,
         }
+    }
+
+    /// The N of each hole's delta 1/N, in order: 0 for a hole that isn't
+    /// fixed point.
+    pub fn dens(parts: &[HolePart]) -> Vec<u64> {
+        parts
+            .iter()
+            .filter_map(|p| match p {
+                HolePart::Value(_) | HolePart::Formatted(..) => Some(0),
+                HolePart::Fixed(_, den) => Some(*den),
+                HolePart::Text(_) => None,
+            })
+            .collect()
     }
 }
 
@@ -760,6 +784,17 @@ impl RangeSpec {
     }
 }
 
+/// A fixed-point value's delta (LN-108), the step between its values:
+/// `delta 0.01` or `delta 1/256`, after its range (a constant's after its
+/// name and sizes, since a constant takes no range). The value is a stored
+/// whole number times the delta; `fixed::den` gives the N of its 1/N, and
+/// the unit checker reports one that isn't a delta (L0304).
+#[derive(Debug, Clone)]
+pub struct Delta {
+    pub value: Expr,
+    pub span: Span,
+}
+
 /// A set's sort order (R103), after its name and capacity:
 /// `order (count__count_i descending, letter__character ascending)` for a
 /// set of records (every field once, each with a direction), or
@@ -824,6 +859,8 @@ pub struct Decl {
     pub names: Vec<Name>,
     /// `range LOW to HIGH` or `range ?` (R22, R98).
     pub range: Option<RangeSpec>,
+    /// A fixed-point value's `delta 0.01` (LN-108).
+    pub delta: Option<Delta>,
     /// A set's `order (...)` (R103).
     pub order: Option<OrderSpec>,
     /// The starting value; `None` for a variable declared with no value
@@ -860,6 +897,8 @@ pub struct Param {
     pub names: Vec<Name>,
     /// A whole number's declared range (R22): `x__count_i range 0 to 100`.
     pub range: Option<RangeSpec>,
+    /// A fixed-point parameter's `delta 0.01` (LN-108).
+    pub delta: Option<Delta>,
     /// A set parameter's `order (...)` (R103): part of its type.
     pub order: Option<OrderSpec>,
 }
@@ -1068,6 +1107,8 @@ pub struct Function {
     /// A whole-number result's range, after the parameter list (R22):
     /// `function lights__count_i(grid__flag[][]) range 0 to 1_000_000`.
     pub result_range: Option<RangeSpec>,
+    /// A fixed-point result's `delta 0.01` (LN-108), after its range.
+    pub result_delta: Option<Delta>,
     /// A set result's `order (...)` (R103), after the parameter list.
     pub result_order: Option<OrderSpec>,
     /// Contracts, the proof lines `-- requires` and `-- ensures` after the
@@ -1109,6 +1150,8 @@ pub struct FieldDecl {
     pub names: Vec<Name>,
     /// A whole number's range (R22): `speed__count_i range 0 to 300;`.
     pub range: Option<RangeSpec>,
+    /// A fixed-point field's `delta 0.01` (LN-108).
+    pub delta: Option<Delta>,
     pub span: Span,
 }
 
@@ -1285,6 +1328,8 @@ pub struct Payload {
     /// The dimensions' names (R56), as a declaration's.
     pub names: Vec<Name>,
     pub range: Option<RangeSpec>,
+    /// A fixed-point payload's `delta 0.01` (LN-108).
+    pub delta: Option<Delta>,
 }
 
 /// `outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction,

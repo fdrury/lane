@@ -622,6 +622,85 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `(a < b) and (b < c)`.",
     ),
     (
+        "L0303",
+        "A fixed-point value needs its delta, and only it takes one",
+        "A fixed-point (`_q`) value is a stored whole number times its delta, the step \
+      between its values (LN-108), so every `_q` declaration states it: after the range \
+      (`variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 := 0;`), or \
+      after a constant's name (`constant GAIN__COUNT_Q delta 1/256 := 1.5;`), on \
+      parameters, results, record fields, and payloads too. Nothing else has a delta.\n\
+      Fix: add `delta 0.01` (or the step you need) to the `_q` declaration, or remove \
+      the delta from a value that isn't fixed point.",
+    ),
+    (
+        "L0304",
+        "Not a delta",
+        "A delta is 1/N for a whole number N from 2 to 10^18 whose only prime factors are \
+      2 and 5, written as a decimal (`0.01`, `0.05`, `0.25`) or a fraction (`1/256`). \
+      Decimal steps suit values people write in decimals (sensor scalings, money); \
+      binary steps make a rescale a shift (DSP code, hardware). Both have an exact, \
+      finite decimal, so every value shows exactly. `0.3` (not 1/N) and `1/3` (no \
+      exact decimal) are not deltas.\n\
+      Fix: write a step of the form 1/N, such as `0.01` or `1/1024`.",
+    ),
+    (
+        "L0305",
+        "A literal that isn't a multiple of its delta",
+        "A number written where a fixed-point value is named (a constant's value, a range's \
+      bounds) becomes a whole number of steps of the delta (LN-108), so it must be a \
+      multiple of the delta and fit 64 bits: at delta 0.01, `120.5` is 12_050 steps, \
+      and `0.125` has no exact step. A fixed-point range's bound is a number or a \
+      fixed-point constant of the same delta. A decimal number is always fixed point: \
+      one stored where a whole number goes, or where nothing gives it a delta, is an \
+      error too.\n\
+      Fix: write the number with at most the delta's places, or choose a finer delta; \
+      write whole numbers where whole numbers go.",
+    ),
+    (
+        "L0306",
+        "Two deltas in one operation",
+        "`+`, `-`, comparisons, `minimum`, `maximum`, `compare`, `rem`, and `mod` need one \
+      unit and one delta on both sides (LN-108): as with units (R25), nothing converts \
+      inside an operation, so each change of delta, and its rounding, is written where a \
+      value is stored. A fixed-point value and a whole number of one unit are two \
+      deltas as well.\n\
+      Fix: store one side first where its delta is the other's \
+      (`variable fine__volts_q range ? delta 0.001 := coarse__volts_q;`, with a rounding \
+      method if the delta grows), or make a whole number fixed point with `to_fixed(n)`.",
+    ),
+    (
+        "L0308",
+        "A whole number and fixed point mixed",
+        "A whole number becomes fixed point only by `to_fixed(n)` (exact), and fixed point \
+      becomes a whole number only by a rounding method stored into a `_i` name \
+      (`x__volts_q.round_toward_zero()`), as floats need `to_float` (LN-108). So a whole \
+      number, or a number parsed from text, stored into a `_q` name is an error, and so \
+      is a fixed-point value given to what takes a whole number: an index, `to_count`, \
+      `to_float`, `to_bits8` to `to_bits64`, `to_byte`, or `character_from_code`.\n\
+      Fix: write `to_fixed(n)`, or round the fixed-point value into a `_i` name first.",
+    ),
+    (
+        "L0309",
+        "A quotient by a fixed-point value has no delta here",
+        "`a / b` where `b` is fixed point is computed at its destination's unit and delta, \
+      as `(a × P) / (b × Q)` with P/Q fixed when compiling, and rounded once by the \
+      method after it (LN-108). Only a destination says the delta, so the quotient must \
+      be the whole value of a declaration, an assignment, an argument, or a result.\n\
+      Fix: store the quotient first: `variable rate__metres_per_second_q range ? delta \
+      0.001 := (d__metres_q / t__seconds_q).round_nearest_even();`, then use the name.",
+    ),
+    (
+        "L0310",
+        "Fixed point isn't supported here yet",
+        "Stage 0 doesn't hold fixed-point values in queues, sets, or maps yet (LN-108): a \
+      collection declares one range for every whole number it holds, and no delta. \
+      Nor does a fixed-point hole take a bakery format yet (`{x__volts_q:money}`): with \
+      none, it shows its exact decimal at its delta.\n\
+      Fix: hold the values in an array, or keep whole numbers of steps in a `_i` \
+      collection; show a fixed-point value without a format, or store it at the delta \
+      it should show first.",
+    ),
+    (
         "L0401",
         "Context name must start with `context_`",
         "Every context name starts with the reserved prefix `context_` (R39), e.g. \

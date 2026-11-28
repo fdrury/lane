@@ -24,6 +24,7 @@ mod definite;
 mod diag;
 mod dims;
 mod fetch;
+mod fixed;
 mod floats;
 mod flow;
 mod formats;
@@ -68,6 +69,8 @@ mod tests_decide;
 mod tests_dims;
 #[cfg(test)]
 mod tests_findings_2016;
+#[cfg(test)]
+mod tests_fixed;
 #[cfg(test)]
 mod tests_floats;
 #[cfg(test)]
@@ -421,7 +424,7 @@ pub fn check_parsed_in(
     diags.dedup_by(|a, b| {
         a.code == b.code && a.file == b.file && a.span == b.span && a.message == b.message
     });
-    ranges::apply(&mut program, &range_plan);
+    ranges::apply(&mut program, &range_plan, &unit_report.fixed_stores());
     // LN-590: each array operation becomes the loop it stands for, so
     // the VM and native code run the same loops.
     if !diags.iter().any(|d| d.severity == Severity::Error) {
@@ -3757,7 +3760,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 to 1_000_000
         // What a collection holds: exact keys, no nullable items, no
         // collections, sized text, and a representation letter.
         for bad in [
-            "s__count_q_set",
+            "s__count_f_set",
             "m__count_i_map",
             "m__count_r_to_count_i_map",
             "q__text_queue",
@@ -3772,7 +3775,16 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 to 1_000_000
             );
         }
         // Values may carry error; only keys must be exact.
-        assert!(check("    variable m__wire_name_to_volts_q_map[2] := {};\n").is_empty());
+        assert!(check("    variable m__wire_name_to_volts_f_map[2] := {};\n").is_empty());
+        // No collection holds fixed point yet (LN-108).
+        for bad in [
+            "s__count_q_set",
+            "m__wire_name_to_volts_q_map",
+            "q__count_q_queue",
+        ] {
+            let codes = check(&format!("    variable {bad}[2] range 0 to 9 := {{}};\n"));
+            assert_eq!(codes.first(), Some(&"L0310"), "{bad}");
+        }
         let header = "    variable q__count_i_queue[2] range ? := {};
     variable m__wire_name_to_point_map[2] := {};
     variable n__count_i range ? := 1;

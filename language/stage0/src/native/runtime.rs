@@ -386,9 +386,14 @@ pub struct Runtime {
     pub(super) fmt_f64: Label,
     /// `out_f64(rcx = a float's bits)`: `fmt_f64` to standard output.
     pub(super) out_f64: Label,
-    /// Where a float is formatted before it is written
-    /// (`FLOAT_TEXT` bytes).
+    /// Where a float or a fixed-point value is formatted before it is
+    /// written (`FLOAT_TEXT` bytes).
     pub(super) float_text: Symbol,
+    /// `fmt_fixed(rcx = stored whole number, rdx = destination, r8 = N of
+    /// the delta 1/N, r10 = p places) -> rax = one past the
+    /// last character`: a fixed-point value's exact decimal
+    /// (`fixed::show`, LN-108). A leaf.
+    pub(super) fmt_fixed: Label,
     fmt_hex: Label,
     /// The line of the call being made, for "called from line N" in
     /// contract failures. Written before calling a function with contracts.
@@ -473,6 +478,7 @@ impl Runtime {
             write: a.new_label(),
             fmt_i64: a.new_label(),
             fmt_f64: a.new_label(),
+            fmt_fixed: a.new_label(),
             out_f64: a.new_label(),
             float_text,
             fmt_hex: a.new_label(),
@@ -631,6 +637,75 @@ impl Runtime {
         a.ret();
 
         emit_fmt_f64(a, rt.fmt_f64, float_limbs, float_digits);
+
+        // fmt_fixed(rcx = stored whole number, rdx = destination, r8 = N,
+        // r10 = p) -> rax = one past the last character (LN-108). A leaf,
+        // as `fixed::show`: a sign, the whole part of the magnitude
+        // (unsigned, so i64::MIN needs no special case), then a point and p
+        // places, each the remainder times 10 divided by N (below 10^19,
+        // so it fits 64 bits, and the quotient is one digit).
+        let (positive, count, whole, fraction, done) = (
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+            a.new_label(),
+        );
+        a.bind(rt.fmt_fixed);
+        a.mov_rr(W64, R11, Rdx);
+        a.mov_rr(W64, Rax, Rcx);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::Ns, positive);
+        a.mov_ri(W32, Rcx, b'-' as i32);
+        a.store8(Mem::Base(R11, 0), Rcx);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.neg(W64, Rax);
+        a.bind(positive);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.div(W64, R8);
+        a.push(Rdx);
+        a.push(R8);
+        // The whole part's digits: count them, then write them backwards.
+        a.mov_ri(W32, Rcx, 10);
+        a.mov_rr(W64, R9, Rax);
+        a.alu_rr(Alu::Xor, W32, R8, R8);
+        a.bind(count);
+        a.alu_ri(Alu::Add, W64, R8, 1);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.div(W64, Rcx);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::Ne, count);
+        a.alu_rr(Alu::Add, W64, R11, R8);
+        a.mov_rr(W64, Rax, R9);
+        a.mov_rr(W64, R8, R11);
+        a.bind(whole);
+        a.alu_rr(Alu::Xor, W32, Rdx, Rdx);
+        a.div(W64, Rcx);
+        a.alu_ri(Alu::Add, W32, Rdx, b'0' as i32);
+        a.alu_ri(Alu::Sub, W64, R8, 1);
+        a.store8(Mem::Base(R8, 0), Rdx);
+        a.test_rr(W64, Rax, Rax);
+        a.jcc(Cond::Ne, whole);
+        a.pop(R8);
+        a.pop(R9);
+        a.test_rr(W64, R10, R10);
+        a.jcc(Cond::E, done);
+        a.mov_ri(W32, Rdx, b'.' as i32);
+        a.store8(Mem::Base(R11, 0), Rdx);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.bind(fraction);
+        a.mov_rr(W64, Rax, R9);
+        a.imul_wide(W64, Rcx);
+        a.div(W64, R8);
+        a.mov_rr(W64, R9, Rdx);
+        a.alu_ri(Alu::Add, W32, Rax, b'0' as i32);
+        a.store8(Mem::Base(R11, 0), Rax);
+        a.alu_ri(Alu::Add, W64, R11, 1);
+        a.alu_ri(Alu::Sub, W64, R10, 1);
+        a.jcc(Cond::Ne, fraction);
+        a.bind(done);
+        a.mov_rr(W64, Rax, R11);
+        a.ret();
 
         // out_f64(rcx = a float's bits).
         a.bind(rt.out_f64);
@@ -928,6 +1003,7 @@ impl Runtime {
             (self.out_byte, "out_byte"),
             (self.fmt_i64, "fmt_i64"),
             (self.fmt_f64, "fmt_f64"),
+            (self.fmt_fixed, "fmt_fixed"),
             (self.out_f64, "out_f64"),
             (self.out_i64, "out_i64"),
             (self.fmt_hex, "fmt_hex"),

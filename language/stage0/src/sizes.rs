@@ -256,6 +256,28 @@ impl Pass {
         Shape::Sized(out)
     }
 
+    /// The longest decimal form a fixed-point declaration allows (LN-108):
+    /// its constant value's, or its range's (written as numbers), at its
+    /// delta. `None` if neither is known here.
+    fn fixed_digits(
+        &self,
+        range: &Option<RangeSpec>,
+        delta: &Option<Delta>,
+        value: Option<&Expr>,
+    ) -> Option<usize> {
+        let den = crate::fixed::den(delta.as_ref()?).ok()?;
+        let len = |e: &Expr| -> Option<usize> {
+            Some(crate::fixed::show(crate::fixed::stored(e, den).ok()?, den).len())
+        };
+        if let Some(v) = value {
+            return len(v);
+        }
+        match range {
+            Some(RangeSpec::Bounds { low, high, .. }) => Some(len(low)?.max(len(high)?)),
+            _ => None,
+        }
+    }
+
     /// The longest decimal form a declared range allows (LN-253).
     fn range_digits(&self, range: &Option<RangeSpec>) -> Option<usize> {
         match range {
@@ -288,6 +310,7 @@ impl Pass {
                 HolePart::Text(t) => t.len(),
                 HolePart::Value(h) => self.hole_len(h)?,
                 HolePart::Formatted(h, f) => self.formatted_len(h, f)?,
+                HolePart::Fixed(..) => crate::fixed::SHOWN_MAX,
             };
         }
         Some(total)
@@ -327,12 +350,18 @@ impl Pass {
         let (norm, val) = match &h.kind {
             ExprKind::Name(n) => (n.norm.clone(), self.lookup(&n.norm).cloned()),
             ExprKind::Field { field, .. } => {
-                let digits = self.field_ranges.get(&field.norm).and_then(|rs| {
-                    rs.iter()
-                        .map(|r| self.range_digits(r))
-                        .collect::<Option<Vec<usize>>>()
-                        .and_then(|ds| ds.into_iter().max())
-                });
+                // A fixed-point field's range is at its delta: the widest
+                // form stands (LN-108).
+                let digits = self
+                    .field_ranges
+                    .get(&field.norm)
+                    .filter(|_| !crate::fixed::is_fixed_name(&field.norm))
+                    .and_then(|rs| {
+                        rs.iter()
+                            .map(|r| self.range_digits(r))
+                            .collect::<Option<Vec<usize>>>()
+                            .and_then(|ds| ds.into_iter().max())
+                    });
                 let bound = self.field_ranges.get(&field.norm).and_then(|rs| {
                     rs.iter()
                         .map(|r| self.range_bound(r))
@@ -379,6 +408,14 @@ impl Pass {
         }
         if unit.ends_with("_i") || unit.ends_with("_ni") {
             return Some(val.and_then(|v| v.digits).unwrap_or(WIDEST_DIGITS));
+        }
+        // A fixed-point value's exact decimal (`fixed::show`), from its
+        // declaration where it is known (`fixed_digits`).
+        if unit.ends_with("_q") || unit.ends_with("_nq") {
+            return Some(
+                val.and_then(|v| v.digits)
+                    .unwrap_or(crate::fixed::SHOWN_MAX),
+            );
         }
         // A float's exact value (`floats::show`).
         if unit.ends_with("_f") || unit.ends_with("_nf") {
@@ -450,7 +487,11 @@ impl Pass {
                     prm.dims.len(),
                 )
             };
-            let digits = self.range_digits(&prm.range);
+            let digits = if crate::fixed::is_fixed_name(&prm.name.norm) {
+                self.fixed_digits(&prm.range, &prm.delta, None)
+            } else {
+                self.range_digits(&prm.range)
+            };
             let bound = self.range_bound(&prm.range);
             scope.insert(
                 prm.name.norm.clone(),
@@ -467,10 +508,21 @@ impl Pass {
 
     /// A declaration's value as later code sees it.
     fn decl_val(&self, d: &Decl) -> Val {
-        let int = match (&d.init, d.is_const) {
-            (Some(Init::Expr(e)), true) if d.dims.is_empty() => self.int_of(e),
+        let value = match (&d.init, d.is_const) {
+            (Some(Init::Expr(e)), true) if d.dims.is_empty() => Some(e),
             _ => None,
         };
+        // A fixed-point value is a number of steps of its delta (LN-108).
+        if crate::fixed::is_fixed_name(&d.name.norm) {
+            let literal = value.filter(|e| crate::fixed::exact(e).is_some());
+            return Val {
+                shape: self.declared(&d.dims),
+                int: None,
+                digits: self.fixed_digits(&d.range, &d.delta, literal),
+                bound: None,
+            };
+        }
+        let int = value.and_then(|e| self.int_of(e));
         Val {
             shape: self.declared(&d.dims),
             int,

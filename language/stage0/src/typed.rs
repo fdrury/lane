@@ -170,6 +170,24 @@ impl Table {
         found
     }
 
+    /// Whether the program computes with fixed point (LN-108): a name, a
+    /// field, or a call whose unit ends in `_q`.
+    pub fn uses_fixed(&self, program: &Program) -> bool {
+        let mut found = false;
+        let mut v = |e: &Expr| {
+            found |= match &e.kind {
+                ExprKind::Name(n) | ExprKind::Index { base: n, .. } => {
+                    crate::fixed::is_fixed_name(&n.norm)
+                }
+                ExprKind::Field { field, .. } => crate::fixed::is_fixed_name(&field.norm),
+                ExprKind::Call { callee, .. } => crate::fixed::is_fixed_name(&callee.norm),
+                _ => false,
+            };
+        };
+        each_expr(program, &mut v);
+        found
+    }
+
     pub fn first_unknown(&self, program: &Program) -> Option<Span> {
         let mut found = None;
         let mut v = |e: &Expr| {
@@ -1074,7 +1092,8 @@ impl<'p> Typer<'p> {
             "bits32" => Type::Bits(32),
             "bits64" => Type::Bits(64),
             "byte" => Type::Byte,
-            u if u.ends_with("_i") => Type::Whole,
+            // A fixed-point value is its stored whole number (LN-108).
+            u if u.ends_with("_i") || u.ends_with("_q") => Type::Whole,
             u if u.ends_with("_f") => Type::Float,
             _ => Type::Unknown,
         }

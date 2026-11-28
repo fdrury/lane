@@ -153,16 +153,20 @@ pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
 /// number shows in decimal (`-` only if negative), a character as it is,
 /// and text without its padding (R21). With `cap` (used as a value) the
 /// result is text of that many characters, padded with spaces; without
-/// (written by `write_output`) it is exactly as long as it is.
+/// (written by `write_output`) it is exactly as long as it is. `dens` has
+/// each hole's fixed-point delta 1/N (0: not fixed point): a fixed-point
+/// value shows its exact decimal (`fixed::show`, LN-108).
 pub fn holes_text(
     texts: &[Option<&str>],
     values: Vec<Value>,
     cap: Option<usize>,
     plans: &[Option<crate::formats::Plan>],
+    dens: &[u64],
 ) -> Value {
     let mut out: Vec<u8> = Vec::new();
     let mut values = values.into_iter();
     let mut plans = plans.iter();
+    let mut dens = dens.iter().copied();
     for t in texts {
         let plan = match t {
             Some(_) => None,
@@ -172,27 +176,16 @@ pub fn holes_text(
             Some(t) => out.extend_from_slice(t.as_bytes()),
             // A bakery format (LN-484).
             None if plan.is_some() => {
+                dens.next();
                 if let (Some(v), Some(p)) = (values.next(), plan) {
                     out.extend_from_slice(&crate::formats::show(&v, p));
                 }
             }
-            None => match values.next() {
-                Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
-                // Its exact value (`floats::show`).
-                Some(Value::Float(x)) => out.extend_from_slice(crate::floats::show(x).as_bytes()),
-                Some(Value::Char(c)) => out.push(c),
-                Some(Value::Array(items)) => {
-                    let start = out.len();
-                    out.extend(items.iter().map(|v| match v {
-                        Value::Char(c) => *c,
-                        _ => b' ',
-                    }));
-                    while out.len() > start && out.last() == Some(&b' ') {
-                        out.pop();
-                    }
+            None => match (values.next(), dens.next().unwrap_or(0)) {
+                (Some(Value::Int(n)), den) if den > 0 => {
+                    out.extend_from_slice(crate::fixed::show(n, den).as_bytes())
                 }
-                Some(other) => out.extend_from_slice(other.display().as_bytes()),
-                None => {}
+                (value, _) => holes_value(&mut out, value),
             },
         }
     }
@@ -202,6 +195,28 @@ pub fn holes_text(
         }
     }
     Value::array(out.into_iter().map(Value::Char).collect())
+}
+
+/// One hole's value that isn't fixed point, appended to `out`.
+fn holes_value(out: &mut Vec<u8>, value: Option<Value>) {
+    match value {
+        Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
+        // Its exact value (`floats::show`).
+        Some(Value::Float(x)) => out.extend_from_slice(crate::floats::show(x).as_bytes()),
+        Some(Value::Char(c)) => out.push(c),
+        Some(Value::Array(items)) => {
+            let start = out.len();
+            out.extend(items.iter().map(|v| match v {
+                Value::Char(c) => *c,
+                _ => b' ',
+            }));
+            while out.len() > start && out.last() == Some(&b' ') {
+                out.pop();
+            }
+        }
+        Some(other) => out.extend_from_slice(other.display().as_bytes()),
+        None => {}
+    }
 }
 
 pub fn is_text_param(norm: &str, dims: usize) -> bool {

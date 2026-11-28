@@ -113,7 +113,9 @@ fn unit_type(norm: &str) -> Option<(T, usize)> {
         "bits32" => (T::Bits(32), 0),
         "bits64" => (T::Bits(64), 0),
         "byte" => (T::Byte, 0),
-        u if u.ends_with("_i") && names::number_unit(u).is_some() => (T::Number, 0),
+        u if (u.ends_with("_i") || u.ends_with("_q")) && names::number_unit(u).is_some() => {
+            (T::Number, 0)
+        }
         u if u.ends_with("_f") && names::number_unit(u).is_some() => (T::Float, 0),
         _ => return None,
     })

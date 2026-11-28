@@ -439,12 +439,14 @@ pub struct StmtMark {
 /// Each unit conversion: `num`, `add`, `den`, the rounding, and the units
 /// (for messages).
 pub type Conversion = (i64, i64, i64, Rounding, String, String);
-/// Each range check: low, high, the destination (for messages), and for an
-/// audited one its proof.
-pub type RangeSpec = (i64, i64, String, Option<String>);
+/// Each range check: low, high, the destination (for messages), for an
+/// audited one its proof, and the N of a fixed-point destination's delta
+/// 1/N (0: a whole number, LN-108).
+pub type RangeSpec = (i64, i64, String, Option<String>, u64);
 /// Each text literal with holes: its parts (`None` for a hole) and the
-/// length it is padded to as a value (`None`: written exactly).
-pub type HoleSpec = (Vec<Option<String>>, Option<usize>);
+/// length it is padded to as a value (`None`: written exactly), and the N
+/// of each hole's fixed-point delta 1/N (0: not fixed point, LN-108).
+pub type HoleSpec = (Vec<Option<String>>, Option<usize>, Vec<u64>);
 
 /// A lowered program.
 pub struct Program {

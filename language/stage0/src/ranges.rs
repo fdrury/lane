@@ -350,7 +350,8 @@ pub fn never_negative(e: &Expr, nonneg: &HashSet<String>) -> Option<&'static str
 
 /// A unit that is a whole number: `count_i`, `metres_ni`.
 fn whole_unit(unit: &str) -> bool {
-    matches!(unit.rsplit_once('_'), Some((base, "i" | "ni")) if !base.is_empty())
+    // A fixed-point value's range is of its stored whole numbers (LN-108).
+    matches!(unit.rsplit_once('_'), Some((base, "i" | "ni" | "q" | "nq")) if !base.is_empty())
         && names::number_unit(unit).is_some()
 }
 
@@ -6564,7 +6565,11 @@ fn init_iv(fa: &Fa, init: &Init) -> Option<Iv> {
 
 /// Wrap every stored value that `plan` checks in `ExprKind::RangeCheck`.
 /// Run on the program `check` saw, before anything else changes it.
-pub fn apply(program: &mut Program, plan: &Plan) {
+///
+/// `dens` gives, by the address of a value stored into a fixed-point
+/// destination, the N of its delta 1/N (LN-108), so the check's message
+/// shows decimals (`units::Report::fixed_stores`).
+pub fn apply(program: &mut Program, plan: &Plan, dens: &HashMap<usize, u64>) {
     let audit = audit();
     if plan.at.is_empty() && !(audit && !plan.proved.is_empty()) {
         return;
@@ -6574,6 +6579,7 @@ pub fn apply(program: &mut Program, plan: &Plan) {
     struct Wrap<'a> {
         at: &'a HashMap<usize, (i64, i64, String)>,
         proved: Option<&'a HashMap<usize, Proved>>,
+        dens: &'a HashMap<usize, u64>,
     }
     impl crate::walk::VisitMut for Wrap<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -6604,6 +6610,7 @@ pub fn apply(program: &mut Program, plan: &Plan) {
                         high,
                         dest,
                         audit,
+                        den: self.dens.get(&addr).copied().unwrap_or(0),
                     },
                     span,
                 };
@@ -6613,6 +6620,7 @@ pub fn apply(program: &mut Program, plan: &Plan) {
     let mut w = Wrap {
         at: &plan.at,
         proved: audit.then_some(&plan.proved),
+        dens,
     };
     crate::walk::walk_items(&mut w, &mut program.items);
 }
@@ -6891,6 +6899,7 @@ pub fn fold_signatures(program: &Program, mut items: Vec<Item>) -> Vec<Item> {
                         high,
                         dest,
                         audit: None,
+                        den: 0,
                     };
                 }
             }

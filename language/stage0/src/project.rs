@@ -1271,6 +1271,18 @@ impl Loader {
             {
                 problems.push("its ranges differ".to_string());
             }
+            // A fixed-point value's delta is part of its type (LN-108).
+            let den = |d: &Option<Delta>| d.as_ref().map(crate::fixed::den);
+            if params(f) == params(s)
+                && (f
+                    .params
+                    .iter()
+                    .zip(&s.params)
+                    .any(|(a, b)| den(&a.delta) != den(&b.delta))
+                    || den(&f.result_delta) != den(&s.result_delta))
+            {
+                problems.push("its deltas differ".to_string());
+            }
             // A set's order is part of its type (R103).
             if f.params.len() == s.params.len()
                 && (f
