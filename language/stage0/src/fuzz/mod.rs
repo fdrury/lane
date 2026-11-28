@@ -412,6 +412,29 @@ fn the_generator_writes_bit_encodings() {
     }
 }
 
+/// Some programs have nullable choices (LN-980): dispatched on with
+/// `null` and `not null`, and, where known present, on their members.
+#[test]
+fn the_generator_writes_nullable_choices() {
+    let progs: Vec<String> = (0..300).map(|s| Gen::program(s).render()).collect();
+    let count = |members: bool| {
+        progs
+            .iter()
+            .filter(|text| {
+                let lines: Vec<&str> = text.lines().collect();
+                lines.windows(2).any(|w| {
+                    let on_nullable = w[0].contains(" on ") && w[0].ends_with("_n {");
+                    let null_arm = w[1].trim_start().starts_with("null")
+                        || w[1].trim_start().starts_with("not null");
+                    on_nullable && (members != null_arm)
+                })
+            })
+            .count()
+    };
+    assert!(count(false) >= 10, "{}", count(false));
+    assert!(count(true) >= 3, "{}", count(true));
+}
+
 /// Some programs have bounded recursion (R5, LN-065): a recursive
 /// function, a recursive procedure, or two functions that call each
 /// other, called from the routines after them.

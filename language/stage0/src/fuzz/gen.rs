@@ -581,11 +581,22 @@ pub enum Ty {
     /// Text of this capacity.
     Text(u32),
     Choice(usize),
+    /// A nullable choice (LN-980): dispatched on with `null` and `not
+    /// null`, and on its members where it is known present.
+    NChoice(usize),
     Rec(usize),
     /// An array of whole numbers: its dimensions (`None`: a parameter's,
     /// any length; two dimensions are named `row` and `col`) and the
     /// range of its elements.
     Arr(Vec<Option<u64>>, Iv),
+}
+
+impl Ty {
+    /// Holds `null`: tested with `is null`, and dispatched on with `null`
+    /// and `not null`.
+    fn is_nullable(&self) -> bool {
+        matches!(self, Ty::NInt(_) | Ty::NChoice(_))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -925,6 +936,12 @@ impl Gen {
         v.cur = cur;
         v.present = present;
         v.assignable = assignable;
+    }
+
+    /// Is the variable `name` a nullable known present here?
+    fn present(&self, name: &str) -> bool {
+        self.find_var(name)
+            .is_some_and(|(fi, vi)| self.frames[fi].vars[vi].present)
     }
 
     fn find_var(&self, name: &str) -> Option<(usize, usize)> {
@@ -1363,6 +1380,13 @@ impl Gen {
             Ty::Bits(w) => self.bits_expr(*w, depth),
             Ty::Text(cap) => self.text_value(*cap),
             Ty::Choice(c) => self.choice_value(*c),
+            Ty::NChoice(c) => {
+                if self.rng.chance(25) {
+                    E::raw("null")
+                } else {
+                    self.choice_value(*c)
+                }
+            }
             Ty::Rec(r) => {
                 let same: Vec<String> = self
                     .vars()
@@ -1604,7 +1628,7 @@ impl Gen {
     fn choice_value(&mut self, c: usize) -> E {
         let vars: Vec<String> = self
             .vars()
-            .filter(|(_, _, v)| v.ty == Ty::Choice(c))
+            .filter(|(_, _, v)| v.ty == Ty::Choice(c) || (v.ty == Ty::NChoice(c) && v.present))
             .map(|(_, _, v)| v.name.clone())
             .collect();
         if !vars.is_empty() && self.rng.chance(30) {
@@ -1641,7 +1665,7 @@ impl Gen {
             65..=72 => {
                 let nullables: Vec<String> = self
                     .vars()
-                    .filter(|(_, _, v)| matches!(v.ty, Ty::NInt(_)))
+                    .filter(|(_, _, v)| v.ty.is_nullable())
                     .map(|(_, _, v)| v.name.clone())
                     .collect();
                 if nullables.is_empty() {
@@ -1663,6 +1687,10 @@ impl Gen {
                         Ty::Choice(c) => {
                             let m = self.choice_value(*c);
                             pairs.push((E::raw(n.clone()), m));
+                        }
+                        Ty::NChoice(c) if self.present(n) => {
+                            let m = self.choice_value(*c);
+                            pairs.push((m, E::raw(n.clone())));
                         }
                         Ty::Bits(w) => {
                             let b = self.bits_expr(*w, 1);
@@ -2305,9 +2333,13 @@ impl Gen {
             86..=90 if !self.choices.is_empty() => {
                 let ci = self.rng.below(self.choices.len() as u64) as usize;
                 let unit = self.choices[ci].name.to_lowercase();
-                let name = format!("k{n}__{unit}");
-                let init = self.choice_value(ci);
-                self.add_var(name.clone(), Ty::Choice(ci), true);
+                let (name, init, ty) = if self.rng.chance(40) {
+                    let init = self.value_of(&Ty::NChoice(ci), 1)?;
+                    (format!("k{n}__{unit}_n"), init, Ty::NChoice(ci))
+                } else {
+                    (format!("k{n}__{unit}"), self.choice_value(ci), Ty::Choice(ci))
+                };
+                self.add_var(name.clone(), ty, true);
                 S::Decl {
                     id,
                     kw: "variable",
@@ -2351,8 +2383,16 @@ impl Gen {
 
     /// One statement, or a context; `None` when nothing fitted.
     fn stmt(&mut self) -> Option<S> {
-        let r = self.rng.below(100);
         let deep = self.depth >= 4;
+        // A nullable choice known present is soon dispatched on its
+        // members (LN-980).
+        let present = self
+            .vars()
+            .any(|(_, _, v)| matches!(v.ty, Ty::NChoice(_)) && v.present);
+        if present && !deep && self.rng.chance(30) {
+            return self.on_choice_ctx();
+        }
+        let r = self.rng.below(100);
         match r {
             0..=21 => self.assign_stmt(),
             22..=33 if self.kind == Kind::Procedure => Some(self.write_stmt()),
@@ -2376,7 +2416,7 @@ impl Gen {
         // A nullable proven present for the rest of the block.
         let nullables: Vec<String> = self
             .vars()
-            .filter(|(_, _, v)| matches!(v.ty, Ty::NInt(_)) && !v.present)
+            .filter(|(_, _, v)| v.ty.is_nullable() && !v.present)
             .map(|(_, _, v)| v.name.clone())
             .collect();
         let cond = if !nullables.is_empty() && self.rng.chance(40) {
@@ -2704,13 +2744,25 @@ impl Gen {
             .vars()
             .filter_map(|(_, _, v)| match v.ty {
                 Ty::Choice(c) => Some((v.name.clone(), c)),
+                // Known present: dispatched on its members (LN-980).
+                Ty::NChoice(c) if v.present => Some((v.name.clone(), c)),
                 _ => None,
             })
             .collect();
         if vars.is_empty() {
             return None;
         }
-        let (var, c) = self.rng.pick(&vars).clone();
+        // A nullable choice known present, more often than its share.
+        let present: Vec<(String, usize)> = vars
+            .iter()
+            .filter(|(v, _)| v.ends_with("_n"))
+            .cloned()
+            .collect();
+        let (var, c) = if !present.is_empty() && self.rng.chance(70) {
+            self.rng.pick(&present).clone()
+        } else {
+            self.rng.pick(&vars).clone()
+        };
         let id = self.id();
         let name = format!("context_c{}", self.fresh());
         self.enter_ctx(&name, false, None);
@@ -2741,7 +2793,7 @@ impl Gen {
     fn on_null_ctx(&mut self) -> Option<S> {
         let vars: Vec<String> = self
             .vars()
-            .filter(|(_, _, v)| matches!(v.ty, Ty::NInt(_)) && !v.present)
+            .filter(|(_, _, v)| v.ty.is_nullable() && !v.present)
             .map(|(_, _, v)| v.name.clone())
             .collect();
         if vars.is_empty() {
@@ -3321,7 +3373,12 @@ impl Gen {
                 Ty::Rec(self.rng.below(self.recs.len() as u64) as usize)
             }
             93..=96 if !self.choices.is_empty() => {
-                Ty::Choice(self.rng.below(self.choices.len() as u64) as usize)
+                let c = self.rng.below(self.choices.len() as u64) as usize;
+                if self.rng.chance(40) {
+                    Ty::NChoice(c)
+                } else {
+                    Ty::Choice(c)
+                }
             }
             _ => Ty::NInt(self.pick_range()),
         }
@@ -3345,6 +3402,7 @@ impl Gen {
             Ty::Arr(..) => format!("a{n}__count_i"),
             Ty::Rec(r) => format!("a{n}__{}", self.recs[*r].unit),
             Ty::Choice(c) => format!("a{n}__{}", self.choices[*c].name.to_lowercase()),
+            Ty::NChoice(c) => format!("a{n}__{}_n", self.choices[*c].name.to_lowercase()),
             Ty::Bits(w) => format!("a{n}__bits{w}"),
             Ty::Text(_) => format!("a{n}__text"),
         }
