@@ -7,9 +7,9 @@
 //! path, code that can never do anything else (R100). This pass reports
 //! them when checking instead, with the VM's own message: it types each
 //! expression from the names' units and the literals, and applies the
-//! typing rules of the operators and of storing (`types.rs`, pure
-//! functions of types, checked against the engines by their tests), and
-//! reports what they refuse.
+//! typing rules of the operators, of storing, and of the built-ins'
+//! arguments (`types.rs`, pure functions of types, checked against the
+//! engines by their tests), and reports what they refuse.
 //!
 //! It runs on the lowered program, reading each name's symbol from the
 //! type table (`typed.rs`), and is deliberately conservative: it reports
@@ -182,6 +182,34 @@ impl Pass<'_> {
     fn byte_err(&mut self, span: Span, msg: String, help: &str) {
         self.diags
             .push(Diagnostic::error("L0835", span, msg).with_help(help));
+    }
+
+    /// A built-in's arguments, against the rule every engine applies to
+    /// them (`types::builtin`, LN-916): a type it refuses would stop the
+    /// program each time (L1010), so it is reported here. A refused byte
+    /// takes the byte message (L0835): of the built-ins only `to_count`
+    /// reads one. `compare`, and `minimum` and `maximum` of a float, are
+    /// reported where their results are typed.
+    fn builtin_arguments(&mut self, span: Span, name: &str, ts: &[T]) {
+        if name == "compare" || (matches!(name, "minimum" | "maximum") && ts.contains(&T::Float)) {
+            return;
+        }
+        let Some(ops) = ts.iter().map(|t| t.operand()).collect::<Option<Vec<_>>>() else {
+            return;
+        };
+        let Some(Err(f)) = types::builtin(name, &ops) else {
+            return;
+        };
+        if ts.contains(&T::Byte) {
+            self.byte_err(
+                span,
+                format!("`{name}` doesn't take a byte"),
+                "a byte is raw data: `to_count(b)` gives its value (0 to 255), and \
+                 `to_bits8(to_count(b))` its bits",
+            );
+        } else {
+            self.err(span, f.message);
+        }
     }
 
     fn declare(&mut self, name: &Name, v: Var) {
@@ -625,6 +653,7 @@ impl Pass<'_> {
             }
             ExprKind::Call { callee, args } => {
                 let ts: Vec<T> = args.iter().map(|a| self.ty(a)).collect();
+                self.builtin_arguments(e.span, &callee.norm, &ts);
                 match callee.norm.as_str() {
                     "character_code" | "to_count" | "absolute_value" => T::Number,
                     "character_from_code" => T::Char,
@@ -766,6 +795,41 @@ mod tests {
             let src = main_with(body);
             let got = codes(&src);
             assert!(!got.iter().any(|c| c.0 == "L0834"), "{src}\n{got:?}");
+        }
+    }
+
+    /// A byte, a flag and a character constant, then `body` in `main`
+    /// (its first line is line 5).
+    fn with_constants(body: &str) -> String {
+        format!(
+            "constant B__BYTE := 0xFB;\nconstant F__FLAG := true;\nconstant C__CHARACTER := \"a\";\nprocedure main(void) {{\n{body}    return;\n}}\n"
+        )
+    }
+
+    /// LN-916: a built-in's argument of a type its rule refuses is a check
+    /// error, as every engine would stop at it (L1010); a byte refused
+    /// takes the byte message, and `to_count` of a byte stays fine.
+    #[test]
+    fn a_builtin_argument_its_rule_refuses_is_a_check_error() {
+        for (body, code) in [
+            ("    write_output(to_count(to_bits8(B__BYTE)));\n", "L0835"),
+            ("    write_output(absolute_value(B__BYTE));\n", "L0835"),
+            ("    write_output(character_from_code(B__BYTE));\n", "L0835"),
+            ("    write_output(to_bits8(F__FLAG));\n", "L0834"),
+            ("    write_output(to_count(C__CHARACTER));\n", "L0834"),
+            ("    write_output(absolute_value(C__CHARACTER));\n", "L0834"),
+        ] {
+            let src = with_constants(body);
+            let got = codes(&src);
+            assert!(got.contains(&(code, 5)), "{src}\n{got:?}");
+        }
+        for body in [
+            "    write_output(to_count(B__BYTE));\n",
+            "    write_output(to_bits8(to_count(B__BYTE)));\n",
+            "    write_output(to_byte(C__CHARACTER) == B__BYTE);\n",
+        ] {
+            let src = with_constants(body);
+            assert_eq!(codes(&src), vec![], "{src}");
         }
     }
 }

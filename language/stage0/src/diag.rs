@@ -1810,7 +1810,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `to_count(b)` gives its value (range 0 to 255), and `to_bits8(to_count(b))` its bits \
       for bit-pattern work. A byte is not a number to compute with, nor a bit pattern, nor \
       a character (text is 7-bit ASCII, R21), so arithmetic, bit operators, and stores \
-      between a byte and those are refused.",
+      between a byte and those are refused, and so is a byte given to a built-in other than \
+      `to_count`: `to_bits8(b)` is an error, and `to_bits8(to_count(b))` gives its bits \
+      (LN-916).",
     ),
     (
         "L0836",
@@ -2189,7 +2191,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A type error certain from the program",
         "The operands of this operator, this condition, or this stored value have types that \
       can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
-      (`if 5`), `+` on bit patterns (they use `+%`), a bit-pattern literal too wide for \
+      (`if 5`), `+` on bit patterns (they use `+%`), a built-in given an argument of a type \
+      it never takes (`to_count(c__character)`), a bit-pattern literal too wide for \
       its name, or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
       range ? := ZERO__COUNT_I;`: write `{ all ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \

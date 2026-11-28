@@ -764,8 +764,10 @@ names and types from it, and the engines read them from the IR, which
 gives every value a slot and a static type; the checker of the program as written
 (`check.rs`) still keeps its own scopes, since it reports on constructs
 the lowering removes (LN-381). A type error certain from the names'
-units and the literals is a check error (L0834, L0835); any other the VM
-stops at when it gets there, and native code refuses to compile (LN-380).
+units and the literals is a check error (L0834, L0835), and so is a
+built-in given an argument of a type its rule refuses (`to_bits8` of a
+byte, LN-916); any other the VM stops at when it gets there, and native
+code refuses to compile (LN-380).
 
 Compared: rustc lowers to HIR and keeps types in side tables
 (`TypeckResults`) keyed by `HirId`, which the MIR is built from; GNAT
