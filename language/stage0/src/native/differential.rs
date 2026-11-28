@@ -3295,6 +3295,12 @@ fn showcase_programs_print_their_expected_output() {
         "pid_controller",
         "pid_controller__pid_controller_status",
     );
+    // The same controller in fixed point (LN-108).
+    showcase(
+        "pid-controller-fixed",
+        "pid_controller_fixed",
+        "pid_controller_fixed__pid_controller_fixed_status",
+    );
     showcase(
         "can-decoding",
         "can_decoding",
