@@ -51,7 +51,7 @@ contracts, `true`/`false`, collections; `reading`, `of`, and `offset` of a
 reading scale among the declarations), planned keywords (VS Code adds
 `.planned` to their scope), `//` and `///` comments, strings with their
 escapes (`\\ \" \n \t \r \a \b \e \f \v`; a bad escape such as `\q` shows as an error)
-and holes (`{distance__kilometres_i}`, `{car.speed__count_i}`; `{{` and `}}` as
+and holes (`{distance__kilometres_i}`, `{car.speed__count_i}`, `{total__cents_i:money}`; `{{` and `}}` as
 escapes, and a lone brace as an error; VS Code and Vim only),
 numbers (`123`, `1.5`, `0x1f`, `0b1010`, and grouped with `_`:
 `4_294_967_295`, `0xFFFF_FFFF`), and operators. Things the compiler

@@ -67,10 +67,11 @@ syn match laneNumber      "\<0b[01]\+\(_[01]\+\)*\>"
 
 syn match  laneEscapeError +\\.+ contained
 syn match  laneEscape      +\\[\\"ntrabefv]+ contained
-" A hole holds one name or field path (LN-253); `{{` and `}}` write a brace.
+" A hole holds one name or field path (LN-253), and may name a bakery format
+" after a colon (LN-484); `{{` and `}}` write a brace.
 syn match  laneHoleError   +[{}]+ contained
 syn match  laneEscape      +{{\|}}+ contained
-syn match  laneHole        +{[A-Za-z][A-Za-z0-9_]*\(\.[A-Za-z][A-Za-z0-9_]*\)*}+ contained
+syn match  laneHole        +{[A-Za-z][A-Za-z0-9_]*\(\.[A-Za-z][A-Za-z0-9_]*\)*\(:[A-Za-z][A-Za-z0-9_]*\)\=}+ contained
 syn region laneString start=+"+ skip=+\\\\\|\\"+ end=+"+ end=+$+ contains=laneEscape,laneEscapeError,laneHole,laneHoleError oneline
 
 " --- Operators -------------------------------------------------------------
