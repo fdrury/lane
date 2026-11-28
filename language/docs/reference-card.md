@@ -1,8 +1,9 @@
 # Lane reference card
 
 Lane as the stage 0 compiler accepts it today (LN-480). Every code block below passes
-`lane check`, and together they make one project. `lane explain L0301` explains a code;
-`lane run f.lane` runs from the bakery's start, or `--start proc`, arguments after `--`.
+`lane check`, and together they make one project. `lane explain L0301` explains a code.
+`lane run f.lane [--start proc] [-- args]` runs; `lane build f.lane [-o out]` writes a
+native executable (`f.exe`) with the same output. `lane check` takes `.lane` files only.
 
 ## 1. A project's files
 
@@ -21,7 +22,7 @@ program flights {
     start: flights__flights_status,
 }
 
-// A hole names it as `{x:column}` (section 8).
+// A hole names a format as `{x:column}` (section 8).
 format column {
     places: 2,
     rounding: nearest_even,
@@ -33,20 +34,15 @@ format column {
 // flights.recipe
 unit metres;
 unit kilometres equals 1000 * metres;
+unit centimetres equals 1/100 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
+unit square_metres is metres * metres;
 type log_line is text[12];
 
 record Point {
     x__count_i range 0 to 99;
     y__count_i range 0 to 99;
-}
-
-choice Heading {
-    NORTH__HEADING,
-    EAST__HEADING,
-    SOUTH__HEADING,
-    WEST__HEADING,
 }
 
 outcome Parsed_Leg {
@@ -73,13 +69,19 @@ constant LONGEST__KILOMETRES_I := 20_000;
 function parsed__parsed_leg(line__log_line);
 ```
 
-- A recipe has one member, field, or encoding line per line. A unit is a base, a compound,
-  a conversion, or a reading scale (`unit celsius is reading of kelvin offset 27_315/100;`).
+- A recipe has one member, field, or encoding line per line. A unit is a base, a compound
+  (`is`; parenthesise a chain), a conversion `equals N * unit` whose factor is an exact
+  fraction (`1/100 * metres`; `metres / 100` is L0711), or a reading scale
+  (`unit celsius is reading of kelvin offset 27_315/100;`).
 - `use local legs { parsed__parsed_leg };` imports from `legs.liner` (`common.parsing` is
   `common/parsing.liner`): every item used, nothing else. The body `legs.lane` sees the
-  liner's constants (don't declare them again) and repeats each signature exactly.
-- The start is a `procedure` with `(void)`. It gives nothing (exit 0) or a status choice
-  whose `encoding exit_code` gives each member its code. A failed run-time check exits 70.
+  liner's constants (don't declare them again) and repeats each signature exactly,
+  parameter names too (L0848).
+- The start is a `procedure` with `(void)`, in the file named for its program
+  (`flights.lane`, L0889). It gives nothing (exit 0; its name has no unit: `report`) or a
+  status choice its name ends in (`flights__flights_status`; a `x__x` with no result reads
+  as a number, L0409, L0506). `encoding exit_code` gives each member its code; a failed
+  run-time check exits 70.
 
 ## 2. Names
 
@@ -87,22 +89,26 @@ function parsed__parsed_leg(line__log_line);
   Built-in units: `count`, `flag`, `character`, `text`, `byte`, `bits8` to `bits64`.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
-  binary64); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after any other unit
-  (`found__flag_n`). A choice, record, outcome, or text type value has its type as its
-  unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`. Collections end
-  in their kind: `todo__count_i_queue`, `seen__point_set`, `age__log_line_to_count_i_map`.
+  binary64); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after
+  any other unit (`found__flag_n`). A choice, record, outcome, or text type value has its
+  type as its unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`.
+  Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
 - Constants are `UPPER__CASE_I`; other values lower (a record value may be `Here__Point`);
   types `Capitalized_Words`; members `NAME__TYPE_NAME`; contexts `context_word`. Names
-  ignore case, so a value can't take a function's or a member's name (L0410, L0607), and
-  a local never reuses an outer name (no shadowing, L0607).
-- A function's name carries its result's unit (`area__square_metres_i`, L0405); a
-  procedure's has a unit only if it gives a result.
+  ignore case, so a value can't take a function's or a member's name (L0410, L0607), and a
+  local never reuses an outer name (L0607).
+- A function's name carries its result's unit (`area__square_metres_i`, L0405), a
+  procedure's only if it gives a result.
 - Literals: in expressions only `0`, `1`, `-1`, `0.0f`, `1.0f`, text and characters
-  (`"a"`), `true`, `false`, and `null`. Other numbers appear only as a constant's value,
-  a range, a size, or a delta: name them (L0851). A literal takes the unit (and a `_q`
-  value's delta) of where it goes. A decimal without `f` (`2.5`) is a `_q` literal.
-  Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four or fewer never (`1000`).
-  A float shows a fraction and ends in `f`: `0.5f`.
+  (`"a"`), `true`, `false`, and `null`. Other numbers appear only as a constant's value, a
+  range, a size, or a delta: name them (L0851). A literal takes the unit (and a `_q`
+  value's delta) of where it goes: `(F + F) - 1.0f` with `F` in `count`. `2.5` is a `_q`
+  literal, `0.5f` a float. Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four
+  or fewer never (`1000`). A byte's literal is hex, never decimal: `constant DASH__BYTE :=
+  0x2D;`, or a constant array's items.
+- A pure number is named in `count`: `constant HALF__COUNT_F := 0.5f;`. `count` scales any
+  unit (`HALF__COUNT_F * width__metres_f` is metres), and a quotient of one unit is `count`
+  (no `ratio`, L0710).
 
 ## 3. Declarations
 
@@ -120,30 +126,23 @@ procedure declarations(void) {
     variable space__count_ni range ?;
     variable line__text[80] := GREETING__TEXT;
     variable tally__count_i[LETTERS__COUNT_I] range 0 to 1000 := { all 0 };
-    variable grid__flag[x: 10, y: 10] := { all false };
-    variable turns__count_i[Heading] range 0 to 9 := { all 0 };
     variable todo__count_i_queue[64] range 0 to 99 := {};
-    variable seen__count_i_set[64] range 0 to 99 := {};
     variable age__log_line_to_count_i_map[16] range 0 to 150 := {};
     space__count_ni := line__text.find(" ");
-    grid__flag[x: first + 1, y: last] := true;
-    turns__count_i[NORTH__HEADING] := 1;
     total__count_i := tally__count_i[first] + tally__count_i[last];
     Here__Point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
-    seen__count_i_set := seen__count_i_set.add(LAST__COUNT_I);
     age__log_line_to_count_i_map["ann"] := LAST__COUNT_I;
-    line__text := { all " " };
     return;
 }
 ```
 
 - Declarations come first in every block (L0627). A local `variable` may start with no
-  value if every path assigns it before it is read (L0628).
+  value (a float starts at 0.0) if every path assigns it before it is read (L0628).
 - Whole numbers declare `range LOW to HIGH`; a local may write `range ?` (calculated, or
   L0723). Parameters, results, fields, payloads, and file-level variables need a real
   range, and a file-level `variable` a value. Constants take no range.
-- An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[Heading]`.
+- An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[Gear_State]`.
   Fill it `{ all v }` or list every item, one per line (`LOG__LOG_LINE`, section 10).
   Text is a fixed array of characters padded with spaces: `.length` is its capacity,
   `.size()` its used part. A constant takes its size from its value.
@@ -155,7 +154,9 @@ procedure declarations(void) {
 
 ```lane
 constant PARTS__COUNT_I := 3;
-constant MASK__BITS32 := 0xFF;
+constant HALF__COUNT_F := 0.5f;
+constant CENTIS__COUNT_F := 100.0f;
+constant DT__SECONDS_Q delta 0.01 := 0.25;
 
 function expressions__count_i(a__count_i range 0 to 99, b__count_i range 1 to 99,
         p__flag, q__flag) range -1000 to 1000 {
@@ -164,20 +165,27 @@ function expressions__count_i(a__count_i range 0 to 99, b__count_i range 1 to 99
     constant SHARE__COUNT_I := (a__count_i / PARTS__COUNT_I).round_toward_zero();
     constant LEFT__COUNT_I := a__count_i rem PARTS__COUNT_I;
     constant BOTH__FLAG := (a__count_i > 0) and (b__count_i > 0) and p__flag;
-    constant EITHER__FLAG := (p__flag and (not q__flag)) or ((not p__flag) and q__flag);
-    constant LOW__BITS32 := (to_bits32(a__count_i) and MASK__BITS32) <<% 1;
-    return MIXED__COUNT_I if BOTH__FLAG or EITHER__FLAG;
-    return minimum(SHARE__COUNT_I, LEFT__COUNT_I) + to_count(LOW__BITS32);
+    return MIXED__COUNT_I if BOTH__FLAG or (p__flag and (not q__flag));
+    return minimum(SHARE__COUNT_I, LEFT__COUNT_I);
 }
 
-function rounded__kilometres_i(d__metres_i range 0 to 50_000, h__kilometres_f)
+function clamped__metres_f(x__metres_f, limit__metres_f) {
+    start context_clamp on compare(x__metres_f, limit__metres_f) {
+        above {
+            return limit__metres_f;
+        }
+        overlap, below {
+            return x__metres_f;
+        }
+    } end context_clamp
+}
+
+function hundredths__count_i(x__metres_f, area__square_metres_f)
         range -1_000_000 to 1_000_000 {
-    constant D__KILOMETRES_I := d__metres_i.round_nearest_even();
-    constant H__KILOMETRES_I := h__kilometres_f.round_toward_zero();
-    return D__KILOMETRES_I + H__KILOMETRES_I;
+    constant SIDE__METRES_F := HALF__COUNT_F * square_root(area__square_metres_f);
+    constant SUM__METRES_F := x__metres_f + SIDE__METRES_F;
+    return to_count((SUM__METRES_F * CENTIS__COUNT_F).round_nearest_even());
 }
-
-constant DT__SECONDS_Q delta 0.01 := 0.25;
 
 function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
         v__metres_per_second_q range -100.0 to 100.0 delta 0.001)
@@ -193,34 +201,37 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
 - Whole-number `/` names its rounding (L0717): `.round_toward_zero()`,
   `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or
   `.round_nearest_even()`. `rem` and `mod` need none. Overflow stops the program.
-- `+`, `-`, and comparisons need one unit on both sides; `*` and `/` combine units;
-  `to_count(x)` strips a unit. A value stored into another unit of its kind converts, and
-  names its rounding if it can round (`D__KILOMETRES_I` above). `+` never converts.
-- `and` and `or` stop early. Built-ins: `minimum`, `maximum`, `absolute_value`,
-  `character_code`, `character_from_code`; no `clamp` yet (LN-734).
-- Bit patterns (`bits8` to `bits64`): `and or xor not` (`xor` is not for flags, LN-732), `<< >>` (bits fall off), `<<% >>%`
-  (rotate), `+% -% *%` (wrap). `to_bits32(n)` and `to_count(b)` convert.
-- Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==` (L0881).
-  A float meets a whole number only through `to_float(n)` and a rounding method
-  (`H__KILOMETRES_I` above). Division by zero and overflow stop the program.
-- Fixed point (`_q`): a whole number of steps of its `delta` (`0.01`, `1/256`), which every
-  `_q` declaration states after its range, a constant's after its name (L0303). `+ -`,
-  comparisons (`==` too), `minimum`, `maximum` need one delta (L0306). A product is exact
-  and rounds where it is stored (`MOVED__METRES_Q` above); a quotient by a `_q` value is
-  computed at its destination's delta and stored whole (L0309). Another delta or unit
-  converts where stored, naming its rounding if it can round. `to_fixed(n)` makes one of a
-  whole number; a rounding method stored into `_i` makes a whole number (L0308). A hole
-  shows its exact decimal (`12.50`).
+- `+`, `-`, and comparisons need one unit on both sides; `*` and `/` combine units and
+  cancel them (`(metres_per_second * seconds) / seconds` is `metres_per_second`, so a unit
+  line or a filter gain needs no `ratio`); `to_count(x)` strips a unit. A whole number
+  stored into another unit of its kind converts, naming its rounding if it can round
+  (`K__KILOMETRES_I := d__metres_i.round_nearest_even();`). `+` never converts.
+- `and` and `or` stop early. Built-ins: `minimum`, `maximum`, `absolute_value` (whole
+  numbers only), `character_code`, `character_from_code`; no `clamp` (LN-734).
+- Bit patterns (`bits8` to `bits64`): `and or xor not` (not `xor` of flags, L0834), `<< >>`
+  (bits fall off), `<<% >>%` (rotate), `+% -% *%` (wrap). `to_bits32(n)` makes one from a
+  count; `to_count(b)` gives the value of a bit pattern or a `byte` (not `to_bits8(byte)`).
+- Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==`, so never
+  `minimum` or `maximum` (L0881) or `absolute_value` (L0834): a clamp or a band is an
+  `on compare` (`clamped__metres_f`). `square_root(x)` gives the root's unit (`square_metres`
+  gives `metres`; a negative stops, L1110). A float meets a whole number through
+  `to_float(n)` and any of the five rounding methods, which keep the unit: to scale,
+  multiply by a `count` constant, round, then `to_count` (`hundredths__count_i`; else
+  L0713). A float stored into another scale of its unit converts, with no method.
+  Division by zero and overflow stop the program.
+- Fixed point (`_q`): a whole number of steps of its `delta` (`0.01`, `1/256`), stated
+  after every `_q` range, and after a constant's name (L0303). `+ -`, comparisons,
+  `minimum`, `maximum` need one delta (L0306). A product is exact and rounds where it is
+  stored (`MOVED__METRES_Q`); a quotient by a `_q` value is stored whole at its
+  destination's delta (L0309). Another delta or unit converts where stored, naming its
+  rounding if it can round. `to_fixed(n)` makes one from a whole number; a rounding
+  method stored into `_i` makes a whole number (L0308). Holes show it exactly (`12.50`);
+  no format, collection, or encoding takes one yet (L0310).
 
 ## 5. Arrays, views, and array operations
 
 ```lane
 constant NINE__COUNT_I := 9;
-
-function limited__count_i(x__count_i range 0 to 99, cap__count_i range 0 to 99)
-        range 0 to 99 {
-    return minimum(x__count_i, cap__count_i);
-}
 
 procedure arrays(void) {
     variable grid__count_i[x: 4, y: 3] range 0 to 99 := { all 1 };
@@ -229,8 +240,7 @@ procedure arrays(void) {
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1;
     grid__count_i[x: first + 1, y: last] := NINE__COUNT_I;
-    grid__count_i[x: all, y: first] := { all 0 };
-    capped__count_i := grid__count_i[x: all, y: last].each(limited__count_i, NINE__COUNT_I);
+    capped__count_i := grid__count_i[x: all, y: last];
     nines__count_i := grid__count_i.count_of(NINE__COUNT_I);
     write_output("{nines__count_i} nines in {COLUMNS__COUNT_I} columns\n");
     write_output(capped__count_i[first + 1 for all].sum());
@@ -242,10 +252,11 @@ procedure arrays(void) {
   `x[i]`, `x[0]`, `x[x.length - 1]` are errors (L0827). A term with its own operator takes
   parentheses: `x[first + (i * WIDTH__COUNT_I)]`. An index out of range stops the program.
 - Two or more dimensions are named in every index, in declared order:
-  `grid[x: first, y: last]`. `grid.x.length` is the length of dimension `x`.
-- A view is a window, read and written in place: `t[first + i for LENGTH__COUNT_I]`,
+  `grid[x: first, y: last]`; `grid.x.length` is one dimension's length. A view is a window,
+  read and written in place: `t[first + i for LENGTH__COUNT_I]`,
   `t[first + i for all]` (to the end), `grid[x: all, y: first + i]` (a row). It passes to
-  a `name[]` parameter (a whole-number one declares a range: `row__count_i[] range 0 to 9`).
+  a `name[]` parameter (a whole-number one declares a range: `row__count_i[] range 0 to 9`;
+  never `frame__byte[8]`, L0413).
 - Operators work element by element on arrays of one shape, a single value spread:
   `grid := grid + 1;`. `==` compares whole arrays. Reductions: `.sum()`, `.count_of(v)`,
   `.all_of(v)`, `.any_of(v)`, `.minimum()`, `.maximum()` (nullable unless the length is
@@ -255,10 +266,10 @@ procedure arrays(void) {
 
 ```lane
 constant ROUNDS__COUNT_I := 10;
-constant LIMIT__METRES_F := 250.5f;
 
-procedure control(input__text[], height__metres_f) {
+procedure control(input__text[], raw__count_i range 0 to 1000) {
     constant NUMBER__COUNT_NI := input__text.parse_integer();
+    variable speed__count_i range 0 to 120;
     variable i__count_i range 0 to 100 := 0;
     -- invariant i__count_i <= ROUNDS__COUNT_I;
     start context_count if context_count.restarts() < ROUNDS__COUNT_I {
@@ -271,24 +282,12 @@ procedure control(input__text[], height__metres_f) {
         start context_kind if symbol__character == "(" {
             write_output("open\n");
             leave context_kind;
-        } else if symbol__character == ")" {
-            write_output("close\n");
-            leave context_kind;
         } else {
             // other characters are ignored
             leave context_kind;
         } end context_kind
         restart context_walk;
     } end context_walk
-    start context_limit on compare(height__metres_f, LIMIT__METRES_F) {
-        above, overlap {
-            write_output("too high\n");
-            leave context_limit;
-        }
-        below {
-            leave context_limit;
-        }
-    } end context_limit
     start context_number on NUMBER__COUNT_NI {
         null {
             write_output("no number\n");
@@ -299,20 +298,33 @@ procedure control(input__text[], height__metres_f) {
             leave context_number;
         }
     } end context_number
+    start context_narrow on narrow(raw__count_i to speed__count_i) {
+        FITS__NARROWED {
+            write_output("{speed__count_i} fits\n");
+            leave context_narrow;
+        }
+        TOO_LOW__NARROWED, TOO_HIGH__NARROWED {
+            leave context_narrow;
+        }
+    } end context_narrow
     return;
 }
 ```
 
 - `start context_x ... end context_x` is the only block, branch, and loop: `{ }` (runs
-  once), `if a { } else if b { } else { }`, `for item__unit in array { }`, `on value { }`,
-  or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once each.
+  once), `if a { } else if b { } else { }` (an `if` with no `else` skips to the end when
+  false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
+  or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
 - Every path through a context ends in `leave context_x;`, `restart context_x;` (run it
   again: `if` is tested again, `for` takes the next item), or `return` (L0502, L0503).
   Any enclosing context may be named. There is no bare `if`, `while`, or `for`.
 - Guards: `leave context_x if c;`, `restart context_x if c;`, `return if c;`,
   `return v if c;`. An `else if` chain ends in `else` (L0211); an `else` that only exits
   says why in a comment (L0210). `context_x.restarts()` counts passes from 0 (the index in
-  a `for`), so `N` passes is `if context_x.restarts() < N`. Recursion needs a bound (below).
+  a `for`), so `N` passes is `if context_x.restarts() < N`.
+- `on narrow(raw to dest)` checks an outside value into a smaller range: `dest` is a local
+  with a range and no `-- invariant`. `FITS__NARROWED` runs with `dest` set; the other
+  two arms run otherwise (L0950 to L0954).
 - A nullable value is used only where it is known present (L0815): in the `not null`
   branch of `on`, in `if x is not null`, or after a guard such as `return if x is null;`
   (`legs.lane`). Test `x is null` or `x is not null`, never `== null`. Null has no default.
@@ -332,53 +344,44 @@ function clamped__metres_i(d__metres_i range -5000 to 5000) range 0 to 1000
 {
     return minimum(maximum(d__metres_i, 0), MAX__METRES_I);
 }
-
-function moved__point(At__Point, facing__heading) {
-    variable Next__Point := At__Point;
-    start context_move on facing__heading {
-        NORTH__HEADING {
-            return At__Point if At__Point.y__count_i == 0;
-            Next__Point.y__count_i := At__Point.y__count_i - 1;
-            leave context_move;
-        }
-        EAST__HEADING, SOUTH__HEADING, WEST__HEADING {
-            leave context_move;
-        }
-    } end context_move
-    return Next__Point;
-}
 ```
 
 - **Proof lines** start with `-- ` and end at `;`. After a signature: `requires`, `ensures`,
   `derives r from (a, b)` (`void`: no inputs). First in a loop block: `decreases` (shrinks
-  at each `restart`) and `invariant` (section 6); `invariant` also follows a variable's
-  declaration. A development build checks them as it runs; `--proven` builds only if the
-  prover shows each holds, and emits no code for them.
-- A **function** is pure: no input, output, or procedure calls (L0622). Its name gives its
-  result's unit and stands for the result in `ensures`.
-- A **procedure** may read and write. One that gives a result has a unit in its name, and
-  its call is the whole value of a declaration, an assignment, or a `return` (L0630). One
-  that gives nothing is a statement: `declarations();`. Drop a result: `null := f(x);`.
-- Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__flag[x:, y:]`.
+  at each `restart`) and `invariant`, which also follows a variable's declaration. A
+  development build checks them as it runs; `--proven` builds only if each is proved. A
+  `requires` not shown at a call is an error in every build (L0909): guard the call, or
+  repeat it in your own `requires`. A loop with no bound of its own (no `for`, no
+  `restarts() < N`, no counter) needs `decreases` (L0955: a warning, an error if proven).
+- A **function** is pure: no input, output, or procedure calls (L0622), and its name
+  stands for its result in `ensures`. A **procedure** may read and write. One that gives a
+  result has a unit in its name, and its call is the whole value of a declaration, an
+  assignment, or a `return` (L0630); one that gives nothing is a statement:
+  `declarations();`. Drop a result: `null := f(x);`.
+- Parameters are read-only; `(void)` for none. Arrays are `name[]` or `grid__count_i[x:, y:]`.
   Every path ends in `return`, procedures too (`return;`, L0504). Use every result (L0612).
-- `x.f(a)` means `f(x, a)`: `Here__Point := Here__Point.moved__point(NORTH__HEADING);`.
+- `x.f(a)` means `f(x, a)`: `y__metres_f := y__metres_f.clamped__metres_f(LIMIT__METRES_F);`.
   There is no statement `x.f(a);` (L0809). No overloading or lambdas.
 - A routine may recurse, directly or through others, with `-- recursion <= N;` (at most
   `N` calls below the first, one depth per cycle) and `-- decreases e;` (at least 0,
   smaller at each recursive call) after its signature (L0619, L0940).
-- A record literal names every field once, one per line (section 3). Fields are read and
-  assigned with `.`; `==` and `!=` compare records field by field.
+- A record literal names every field once, one per line (section 3). `.` reads and
+  assigns fields; `==` and `!=` compare records field by field.
 
 ## 8. Text, output, input, and exit codes
 
 ```lane
 constant CAPACITY__COUNT_I := 20_000;
+constant SPEED__METRES_PER_SECOND_F := 12.345f;
 
 procedure io__flights_status(void) {
     variable input__text[CAPACITY__COUNT_I] := read_file("input.txt");
     variable read__read_result := read_chunk(standard_input());
     constant SIZE__COUNT_I := input__text.size();
+    constant DASH__BYTE := 0x2D;
     write_output("{SIZE__COUNT_I} characters, {{in braces}}\n");
+    write_output("speed {SPEED__METRES_PER_SECOND_F:column}\n");
+    write_output(DASH__BYTE);
     // Copy standard input to standard output, a chunk at a time.
     start context_read on read__read_result {
         DATA__READ_RESULT {
@@ -398,68 +401,80 @@ procedure io__flights_status(void) {
 ```
 
 - A hole `{name}` or `{record.field}` shows a whole number, a character, text (without
-  padding), a fixed-point value (its exact decimal at its delta: `12.50`), or a float (its
-  exact value: `0.1f` shows 55 digits). No expressions in holes
-  (L0115): compute a constant first. Flags, choices, and bytes have no plain form yet
-  (L0860). `{{` and `}}` write braces.
-- `{x:column}` shows `x` with a format from the project's bakery (section 1; L0340). Its
-  keys, all optional: `base` (2, 8, 10, 16; default 10), `places` (digits after the
-  point), `rounding` (one of the five; required when `places` cuts digits, L0342),
-  `grouped` (`_` as in literals), `width` (padded with spaces), `align` (`left` or
-  `right`), `sign` (`negative` or `always`), `digits` (the least digits, zero-filled),
-  and `unit` (a whole number converted first, L0343). Text and characters take only
-  `width` and `align` (L0341). Every engine rounds the same, from the exact digits. A
-  fixed-point value takes no format yet (L0310).
-
-```lane
-constant SPEED__METRES_PER_SECOND_F := 12.345f;
-
-procedure show_speed(void) {
-    write_output("speed {SPEED__METRES_PER_SECOND_F:column} m/s\n");
-    return;
-}
-```
+  padding), a fixed-point value (exact: `12.50`), or a float (exact: `0.1f` shows 55
+  digits, so give floats a format). No expressions in holes (L0115): compute a constant
+  first. Flags, choices, and bytes have no form yet (L0860, L0341): show a byte as
+  `to_count(b)` in a constant, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
+- `{x:column}` shows `x` with a bakery format (section 1; L0340). Keys, all optional:
+  `base` (2, 8, 10, 16), `places` (digits after the point), `rounding` (one of the five;
+  required when `places` cuts digits, L0342), `grouped` (`_` as in literals), `width`,
+  `align` (`left` or `right`), `sign` (`negative` or `always`), `digits` (least digits,
+  zero-filled), `unit` (a whole number converted first, L0343). Text and characters take
+  only `width` and `align` (L0341). Rounding is exact, the same on every engine.
 - `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
   exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent
   literals, one per line. Escapes: `\\ \" \n \t \r \a \b \e \f \v`.
-- `read_file("f.txt")` reads a file next to the program into text. `argument_count()` and
-  `argument(k)` (bytes, `k` from 0) read the command line. Only procedures call these:
-  `open_file(path)`, `create_file(path)`, `append_file(path)` give an `Open_Result`
-  (`OPENED__OPEN_RESULT` with `.file__count_i`, or `FAILED__OPEN_RESULT`); `read_chunk(f)`
-  a `Read_Result` (above); `write_file(f, bytes)` a `Write_Result`; `close_file(f)` closes.
-- Text: `t.find(x)` and `t.find_last(x)` give a position from `first` (`_ni`),
-  `t.starts_with(x)` a flag, `t.parse_integer()` a `_ni`; `t[first + i]` is a character.
+- Only procedures read input: `read_file("f.txt")` (a file next to the program, as text),
+  `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
+  `append_file(path)` (an `Open_Result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
+  `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.
+- Text: `t.find(x)`, `t.find_last(x)` give a position (`_ni`), `t.starts_with(x)` a flag,
+  `t.parse_integer()` a `_ni`; `t[first + i]` is a character.
 
 ## 9. Bit encodings
 
 ```recipe
-unit kilometres_per_hour;
+unit revolutions_per_minute;
+unit quarter_revolutions_per_minute equals 1/4 * revolutions_per_minute;
+unit celsius_difference;
 
-record Wheel_Speed {
-    braking__flag;
-    speed__kilometres_per_hour_i range 0 to 4095;
+choice Gear_State {
+    PARK__GEAR_STATE,
+    DRIVE__GEAR_STATE,
+    REVERSE__GEAR_STATE,
 }
 
-encoding chassis_can of Wheel_Speed {
-    byte[2],
-    LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
-    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
-    braking__flag := bits[first],
-    speed__kilometres_per_hour_i := bits[first + 1 for 12],
-    unused := bits[first + 13 for all],
+record Engine_Frame {
+    speed__quarter_revolutions_per_minute_i range 0 to 65_535;
+    coolant__celsius_difference_i range -88 to 167;
+    gear__gear_state_n;
+}
+
+encoding engine_can of Gear_State {
+    PARK__GEAR_STATE := 0,
+    DRIVE__GEAR_STATE := 1,
+    REVERSE__GEAR_STATE := 2,
+    null := 3,
+}
+
+encoding engine_can of Engine_Frame {
+    byte[4],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
+    speed__quarter_revolutions_per_minute_i := bits[first for 16],
+    coolant__celsius_difference_i := bits[first + 16 for 8] TWOS_COMPLEMENT__SIGNEDNESS offset 40,
+    gear__gear_state_n := bits[first + 24 for 2],
+    unused := bits[first + 26 for all],
 }
 ```
 
-- An encoding starts with its frame `byte[N]`, its byte order (`LEAST_SIGNIFICANT_FIRST` or
-  `MOST_SIGNIFICANT_FIRST`), and its bit numbering (`ZERO_IS_LEAST_SIGNIFICANT` or
-  `ZERO_IS_MOST_SIGNIFICANT`). Then every field once; every other bit is `unused`. A
-  choice field needs the choice's own encoding at the same boundary.
-- `constant WHEEL__WHEEL_SPEED := decoded(frame__byte, chassis_can);` takes its record type
-  from its name; `encoded(WHEEL__WHEEL_SPEED, chassis_can)` gives the `byte` frame.
+- An encoding starts with its frame `byte[N]`, its byte order, and its bit numbering. Pair
+  them: Intel (DBC `@1`) is `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`
+  (`bits[first + k for n]` counts from each byte's low bit); Motorola (DBC `@0`) is
+  `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (from byte 0's top bit; a DBC
+  start bit `s` is position `8 * (s / 8) + 7 - s mod 8`). A mixed pair warns (L0321, `lane
+  explain L0321`) and reads wrong values with no error.
+- Every bit is in one field or an `unused := bits[...]` line (L0891), and every field of
+  the record has one line (L0893). A run's range must be exactly what its bits hold
+  (L0892). A negative range adds `TWOS_COMPLEMENT__SIGNEDNESS` after the bits; `offset N`
+  after that is what a raw 0 stands for (value = raw + N: `-128 to 127` with `offset 40`
+  holds `-88 to 167`). The scale is the field's unit (`quarter_...`), converted when stored.
+- A choice field uses an `encoding` of the choice with the frame's name, one code per
+  member. A raw value with no member needs a nullable field (`_n`) and a `null := 3,` line.
+- `constant FRAME__ENGINE_FRAME := decoded(frame__byte, engine_can);` takes its record type
+  from its name; `encoded(FRAME__ENGINE_FRAME, engine_can)` gives the `byte` frame.
 
-## 10. A complete program
-
-With the bakery, recipe, and liner of section 1:
+## 10. A complete program, with the files of section 1
 
 ```lane
 // legs.lane
@@ -514,21 +529,22 @@ procedure flights__flights_status(void) {
 It prints `9561 km = 9561000 m`, writes `line SFO x is malformed` to standard error, and
 exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 
-## 11. The ten most common errors
+## 11. Common mistakes
 
 | Code | Wrong | Right |
 |------|-------|-------|
-| L0301 | `a * b + c` | `(a * b) + c` |
-| L0851 | `x + 2`, `x[first + 3]` | `constant TWO__COUNT_I := 2;`, then `x + TWO__COUNT_I` |
-| L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
-| L0717 | `a / b` | `(a / b).round_toward_zero()` |
-| L0720 | `variable n__count_i := 0;` | `variable n__count_i range ? := 0;` or `range 0 to 99` |
+| L0851 | `x + 2`, `x[first + 3]`, `* 100.0f` | `constant TWO__COUNT_I := 2;` (`CENTIS__COUNT_F`), then use the name |
+| L0301 | `a * b + c`, `m * s / v` | `(a * b) + c`, `(m * s) / v` |
+| L0410, L0607 | a value named like a function, a member, or an outer name (`error` and `error__...`) | rename one: `tracking_error__...`; `FIRST_GUESS__...` for a constant |
+| L0713 | `(t * 100.0f).round_nearest_even()` stored as `count` | multiply by a `count` constant, round, `to_count(...)` |
+| L0881, L0834 | `minimum`, `maximum`, `absolute_value` of floats | `on compare(a, b)` clamp or band (section 4) |
 | L0627 | a declaration after a statement | declare at the top of the block, assign later |
-| L0502 | a context can reach its end | end every path with `leave`, `restart`, or `return` |
-| L0815 | `a + found__count_ni` | `return if found__count_ni is null;` first, or `on` |
-| L0809 | `q.add(x);` | `q := q.add(x);` |
-| L0111 | `i++;` (and L0110 `i += 1;`) | `i := i + 1;` |
-
-Also common: L0201 (`()` is written `(void)`), L0211 (`else if` with no final `else`),
-L0607 (a local reuses an outer name), L0710 (declare the unit in a recipe), L0723 (declare
-the range), L0405 (a function's name needs its result's unit), L0834 (`xor` on flags).
+| L0502, L0201 | a context can reach its end; `on` outside `start` | end every path with `leave`, `restart`, or `return`; wrap `on` |
+| L0409, L0506 | start `x__x(void)` with no choice behind it | `x__x_status` returning the choice `X_Status`, or a name with no unit |
+| L0848 | liner parameter names differ from the body | repeat the signature exactly in both |
+| L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 to 99` |
+| L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
+| L0815 | `a + found__count_ni` | `return if found__count_ni is null;`, or `on` |
+| L0413, L0504 | `frame__byte[8]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
+| L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
+| L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 3,` (section 9) |
