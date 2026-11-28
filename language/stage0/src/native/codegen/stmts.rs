@@ -1867,7 +1867,7 @@ impl<'p> Cg<'p> {
                     );
                     return Ok(());
                 }
-                if shape != Shape::Scalar {
+                if !self.is_single(value)? {
                     return Err(unsupported(self.sp(value), "fill values are single values"));
                 }
                 let v = self.expr(value)?;
@@ -1967,7 +1967,7 @@ impl<'p> Cg<'p> {
             }
             IInit::Expr(e) if dims.is_empty() => {
                 let e = *e;
-                if self.shape(e)? != Shape::Scalar {
+                if !self.is_single(e)? {
                     return Err(unsupported(self.sp(e), "array items are single values"));
                 }
                 let v = self.expr(e)?;
@@ -2329,7 +2329,7 @@ impl<'p> Cg<'p> {
                     }
                     self.a.lea(Rax, t.mem(0));
                 } else {
-                    if self.shape(value)? != Shape::Scalar {
+                    if !self.is_single(value)? {
                         return Err(unsupported(self.sp(value), "fill values are single values"));
                     }
                     let val = self.expr(value)?;
@@ -2342,7 +2342,7 @@ impl<'p> Cg<'p> {
                 if dst.elem.is_agg() {
                     return self.fill_agg(&dst, value, span);
                 }
-                if self.shape(value)? != Shape::Scalar {
+                if !self.is_single(value)? {
                     return Err(unsupported(self.sp(value), "fill values are single values"));
                 }
                 let v = self.expr(value)?;
@@ -2418,7 +2418,7 @@ impl<'p> Cg<'p> {
         }
         match self.place_shape(at)? {
             Shape::Scalar => {
-                if self.shape(value)? != Shape::Scalar {
+                if !self.is_single(value)? {
                     return Err(unsupported(self.sp(value), "a single value is needed here"));
                 }
                 let v = self.expr(value)?;
@@ -2508,7 +2508,7 @@ impl<'p> Cg<'p> {
                 }
             }
         }
-        if !self.is_array(value)? && self.shape(value)? != Shape::Scalar {
+        if !self.is_array(value)? && !self.is_single(value)? {
             return Err(unsupported(self.sp(value), "an array is needed here"));
         }
         let src = self.text_source(value)?;

@@ -402,4 +402,55 @@ last park
         );
         assert!(codes(&mixed).contains(&"L0811"), "{:?}", codes(&mixed));
     }
+
+    /// A nullable single value known present (LN-408) is read as a value
+    /// wherever one goes: a list item, a fill, a record's field, an
+    /// element, and text.
+    #[test]
+    fn nullable_values_known_present_are_values() {
+        let recipe = vec![crate::Recipe {
+            file: "page.recipe".into(),
+            source: "record Page {\n    length__count_i range 0 to 99;\n}\n".into(),
+        }];
+        let src = r#"procedure main(void) {
+    constant LINE__TEXT := "ab 12";
+    constant AT__COUNT_NI := LINE__TEXT.find(" ");
+    constant LETTER__CHARACTER_N := "x";
+    variable page__page := Page {
+        length__count_i := 0,
+    };
+    variable spare__count_i[3] range 0 to 99 := { all 0 };
+    variable word__text[4] := "";
+    start context_at on AT__COUNT_NI {
+        null {
+            leave context_at;
+        }
+        not null {
+            variable list__count_i[2] range 0 to 99 := {
+                AT__COUNT_NI,
+                AT__COUNT_NI,
+            };
+            variable fill__count_i[2] range 0 to 99 := { all AT__COUNT_NI };
+            page__page.length__count_i := AT__COUNT_NI;
+            spare__count_i[first + 1] := AT__COUNT_NI;
+            spare__count_i := { all AT__COUNT_NI };
+            write_output(list__count_i.sum());
+            write_output(fill__count_i.sum());
+            write_output(page__page.length__count_i);
+            write_output(spare__count_i.sum());
+            write_output("\n");
+            leave context_at;
+        }
+    } end context_at
+    start context_letter if LETTER__CHARACTER_N is not null {
+        word__text := LETTER__CHARACTER_N;
+        write_output("{word__text}\n");
+        leave context_letter;
+    } end context_letter
+    return;
+}
+"#;
+        assert_eq!(super::native_too_with(&recipe, src), "4426\nx\n");
+    }
+
 }

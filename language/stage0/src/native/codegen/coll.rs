@@ -79,7 +79,7 @@ impl<'p> Cg<'p> {
         if self.is_array(e)? {
             return Ok(Source::Arr(self.arr(e)?));
         }
-        if self.shape(e)? != Shape::Scalar {
+        if !self.is_single(e)? {
             return Err(unsupported(self.sp(e), "text is needed here"));
         }
         let v = self.expr(e)?;

@@ -2053,6 +2053,17 @@ impl<'p> Cg<'p> {
         })
     }
 
+    /// Is this expression a single value, as `expr` reads one: a value in
+    /// rax, or a nullable single value, which is known present wherever it
+    /// is used as a value (R82, LN-980), so its value is read.
+    pub(super) fn is_single(&mut self, e: X) -> CR<bool> {
+        Ok(match self.shape(e)? {
+            Shape::Scalar => true,
+            Shape::Obj(s) => self.nullable_base(s).is_some_and(|b| !b.is_agg()),
+            _ => false,
+        })
+    }
+
     /// Is this expression an array value? A nullable named text is one
     /// where it is used as a value (it is known present there, R82).
     pub(super) fn is_array(&mut self, e: X) -> CR<bool> {
@@ -2655,12 +2666,7 @@ impl<'p> Cg<'p> {
         }
         if !want.is_agg() {
             // A nullable value is known present here (R82).
-            let present = match self.shape(e)? {
-                Shape::Scalar => true,
-                Shape::Obj(s) => self.nullable_base(s).is_some_and(|b| !b.is_agg()),
-                _ => false,
-            };
-            if !present {
+            if !self.is_single(e)? {
                 return Err(unsupported(self.sp(e), "a single value is needed here"));
             }
             let v = self.expr(e)?;
@@ -2820,7 +2826,7 @@ impl<'p> Cg<'p> {
                 if r.elem.is_agg() {
                     return self.fill_agg(r, value, span);
                 }
-                if self.shape(value)? != Shape::Scalar {
+                if !self.is_single(value)? {
                     return Err(unsupported(self.sp(value), "fill values are single values"));
                 }
                 let v = self.expr(value)?;

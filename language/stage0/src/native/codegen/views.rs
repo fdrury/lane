@@ -499,7 +499,7 @@ impl<'p> Cg<'p> {
                 "`read_file` into a view is not supported natively yet",
             ));
         }
-        if !self.is_array(value)? && self.shape(value)? != Shape::Scalar {
+        if !self.is_array(value)? && !self.is_single(value)? {
             return Err(unsupported(self.sp(value), "an array is needed here"));
         }
         let mut src = self.text_source(value)?;
