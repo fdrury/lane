@@ -355,8 +355,11 @@ fn random_programs_agree_on_every_engine() {
     let reduce_time = Duration::from_secs(env_u64("LANE_FUZZ_REDUCE_SECS", 300));
     let sum = run(start, count, engines, reduce_time);
     eprintln!("{}", sum.show());
+    // Every program that checks builds natively too (LN-980).
     assert!(
-        sum.rejected.is_empty() && sum.mismatches.is_empty(),
+        sum.rejected.is_empty()
+            && sum.mismatches.is_empty()
+            && (!native || sum.unsupported.is_empty()),
         "{}\n(see target/lane-fuzz/)",
         sum.show()
     );
