@@ -272,12 +272,16 @@ fn instruction(ir: &Program, op: &Op, args: &[u32]) -> String {
         )),
         Op::ViewStore(s, p, sh) => with(format!("{}{}{}", slot(*s), path(ir, *p), shape(ir, *sh))),
         Op::Holes(id) => {
+            let mut plans = ir.hole_plans[*id as usize].iter();
             let parts: String = ir.holes[*id as usize]
                 .0
                 .iter()
                 .map(|p| match p {
                     Some(t) => t.clone(),
-                    None => "{}".into(),
+                    None => match plans.next() {
+                        Some(Some(plan)) => format!("{{:{}}}", plan.name),
+                        _ => "{}".into(),
+                    },
                 })
                 .collect();
             with(format!("{parts:?}"))

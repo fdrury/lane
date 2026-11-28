@@ -694,7 +694,8 @@ impl<'a> Vm<'a> {
                     let n = texts.iter().filter(|t| t.is_none()).count();
                     let values = self.stack.split_off(self.stack.len() - n);
                     let texts: Vec<Option<&str>> = texts.iter().map(|t| t.as_deref()).collect();
-                    let v = collections::holes_text(&texts, values, *cap);
+                    let plans = &self.ir.hole_plans[*id as usize];
+                    let v = collections::holes_text(&texts, values, *cap, plans);
                     self.stack.push(v);
                 }
                 Op::Convert(id) => {

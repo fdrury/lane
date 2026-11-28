@@ -51,6 +51,7 @@ mod views;
 
 use coll::{Source, CAPACITY, COUNT};
 
+use super::format_runtime::FormatRuntime;
 use super::io_runtime::IoRuntime;
 use super::listing::{self, Item as Ins, Omitted, Tracer, What};
 use super::pe::Image;
@@ -683,6 +684,9 @@ struct Cg<'p> {
     target: Target,
     /// The process built-ins' routines (`io.rs`), emitted only if used.
     io: IoRuntime,
+    /// The routines of named formats in holes (`holes.rs`), emitted only
+    /// if used.
+    fmt: FormatRuntime,
     /// (path, text) of each source file, numbered as spans number them,
     /// for error reports.
     files: Vec<(String, String)>,
@@ -790,6 +794,7 @@ pub fn build_files_for(
     let rt = Runtime::emit(&mut a, &mut img, target);
     rt.name_labels(&mut a);
     let io = IoRuntime::new(&mut a);
+    let fmt = FormatRuntime::new(&mut a);
     let listed_files = files.clone();
     let mut cg = Cg {
         cycle_state: HashMap::new(),
@@ -798,6 +803,7 @@ pub fn build_files_for(
         rt,
         target,
         io,
+        fmt,
         files,
         funcs: Vec::new(),
         globals: HashMap::new(),
@@ -916,6 +922,12 @@ pub fn build_files_for(
         }
     }
     cg.io.emit(&mut cg.a, &mut cg.img, &cg.rt, target);
+    if cg.fmt.used() {
+        cg.section = cg.tracer.section("runtime routines (named formats)".into());
+        cg.tag(What::Inserted(Ins::Runtime), Span::default());
+        cg.fmt.name_labels(&mut cg.a);
+        cg.fmt.emit(&mut cg.a);
+    }
     let lane_stack = init_stack.max(entry_stack) + 0x30;
     let stack = (lane_stack + STACK_BYTES + OS_STACK_BYTES).div_ceil(0x1_0000) * 0x1_0000;
     cg.section = cg.tracer.section("entry point".into());

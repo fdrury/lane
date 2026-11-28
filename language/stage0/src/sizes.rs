@@ -49,6 +49,9 @@ struct Val {
     /// For a whole number: the length of its longest decimal form, from
     /// its value (a constant) or its declared range (LN-253).
     digits: Option<usize>,
+    /// For a whole number: the largest size it can have, from its value or
+    /// declared range (for a format's conversion, LN-484).
+    bound: Option<i128>,
 }
 
 /// The longest decimal form of a whole number with no range known: a
@@ -264,6 +267,17 @@ impl Pass {
         }
     }
 
+    /// The largest size a whole number of this range can have.
+    fn range_bound(&self, range: &Option<RangeSpec>) -> Option<i128> {
+        match range {
+            Some(RangeSpec::Bounds { low, high, .. }) => {
+                let (lo, hi) = (self.int_of(low)?, self.int_of(high)?);
+                Some(lo.checked_abs()?.max(hi.checked_abs()?))
+            }
+            _ => None,
+        }
+    }
+
     /// The longest text a literal with holes gives (LN-253): its
     /// characters, and each hole's longest form. `None` if a hole is text
     /// whose length is known only when the program runs.
@@ -273,9 +287,37 @@ impl Pass {
             total += match p {
                 HolePart::Text(t) => t.len(),
                 HolePart::Value(h) => self.hole_len(h)?,
+                HolePart::Formatted(h, f) => self.formatted_len(h, f)?,
             };
         }
         Some(total)
+    }
+
+    /// The longest form of a hole shown with a bakery format (LN-484):
+    /// `formats.rs` counts it from the plain form's length.
+    fn formatted_len(&self, h: &Expr, hf: &HoleFormat) -> Option<usize> {
+        let plain = self.hole_len(h)?;
+        let bound = match &h.kind {
+            ExprKind::Name(n) => self.lookup(&n.norm).and_then(|v| v.bound),
+            _ => None,
+        };
+        let Some(f) = &hf.format else {
+            // No such format: an error the resolver reported (L0340).
+            return Some(plain);
+        };
+        let norm = match &h.kind {
+            ExprKind::Name(n) => &n.norm,
+            ExprKind::Field { field, .. } => &field.norm,
+            _ => return Some(plain),
+        };
+        let unit = names::unit(norm).unwrap_or("");
+        Some(if unit.ends_with("_i") || unit.ends_with("_ni") {
+            crate::formats::whole_len(f, plain, bound, hf.convert)
+        } else if unit.ends_with("_f") || unit.ends_with("_nf") {
+            crate::formats::float_len(f)
+        } else {
+            crate::formats::text_len(f, plain)
+        })
     }
 
     /// The longest form of one hole's value: a whole number's from its
@@ -291,6 +333,12 @@ impl Pass {
                         .collect::<Option<Vec<usize>>>()
                         .and_then(|ds| ds.into_iter().max())
                 });
+                let bound = self.field_ranges.get(&field.norm).and_then(|rs| {
+                    rs.iter()
+                        .map(|r| self.range_bound(r))
+                        .collect::<Option<Vec<i128>>>()
+                        .and_then(|bs| bs.into_iter().max())
+                });
                 let shape = self
                     .fields
                     .get(&field.norm)
@@ -302,6 +350,7 @@ impl Pass {
                         shape,
                         int: None,
                         digits,
+                        bound,
                     }),
                 )
             }
@@ -402,12 +451,14 @@ impl Pass {
                 )
             };
             let digits = self.range_digits(&prm.range);
+            let bound = self.range_bound(&prm.range);
             scope.insert(
                 prm.name.norm.clone(),
                 Val {
                     shape,
                     int: None,
                     digits,
+                    bound,
                 },
             );
         }
@@ -424,6 +475,9 @@ impl Pass {
             shape: self.declared(&d.dims),
             int,
             digits: int.map(decimal_len).or_else(|| self.range_digits(&d.range)),
+            bound: int
+                .and_then(i128::checked_abs)
+                .or_else(|| self.range_bound(&d.range)),
         }
     }
 
@@ -701,9 +755,11 @@ impl Pass {
                                 Shape::Unsized(w, n) if n > 1 => Shape::Unsized(w, n - 1),
                                 _ => Shape::Scalar,
                             };
-                            let digits = match &fe.array.kind {
-                                ExprKind::Name(n) => self.lookup(&n.norm).and_then(|v| v.digits),
-                                _ => None,
+                            let (digits, bound) = match &fe.array.kind {
+                                ExprKind::Name(n) => self
+                                    .lookup(&n.norm)
+                                    .map_or((None, None), |v| (v.digits, v.bound)),
+                                _ => (None, None),
                             };
                             self.scopes.last_mut().expect("scope").insert(
                                 fe.item.norm.clone(),
@@ -711,6 +767,7 @@ impl Pass {
                                     shape: item,
                                     int: None,
                                     digits,
+                                    bound,
                                 },
                             );
                         }

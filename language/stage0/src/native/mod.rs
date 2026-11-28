@@ -17,6 +17,7 @@ pub mod codegen;
 mod differential;
 pub mod disasm;
 pub mod elf;
+pub mod format_runtime;
 pub mod io_runtime;
 pub mod linux;
 pub mod listing;

@@ -434,15 +434,20 @@ pub struct Token {
 pub enum LexPart {
     Text(String),
     Hole(Vec<(String, Span)>),
+    /// `{name:money}` (LN-484): the hole's path and the format's name.
+    Formatted(Vec<(String, Span)>, (String, Span)),
 }
 
 /// Is `text` a hole's content: one name, or a field path (`car.speed__count_i`)?
 fn hole_segments(text: &str) -> bool {
-    text.split('.').all(|seg| {
-        let mut chars = seg.chars();
-        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
+    text.split('.').all(format_name)
+}
+
+/// Is `text` one word: a letter, then letters, digits, and `_`?
+fn format_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 struct Cursor<'a> {
@@ -898,14 +903,21 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         continue;
                     }
                     c.bump();
-                    if !hole_segments(inner) {
+                    // `{name:money}` names a bakery format (LN-484).
+                    let (path, format) = match inner.split_once(':') {
+                        Some((p, f)) => (p, Some(f)),
+                        None => (inner, None),
+                    };
+                    if !hole_segments(path) || format.is_some_and(|f| !format_name(f)) {
                         let message = if inner.is_empty() {
                             "an empty hole `{}`".to_string()
+                        } else if format.is_some() && hole_segments(path) {
+                            format!("`{{{inner}}}` names no format after its `:`")
                         } else {
                             format!("`{{{inner}}}` is not a name or a field path")
                         };
                         diags.push(Diagnostic::error("L0115", span, message).with_help(
-                            "a hole holds one name or field path, `{distance__kilometres_i}` or `{car.speed__count_i}`, and no expression: compute the value into a constant first. A brace is written twice, `{{`",
+                            "a hole holds one name or field path, `{distance__kilometres_i}` or `{car.speed__count_i}`, and no expression: compute the value into a constant first. A format from the bakery follows a colon with no spaces, `{total__dollars_f:money}`. A brace is written twice, `{{`",
                         ));
                         continue;
                     }
@@ -913,7 +925,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                         parts.push(LexPart::Text(std::mem::take(&mut value)));
                     }
                     let mut col = open_col + 1;
-                    let segments = inner
+                    let segments = path
                         .split('.')
                         .map(|seg| {
                             let len = seg.len() as u32;
@@ -922,7 +934,14 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                             s
                         })
                         .collect();
-                    parts.push(LexPart::Hole(segments));
+                    match format {
+                        Some(f) => {
+                            let len = f.len() as u32;
+                            let name = (f.to_string(), at(open_line, col, col + len));
+                            parts.push(LexPart::Formatted(segments, name));
+                        }
+                        None => parts.push(LexPart::Hole(segments)),
+                    }
                     continue;
                 }
                 if b == b'\\' {

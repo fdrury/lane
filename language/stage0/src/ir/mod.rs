@@ -478,6 +478,9 @@ pub struct Program {
     pub conversions: Vec<Conversion>,
     pub ranges: Vec<RangeSpec>,
     pub holes: Vec<HoleSpec>,
+    /// Each text literal with holes' formats (LN-484), one per hole, by
+    /// the literal's position in `holes`: `None` for a hole with none.
+    pub hole_plans: Vec<Vec<Option<crate::formats::Plan>>>,
     pub globals: u32,
     /// Each module-level value.
     pub global_names: Vec<SlotInfo>,

@@ -123,6 +123,7 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             conversions: Vec::new(),
             ranges: Vec::new(),
             holes: Vec::new(),
+            hole_plans: Vec::new(),
             globals: 0,
             global_names: Vec::new(),
             cycles: Vec::new(),
@@ -1791,16 +1792,29 @@ impl Compiler<'_> {
     /// `Op::Holes` formats them, padded to `cap` if given.
     fn holes(&mut self, parts: &[HolePart], cap: Option<usize>, span: Span) {
         let mut texts = Vec::new();
+        let mut plans = Vec::new();
         for p in parts {
             match p {
                 HolePart::Text(t) => texts.push(Some(t.clone())),
                 HolePart::Value(v) => {
                     self.expr(v);
                     texts.push(None);
+                    plans.push(None);
+                }
+                // A format (LN-484): found and checked before lowering.
+                HolePart::Formatted(v, hf) => {
+                    self.expr(v);
+                    texts.push(None);
+                    plans.push(
+                        hf.format
+                            .as_ref()
+                            .map(|f| crate::formats::Plan::new(f, hf.convert)),
+                    );
                 }
             }
         }
         self.ir.holes.push((texts, cap));
+        self.ir.hole_plans.push(plans);
         let id = (self.ir.holes.len() - 1) as u32;
         self.emit(Op::Holes(id), span);
     }

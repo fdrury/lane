@@ -123,32 +123,49 @@ const ROUNDINGS: &[(&str, Rounding)] = &[
 pub enum Align {
     Left,
     Right,
-    Zeros,
 }
 
-const ALIGNS: &[(&str, Align)] = &[
-    ("left", Align::Left),
-    ("right", Align::Right),
-    ("zeros", Align::Zeros),
-];
+const ALIGNS: &[(&str, Align)] = &[("left", Align::Left), ("right", Align::Right)];
+
+/// Which numbers show a sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    /// Only negative numbers: `-42`, `42`.
+    Negative,
+    /// Every number: `-42`, `+42`, `+0`.
+    Always,
+}
+
+const SIGNS: &[(&str, Sign)] = &[("negative", Sign::Negative), ("always", Sign::Always)];
 
 /// A named format (LN-236, LN-237), used in a hole as `{x:money}`
-/// (LN-484). It applies only to its own project's packages (LN-526).
-/// Stage 0 reads and checks formats; holes that name one are not built
-/// yet (LN-660), so nothing reads them.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
+/// (LN-484). It applies only to its own project's packages (LN-526):
+/// `formats.rs` finds it for each hole, checks it against the value's
+/// kind, and shows the value. Every key has a default, written beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Format {
     pub name: Written<String>,
+    /// Convert to this unit before showing (R25); none by default.
     pub unit: Option<Written<String>>,
-    pub base: u32,
-    pub places: u32,
+    /// 2, 8, 10, or 16; `None` (not written) is 10.
+    pub base: Option<u32>,
+    /// Digits after the point; `None` shows a float's exact value and a
+    /// whole number with no point.
+    pub places: Option<u32>,
+    /// How the shown value rounds when `places` cuts digits; required
+    /// then, never implied.
     pub rounding: Option<Rounding>,
+    /// R105's `_` groups; false by default.
     pub grouped: bool,
-    pub signed: bool,
+    /// `negative` by default.
+    pub sign: Sign,
+    /// The least characters shown, padded with spaces; none by default.
     pub width: Option<u32>,
+    /// Where the value sits in its `width`: right for a number, left for
+    /// a character or text, by default.
     pub align: Option<Align>,
-    pub labelled: bool,
+    /// The least digits before the point, filled with zeros; 1 by default.
+    pub digits: u32,
 }
 
 /// `target server { system: "linux-x86-64", memory__mebibytes: 1024, }`:
@@ -666,15 +683,15 @@ const KINDS: &[Kind] = &[
         naming: Naming::Name,
         many: true,
         keys: &[
-            key("unit", Want::Name),
             key("base", Want::Number(2, 16)),
             key("places", Want::Number(0, 18)),
             key("rounding", Want::Name),
             key("grouped", Want::Flag),
-            key("signed", Want::Flag),
             key("width", Want::Number(1, 1000)),
             key("align", Want::Name),
-            key("labelled", Want::Flag),
+            key("sign", Want::Name),
+            key("digits", Want::Number(1, 64)),
+            key("unit", Want::Name),
         ],
     },
     Kind {
@@ -1162,13 +1179,14 @@ impl Checker {
     }
 
     /// A format's options, and whether they suit each other (LN-236).
+    /// Whether they suit a value is checked at each hole (`formats.rs`).
     fn format(&mut self, name: Written<String>, v: &Values) {
-        let mut word = |key: &str, options: &[(&str, ())]| -> Option<String> {
+        let mut word = |key: &str, options: &[&str]| -> Option<String> {
             let w = v.text(key)?;
-            if options.iter().any(|(o, _)| *o == w.value) {
+            if options.contains(&w.value.as_str()) {
                 return Some(w.value);
             }
-            let all: Vec<String> = options.iter().map(|(o, _)| format!("`{o}`")).collect();
+            let all: Vec<String> = options.iter().map(|o| format!("`{o}`")).collect();
             self.value(
                 w.span,
                 format!("`{}` is not a `{key}` a format can take", w.value),
@@ -1176,32 +1194,48 @@ impl Checker {
             );
             None
         };
-        let roundings: Vec<(&str, ())> = ROUNDINGS.iter().map(|(n, _)| (*n, ())).collect();
-        let aligns: Vec<(&str, ())> = ALIGNS.iter().map(|(n, _)| (*n, ())).collect();
+        let roundings: Vec<&str> = ROUNDINGS.iter().map(|(n, _)| *n).collect();
+        let aligns: Vec<&str> = ALIGNS.iter().map(|(n, _)| *n).collect();
+        let signs: Vec<&str> = SIGNS.iter().map(|(n, _)| *n).collect();
         let rounding = word("rounding", &roundings)
             .and_then(|w| ROUNDINGS.iter().find(|(n, _)| *n == w).map(|(_, r)| *r));
         let align = word("align", &aligns)
             .and_then(|w| ALIGNS.iter().find(|(n, _)| *n == w).map(|(_, a)| *a));
-        let base = v.number("base").unwrap_or(10) as u32;
-        if let Some(b) = v.get("base") {
-            if ![2, 8, 10, 16].contains(&base) {
+        let sign = word("sign", &signs)
+            .and_then(|w| SIGNS.iter().find(|(n, _)| *n == w).map(|(_, s)| *s))
+            .unwrap_or(Sign::Negative);
+        let base = v.number("base").map(|b| b as u32);
+        if let (Some(b), Some(at)) = (base, v.get("base")) {
+            if ![2, 8, 10, 16].contains(&b) {
                 self.value(
-                    b.span,
-                    format!("a format's base is 2, 8, 10, or 16, not {base}"),
+                    at.span,
+                    format!("a format's base is 2, 8, 10, or 16, not {b}"),
                     "binary, octal, decimal, or hex (LN-236)",
                 );
             }
         }
-        let places = v.number("places").unwrap_or(0) as u32;
-        if places > 0 && base != 10 {
+        let places = v.number("places").map(|p| p as u32);
+        let shown_base = base.unwrap_or(10);
+        if places.is_some() && shown_base != 10 {
             let span = v.get("places").map_or(name.span, |p| p.span);
             self.value(
                 span,
                 format!(
-                    "`places` needs base 10, and `{}` is base {base}",
+                    "`places` needs base 10, and `{}` is base {shown_base}",
                     name.value
                 ),
                 "decimal places are written in decimal; a hex or binary format shows whole numbers",
+            );
+        }
+        if rounding.is_some() && places.is_none() && v.get("unit").is_none() {
+            let span = v.get("rounding").map_or(name.span, |r| r.span);
+            self.value(
+                span,
+                format!(
+                    "`{}` has nothing to round: it has no `places` and no `unit`",
+                    name.value
+                ),
+                "a format rounds only where `places` cuts digits or `unit` converts: add `places: 2`, for example, or remove `rounding`",
             );
         }
         if align.is_some() && v.number("width").is_none() {
@@ -1212,14 +1246,6 @@ impl Checker {
                 "add `width: N`, or remove `align`",
             );
         }
-        if v.get("labelled").is_some() && v.get("unit").is_none() && v.flag("labelled") {
-            let span = v.get("labelled").map_or(name.span, |a| a.span);
-            self.value(
-                span,
-                "`labelled` shows the unit's label, and this format names no `unit`".to_string(),
-                "add `unit: feet`, for example, or remove `labelled`",
-            );
-        }
         self.bakery.formats.push(Format {
             name,
             unit: v.text("unit"),
@@ -1227,10 +1253,10 @@ impl Checker {
             places,
             rounding,
             grouped: v.flag("grouped"),
-            signed: v.flag("signed"),
+            sign,
             width: v.number("width").map(|n| n as u32),
             align,
-            labelled: v.flag("labelled"),
+            digits: v.number("digits").map_or(1, |n| n as u32),
         });
     }
 }
@@ -1249,7 +1275,11 @@ fn example(kind: &str, key: &str) -> String {
         (_, "unit") => "unit: feet,",
         (_, "rounding") => "rounding: nearest_even,",
         (_, "align") => "align: left,",
-        (_, "grouped") | (_, "signed") | (_, "labelled") => "grouped: true,",
+        (_, "sign") => "sign: always,",
+        (_, "digits") => "digits: 4,",
+        (_, "width") => "width: 8,",
+        (_, "base") => "base: 16,",
+        (_, "grouped") => "grouped: true,",
         _ => "places: 2,",
     };
     format!("write `{e}`")
@@ -1314,8 +1344,9 @@ format distance {
     places: 1,
     rounding: nearest_even,
     width: 8,
-    align: zeros,
-    labelled: true,
+    align: left,
+    sign: always,
+    digits: 3,
 }
 
 target pc {
@@ -1362,10 +1393,16 @@ limits {
         assert_eq!(b.dependencies[0].directory(), "dependencies/geodesy");
         assert_eq!(b.dependencies[1].directory(), "vendor/geodesy_1_9");
         assert_eq!(b.dependencies[1].package(), "geodesy");
-        assert_eq!(b.formats[0].places, 2);
+        assert_eq!(b.formats[0].places, Some(2));
+        assert_eq!(b.formats[0].base, Some(10));
         assert!(b.formats[0].grouped);
+        assert_eq!(b.formats[0].sign, Sign::Negative);
+        assert_eq!(b.formats[0].digits, 1);
         assert_eq!(b.formats[1].rounding, Some(Rounding::NearestEven));
-        assert_eq!(b.formats[1].align, Some(Align::Zeros));
+        assert_eq!(b.formats[1].align, Some(Align::Left));
+        assert_eq!(b.formats[1].sign, Sign::Always);
+        assert_eq!(b.formats[1].digits, 3);
+        assert_eq!(b.formats[1].base, None);
         assert_eq!(b.targets[0].system, Target::WindowsX64);
         assert_eq!(b.targets[0].memory_mebibytes, 1536);
         assert_eq!(
@@ -1496,7 +1533,10 @@ limits {
         assert!(one("format a {\n    base: 16,\n    places: 2,\n}\n").contains("needs base 10"));
         assert!(one("format a {\n    rounding: up,\n}\n").contains("not a `rounding`"));
         assert!(one("format a {\n    align: left,\n}\n").contains("has none"));
-        assert!(one("format a {\n    labelled: true,\n}\n").contains("no `unit`"));
+        assert!(one("format a {\n    rounding: toward_zero,\n}\n").contains("nothing to round"));
+        assert!(one("format a {\n    align: zeros,\n    width: 4,\n}\n").contains("not a `align`"));
+        assert!(one("format a {\n    sign: plus,\n}\n").contains("not a `sign`"));
+        assert!(one("format a {\n    digits: 65,\n}\n").contains("outside 1 to 64"));
         assert!(one("project p {\n    lane: \"latest\",\n}\n").contains("not a full version"));
     }
 

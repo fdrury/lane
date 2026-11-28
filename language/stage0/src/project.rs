@@ -54,7 +54,7 @@ use crate::names;
 use crate::native::target::Target;
 use crate::span::Span;
 use crate::walk::{self, VisitMut};
-use crate::{check_parsed_with, lex_file, parse_file_with, parser, Parsed, Recipe};
+use crate::{check_parsed_in, lex_file, parse_file_with, parser, Parsed, Recipe};
 
 /// The file whose presence marks a project's root folder.
 pub const BAKERY: &str = "lane.bakery";
@@ -235,6 +235,8 @@ struct Module {
 struct Package {
     /// Its root folder: as shown in messages, and its canonical path.
     root: (PathBuf, PathBuf),
+    /// Its own bakery's formats, which its holes name (LN-526).
+    formats: Rc<Vec<bakery::Format>>,
 }
 
 struct Loader {
@@ -325,7 +327,8 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     }
     let uses = parsed.program.uses.clone();
     let (imported, resolved) = ld.resolve(&uses, &recipes, None)?;
-    let (program, mut diags) = check_parsed_with(parsed, &recipes, imported, &ld.limits);
+    let formats = ld.formats(None);
+    let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
     let root_imports: HashSet<(String, String)> = resolved
         .iter()
@@ -710,11 +713,13 @@ impl Loader {
                 }
                 Some(_) => {}
             }
+            let formats = Rc::new(their.formats.clone());
             theirs.push((k, Rc::new(their), their_file));
             self.packages.insert(
                 name.clone(),
                 Package {
                     root: (shown_dir, dir),
+                    formats,
                 },
             );
         }
@@ -1048,6 +1053,18 @@ impl Loader {
     /// `package` (or the root project), known as `module`
     /// (`geodesy::distance` for a dependency's), imported at `at`. `None`
     /// if it can't be used.
+    /// The formats the holes of a file of `package` name (the root
+    /// project's for `None`): its own bakery's (LN-526).
+    fn formats(&self, package: Option<&str>) -> Rc<Vec<bakery::Format>> {
+        match package {
+            Some(p) => self.packages[p].formats.clone(),
+            None => self
+                .bakery
+                .as_ref()
+                .map_or_else(|| Rc::new(Vec::new()), |(b, _)| Rc::new(b.formats.clone())),
+        }
+    }
+
     fn module(
         &mut self,
         package: Option<&str>,
@@ -1152,7 +1169,8 @@ impl Loader {
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
         parsed.program.public = Some(public_names.clone());
-        let (program, diags) = check_parsed_with(parsed, &recipes, imported, &self.limits);
+        let formats = self.formats(package);
+        let (program, diags) = check_parsed_in(parsed, &recipes, imported, &self.limits, &formats);
         self.diags.extend(diags);
         self.diags.extend(unused(&program, &resolved));
         self.stack.pop();

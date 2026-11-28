@@ -9,12 +9,15 @@
 //! compiling), filled with spaces first, so it is padded as text is.
 
 use super::*;
+use crate::formats::{Plan, Shown};
+use crate::native::format_runtime::RAW;
 
-/// A part of a text with holes: written text, or the instruction that
-/// gives a hole's value.
+//// A part of a text with holes: written text, or the instruction that
+/// gives a hole's value, with the hole's bakery format if it names one.
 pub(super) enum HolePart {
     Text(String),
     Value(X),
+    Formatted(X, Plan),
 }
 
 impl<'p> Cg<'p> {
@@ -24,14 +27,113 @@ impl<'p> Cg<'p> {
             unreachable!("text with holes")
         };
         let mut values = self.argv(x).into_iter();
+        let mut plans = self.ir.hole_plans[*id as usize].iter();
         self.ir.holes[*id as usize]
             .0
             .iter()
             .map(|p| match p {
                 Some(t) => HolePart::Text(t.clone()),
-                None => HolePart::Value(values.next().expect("a hole")),
+                None => {
+                    let value = values.next().expect("a hole");
+                    match plans.next() {
+                        Some(Some(plan)) => HolePart::Formatted(value, plan.clone()),
+                        _ => HolePart::Value(value),
+                    }
+                }
             })
             .collect()
+    }
+
+    /// A hole shown with a bakery format (LN-484), `formats::show`: its
+    /// raw text (from `fmt_i64`, `fmt_radix`, `fmt_ratio`, `fmt_f64`, or
+    /// the text itself), then `fmt_apply` into the destination that
+    /// `dest` loads into r9. Leaves rax one past the last character.
+    fn hole_formatted(&mut self, h: X, plan: &Plan, dest: impl Fn(&mut Self)) -> CR<()> {
+        let (raw, _) = self.fmt.buffers(&mut self.img);
+        let (start, end) = (self.temp(), self.temp());
+        let kind = if self.hole_is_text(h)? {
+            let (p, n) = self.hole_text(h)?;
+            self.a.load(W64, Rcx, p.mem(0));
+            self.a.load(W64, Rdx, n.mem(0));
+            self.a.call(self.rt.text_size);
+            self.a.load(W64, Rcx, p.mem(0));
+            self.a.store(W64, start.mem(0), Rcx);
+            self.a.alu_rr(Alu::Add, W64, Rcx, Rax);
+            self.a.store(W64, end.mem(0), Rcx);
+            Shown::Text
+        } else {
+            let v = self.expr(h)?;
+            match v.sc {
+                Sc::Char => {
+                    self.a.store8(Mem::Symbol(raw, 0), Rax);
+                    self.a.lea(Rcx, Mem::Symbol(raw, 0));
+                    self.a.store(W64, start.mem(0), Rcx);
+                    self.a.lea(Rcx, Mem::Symbol(raw, 1));
+                    self.a.store(W64, end.mem(0), Rcx);
+                    Shown::Text
+                }
+                Sc::Int => {
+                    match plan.convert {
+                        Some((num, add, den)) => {
+                            let places = i64::from(plan.places.unwrap_or(0));
+                            let record: Vec<u8> = [num, add, den, places]
+                                .iter()
+                                .flat_map(|n| n.to_le_bytes())
+                                .collect();
+                            let record = self.string(&record);
+                            self.a.mov_rr(W64, Rcx, Rax);
+                            self.a.lea(Rdx, Mem::Symbol(record, 0));
+                            self.a.lea(R8, Mem::Symbol(raw, 0));
+                            self.a.call(self.fmt.ratio);
+                            self.a.store(W64, end.mem(0), Rax);
+                            self.a.lea(Rcx, Mem::Symbol(raw, 0));
+                            self.a.store(W64, start.mem(0), Rcx);
+                        }
+                        None => {
+                            self.a.mov_rr(W64, Rcx, Rax);
+                            self.a.lea(Rdx, Mem::Symbol(raw, RAW));
+                            if plan.base == 10 {
+                                self.a.call(self.rt.fmt_i64);
+                            } else {
+                                self.imm(R8, i64::from(plan.base));
+                                self.a.call(self.fmt.radix);
+                            }
+                            self.a.store(W64, start.mem(0), Rax);
+                            self.a.lea(Rcx, Mem::Symbol(raw, RAW));
+                            self.a.store(W64, end.mem(0), Rcx);
+                        }
+                    }
+                    Shown::Whole
+                }
+                // Its exact decimal (`floats::show`), every digit.
+                Sc::Float => {
+                    let text = self.rt.float_text;
+                    self.a.mov_rr(W64, Rcx, Rax);
+                    self.a.lea(Rdx, Mem::Symbol(text, 0));
+                    self.a.call(self.rt.fmt_f64);
+                    self.a.store(W64, end.mem(0), Rax);
+                    self.a.lea(Rcx, Mem::Symbol(text, 0));
+                    self.a.store(W64, start.mem(0), Rcx);
+                    Shown::Float
+                }
+                other => {
+                    return Err(unsupported(
+                        self.sp(h),
+                        format!(
+                            "a format shows a whole number, a float, a character, or text, not {}",
+                            other.describe()
+                        ),
+                    ))
+                }
+            }
+        };
+        let spec = self.string(&plan.spec(kind).bytes());
+        dest(self);
+        self.a.load(W64, Rcx, start.mem(0));
+        self.a.load(W64, Rdx, end.mem(0));
+        self.a.lea(R8, Mem::Symbol(spec, 0));
+        self.a.call(self.fmt.apply);
+        Ok(())
     }
 
     /// `write_output(...)` or `write_error(...)` of a literal with holes:
@@ -43,6 +145,15 @@ impl<'p> Cg<'p> {
                     let sym = self.string(t.as_bytes());
                     self.a.lea(Rcx, Mem::Symbol(sym, 0));
                     self.imm(Rdx, t.len() as i64);
+                    self.holes_out(error);
+                }
+                // Laid out in the format runtime's buffer, then written.
+                HolePart::Formatted(h, plan) => {
+                    let (_, out) = self.fmt.buffers(&mut self.img);
+                    self.hole_formatted(h, &plan, |cg| cg.a.lea(R9, Mem::Symbol(out, 0)))?;
+                    self.a.lea(Rcx, Mem::Symbol(out, 0));
+                    self.a.mov_rr(W64, Rdx, Rax);
+                    self.a.alu_rr(Alu::Sub, W64, Rdx, Rcx);
                     self.holes_out(error);
                 }
                 HolePart::Value(h) if self.hole_is_text(h)? => {
@@ -199,6 +310,13 @@ impl<'p> Cg<'p> {
                     let sym = self.string(t.as_bytes());
                     self.a.lea(Rsi, Mem::Symbol(sym, 0));
                     self.imm(Rcx, t.len() as i64);
+                }
+                // Laid out in place: the literal's length counts the
+                // format's longest text (`formats::whole_len` and kin).
+                HolePart::Formatted(h, plan) => {
+                    self.hole_formatted(h, &plan, |cg| cg.a.load(W64, R9, cursor.mem(0)))?;
+                    self.a.store(W64, cursor.mem(0), Rax);
+                    continue;
                 }
                 HolePart::Value(h) if self.hole_is_text(h)? => {
                     let (p, n) = self.hole_text(h)?;

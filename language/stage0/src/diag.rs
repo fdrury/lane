@@ -2436,24 +2436,100 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0860",
         "No plain form for a hole",
-        "A hole shows its value with no format words only for the kinds whose plain form \
-      can't mislead (LN-253): a whole number (`_i`) in decimal, with `-` only if it is \
-      negative and no grouping; a character as it is; and text as it is, without its \
-      padding (R21). Every other kind needs a format, which says how to show it, and \
-      formats will be declared in the bakery (LN-237), which is not built yet:\n\
-      - a byte is raw data, neither a number nor a character;\n\
-      - a `_q` or `_r` number needs its places and rounding (a float, `_f`, shows its \
-      exact value in decimal, `0.5`, `3.0`, \
+        "A hole with no format shows its value only for the kinds whose plain form can't \
+      mislead (LN-253): a whole number (`_i`) in decimal, with `-` only if it is negative \
+      and no grouping; a float (`_f`) as its exact value in decimal (`0.5`, `3.0`, \
       `0.1000000000000000055511151231257827021181583404541015625`, since nothing is \
-      rounded);\n\
+      rounded); a character as it is; and text as it is, without its padding (R21). \
+      Every other kind has no plain form:\n\
+      - a byte is raw data, neither a number nor a character;\n\
+      - a `_q` or `_r` number needs its places and rounding;\n\
       - a bit pattern needs its base (hex, binary, or octal);\n\
-      - a flag, a choice, and a record have no default form yet;\n\
+      - a flag, a choice, and a record have no default form;\n\
       - an array or a collection is written item by item, and an outcome is read only \
       with `on`.\n\
       A nullable value is shown only where it is known present (R82, L0815).\n\
-      Until formats exist, write what the value means with literals: \
-      a branch per member in `start context_shown on heading__heading { ... } end \
-      context_shown`, writing `write_output(\"north\\n\");` in `NORTH__HEADING`'s.",
+      A bakery format (`{x:money}`, L0340) shows whole numbers, floats, characters, and \
+      text so far; the other kinds wait (LN-962). Until then, write what the value means \
+      with literals: a branch per member in `start context_shown on heading__heading { \
+      ... } end context_shown`, writing `write_output(\"north\\n\");` in \
+      `NORTH__HEADING`'s.",
+    ),
+    (
+        "L0340",
+        "No such format",
+        "A hole may name a format after a colon, `{total__cents_i:money}` (LN-484). The \
+      format is declared in the bakery of the file's own project, `lane.bakery`, as a block \
+      of keys, one per line (LN-237, LN-520): `format money {` on a line, then \
+      `unit: dollars,`, `places: 2,`, and `grouped: true,` on lines of their own, then \
+      `}`. A project's formats apply only to its own files; a dependency's holes use its own \
+      bakery's formats, and an importer can't use them (LN-526). The keys are a closed \
+      set, each with its default (an unknown key is L0883, a wrong value L0884):\n\
+      - `base`: 2, 8, 10, or 16 (default 10); hex digits are lower case, and a negative \
+      number keeps its `-` (`-ff`).\n\
+      - `places`: digits after the point, 0 to 18, base 10 only (default: a float shows \
+      every digit of its exact value, and a whole number none).\n\
+      - `rounding`: `toward_negative`, `toward_positive`, `toward_zero`, \
+      `away_from_zero`, or `nearest_even` (R25; no default): required wherever `places` \
+      cuts digits (L0342), and an error where nothing can round.\n\
+      - `grouped`: `true` puts R105's `_` between groups (default `false`): a decimal \
+      number of five or more digits by threes from the right and its places by threes \
+      from the point, hex and binary by fours, octal by threes, so the text reads back \
+      as a Lane literal.\n\
+      - `width`: the least characters shown, 1 to 1000, padded with spaces (default: as \
+      wide as needed; nothing is ever cut).\n\
+      - `align`: `left` or `right` in the width (default: right for a number, left for \
+      a character or text); it needs a `width`.\n\
+      - `sign`: `negative` (only negative numbers show `-`, the default) or `always` \
+      (`+` before zero and positive numbers). A value that rounds to zero shows no `-`.\n\
+      - `digits`: the least digits before the point, 1 to 64, filled with zeros after \
+      the sign (default 1): `digits: 8` with `base: 16` shows 255 as `000000ff`.\n\
+      - `unit`: show a whole number converted to this unit, exactly or by the \
+      format's `rounding` (default: the value's own unit; L0343).\n\
+      Every engine shows the same text: the digits are worked out exactly in decimal \
+      and rounded by the named method, with no platform `printf`.\n\
+      Fix: declare the format in the project's bakery, or correct the name (the message \
+      names the nearest).",
+    ),
+    (
+        "L0341",
+        "A format doesn't suit the value",
+        "A format applies to the kinds it can show (LN-484), checked at each hole: a whole \
+      number (`_i`) takes every key, but `places` and `rounding` only with a `unit` that \
+      converts it (a whole number has no digits after the point of its own); a float \
+      (`_f`) takes every key but `base` other than 10; a character or text takes only \
+      `width` and `align`. Other kinds (a flag, a choice, a bit pattern, a byte, a `_q` or \
+      `_r` number, a record, an array) have no format yet (LN-962).\n\
+      Fix: name a format that suits the value (a project can declare one per use, \
+      `format column { width: 8, }` for text beside `format money { ... }` for numbers), \
+      or remove the key from the format.",
+    ),
+    (
+        "L0342",
+        "A format cuts digits with no rounding",
+        "Rounding is written where it happens (R25, R104): a format whose `places` cut a \
+      float's digits, or whose `unit` converts a whole number where the result can need \
+      more digits than its `places` (feet from metres, or dollars from cents with \
+      `places: 1`), names its rounding: `rounding: nearest_even,` (or `toward_negative`, \
+      `toward_positive`, `toward_zero`, `away_from_zero`). -2.5 becomes -3, -2, -2, -3, and \
+      -2 by those five; 2.675 shows as 2.67 to nearest even, since the float is \
+      2.67499999999999982236431605997495353221893310546875. A conversion that is always \
+      exact at its places (dollars from cents with `places: 2`) needs none. C's `%.2f`, \
+      Python's `.2f`, and Rust's `{:.2}` round to nearest with ties to even without \
+      saying so; Java's `DecimalFormat` names its `RoundingMode`, as Lane does.\n\
+      Fix: add a `rounding` key to the format.",
+    ),
+    (
+        "L0343",
+        "A format's unit doesn't fit the value",
+        "A format with `unit: feet` shows a whole number converted to feet, by the exact \
+      factor the recipes give (R25, `lane units`), so the unit is declared in a recipe and \
+      is of the value's own dimension: `{distance__metres_i:feet}` converts, \
+      `{mass__kilograms_i:feet}` is this error. A reading converts only to a reading, a \
+      difference to a difference (R101). A float doesn't convert between units yet (L0882, \
+      LN-963), and a conversion whose factor doesn't fit 64-bit arithmetic is refused.\n\
+      Fix: declare the unit, name a format of the value's dimension, or show a float in \
+      its own unit.",
     ),
     (
         "L0880",

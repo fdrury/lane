@@ -26,6 +26,7 @@ mod dims;
 mod fetch;
 mod floats;
 mod flow;
+mod formats;
 #[cfg(test)]
 mod fuzz;
 mod help;
@@ -69,6 +70,8 @@ mod tests_dims;
 mod tests_findings_2016;
 #[cfg(test)]
 mod tests_floats;
+#[cfg(test)]
+mod tests_formats;
 #[cfg(test)]
 mod tests_holes;
 #[cfg(test)]
@@ -217,11 +220,27 @@ pub fn lex_file(
 /// program read this way has no project, so a `use` line is an error
 /// (`project::load` reads programs that import).
 pub fn front_end_with(source: &str, recipes: &[Recipe]) -> (ast::Program, Vec<Diagnostic>) {
+    front_end_formats(source, recipes, &[])
+}
+
+/// `front_end_with`, with a bakery's formats (for tests of holes that name
+/// one, LN-484).
+pub fn front_end_formats(
+    source: &str,
+    recipes: &[Recipe],
+    formats: &[bakery::Format],
+) -> (ast::Program, Vec<Diagnostic>) {
     let mut parsed = parse_file(source, 0);
     for u in &parsed.program.uses {
         parsed.diags.push(project::no_root(u.span));
     }
-    check_parsed(parsed, recipes, Vec::new())
+    check_parsed_in(
+        parsed,
+        recipes,
+        Vec::new(),
+        &limits::Limits::default(),
+        formats,
+    )
 }
 
 /// Check a parsed file with its recipes and the items it imports (already
@@ -241,6 +260,18 @@ pub fn check_parsed_with(
     recipes: &[Recipe],
     imported: Vec<ast::Imported>,
     limits: &limits::Limits,
+) -> (ast::Program, Vec<Diagnostic>) {
+    check_parsed_in(parsed, recipes, imported, limits, &[])
+}
+
+/// `check_parsed_with`, with the formats of the bakery of the file's own
+/// project, which its holes name (LN-484, LN-526).
+pub fn check_parsed_in(
+    parsed: Parsed,
+    recipes: &[Recipe],
+    imported: Vec<ast::Imported>,
+    limits: &limits::Limits,
+    formats: &[bakery::Format],
 ) -> (ast::Program, Vec<Diagnostic>) {
     let Parsed {
         program: mut parsed_program,
@@ -289,6 +320,8 @@ pub fn check_parsed_with(
     // R56: named dimensions are checked, and every named index becomes
     // the positional form the rest of the compiler reads.
     diags.extend(dims::resolve(&mut program));
+    // LN-484: each hole's format, from the project's own bakery (LN-526).
+    diags.extend(formats::resolve(&mut program, formats));
     // R109: a constant without a written size takes its value's.
     diags.extend(sizes::infer(&mut program));
     // R108: numbers in expressions are named constants.

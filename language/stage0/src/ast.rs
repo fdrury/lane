@@ -435,22 +435,45 @@ pub enum HolePart {
     Text(String),
     /// `{name}` or `{record.field}`: a `Name`, or a `Field` path over one.
     Value(Expr),
+    /// `{name:money}` (LN-484): a value shown with a bakery format.
+    Formatted(Expr, Box<HoleFormat>),
+}
+
+/// The format a hole names (LN-484), found in the bakery of the file's
+/// own project (LN-526, `formats::resolve`).
+#[derive(Debug, Clone)]
+pub struct HoleFormat {
+    /// The format's name, as written after the colon.
+    pub name: Name,
+    /// The bakery's format, once found.
+    pub format: Option<crate::bakery::Format>,
+    /// A whole number's conversion to the format's `unit` (`units.rs`):
+    /// `(value * num + add) / den`.
+    pub convert: Option<(i64, i64, i64)>,
 }
 
 impl HolePart {
     /// The holes of a literal's parts, in order.
     pub fn values(parts: &[HolePart]) -> impl Iterator<Item = &Expr> {
         parts.iter().filter_map(|p| match p {
-            HolePart::Value(e) => Some(e),
+            HolePart::Value(e) | HolePart::Formatted(e, _) => Some(e),
             HolePart::Text(_) => None,
         })
     }
 
     pub fn values_mut(parts: &mut [HolePart]) -> impl Iterator<Item = &mut Expr> {
         parts.iter_mut().filter_map(|p| match p {
-            HolePart::Value(e) => Some(e),
+            HolePart::Value(e) | HolePart::Formatted(e, _) => Some(e),
             HolePart::Text(_) => None,
         })
+    }
+
+    /// The format a hole names, if any (`None` for text too).
+    pub fn format(&self) -> Option<&HoleFormat> {
+        match self {
+            HolePart::Formatted(_, f) => Some(f),
+            _ => None,
+        }
     }
 }
 

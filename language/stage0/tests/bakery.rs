@@ -199,6 +199,63 @@ fn dependencies_are_fetched_hashed_and_imported() {
     );
 }
 
+/// A dependency that shows a number with its own bakery's `wide` format.
+const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 to 1000);\n";
+const SHOWN_BODY: &str = "procedure show(x__count_i range 0 to 1000) {
+    write_output(\"[{x__count_i:wide}]\\n\");
+    return;
+}
+";
+
+#[test]
+fn formats_belong_to_their_project() {
+    // LN-526: each package's holes use its own bakery's formats, even
+    // where the importer declares a format of the same name.
+    let f = Folder::new("formats", &[]);
+    f.write(
+        "shown_source/lane.bakery",
+        "project shown {\n    version: \"1.0.0\",\n}\n\nformat wide {\n    width: 6,\n}\n\nformat only_theirs {\n    width: 2,\n}\n",
+    );
+    f.write("shown_source/shown.liner", SHOWN_SPEC);
+    f.write("shown_source/shown.lane", SHOWN_BODY);
+    f.write(
+        "app/lane.bakery",
+        "project app {\n    version: \"0.1.0\",\n}\n\ndependency shown {\n    version: \"1.0.0\",\n    url: \"file:../shown_source\",\n}\n\nformat wide {\n    width: 4,\n    align: left,\n}\n\nprogram main {\n    start: main,\n}\n",
+    );
+    f.write(
+        "app/main.lane",
+        "use lib shown.shown { show };\n\nconstant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    show(LEG__COUNT_I);\n    write_output(\"[{LEG__COUNT_I:wide}]\\n\");\n    return;\n}\n",
+    );
+    let (out, err, code) = f.lane("app", &["fetch"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (out, err, code) = f.lane("app", &["run", "main.lane"]);
+    assert_eq!((out.as_str(), code), ("[    21]\n[21  ]\n", 0), "{err}");
+    let name = if cfg!(windows) {
+        "main_native.exe"
+    } else {
+        "main_native"
+    };
+    let (out, err, code) = f.lane("app", &["build", "main.lane", "-o", name]);
+    assert_eq!(code, 0, "{out}{err}");
+    let exe = f.0.join("app").join(name);
+    let native = Command::new(&exe).output().expect("run the build");
+    assert_eq!(
+        String::from_utf8(native.stdout).unwrap(),
+        "[    21]\n[21  ]\n"
+    );
+    // The importer can't name the dependency's formats.
+    f.write(
+        "app/other.lane",
+        "constant LEG__COUNT_I := 21;\n\nprocedure main(void) {\n    write_output(\"[{LEG__COUNT_I:only_theirs}]\\n\");\n    return;\n}\n",
+    );
+    let (_, err, code) = f.lane("app", &["check", "other.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0340]") && err.contains("no format `only_theirs`"),
+        "{err}"
+    );
+}
+
 #[test]
 fn fetching_over_the_network_is_deferred() {
     let f = Folder::new(

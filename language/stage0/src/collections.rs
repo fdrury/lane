@@ -154,12 +154,28 @@ pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
 /// and text without its padding (R21). With `cap` (used as a value) the
 /// result is text of that many characters, padded with spaces; without
 /// (written by `write_output`) it is exactly as long as it is.
-pub fn holes_text(texts: &[Option<&str>], values: Vec<Value>, cap: Option<usize>) -> Value {
+pub fn holes_text(
+    texts: &[Option<&str>],
+    values: Vec<Value>,
+    cap: Option<usize>,
+    plans: &[Option<crate::formats::Plan>],
+) -> Value {
     let mut out: Vec<u8> = Vec::new();
     let mut values = values.into_iter();
+    let mut plans = plans.iter();
     for t in texts {
+        let plan = match t {
+            Some(_) => None,
+            None => plans.next().and_then(|p| p.as_ref()),
+        };
         match t {
             Some(t) => out.extend_from_slice(t.as_bytes()),
+            // A bakery format (LN-484).
+            None if plan.is_some() => {
+                if let (Some(v), Some(p)) = (values.next(), plan) {
+                    out.extend_from_slice(&crate::formats::show(&v, p));
+                }
+            }
             None => match values.next() {
                 Some(Value::Int(n)) => out.extend_from_slice(n.to_string().as_bytes()),
                 // Its exact value (`floats::show`).

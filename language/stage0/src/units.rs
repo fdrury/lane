@@ -330,6 +330,9 @@ pub struct Report {
     pub units: Vec<(String, String, Option<String>, Option<String>)>,
     pub conversions: Vec<Conversion>,
     pub implicit: Vec<Implicit>,
+    /// Each hole whose format converts to a unit (LN-484): the address of
+    /// its `HoleFormat`, and `(num, add, den)`.
+    pub holes: Vec<(usize, (i64, i64, i64))>,
 }
 
 /// A function's or procedure's parameters (normalized and as written).
@@ -364,26 +367,99 @@ struct UnitChecker {
     target: Option<String>,
     /// Rounding methods not yet matched with a conversion.
     pending: Vec<Pending>,
+    /// Holes whose format converts (`Report::holes`).
+    holes: Vec<(usize, (i64, i64, i64))>,
+}
+
+//// The recipes' units, for working out a format's conversion before the
+/// units are checked (`formats::resolve`, so a literal's length can count
+/// the converted number, LN-484).
+pub struct Scales(UnitChecker);
+
+impl Scales {
+    pub fn new(program: &Program) -> Scales {
+        let mut c = UnitChecker::new();
+        for item in &program.items {
+            match item {
+                Item::Record(r) => {
+                    c.types.insert(r.name.norm.clone());
+                }
+                Item::Choice(ch) => {
+                    c.types.insert(ch.name.norm.clone());
+                }
+                Item::TextType(t) => {
+                    c.types.insert(t.name.norm.clone());
+                }
+                _ => {}
+            }
+        }
+        c.declare_units(program);
+        Scales(c)
+    }
+
+    /// `(num, add, den)` converting a whole number of unit `from` to unit
+    /// `to` (bare words, `metres` and `feet`), if both are declared, of
+    /// one dimension, and both readings or both differences. `units::check`
+    /// reports the rest (L0343).
+    pub fn conversion(&self, from: &str, to: &str) -> Option<(i64, i64, i64)> {
+        let c = &self.0;
+        let (
+            U::Dim {
+                dim: gd,
+                scale: gs,
+                zero: gz,
+                ..
+            },
+            U::Dim {
+                dim: wd,
+                scale: ws,
+                zero: wz,
+                ..
+            },
+        ) = (
+            c.number_u(&format!("{from}_i")),
+            c.number_u(&format!("{to}_i")),
+        )
+        else {
+            return None;
+        };
+        if gd != wd || gz.is_some() != wz.is_some() {
+            return None;
+        }
+        let factor = gs.div(ws)?;
+        let offset = match (gz, wz) {
+            (Some(a), Some(b)) => a.sub(b).and_then(|d| d.div(ws))?,
+            _ => Ratio { num: 0, den: 1 },
+        };
+        runnable(factor, offset)
+    }
+}
+
+impl UnitChecker {
+    fn new() -> UnitChecker {
+        UnitChecker {
+            declared: Vec::new(),
+            by_name: HashMap::new(),
+            types: HashSet::new(),
+            signatures: HashMap::new(),
+            reported: HashSet::new(),
+            result: None,
+            diags: Vec::new(),
+            conversions: Vec::new(),
+            implicit: Vec::new(),
+            arrays: HashMap::new(),
+            locals: HashMap::new(),
+            array_fns: HashSet::new(),
+            target: None,
+            pending: Vec::new(),
+            holes: Vec::new(),
+        }
+    }
 }
 
 /// Check the units of a whole program (recipe items included).
 pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
-    let mut c = UnitChecker {
-        declared: Vec::new(),
-        by_name: HashMap::new(),
-        types: HashSet::new(),
-        signatures: HashMap::new(),
-        reported: HashSet::new(),
-        result: None,
-        diags: Vec::new(),
-        conversions: Vec::new(),
-        implicit: Vec::new(),
-        arrays: HashMap::new(),
-        locals: HashMap::new(),
-        array_fns: HashSet::new(),
-        target: None,
-        pending: Vec::new(),
-    };
+    let mut c = UnitChecker::new();
     c.find_arrays(program);
     // Imported functions and constants (R26) are checked in their module;
     // here only their signatures count.
@@ -474,6 +550,7 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
             .collect(),
         conversions: c.conversions,
         implicit: c.implicit,
+        holes: c.holes,
     };
     (c.diags, report)
 }
@@ -482,6 +559,10 @@ pub fn check(program: &Program) -> (Vec<Diagnostic>, Report) {
 /// engines and native code convert it where it is stored (R25). Run on the
 /// program `check` saw, before anything else changes it.
 pub fn apply(program: &mut Program, report: &Report) {
+    if !report.holes.is_empty() {
+        let mut h = HoleConversions(report.holes.iter().copied().collect());
+        crate::walk::walk_items(&mut h, &mut program.items);
+    }
     if report.implicit.is_empty() {
         return;
     }
@@ -502,6 +583,25 @@ pub fn apply(program: &mut Program, report: &Report) {
                 apply_block(&mut f.body, &at);
             }
             _ => {}
+        }
+    }
+}
+
+/// Gives each hole whose format converts its conversion (LN-484).
+struct HoleConversions(HashMap<usize, (i64, i64, i64)>);
+
+impl crate::walk::VisitMut for HoleConversions {
+    fn expr(&mut self, e: &mut Expr) {
+        crate::walk::walk_expr(self, e);
+        if let ExprKind::Holes { parts, .. } = &mut e.kind {
+            for p in parts {
+                if let HolePart::Formatted(_, hf) = p {
+                    let at = &**hf as *const HoleFormat as usize;
+                    if let Some(c) = self.0.get(&at) {
+                        hf.convert = Some(*c);
+                    }
+                }
+            }
         }
     }
 }
@@ -1318,6 +1418,112 @@ impl UnitChecker {
 
     /// The unit a value name gives its value. A collection has none; see
     /// `collection`.
+    /// A hole whose format names a unit (LN-484): the value converts
+    /// there, exactly or by the format's rounding (R25). L0343 if it
+    /// can't; L0342 if it can round where the format names no rounding.
+    /// A value with no unit (text) is the checker's to report (L0341).
+    fn hole_unit(&mut self, value: &Expr, hf: &HoleFormat, got: U) {
+        let Some(f) = &hf.format else {
+            return;
+        };
+        let Some(unit) = &f.unit else {
+            return;
+        };
+        let (span, word, name) = (hf.name.span, unit.value.as_str(), &f.name.value);
+        let U::Dim {
+            dim: gd,
+            scale: gs,
+            zero: gz,
+            how,
+            ..
+        } = got
+        else {
+            return;
+        };
+        let shown = show(value);
+        // A float with a `unit` is the checker's L0343.
+        if crate::floats::written_float(value) {
+            return;
+        }
+        let want = self.number_u(&format!("{word}_i"));
+        let U::Dim {
+            dim: wd,
+            scale: ws,
+            zero: wz,
+            ..
+        } = want
+        else {
+            self.err(
+                "L0343",
+                span,
+                format!("format `{name}` converts to `{word}`, which no recipe declares"),
+                format!("declare it in a recipe (`unit {word} equals 381/1250 * metres;`, for example), or name a declared unit in the format's `unit`"),
+            );
+            return;
+        };
+        if gd != wd {
+            self.err(
+                "L0343",
+                span,
+                format!(
+                    "`{shown}` is {}, and format `{name}` shows {word}, of another dimension ({})",
+                    self.base_formula(&gd),
+                    self.base_formula(&wd)
+                ),
+                format!("a format's `unit` is a unit of the value's own dimension; `{how}` doesn't convert to `{word}`"),
+            );
+            return;
+        }
+        if gz.is_some() != wz.is_some() {
+            self.err(
+                "L0343",
+                span,
+                format!("`{shown}` and format `{name}`'s unit {word} are not both readings or both differences (R101)"),
+                "a reading converts to a reading, a difference to a difference".into(),
+            );
+            return;
+        }
+        let factor = gs.div(ws);
+        let offset = match (gz, wz) {
+            (Some(a), Some(b)) => a.sub(b).and_then(|d| d.div(ws)),
+            _ => Some(Ratio { num: 0, den: 1 }),
+        };
+        let (Some(factor), Some(offset)) = (factor, offset) else {
+            return self.too_large(span, &how, word);
+        };
+        let Some((num, add, den)) = runnable(factor, offset) else {
+            return self.too_large(span, &how, word);
+        };
+        // Exact at `places` digits when the denominator divides 10^places.
+        let places = f.places.unwrap_or(0);
+        let exact = (0..places)
+            .try_fold(1i128, |p, _| p.checked_mul(10))
+            .is_some_and(|p| p % i128::from(den) == 0);
+        if !exact && f.rounding.is_none() {
+            self.err(
+                "L0342",
+                span,
+                format!(
+                    "`{shown}` shown in {word} by format `{name}` can round ({}), and the format names no rounding",
+                    arithmetic(factor, offset)
+                ),
+                "add `rounding: nearest_even,` (or `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`) to the format: digits are never cut without a named method (R25)".into(),
+            );
+            return;
+        }
+        self.holes
+            .push((hf as *const HoleFormat as usize, (num, add, den)));
+    }
+
+    fn too_large(&mut self, span: Span, how: &str, word: &str) {
+        self.err(
+            "L0343",
+            span,
+            format!("the conversion from {how} to {word} is too large to run"),
+            "name a format whose unit is closer in size to the value's".into(),
+        );
+    }
+
     fn name_u(&self, norm: &str) -> U {
         match names::unit(norm) {
             Some(unit) if names::collection(unit).is_none() => self.number_u(unit),
@@ -2428,10 +2634,20 @@ impl UnitChecker {
             ExprKind::Transposed { base, .. } => self.expr(base),
             ExprKind::Int(_) | ExprKind::Decimal(_) | ExprKind::Float(_) => U::Flex,
             ExprKind::Bits(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Null => U::Skip,
-            // A hole shows its value as it is: no unit to check (LN-253).
+            // A hole shows its value as it is (LN-253), or converted to
+            // the unit its format names (LN-484).
             ExprKind::Holes { parts, .. } => {
-                for h in HolePart::values(parts) {
-                    self.expr(h);
+                for p in parts {
+                    match p {
+                        HolePart::Text(_) => {}
+                        HolePart::Value(h) => {
+                            self.expr(h);
+                        }
+                        HolePart::Formatted(h, hf) => {
+                            let got = self.expr(h);
+                            self.hole_unit(h, hf, got);
+                        }
+                    }
                 }
                 U::Skip
             }
@@ -3266,6 +3482,9 @@ pub fn show(e: &Expr) -> String {
                         out.push_str(&inner.replace('{', "{{").replace('}', "}}"));
                     }
                     HolePart::Value(v) => out.push_str(&format!("{{{}}}", show(v))),
+                    HolePart::Formatted(v, f) => {
+                        out.push_str(&format!("{{{}:{}}}", show(v), f.name.text))
+                    }
                 }
             }
             out.push('"');

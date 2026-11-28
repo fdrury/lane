@@ -3459,21 +3459,33 @@ impl Checker {
         }
     }
 
-    /// A text literal with holes (LN-253). Each hole names a value with a
-    /// plain form (a whole number, a character, or text) that is known
-    /// present (R82); anything else needs a format, which will come from
-    /// the bakery (LN-237). Used as a value (`written` is false: not the
-    /// argument of `write_output` or `write_error`), its longest text must
-    /// be known when compiling, since that is its length.
+    /// A text literal with holes (LN-253). Each hole names a value that is
+    /// known present (R82), with a plain form (a whole number, a float, a
+    /// character, or text), or with a bakery format that suits its kind
+    /// (LN-484, `format_suits`). Used as a value (`written` is false: not
+    /// the argument of `write_output` or `write_error`), its longest text
+    /// must be known when compiling, since that is its length.
     fn holes(&mut self, e: &Expr, written: bool) {
         let ExprKind::Holes { parts, cap } = &e.kind else {
             return;
         };
-        for h in HolePart::values(parts) {
+        for part in parts {
+            let (h, format) = match part {
+                HolePart::Text(_) => continue,
+                HolePart::Value(h) => (h, None),
+                HolePart::Formatted(h, f) => (h, Some(f)),
+            };
             self.read(h);
             let t = self.ty_of(h, true);
             if t.kind == Kind::Null || t.nullable {
                 self.need_value(h);
+                continue;
+            }
+            if let Some(hf) = format {
+                // A format not found is L0340 (`formats::resolve`).
+                if let Some(f) = &hf.format {
+                    self.format_suits(h, &t, f);
+                }
                 continue;
             }
             if let Err((why, help)) = self.plain_form(&t) {
@@ -3521,16 +3533,109 @@ impl Checker {
         }
     }
 
+    /// A hole's bakery format against its value's kind (LN-484): L0341 for
+    /// a key the kind doesn't take, or a kind no format shows yet; L0342
+    /// for `places` that cut a float's digits with no `rounding` (R25). A
+    /// format's `unit` is checked with the units (`units.rs`, L0343).
+    fn format_suits(&mut self, h: &Expr, t: &Ty, f: &crate::bakery::Format) {
+        use crate::formats::Shown;
+        let (name, shown) = (&f.name.value, self.show(h));
+        let unit = t.unit.as_deref().unwrap_or("");
+        let dims = t.dims.unwrap_or(0);
+        let text = unit == "text" || unit == "character" || self.texts.contains_key(unit);
+        let kind = match (&t.kind, dims) {
+            (Kind::Scalar(_) | Kind::Unknown, 0) if unit == "character" => Some(Shown::Text),
+            (Kind::Scalar(_) | Kind::Unknown, 1) if text => Some(Shown::Text),
+            (Kind::Scalar(_) | Kind::Unknown, 0) if unit.ends_with("_i") => Some(Shown::Whole),
+            (Kind::Scalar(_) | Kind::Unknown, 0) if unit.ends_with("_f") => Some(Shown::Float),
+            _ => None,
+        };
+        let refuse = |c: &mut Self, why: String, help: &str| {
+            c.err_help(
+                "L0341",
+                h.span,
+                format!("format `{name}` doesn't suit {shown}: {why}"),
+                help,
+            )
+        };
+        let Some(kind) = kind else {
+            let why = match self.plain_form(t) {
+                Err((why, _)) => why,
+                Ok(()) => "it is not a whole number, a float, a character, or text".into(),
+            };
+            return refuse(
+                self,
+                why,
+                "a format shows a whole number (`_i`), a float (`_f`), a character, or text; write what other values mean with literals (`on` for a choice, a context for a flag)",
+            );
+        };
+        // The first key, in the bakery's order, that the kind doesn't take.
+        let numeric = [
+            ("base", f.base.is_some()),
+            ("places", f.places.is_some()),
+            ("rounding", f.rounding.is_some()),
+            ("grouped", f.grouped),
+            ("sign", f.sign == crate::bakery::Sign::Always),
+            ("digits", f.digits != 1),
+            ("unit", f.unit.is_some()),
+        ];
+        match kind {
+            Shown::Text => {
+                if let Some((key, _)) = numeric.iter().find(|(_, set)| *set) {
+                    refuse(
+                        self,
+                        format!("it has `{key}`, and a character or text takes only `width` and `align`"),
+                        "name a format with only `width` and `align` for text, or remove the key",
+                    );
+                }
+            }
+            Shown::Whole if f.unit.is_none() && f.places.is_some() => refuse(
+                self,
+                "it has `places`, and a whole number has no digits after the point".into(),
+                "remove `places`, or convert the number with `unit` (`unit: dollars,` shows cents as dollars with `places: 2`)",
+            ),
+            Shown::Whole if f.unit.is_none() && f.rounding.is_some() => refuse(
+                self,
+                "it has `rounding`, and a whole number shown in its own unit never rounds".into(),
+                "remove `rounding`, or convert the number with `unit`",
+            ),
+            Shown::Float if f.unit.is_some() => self.err_help(
+                "L0343",
+                h.span,
+                format!(
+                    "format `{name}` converts to {}, and {shown} is a float: a float doesn't convert between units yet (L0882, LN-963)",
+                    f.unit.as_ref().map_or("", |u| u.value.as_str())
+                ),
+                "name a format without `unit` and show the float in its own unit, or convert while the value is a whole number",
+            ),
+            Shown::Float if f.base.is_some_and(|b| b != 10) => refuse(
+                self,
+                format!("it has `base: {}`, and a float is shown in decimal", f.base.unwrap_or(10)),
+                "remove `base`: hex, octal, and binary show whole numbers",
+            ),
+            Shown::Float if f.places.is_some() && f.rounding.is_none() => self.err_help(
+                "L0342",
+                h.span,
+                format!(
+                    "format `{name}` cuts {shown} to {} places, and names no rounding",
+                    f.places.unwrap_or(0)
+                ),
+                "add `rounding: nearest_even,` (or `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`) to the format: a float's digits are never cut without a named method (R25)",
+            ),
+            _ => {}
+        }
+    }
+
     /// Whether a value of type `t` has a plain form in a hole (LN-253):
     /// decimal for a whole number, as it is for a character or text.
     fn plain_form(&self, t: &Ty) -> Result<(), (String, String)> {
-        const LATER: &str = "a format names how to show it, and formats will be declared in the bakery (LN-237), which is not built yet; until then, write what it means with literals (`on` for a choice, a context for a flag)";
+        const LATER: &str = "bakery formats (`{x:money}`, LN-484) show whole numbers, floats, characters, and text so far, and the other kinds wait (LN-962); write what it means with literals (`on` for a choice, a context for a flag)";
         let later = |why: String| Err((why, LATER.to_string()));
         let unit = t.unit.as_deref().unwrap_or("");
         let dims = t.dims.unwrap_or(0);
         match &t.kind {
             Kind::Record(_) => {
-                return later("a record has no default format; it will need a bakery format".into())
+                return later("a record has no plain form, and no format shows one".into())
             }
             Kind::Outcome(_) => {
                 return Err((
@@ -3539,9 +3644,7 @@ impl Checker {
                 ))
             }
             Kind::Choice(_) if dims == 0 => {
-                return later(
-                    "a choice has no default format yet; it will need a bakery format".into(),
-                )
+                return later("a choice has no plain form, and no format shows one yet".into())
             }
             Kind::Collection(..) => {
                 return Err((
@@ -3562,17 +3665,17 @@ impl Checker {
                     Ok(())
                 } else {
                     later(format!(
-                        "a `_{}` number has no default format: how many places, and how to round, will be a bakery format",
+                        "a `_{}` number has no plain form, and no format shows one yet: it will need its places and rounding",
                         unit.rsplit('_').next().unwrap_or("")
                     ))
                 }
             }
             0 if unit == "byte" => later(
-                "a byte has no default format (it is raw data, not a number or a character); it will need a bakery format".into(),
+                "a byte has no plain form (it is raw data, not a number or a character), and no format shows one yet".into(),
             ),
-            0 if unit == "flag" => later("a flag has no default format yet; it will need a bakery format".into()),
+            0 if unit == "flag" => later("a flag has no plain form, and no format shows one yet".into()),
             0 if unit.starts_with("bits") => later(
-                "a bit pattern has no default format (it needs a base: hex, binary, or octal); it will need a bakery format".into(),
+                "a bit pattern has no plain form (it needs a base: hex, binary, or octal), and no format shows one yet".into(),
             ),
             0 => Err((
                 "its name has no unit, so its kind isn't known".into(),

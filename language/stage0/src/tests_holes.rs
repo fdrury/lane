@@ -158,22 +158,22 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         (
             "    variable b__byte := to_byte(1);\n",
             "b__byte",
-            "a byte has no default format",
+            "a byte has no plain form",
         ),
         (
             "    variable f__flag := true;\n",
             "f__flag",
-            "a flag has no default format",
+            "a flag has no plain form",
         ),
         (
             "    variable h__heading := NORTH__HEADING;\n",
             "h__heading",
-            "a choice has no default format",
+            "a choice has no plain form",
         ),
         (
             "    variable m__bits8 := 0x01;\n",
             "m__bits8",
-            "a bit pattern has no default format",
+            "a bit pattern has no plain form",
         ),
         (
             "    variable xs__count_i[2] range ? := { all 0 };\n",
@@ -198,7 +198,10 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
         "    variable c__car := Car {\n        speed__count_i := 1,\n        name__car_name := \"a\",\n    };\n    write_output(\"{c__car}\");\n",
     ));
     assert_eq!(record[0].code, "L0860");
-    assert!(record[0].message.contains("bakery format"), "{record:#?}");
+    assert!(
+        record[0].message.contains("no format shows one"),
+        "{record:#?}"
+    );
     let fixed = diags("procedure show(speed__count_q) {\n    write_output(\"{speed__count_q}\");\n    return;\n}\n");
     assert!(
         fixed

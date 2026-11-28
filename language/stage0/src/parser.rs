@@ -3686,38 +3686,58 @@ impl<'a> Parser<'a> {
             Tok::Holes(pieces) => pieces,
             _ => unreachable!("a text literal"),
         };
-        // Each hole is a name, or a field path over one (LN-253).
+        // Each hole is a name, or a field path over one (LN-253), with the
+        // name of a bakery format after a colon (LN-484).
+        let file = start.file;
+        let path = |segments: Vec<(String, Span)>| -> Expr {
+            let mut value: Option<Expr> = None;
+            for (text, mut span) in segments {
+                span.file = file;
+                let name = Name {
+                    id: crate::ast::NodeId::NONE,
+                    norm: text.to_ascii_lowercase(),
+                    text,
+                    span,
+                };
+                value = Some(match value {
+                    None => Expr {
+                        id: crate::ast::NodeId::NONE,
+                        kind: ExprKind::Name(name),
+                        span,
+                    },
+                    Some(base) => Expr {
+                        id: crate::ast::NodeId::NONE,
+                        span: base.span.to(span),
+                        kind: ExprKind::Field {
+                            base: Box::new(base),
+                            field: name,
+                        },
+                    },
+                });
+            }
+            value.expect("a hole has a name")
+        };
         let parts = pieces
             .into_iter()
             .map(|piece| match piece {
                 LexPart::Text(t) => HolePart::Text(t),
-                LexPart::Hole(segments) => {
-                    let mut value: Option<Expr> = None;
-                    for (text, mut span) in segments {
-                        span.file = start.file;
-                        let name = Name {
-                            id: crate::ast::NodeId::NONE,
-                            norm: text.to_ascii_lowercase(),
-                            text,
-                            span,
-                        };
-                        value = Some(match value {
-                            None => Expr {
-                                id: crate::ast::NodeId::NONE,
-                                kind: ExprKind::Name(name),
-                                span,
-                            },
-                            Some(base) => Expr {
-                                id: crate::ast::NodeId::NONE,
-                                span: base.span.to(span),
-                                kind: ExprKind::Field {
-                                    base: Box::new(base),
-                                    field: name,
-                                },
-                            },
-                        });
-                    }
-                    HolePart::Value(value.expect("a hole has a name"))
+                LexPart::Hole(segments) => HolePart::Value(path(segments)),
+                LexPart::Formatted(segments, (text, mut span)) => {
+                    span.file = file;
+                    let name = Name {
+                        id: crate::ast::NodeId::NONE,
+                        norm: text.to_ascii_lowercase(),
+                        text,
+                        span,
+                    };
+                    HolePart::Formatted(
+                        path(segments),
+                        Box::new(crate::ast::HoleFormat {
+                            name,
+                            format: None,
+                            convert: None,
+                        }),
+                    )
                 }
             })
             .collect();
