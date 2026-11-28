@@ -3902,7 +3902,7 @@ not say so.
 Card: section 3 should say a byte is written in hex as a constant's value (`constant DASH__BYTE := 0x2D;`) or a constant array's item, never in decimal.
 
 #### LN-960: What a float hole with no format shows
-- Status: decision needed (stage 0 builds (a), the exact value)
+- Status: decision needed (stage 0 builds (a), the exact value); 2026-11-28: the owner leans against (b) and asked for a plainer explanation
 - Source: named formats build (LN-660), 2026-11-28; LN-903; supersedes LN-626
 - Rules: R25, R59; related LN-253, LN-484
 
@@ -3928,7 +3928,7 @@ examples of the card. The showcase programs now use formats, so their
 output stays.
 
 #### LN-961: The separator a grouped number uses
-- Status: decision needed (stage 0 builds (a))
+- Status: decided 2026-11-28, option (b): a `separator` key, with no locale; `_` stays the default; to build
 - Source: named formats build (LN-660), 2026-11-28
 - Rules: R105; related LN-236
 
@@ -3990,7 +3990,7 @@ the unit in its recipe (`label "ft"`, proposal 2.4), and could come back
 as a key when units have labels.
 
 #### LN-966: A value that rounds to zero shows no minus sign
-- Status: decision needed (stage 0 builds (a))
+- Status: fixed: decided 2026-11-28, option (a), `0.00`, which is what stage 0 builds
 - Source: named formats build (LN-660), 2026-11-28
 - Rules: R25
 
@@ -6728,7 +6728,7 @@ its physical value directly, the offset as a reading's (R101). Today an
 encoding's fields are whole numbers, so a program scales them by hand.
 
 #### LN-923: No conversion between fixed point and floats
-- Status: decision needed
+- Status: decided 2026-11-28: a conversion both ways, but only by a deliberate, named call, never implicitly; the exact spelling is to be designed and shown to the owner before it is built
 - Source: building LN-108
 - Rules: R59, R116; related LN-622
 
@@ -6790,7 +6790,7 @@ LN-317 decided that every literal but `0` will carry its name
 built the rule is the whole numbers'.
 
 #### LN-929: A fixed-point value converts to a whole number without a method when exact
-- Status: decision needed
+- Status: decided 2026-11-28: yes, leaving fixed point always names a rounding method, even when nothing rounds; to build
 - Source: building LN-108
 - Rules: R25
 
