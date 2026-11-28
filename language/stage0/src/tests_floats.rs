@@ -364,9 +364,69 @@ fn floats_take_units() {
     let wrong =
         main_with("    variable d__metres_f := 1.0f;\n    variable t__seconds_f := d__metres_f;\n");
     assert_eq!(codes_in(&wrong), vec!["L0713"]);
+    // A float converts between scales of its unit (LN-900); a whole array
+    // and a key still never do.
     let scaled =
         main_with("    variable d__metres_f := 1.0f;\n    variable f__feet_f := d__metres_f;\n");
-    assert_eq!(codes_in(&scaled), vec!["L0882"]);
+    assert_eq!(codes_in(&scaled), Vec::<&str>::new());
+    let array = main_with(
+        "    variable d__metres_f[2] := { all 1.0f };\n    variable f__feet_f[2] := d__metres_f;\n",
+    );
+    assert_eq!(codes_in(&array), vec!["L0713"]);
+}
+
+/// LN-900: a float stored at another scale of its unit is multiplied by
+/// the binary64 nearest the exact factor, one constant, and the product
+/// rounded to nearest even; a reading then adds the nearest binary64 of
+/// its change of zero. Both engines give the same bits, and those bits are
+/// the host's own `x * factor` with the factor rounded once.
+#[test]
+fn floats_convert_between_scales_of_a_unit() {
+    let (recipes, src, want) = float_conversions();
+    assert_eq!(run_in(&recipes, &src, "main", ".".into()).unwrap(), want);
+    // Too large for binary64: L1009 on both engines.
+    let huge = program(
+        &format!(
+            "constant BIG__METRES_F := {}f;",
+            grouped(&format!("1{}.0", "0".repeat(307)))
+        ),
+        "    variable c__centimetres_f := BIG__METRES_F;\n    write_output(\"{c__centimetres_f}\\n\");\n",
+    );
+    assert_eq!(
+        run_in(&recipes, &huge, "main", ".".into()).unwrap_err(),
+        vec!["L1009"]
+    );
+}
+
+/// Float conversions: their recipe, program, and output.
+pub(crate) fn float_conversions() -> (Vec<crate::Recipe>, String, String) {
+    let recipes = vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: "unit metres;
+unit centimetres equals 1/100 * metres;
+unit feet equals 381/1250 * metres;
+unit kelvin;
+unit celsius is reading of kelvin offset 27_315/100;
+unit rankine equals 5/9 * kelvin;
+unit fahrenheit is reading of rankine offset 45_967/100;
+"
+        .into(),
+    }];
+    let src = program(
+        "constant LENGTH__METRES_F := 3.55f;\nconstant WARM__CELSIUS_F := 21.5f;",
+        "    variable c__centimetres_f := LENGTH__METRES_F;
+    variable f__feet_f := LENGTH__METRES_F;
+    variable back__metres_f := f__feet_f;
+    variable t__fahrenheit_f := WARM__CELSIUS_F;
+    write_output(\"{c__centimetres_f}\\n{f__feet_f}\\n{back__metres_f}\\n{t__fahrenheit_f}\\n\");
+",
+    );
+    let f = 3.55_f64 * (1250.0 / 381.0);
+    let want = [3.55_f64 * 100.0, f, f * 0.3048, 21.5 * 1.8 + 32.0]
+        .map(crate::floats::show)
+        .join("\n")
+        + "\n";
+    (recipes, src, want)
 }
 
 #[test]

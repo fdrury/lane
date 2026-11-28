@@ -773,6 +773,8 @@ procedure main(void) {{
 fn floats_match_the_vm() {
     let (src, out) = crate::tests_floats::random_float_program();
     ok("floats", &src, "main", &[], &out);
+    let (recipes, src, out) = crate::tests_floats::float_conversions();
+    recipes_ok("float_conversions", &src, &recipes, &out);
     // 10^308: doubled, multiplied by itself, or divided by zero, it would
     // be an infinity.
     let big = format!("constant BIG__COUNT_F := 100{}.0f;\n\n", "_000".repeat(102));

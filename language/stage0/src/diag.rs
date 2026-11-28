@@ -2562,11 +2562,15 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0882",
-        "A float doesn't convert between units yet",
-        "A whole number stored where another scale of its unit is wanted is converted \
-      exactly or rounded as written (R25). A float would always round, and how a float \
-      conversion is written is not decided yet (LN-622), so stage 0 refuses it. Convert \
-      while the value is a whole number, or keep the float in its own unit.",
+        "Retired: a float didn't convert between units",
+        "A float stored where another scale of its unit is wanted now converts, as a whole \
+      number does (R25, LN-900): `c__centimetres_f := d__metres_f;` multiplies by the \
+      binary64 value nearest the exact factor (100 here; `381/1250` for feet is 0.3048 \
+      rounded once), and the product is rounded to nearest even, the one way a float \
+      rounds, so no method is written. A reading (R101) then adds the binary64 nearest its \
+      change of zero, rounded again. `lane units` lists each conversion. Ada converts \
+      only through functions the program writes; MATLAB's `unitConversionFactor` gives a \
+      double that the program multiplies by, as Lane does implicitly.",
     ),
     (
         "L0861",

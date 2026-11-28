@@ -3297,6 +3297,12 @@ impl<'p> Cg<'p> {
         match *self.op(e) {
             Op::Convert(id) => {
                 let v = self.expr(self.arg(e, 0))?;
+                if v.sc == Sc::Float {
+                    let (num, add, den, _, from, to) = &self.ir.conversions[id as usize];
+                    let message = format!("converting {from} to {to}");
+                    self.float_convert((*num, *add, *den), &message, span);
+                    return Ok(Val::of(Sc::Float));
+                }
                 if v.sc != Sc::Int {
                     return Err(trap(
                         "L1010",

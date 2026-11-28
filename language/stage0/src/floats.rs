@@ -25,7 +25,9 @@
 //!
 //! Conversions are written: `to_float(n)` makes a float of a whole number
 //! (rounded to nearest even beyond 2^53), and a float becomes a whole
-//! number only by one of the five rounding methods (R25, LN-202).
+//! number only by one of the five rounding methods (R25, LN-202). A float
+//! stored at another scale of its unit is multiplied by the binary64
+//! nearest the exact factor (`ratio`, `convert`, LN-900).
 
 use std::fmt::Write as _;
 
@@ -99,6 +101,65 @@ pub fn binary(op: BinOp, a: f64, b: f64) -> Option<Result<f64, Fault>> {
         BinOp::Div(_) => finite(a / b),
         _ => return None,
     })
+}
+
+/// The binary64 value nearest `num / den`, ties to even: one rounding of
+/// the exact quotient, so a unit conversion's factor (`1/100`, `381/1250`)
+/// is the same constant on every engine and every host. `den` is not 0.
+pub fn ratio(num: i64, den: i64) -> f64 {
+    let negative = (num < 0) != (den < 0);
+    let (n, d) = (
+        u128::from(num.unsigned_abs()),
+        u128::from(den.unsigned_abs()),
+    );
+    if n == 0 {
+        return 0.0;
+    }
+    let bits = |m: u128| 128 - m.leading_zeros() as i32;
+    // The quotient as `m * 2^e`, with at least 55 bits in `m` (53, a
+    // guard bit and one more) and `rest` not 0 if anything is left over.
+    let (mut m, mut rest, mut e) = (n / d, n % d, 0_i32);
+    while bits(m) < 55 {
+        rest *= 2;
+        m = m * 2 + u128::from(rest >= d);
+        if rest >= d {
+            rest -= d;
+        }
+        e -= 1;
+    }
+    let shift = bits(m) - 53;
+    let dropped = m & ((1 << shift) - 1);
+    let half = 1 << (shift - 1);
+    m >>= shift;
+    e += shift;
+    if dropped > half || (dropped == half && (rest != 0 || m & 1 == 1)) {
+        m += 1;
+        if bits(m) > 53 {
+            m >>= 1;
+            e += 1;
+        }
+    }
+    // `m < 2^53` is exact, and so is the power of two (a factor of i64s
+    // lies between 2^-126 and 2^127, far inside binary64's normal range).
+    let x = m as f64 * f64::from_bits(((e + 1023) as u64) << 52);
+    if negative {
+        -x
+    } else {
+        x
+    }
+}
+
+/// A float stored at another scale of its unit (R25, LN-900): the value
+/// times the factor `num / den` (one binary64 constant, `ratio`), then
+/// plus a reading's change of zero `add / den` (another), each operation
+/// rounded to nearest even. An infinite result is L1009.
+pub fn convert(x: f64, num: i64, add: i64, den: i64) -> Result<f64, Fault> {
+    let v = finite(x * ratio(num, den))?;
+    if add == 0 {
+        Ok(v)
+    } else {
+        finite(v + ratio(add, den))
+    }
 }
 
 /// `to_float(n)`: the float nearest a whole number, ties to even (exact
@@ -362,5 +423,41 @@ mod tests {
         assert_eq!(literal(&huge), None);
         let vanishing = format!("0.{}1", "0".repeat(400));
         assert_eq!(literal(&vanishing), None);
+    }
+
+    /// A conversion factor is the binary64 nearest the exact fraction:
+    /// against IEEE division where both parts are exact (below 2^53), and
+    /// against the correctly rounded parse of the exact decimal for parts
+    /// up to 2^63 over a power of ten.
+    #[test]
+    fn a_ratio_is_rounded_once_to_nearest_even() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..20_000 {
+            let n = (next() >> 11) as i64;
+            let d = ((next() >> (11 + next() % 50)) as i64).max(1);
+            assert_eq!(ratio(n, d), n as f64 / d as f64, "{n}/{d}");
+            assert_eq!(ratio(-n, d), -(n as f64 / d as f64), "-{n}/{d}");
+        }
+        for _ in 0..20_000 {
+            let n = (next() >> 1) as i64;
+            let k = (next() % 19) as usize;
+            let digits = format!("{n:0>20}");
+            let decimal = format!("{}.{}", &digits[..20 - k], &digits[20 - k..]);
+            let want: f64 = decimal.parse().unwrap();
+            assert_eq!(ratio(n, 10_i64.pow(k as u32)), want, "{decimal}");
+        }
+        assert_eq!(ratio(1, 100), 0.01);
+        assert_eq!(ratio(381, 1250), 0.3048);
+        assert_eq!(ratio(i64::MAX, 1), 9_223_372_036_854_775_808.0);
+        assert_eq!(ratio(1, i64::MAX), 1.0 / 9_223_372_036_854_775_808.0);
+        assert_eq!(convert(2.0, 1, 0, 100), Ok(0.02));
+        assert_eq!(convert(1.0, 9, 160, 5), Ok(1.8 + 32.0));
+        assert_eq!(convert(f64::MAX, 2, 0, 1), Err(Fault::Overflow));
     }
 }

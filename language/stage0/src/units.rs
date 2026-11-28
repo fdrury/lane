@@ -24,8 +24,11 @@
 //! needs its direction written after the value, one of R25's five methods:
 //! `x.round_toward_negative()`, `.round_toward_positive()`,
 //! `.round_toward_zero()`, `.round_away_from_zero()`, or
-//! `.round_nearest_even()` (L0715). Never into a set item or a map key (two keys could become one), and never inside an operation:
-//! `+`, `-`, and comparisons need the same scale.
+//! `.round_nearest_even()` (L0715). A float's conversion is implicit
+//! (LN-900): times the binary64 nearest the factor, rounded to nearest
+//! even, the one way a float rounds (`floats::convert`). Never into a set
+//! item or a map key (two keys could become one), and never inside an
+//! operation: `+`, `-`, and comparisons need the same scale.
 //!
 //! Readings and differences (R101): reading minus reading is a difference,
 //! reading plus or minus a difference is a reading, and adding two
@@ -275,8 +278,13 @@ pub struct Implicit {
     pub factor: Ratio,
     /// Then this is added (a reading's change of zero; else 0).
     pub offset: Ratio,
-    /// `Exact` when no fraction can arise, else the direction written.
+    /// `Exact` when no fraction can arise, else the direction written; a
+    /// float's is `Exact`, and `float` says it rounds to nearest even.
     pub rounding: Rounding,
+    /// A float (LN-900): multiplied by the binary64 nearest the factor
+    /// (then plus the one nearest the offset), each rounded to nearest
+    /// even.
+    pub float: bool,
     /// What the engines compute: `(value * num + add) / den`.
     num: i64,
     add: i64,
@@ -821,7 +829,11 @@ pub fn listing(program: &Program, file: &str) -> String {
         let mut implicit: Vec<&Implicit> = report.implicit.iter().collect();
         implicit.sort_by_key(|c| (c.span.line, c.span.col));
         for c in implicit {
-            let rounding = c.rounding.describe();
+            let rounding = if c.float {
+                "a float: times the factor's nearest binary64, rounded to nearest even".into()
+            } else {
+                c.rounding.describe()
+            };
             out.push_str(&format!(
                 "  {file}:{}:{}  {} into {}: {} -> {}, {} ({rounding})\n",
                 c.span.line,
@@ -1871,17 +1883,10 @@ impl UnitChecker {
             "{}, but {dest} is {to}",
             self.describe(value, g, *gs, *gz, how)
         );
-        // A float converts between units only once a conversion of floats
-        // is decided (LN-622): it would always round.
-        if crate::floats::written_float(value) {
-            self.err(
-                "L0882",
-                value.span,
-                format!("{msg}: a float doesn't convert between units yet"),
-                format!("convert the value while it is a whole number, or keep it in {from}"),
-            );
-            return Stored::Reported;
-        }
+        // A float converts too (LN-900, LN-622): times the factor's nearest
+        // binary64, rounded to nearest even, the one way a float rounds, so
+        // it is implicit and names no method.
+        let float = crate::floats::written_float(value);
         // The same dimension at another scale or zero: a conversion (R25,
         // R101). A reading's zero moves too: `w = v * gs/ws + (gz - wz)/ws`.
         let factor = gs.div(*ws);
@@ -1924,6 +1929,7 @@ impl UnitChecker {
         let (num, add, den) = run.expect("checked above");
         let arithmetic = arithmetic(factor, offset);
         let rounding = match rounding {
+            _ if float => Rounding::Exact,
             _ if den == 1 => {
                 if rounding.is_some() {
                     return Stored::Exact(format!(
@@ -1957,6 +1963,7 @@ impl UnitChecker {
             factor,
             offset,
             rounding,
+            float,
             num,
             add,
             den,

@@ -296,9 +296,22 @@ pub(crate) fn convert(
     to: &str,
     span: Span,
 ) -> R<Value> {
+    let fail = |f: crate::semantics::Fault| {
+        rt(
+            f.code(),
+            span,
+            format!("{} converting {from} to {to}", f.message()),
+        )
+    };
     let x = match v {
         Value::Int(x) => x,
         Value::Null => return Ok(Value::Null),
+        // A float: times the factor's nearest binary64 (LN-900).
+        Value::Float(x) => {
+            return crate::floats::convert(x, num, add, den)
+                .map(Value::Float)
+                .map_err(fail)
+        }
         v => {
             return Err(rt(
                 "L1010",
@@ -309,13 +322,7 @@ pub(crate) fn convert(
     };
     crate::semantics::convert(x, num, add, den, rounding)
         .map(Value::Int)
-        .map_err(|f| {
-            rt(
-                f.code(),
-                span,
-                format!("{} converting {from} to {to}", f.message()),
-            )
-        })
+        .map_err(fail)
 }
 
 /// Every binary operator except the short-circuiting `and`/`or` on

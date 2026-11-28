@@ -3673,7 +3673,7 @@ are computed by arithmetic from shorter ones. Recommended: (a), with the
 exponent's sign always written (`1.0e+300f`) so a lost `-` shows.
 
 #### LN-622: Converting a float between units
-- Status: decision needed
+- Status: fixed by LN-900: option (a), implicit, rounded to nearest even, listed by `lane units`
 - Source: float profile build (track B), 2026-11-27; related R25
 - Rules: R25, R59
 

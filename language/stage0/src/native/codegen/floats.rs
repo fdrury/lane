@@ -59,10 +59,38 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
+    /// A float stored at another scale of its unit (`floats::convert`,
+    /// LN-900): the float in rax times the factor's nearest binary64,
+    /// `mulsd`, then plus a reading's change of zero, `addsd`, each a
+    /// constant worked out once here; an infinity is L1009.
+    pub(super) fn float_convert(
+        &mut self,
+        (num, add, den): (i64, i64, i64),
+        message: &str,
+        span: Span,
+    ) {
+        let message = format!("{} {message}", Fault::Overflow.message());
+        self.a.movq_to_xmm(X0, Rax);
+        for (k, sse) in [(num, Sse::Mul), (add, Sse::Add)] {
+            if sse == Sse::Add && k == 0 {
+                break;
+            }
+            self.imm(Rcx, crate::floats::ratio(k, den).to_bits() as i64);
+            self.a.movq_to_xmm(X1, Rcx);
+            self.a.sse(sse, X0, X1);
+            self.a.movq_from_xmm(Rax, X0);
+            self.finite_check_saying(span, &message);
+        }
+    }
+
     /// Stop with L1009 if the float in rax is an infinity: its exponent is
     /// all ones. Uses rdx.
     fn finite_check(&mut self, span: Span) {
-        let overflow = self.fail_stub("L1009", span, Fault::Overflow.message(), vec![]);
+        self.finite_check_saying(span, Fault::Overflow.message());
+    }
+
+    fn finite_check_saying(&mut self, span: Span, message: &str) {
+        let overflow = self.fail_stub("L1009", span, message, vec![]);
         self.a.mov_rr(W64, Rdx, Rax);
         self.a.shift_ri(Shift::Shr, W64, Rdx, 52);
         self.a.alu_ri(Alu::And, W32, Rdx, 0x7FF);

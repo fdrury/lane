@@ -125,7 +125,7 @@ meaning.
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -825,8 +825,21 @@ Every number's name ends with a letter that says which one it uses
      division of floats the method rounds the quotient,
      `(d__metres_f / s__metres_f).round_nearest_even()`. One 2^63 or more
      in size is L1009. A float and a whole number never meet in one
-     operation (L0834), and a float doesn't convert between scales of a
-     unit yet (L0882, LN-622).
+     operation (L0834). A float stored at another scale of its unit
+     converts (R25, LN-900): it is multiplied by the binary64 value
+     nearest the exact factor, worked out once when compiling (one
+     rounding of the fraction, `381/1250` becomes 0.3048), and the
+     product is rounded to nearest even; a reading (R101) then adds the
+     binary64 nearest its change of zero, a second rounding. That is the
+     one way a float rounds, so the conversion is implicit and names no
+     method, and `lane units` lists it. Natively it is one `mulsd` (and
+     an `addsd`) by a constant. Compared: Ada converts between types
+     only through conversion functions the program writes, so each
+     factor is the program's own constant; MATLAB's Symbolic Math
+     Toolbox gives the exact factor (`unitConversionFactor`) and the
+     program multiplies by its double, as Lane does for it. A whole
+     array, a set item or map key, and a value that may be null still
+     never convert (L0713).
    - **Shown** in a hole, or written by `write_output`, as its exact
      decimal value, which every binary64 value has: `0.5`, `3.0`,
      `0.1000000000000000055511151231257827021181583404541015625`, up to
@@ -4382,7 +4395,7 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), exponents in literals (LN-621), unit conversions of floats (LN-622), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
+9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 (5.1). Still open: binary32's spelling (LN-620), exponents in literals (LN-621), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
 11. **A division that converts rounds twice:** a division says how it
     rounds (R104), and a conversion after it says how the conversion
