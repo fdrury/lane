@@ -1795,6 +1795,24 @@ variable letter__character := \"a\";
         .contains(&"L0409"));
     }
 
+    /// LN-981: a procedure named `x__y` whose `y` is no unit gets the
+    /// naming rule (a procedure that gives nothing has no `__` part), not
+    /// a number's representation letter (`__report_i`).
+    #[test]
+    fn a_procedure_named_like_a_result_gets_the_naming_rule() {
+        let src = "procedure cruise__report(void) {\n    return;\n}\n";
+        let d = super::front_end_with(src, &test_units()).1;
+        let l = d.iter().find(|d| d.code == "L0409").expect("L0409");
+        let help = l.help.as_deref().unwrap_or_default();
+        assert!(!l.message.contains("_i`"), "{}", l.message);
+        assert!(
+            help.contains("no `__` part") && help.contains("`cruise_report`"),
+            "{help}"
+        );
+        let fine = "procedure cruise_report(void) {\n    return;\n}\n";
+        assert!(codes(fine).is_empty());
+    }
+
     #[test]
     fn values_cannot_share_a_function_name() {
         let src = "function step__count_i(a__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {

@@ -1136,6 +1136,38 @@ impl Checker {
         }
     }
 
+    /// A procedure's name with `__` says it gives a result of that unit
+    /// (R37, R66). When the part after `__` is no unit a value can have
+    /// (`cruise__report`), the naming rule is stated (LN-981): a procedure
+    /// that gives nothing has no `__` part, and the start that gives
+    /// nothing is named plainly (`report`).
+    fn check_procedure_name(&mut self, name: &Name) {
+        if names::collection_of(&name.norm).is_some()
+            || names::representation_problem(&name.norm, &|u| self.is_type(u)).is_none()
+        {
+            return;
+        }
+        let (head, unit) = name.text.split_once("__").unwrap_or((&name.text, ""));
+        let plain = format!("{head}_{unit}").to_ascii_lowercase();
+        self.diags.push(
+            Diagnostic::error(
+                "L0409",
+                name.span,
+                format!(
+                    "`{}` reads as a procedure that gives a `{unit}`, which is not a unit with its \
+                     letter or a type",
+                    name.text
+                ),
+            )
+            .with_help(format!(
+                "a procedure that gives nothing has no `__` part in its name: `{plain}` (the start \
+                 is often just `report`, named in the bakery's `start:`); one that gives a result \
+                 ends with the result's unit, e.g. `{head}__count_i` or `{head}__{head}_status` for \
+                 a status choice"
+            )),
+        );
+    }
+
     /// `todo__point_queue`, `seen__point_set`,
     /// `signals__wire_name_to_count_i_map`: the item (or key and value)
     /// types must be types a collection can hold (R92, R95).
@@ -2515,7 +2547,9 @@ impl Checker {
                     // carries one if it gives a result (R37), and none if
                     // it gives nothing.
                     let has_unit = f.name.norm.contains("__");
-                    if shaped && has_unit && f.result.is_some() {
+                    if shaped && has_unit && f.result.is_some() && f.is_procedure {
+                        self.check_procedure_name(&f.name);
+                    } else if shaped && has_unit && f.result.is_some() {
                         self.check_representation(&f.name);
                     }
                     if !f.is_procedure && !has_unit {
