@@ -239,6 +239,31 @@ fn no_value_and_refill_run_the_same_on_both_engines() {
     );
 }
 
+/// LN-902: floats declared with no value (alone, an array of them, and
+/// nullable) are assigned later and read, on both engines. Their starting
+/// value, never read, is the float `0.0`, not the whole number `0`, which
+/// a float can't be stored over (L1010).
+#[test]
+fn floats_declared_with_no_value_run_on_both_engines() {
+    let src = "constant SIZE__COUNT_I := 2;
+constant HALF__COUNT_F := 0.5f;
+procedure main(void) {
+    variable measured__count_f;
+    variable levels__count_f[SIZE__COUNT_I];
+    variable maybe__count_nf;
+    variable last__count_f;
+    measured__count_f := HALF__COUNT_F;
+    levels__count_f := { all HALF__COUNT_F };
+    levels__count_f[last] := measured__count_f + HALF__COUNT_F;
+    maybe__count_nf := null;
+    last__count_f := levels__count_f[last];
+    write_output(\"{measured__count_f} {last__count_f}\\n\");
+    return;
+}
+";
+    assert_eq!(run(src).unwrap(), "0.5 1.0\n");
+}
+
 /// A function body with `body`, declaring `x__count_i` with no value.
 fn with_x(body: &str) -> String {
     format!(

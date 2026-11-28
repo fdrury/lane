@@ -656,6 +656,11 @@ fn zero(norm: &str, span: Span, types: &Types) -> Expr {
                     "flag" => ExprKind::Bool(false),
                     "character" | "text" => ExprKind::Str(" ".into()),
                     "bits8" | "bits16" | "bits32" | "bits64" | "byte" => ExprKind::Bits(0),
+                    // A float's zero is the float `0.0`, never the whole
+                    // number `0`: the engines keep the two apart, and a
+                    // float stored over a whole number stops (L1010,
+                    // LN-902).
+                    _ if crate::floats::is_float_name(norm) => ExprKind::Float("0.0".into()),
                     _ => ExprKind::Int("0".into()),
                 }
             }
