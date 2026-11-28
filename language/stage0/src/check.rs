@@ -5771,6 +5771,30 @@ impl Checker {
                         format!("built-in `{}` doesn't take a {desc}", b.name),
                         "built-ins work on numbers, characters, text, and bit patterns",
                     );
+                    continue;
+                }
+                // LN-984: an array is written only as bytes or text; one
+                // of numbers, flags, or wider bit patterns has no bytes, so
+                // every engine would stop at it (L1010).
+                let no_bytes = matches!(
+                    t.kind,
+                    Kind::Scalar(Type::Whole | Type::Float | Type::Flag | Type::Bits(16 | 32 | 64))
+                );
+                if matches!(b.name, "write_output" | "write_error")
+                    && t.dims.is_some_and(|d| d > 0)
+                    && no_bytes
+                {
+                    let desc = self.describe(&t);
+                    let article = if desc.starts_with('a') { "an" } else { "a" };
+                    self.err_help(
+                        "L0834",
+                        a.span,
+                        format!(
+                            "`{}` takes bytes (`byte` or `bits8`), text, a character, or a number, not {article} {desc}",
+                            b.name
+                        ),
+                        "write the items one at a time: `start context_each for x in xs { write_output(x); ... }`",
+                    );
                 }
                 continue;
             }

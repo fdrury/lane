@@ -531,57 +531,57 @@ fn block_views_are_checked() {
     };
     // One part per dimension, each a dimension the array has (R56).
     assert_eq!(
-        check("    write_output(grid__count_i[x: first for 1, y: first, z: first]);\n"),
+        check("    write_output(grid__count_i[x: first for 1, y: first, z: first].sum());\n"),
         vec!["L0634"]
     );
     // A row names its whole dimension `all`, as every dimension is named.
     assert_eq!(
-        check("    write_output(grid__count_i[x: first + 1, y: all]);\n"),
+        check("    write_output(grid__count_i[x: first + 1, y: all].sum());\n"),
         Vec::<&str>::new()
     );
     assert_eq!(
-        check("    write_output(cube__count_i[x: first for 1, w: all, y: all]);\n"),
+        check("    write_output(cube__count_i[x: first for 1, w: all, y: all].sum());\n"),
         Vec::<&str>::new()
     );
     // Every dimension whole is the array itself.
     assert_eq!(
-        check("    write_output(grid__count_i[x: all, y: all]);\n"),
+        check("    write_output(grid__count_i[x: all, y: all].sum());\n"),
         vec!["L0823"]
     );
     // `[all]` before another bracket is a whole dimension (LN-254).
     assert_eq!(
-        check("    write_output(cube__count_i[x: all, w: first + 1, y: first]);\n"),
+        check("    write_output(cube__count_i[x: all, w: first + 1, y: first].sum());\n"),
         Vec::<&str>::new()
     );
     assert_eq!(
-        check("    write_output(cube__count_i[x: first + 1, w: all, y: first + 1]);\n"),
+        check("    write_output(cube__count_i[x: first + 1, w: all, y: first + 1].sum());\n"),
         Vec::<&str>::new()
     );
     // `[first for all]` is written `[all]`, and the message says so;
     // `[first + 1 for all]`, to the end, stays.
     assert_eq!(
-        check("    write_output(cube__count_i[x: first for all, w: first + 1, y: first]);\n"),
+        check("    write_output(cube__count_i[x: first for all, w: first + 1, y: first].sum());\n"),
         vec!["L0823"]
     );
     let (_, diags) = crate::front_end(&main_with(
-        "    variable cube__count_i[x: 2, w: 2, y: 2] range ? := { all 1 };\n    write_output(cube__count_i[x: first for all, w: first + 1, y: first]);\n",
+        "    variable cube__count_i[x: 2, w: 2, y: 2] range ? := { all 1 };\n    write_output(cube__count_i[x: first for all, w: first + 1, y: first].sum());\n",
     ));
     assert_eq!(
         diags[0].message,
         "a whole dimension is written `x: all`, not `x: first for all`"
     );
     assert_eq!(
-        check("    write_output(cube__count_i[x: first + 1 for all, w: first + 1, y: first]);\n"),
+        check("    write_output(cube__count_i[x: first + 1 for all, w: first + 1, y: first].sum());\n"),
         Vec::<&str>::new()
     );
     // `all` alone is a bracket of its own, not part of an index.
     assert_eq!(
-        check("    write_output(grid__count_i[x: all + 1, y: first]);\n").len(),
+        check("    write_output(grid__count_i[x: all + 1, y: first].sum());\n").len(),
         1
     );
     // Each bracket is anchored (R99) and counts positions.
     assert_eq!(
-        check("    variable at__count_i range 0 to 3 := 1;\n    write_output(grid__count_i[x: first for 1, y: at__count_i]);\n"),
+        check("    variable at__count_i range 0 to 3 := 1;\n    write_output(grid__count_i[x: first for 1, y: at__count_i].sum());\n"),
         vec!["L0827"]
     );
     // A block has as many dimensions as its ranges: a column is one.
@@ -623,7 +623,7 @@ fn views_carry_their_arrays_units_and_ranges() {
     // A block holds its array's range: copied whole into a narrower one,
     // it is L0725.
     let narrow = main_with(
-        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[x: 2, y: 3] range 0 to 100 := { all 1 };\n    variable small__count_i[x: 2, y: 2] range 0 to 5 := grid__count_i[x: all, y: first for PAIR__COUNT_I];\n    write_output(small__count_i);\n",
+        "    constant PAIR__COUNT_I := 2;\n    variable grid__count_i[x: 2, y: 3] range 0 to 100 := { all 1 };\n    variable small__count_i[x: 2, y: 2] range 0 to 5 := grid__count_i[x: all, y: first for PAIR__COUNT_I];\n    write_output(small__count_i.sum());\n",
     );
     assert_eq!(codes(&narrow), vec!["L0725"]);
     // Stored into a view, a value meets the array's range: a fill value
@@ -752,7 +752,7 @@ fn a_view_always_past_its_array_is_a_check_error() {
         format!(
             "constant THREE__COUNT_I := 3;\n{}",
             main_with(&format!(
-                "    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all 0 }};\n    write_output(g__count_i[{part}]);\n"
+                "    variable g__count_i[row: 3, col: 2] range 0 to 9 := {{ all 0 }};\n    write_output(g__count_i[{part}].sum());\n"
             ))
         )
     };

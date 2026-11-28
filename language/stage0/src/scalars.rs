@@ -859,6 +859,35 @@ mod tests {
         assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n}\n"), vec![]);
     }
 
+    /// LN-984: an array of numbers, flags, or wide bit patterns has no
+    /// bytes to write, so `write_output` of one is a check error, not a
+    /// stop on every engine (L1010); bytes and text are written.
+    #[test]
+    fn writing_an_array_takes_bytes_or_text() {
+        let src = "constant SEVEN__COUNT_I := 7;
+constant A__BITS8 := 0x41;
+procedure main(void) {
+    variable n__count_i[3] range 0 to 9 := { all SEVEN__COUNT_I };
+    variable f__flag[2] := { all true };
+    variable w__bits16[2] := { all 0x0 };
+    variable b__bits8[2] := { all A__BITS8 };
+    variable t__text[4] := \"ab\";
+    write_output(n__count_i);
+    write_error(f__flag);
+    write_output(w__bits16);
+    write_output(b__bits8);
+    write_output(t__text);
+    write_output(n__count_i[first]);
+    return;
+}
+";
+        let found: Vec<(&str, u32)> = crate::check_source(src)
+            .iter()
+            .map(|d| (d.code, d.span.line))
+            .collect();
+        assert_eq!(found, [("L0834", 9), ("L0834", 10), ("L0834", 11)]);
+    }
+
     /// LN-916: a built-in's argument of a type its rule refuses is a check
     /// error, as every engine would stop at it (L1010); a byte refused
     /// takes the byte message, and `to_count` of a byte stays fine.

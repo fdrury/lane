@@ -4243,13 +4243,12 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
                 "the view [4 for 2] goes past the end of an array of 5",
             ),
         ] {
-            // Writing a view of whole numbers isn't native yet (L0701), so
-            // the view is also looped over, which runs natively as well.
+            // A view of whole numbers has no bytes to write (L0834,
+            // LN-984), so the view is looped over.
             let looped = format!(
                 "    start context_each for x__count_i in grid__count_i{view} {{\n        write_output(x__count_i);\n        restart context_each;\n    }} end context_each\n"
             );
-            let written = format!("    write_output(grid__count_i{view});\n");
-            for (line, column) in [(written, 18), (looped, 42)] {
+            for (line, column) in [(looped, 42)] {
                 let src = format!(
                     "{}{names}",
                     main_with(&format!(
@@ -5711,7 +5710,7 @@ procedure main(void) {
         // Counting back by hand: unanchored, it is L0827 with the `last`
         // form; after `first +`, a warning with the `last` form.
         let d = check_source(&main_with(
-            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all 0 };\n    write_output(xs__count_i[xs__count_i.length - 1]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + (xs__count_i.length - FROM_END__COUNT_I)]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + SKIP__COUNT_I for xs__count_i.length - SKIP__COUNT_I]);\n",
+            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all 0 };\n    write_output(xs__count_i[xs__count_i.length - 1]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + (xs__count_i.length - FROM_END__COUNT_I)]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + SKIP__COUNT_I for xs__count_i.length - SKIP__COUNT_I].sum());\n",
         ));
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -5950,7 +5949,7 @@ procedure main(void) {
                 "is indexed by position",
             ),
             (
-                "    write_output(steps__count_i[first for 1]);\n",
+                "    write_output(steps__count_i[first for 1].sum());\n",
                 "has no positions to view",
             ),
         ] {
