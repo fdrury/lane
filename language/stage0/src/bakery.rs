@@ -1227,6 +1227,17 @@ impl Checker {
                 "decimal places are written in decimal; a hex or binary format shows whole numbers",
             );
         }
+        if shown_base != 10 && v.get("unit").is_some() {
+            let span = v.get("unit").map_or(name.span, |u| u.span);
+            self.value(
+                span,
+                format!(
+                    "`unit` converts to a decimal value, and `{}` is base {shown_base}",
+                    name.value
+                ),
+                "a converted number can have digits after the point, which only decimal shows: remove `base` or `unit`",
+            );
+        }
         if rounding.is_some() && places.is_none() && v.get("unit").is_none() {
             let span = v.get("rounding").map_or(name.span, |r| r.span);
             self.value(
@@ -1534,6 +1545,7 @@ limits {
         assert!(one("format a {\n    rounding: up,\n}\n").contains("not a `rounding`"));
         assert!(one("format a {\n    align: left,\n}\n").contains("has none"));
         assert!(one("format a {\n    rounding: toward_zero,\n}\n").contains("nothing to round"));
+        assert!(one("format a {\n    base: 16,\n    unit: feet,\n}\n").contains("decimal value"));
         assert!(one("format a {\n    align: zeros,\n    width: 4,\n}\n").contains("not a `align`"));
         assert!(one("format a {\n    sign: plus,\n}\n").contains("not a `sign`"));
         assert!(one("format a {\n    digits: 65,\n}\n").contains("outside 1 to 64"));

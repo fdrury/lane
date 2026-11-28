@@ -2269,8 +2269,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       \n    project flight_log {\n        version: \"1.4.0\",\n        lane: \"0.0.1\",\n    }\n\n\
       The kinds are `project` (its name, `version`, and the exact `lane` version), \
       `dependency` (`version`, `sha256`, and `copy_of`, `directory`, `url`), `format` \
-      (`unit`, `base`, `places`, `rounding`, `grouped`, `signed`, `width`, `align`, \
-      `labelled`), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
+      (`base`, `places`, `rounding`, `grouped`, `width`, `align`, `sign`, `digits`, `unit`; \
+      L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
       (named by its file's path with `::`, `program tools::compare_routes`, and its `start`), \
       `limits` (`nesting`, `operators`, `dimensions`), and `lints` (`cyclomatic`, \
       `statements`, `parameters`, `context_depth`). `limits` and `lints` have no name. A \
@@ -2289,7 +2289,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       a `system` is one Lane builds for (`windows-x86-64`, `linux-x86-64`); \
       `memory__mebibytes` is 1 to 1536; `dimensions` 1 to 8, `nesting` 1 to 4096, and \
       `operators` 1 to 100_000; a format's `base` is 2, 8, 10, or 16, its `places` need base \
-      10, its `align` needs a `width`, and `labelled` needs a `unit`.",
+      10, as does its `unit`; its `rounding` needs `places` or a `unit`; its `align` needs \
+      a `width` and is `left` or `right`; its `sign` is `negative` or `always`; and its \
+      `digits` are 1 to 64.",
     ),
     (
         "L0885",
@@ -2465,8 +2467,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `}`. A project's formats apply only to its own files; a dependency's holes use its own \
       bakery's formats, and an importer can't use them (LN-526). The keys are a closed \
       set, each with its default (an unknown key is L0883, a wrong value L0884):\n\
-      - `base`: 2, 8, 10, or 16 (default 10); hex digits are lower case, and a negative \
-      number keeps its `-` (`-ff`).\n\
+      - `base`: 2, 8, 10, or 16 (default 10; only 10 with `places` or `unit`); hex digits \
+      are lower case, and a negative number keeps its `-` (`-ff`).\n\
       - `places`: digits after the point, 0 to 18, base 10 only (default: a float shows \
       every digit of its exact value, and a whole number none).\n\
       - `rounding`: `toward_negative`, `toward_positive`, `toward_zero`, \

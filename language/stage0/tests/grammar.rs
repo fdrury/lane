@@ -922,6 +922,7 @@ fn terminals_match_the_lexer() {
         ("float_number", "10_000.000_25f"),
         ("bit_pattern", "0xFFFF_FFFF"),
         ("text_literal", "\"a {x} \\n\""),
+        ("text_literal", "\"total {total__cents_i:money}\""),
         ("proof_mark", "-- "),
     ] {
         let (tokens, diags) = lex(sample);

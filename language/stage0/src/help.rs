@@ -162,7 +162,8 @@ COMMANDS
       tools::compare_routes {` names `tools/compare_routes.lane` and its
       `start`. `limits {` sets `nesting`, `operators`, and `dimensions`;
       `lints {` the complexity thresholds; `format money {` a named
-      format. `lane explain L0883` lists every key.
+      format, which a hole names as `{x:money}` (`lane explain L0340`).
+      `lane explain L0883` lists every key.
 
   fetch [<folder>]
       Copies each dependency with a `url` (a folder, or a `file:` URL)
@@ -332,9 +333,12 @@ TWO RULES THAT SHAPE EVERY BLOCK
   Output is written exactly as given, and a hole shows a value in text:
       write_output("Flew {distance__kilometres_i} km\n");
   A hole holds one name or field path, never an expression (L0115). It
-  shows a whole number in decimal, a character, or text without its
-  padding; other kinds will need a format (L0860). `{{` and `}}` write
-  braces. There is no `print` (L0862).
+  shows a whole number in decimal, a float's exact value, a character,
+  or text without its padding; other kinds have no plain form (L0860).
+  After a colon it names a format from the project's bakery, with its
+  places, rounding, width and so on (L0340):
+      write_output("Total: {total__cents_i:money}\n");
+  `{{` and `}}` write braces. There is no `print` (L0862).
 
   No hidden changes. A line changes only what it assigns: a change is
   always written `x := ...;`, `count__count_i := count__count_i + 1;`.
