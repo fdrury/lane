@@ -144,7 +144,13 @@ fn run_native(exe: &[u8], dir: &Path) -> Ran {
 /// and native code can't agree by the native build stepping aside (L0701).
 #[cfg(test)]
 pub(crate) fn native_too(src: &str) -> String {
-    let (program, diags) = crate::front_end(src);
+    native_too_with(&[], src)
+}
+
+/// `native_too`, with these recipes.
+#[cfg(test)]
+pub(crate) fn native_too_with(recipes: &[crate::Recipe], src: &str) -> String {
+    let (program, diags) = crate::front_end_with(src, recipes);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -155,7 +161,7 @@ pub(crate) fn native_too(src: &str) -> String {
     {
         panic!("native code doesn't compile it: {d:?}");
     }
-    let render = |d: &Diagnostic| crate::render(d, "main.lane", src, &[]);
+    let render = |d: &Diagnostic| crate::render(d, "main.lane", src, recipes);
     let (out, r) = vm_and_native(program, diags, files, "main", Path::new("."), &render);
     assert!(r.is_ok(), "{r:?}");
     out
@@ -194,5 +200,206 @@ mod tests {
         ] {
             assert_eq!(super::native_too(src), out);
         }
+    }
+
+    pub(crate) const GEARS: &str = "choice Gear_State {
+    PARK__GEAR_STATE,
+    DRIVE__GEAR_STATE,
+    REVERSE__GEAR_STATE,
+}
+record Frame {
+    gear__gear_state_n;
+}
+";
+
+    pub(crate) fn gears() -> Vec<crate::Recipe> {
+        vec![crate::Recipe {
+            file: "gears.recipe".into(),
+            source: GEARS.into(),
+        }]
+    }
+
+    /// A nullable choice known present (LN-980): copied into a constant,
+    /// dispatched on by a nested `on` over the same name (in the `not
+    /// null` branch, after a guard, under `if x is not null`), passed,
+    /// compared, returned and used as an index.
+    pub(crate) const NULLABLE_CHOICES: &str = r#"variable last__gear_state_n := null;
+
+function gear_code__count_i(g__gear_state) range 0 to 9 {
+    start context_c on g__gear_state {
+        PARK__GEAR_STATE {
+            return 0;
+        }
+        DRIVE__GEAR_STATE, REVERSE__GEAR_STATE {
+            return 1;
+        }
+    } end context_c
+}
+
+function present__gear_state(g__gear_state_n) {
+    return PARK__GEAR_STATE if g__gear_state_n is null;
+    return g__gear_state_n;
+}
+
+procedure show(f__frame) {
+    variable tally__count_i[Gear_State] range 0 to 9 := { all 0 };
+    start context_gear on f__frame.gear__gear_state_n {
+        null {
+            write_output("null");
+            leave context_gear;
+        }
+        not null {
+            constant GEAR__GEAR_STATE := f__frame.gear__gear_state_n;
+            constant CODE__COUNT_I := gear_code__count_i(f__frame.gear__gear_state_n);
+            constant SAME__FLAG := f__frame.gear__gear_state_n == present__gear_state(GEAR__GEAR_STATE);
+            tally__count_i[f__frame.gear__gear_state_n] := CODE__COUNT_I;
+            start context_member on GEAR__GEAR_STATE {
+                PARK__GEAR_STATE {
+                    write_output("park");
+                    leave context_member;
+                }
+                DRIVE__GEAR_STATE, REVERSE__GEAR_STATE {
+                    write_output("moving");
+                    leave context_member;
+                }
+            } end context_member
+            start context_nested on f__frame.gear__gear_state_n {
+                PARK__GEAR_STATE {
+                    write_output(" park");
+                    leave context_nested;
+                }
+                DRIVE__GEAR_STATE {
+                    write_output(" drive");
+                    leave context_nested;
+                }
+                REVERSE__GEAR_STATE {
+                    write_output(" reverse");
+                    leave context_nested;
+                }
+            } end context_nested
+            start context_same if SAME__FLAG {
+                write_output(" same ");
+                leave context_same;
+            } else {
+                // never: a value is the same as itself
+                leave context_same;
+            } end context_same
+            leave context_gear;
+        }
+    } end context_gear
+    write_output(tally__count_i.sum());
+    write_output("\n");
+    last__gear_state_n := f__frame.gear__gear_state_n;
+    return;
+}
+
+procedure guarded(g__gear_state_n) {
+    return if g__gear_state_n is null;
+    start context_g on g__gear_state_n {
+        PARK__GEAR_STATE, DRIVE__GEAR_STATE {
+            write_output("guarded forward\n");
+            leave context_g;
+        }
+        REVERSE__GEAR_STATE {
+            write_output("guarded reverse\n");
+            leave context_g;
+        }
+    } end context_g
+    return;
+}
+
+procedure main(void) {
+    constant FRAMES__FRAME[4] := {
+        Frame {
+            gear__gear_state_n := DRIVE__GEAR_STATE,
+        },
+        Frame {
+            gear__gear_state_n := null,
+        },
+        Frame {
+            gear__gear_state_n := REVERSE__GEAR_STATE,
+        },
+        Frame {
+            gear__gear_state_n := PARK__GEAR_STATE,
+        },
+    };
+    start context_frames for f__frame in FRAMES__FRAME {
+        show(f__frame);
+        guarded(f__frame.gear__gear_state_n);
+        restart context_frames;
+    } end context_frames
+    start context_last if last__gear_state_n is not null {
+        start context_l on last__gear_state_n {
+            PARK__GEAR_STATE {
+                write_output("last park\n");
+                leave context_l;
+            }
+            DRIVE__GEAR_STATE, REVERSE__GEAR_STATE {
+                write_output("last moving\n");
+                leave context_l;
+            }
+        } end context_l
+        leave context_last;
+    } else {
+        // nothing was shown
+        leave context_last;
+    } end context_last
+    return;
+}
+"#;
+
+    pub(crate) const NULLABLE_CHOICES_OUTPUT: &str = "moving drive same 1
+guarded forward
+null0
+moving reverse same 1
+guarded reverse
+park park same 0
+guarded forward
+last park
+";
+
+    #[test]
+    fn nullable_choices_run_natively() {
+        let out = super::native_too_with(&gears(), NULLABLE_CHOICES);
+        assert_eq!(out, NULLABLE_CHOICES_OUTPUT);
+    }
+
+    /// Members are listed only where the nullable choice is known present
+    /// (LN-980); elsewhere its cases are `null` and `not null` (L0811),
+    /// and the two kinds of case never mix.
+    #[test]
+    fn members_only_where_known_present() {
+        let codes = |body: &str| -> Vec<&'static str> {
+            let src = format!(
+                "procedure main(void) {{\n    variable g__gear_state_n := null;\n{body}    return;\n}}\n"
+            );
+            crate::front_end_with(&src, &gears())
+                .1
+                .iter()
+                .map(|d| d.code)
+                .collect()
+        };
+        let members = "    start context_g on g__gear_state_n {
+        PARK__GEAR_STATE, DRIVE__GEAR_STATE {
+            leave context_g;
+        }
+        REVERSE__GEAR_STATE {
+            leave context_g;
+        }
+    } end context_g
+";
+        let unknown = codes(members);
+        assert!(
+            !unknown.is_empty() && unknown.iter().all(|c| *c == "L0811"),
+            "{unknown:?}"
+        );
+        let guard = "    g__gear_state_n := PARK__GEAR_STATE;\n    return if g__gear_state_n is null;\n";
+        let guarded = format!("{guard}{members}");
+        assert!(codes(&guarded).is_empty(), "{:?}", codes(&guarded));
+        let mixed = format!(
+            "{guard}{}",
+            members.replace("REVERSE__GEAR_STATE {", "null {")
+        );
+        assert!(codes(&mixed).contains(&"L0811"), "{:?}", codes(&mixed));
     }
 }

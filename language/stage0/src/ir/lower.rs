@@ -1517,7 +1517,14 @@ impl Compiler<'_> {
                     leaves: Vec::new(),
                     measure: None,
                 });
-                let ty = self.table.ty(value).clone();
+                // A nullable choice known present whose branches name
+                // members is dispatched on its member (LN-980): the
+                // temporary's type says which (native code reads the
+                // member, not the presence byte).
+                let ty = match self.table.ty(value).clone() {
+                    Type::Nullable(inner) if crate::check::on_members(branches) => *inner,
+                    ty => ty,
+                };
                 self.expr(value);
                 let temp = self.new_local(&format!("{} value", name.text), ty);
                 self.emit(Op::OnValue(temp), value.span);

@@ -4537,8 +4537,14 @@ impl Checker {
             self.check_compare_arms(name, branches);
             return;
         }
-        let ty = self.ty_of(value, false);
+        let mut ty = self.ty_of(value, false);
         let labels: Vec<&OnLabel> = branches.iter().flat_map(|b| b.labels.iter()).collect();
+        // LN-980: a nullable choice known present here (the `not null`
+        // branch of an outer `on`, or after a guard) is dispatched on its
+        // members (R81, R82).
+        if ty.nullable && on_members(branches) && !self.ty_of(value, true).nullable {
+            ty.nullable = false;
+        }
         let text_value = ty.dims == Some(1)
             && ty
                 .unit
@@ -4576,7 +4582,7 @@ impl Checker {
                             expr_text(value),
                             m.text
                         ),
-                        "to act on the choice inside, nest a second `on` in the `not null` branch",
+                        "to act on the choice inside, nest a second `on` over the same name in the `not null` branch, where it is known present, and list the members there",
                     ),
                 }
             }
@@ -7005,6 +7011,17 @@ fn restarts_in(blocks: &[&Block], ctx: &str) -> bool {
         })
     }
     blocks.iter().any(|b| stmts(&b.stmts, ctx))
+}
+
+/// Does every branch of an `on` name members (none `null` or `not
+/// null`)? Then a nullable value known present is dispatched on its
+/// members (LN-980).
+pub(crate) fn on_members(branches: &[OnBranch]) -> bool {
+    branches
+        .iter()
+        .flat_map(|b| b.labels.iter())
+        .all(|l| matches!(l, OnLabel::Member(_)))
+        && branches.iter().any(|b| !b.labels.is_empty())
 }
 
 fn path_of(e: &Expr) -> Option<String> {

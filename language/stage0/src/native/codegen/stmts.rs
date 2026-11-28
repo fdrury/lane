@@ -1445,7 +1445,17 @@ impl<'p> Cg<'p> {
     fn on_value(&mut self, value: X, temp: u32) -> CR<()> {
         let span = self.sp(value);
         let not = || unsupported(span, "`on` needs a choice or a nullable value");
+        // A nullable choice known present, dispatched on its members
+        // (LN-980): the lowering gave the temporary the choice's type.
+        let members = !matches!(self.slot_info(Slot::Local(temp)).ty, Type::Nullable(_));
         match self.shape(value)? {
+            Shape::Obj(sc) if members && self.nullable_base(sc).is_some_and(|b| !b.is_agg()) => {
+                // Its member's position, read as a single value.
+                let v = self.expr(value)?;
+                let Sc::Choice(_) = v.sc else {
+                    return Err(not());
+                };
+            }
             Shape::Obj(sc) => {
                 // The presence byte: 0 for null.
                 let b = self.nullable_base(sc).ok_or_else(not)?;
@@ -1806,6 +1816,9 @@ impl<'p> Cg<'p> {
                         "a single value can't start as an array",
                     ))
                 }
+                // A nullable single value known present here (R82,
+                // LN-980): its value is read, as `expr` reads it.
+                Shape::Obj(s) if self.nullable_base(s).is_some_and(|b| !b.is_agg()) => {}
                 Shape::Obj(_) | Shape::Null | Shape::Coll(_) => {
                     return Err(unsupported(
                         self.sp(e),
