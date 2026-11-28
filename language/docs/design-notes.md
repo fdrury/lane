@@ -886,8 +886,9 @@ Every number's name ends with a letter that says which one it uses
      instructions, and a conversion is the 128-bit one of 4.5, so the VM
      and native code agree bit for bit (`native/agree.rs`, and the random
      programs compute with fixed point too).
-   - **Not yet:** fixed point in collections and bit encodings (L0310),
-     conversion to and from floats, an offset form (a CAN signal's
+   - **Not yet:** fixed point in collections and bit encodings, and a
+     bakery format in a fixed-point hole (L0310, LN-931), conversion to
+     and from floats, an offset form (a CAN signal's
      offset is an encoding's, LN-207, or a reading's, R101), and
      wrapping fixed point for angles (LN-028).
 3. **Bounded fractions** (`_r`): a fraction whose denominator has a

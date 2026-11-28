@@ -4354,7 +4354,7 @@ The direction is set (multi-word arithmetic, identical results on every
 target); nothing is built.
 
 #### LN-108: Fixed point (`_q`) isn't built
-- Status: fixed: `_q` values with a declared delta (decimal or binary), exact arithmetic at one delta, products and quotients rounded once where stored, conversions between deltas and units, exact decimals in holes and range-check messages, on the VM and natively (notes 5.1; L0303-L0310). What remains is LN-920 to LN-930
+- Status: fixed: `_q` values with a declared delta (decimal or binary), exact arithmetic at one delta, products and quotients rounded once where stored, conversions between deltas and units, exact decimals in holes and range-check messages, on the VM and natively (notes 5.1; L0303-L0310). What remains is LN-920 to LN-931
 - Source: notes 13.7
 - Rules: R70
 
@@ -6780,3 +6780,14 @@ Used as a value, a literal with holes is text of its longest length. A
 `_q` hole whose range isn't known when its length is worked out (a field,
 a `range ?` local) counts the longest any delta allows, 64 characters
 (`fixed::SHOWN_MAX`); a declared range gives its own length.
+
+#### LN-931: A fixed-point hole takes no bakery format
+- Status: open
+- Source: building LN-108, rebased onto named formats (LN-484)
+- Rules: related LN-484, LN-108
+
+`{x__volts_q:money}` is L0310: a format sees a whole number, and a
+fixed-point value's stored steps would show as that number. The format's
+conversion (`unit`, `places`, `rounding`) already shows a whole number as
+a ratio (`formats::raw_ratio`), so a delta 1/N could join it as one more
+factor, and the literal's length would count the delta's places.
