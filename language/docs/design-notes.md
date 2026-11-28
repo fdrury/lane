@@ -4140,8 +4140,8 @@ covers them).
   bytes; a whole-number literal is not one, and L0835 names the hex form
   (LN-919). A byte is written by `write_output(b)` as itself, data; it
   has no form in a hole (L0860), since a number or a character would
-  misread it, so its value is shown as `to_count(b)`, and a base (hex)
-  waits for formats (LN-237, LN-917). Rust and C print a `u8` or
+  misread it, so its value is shown as `to_count(b)`, in hex through a
+  format with `base: 16` (LN-917, LN-962). Rust and C print a `u8` or
   `unsigned char` as a decimal number, which Lane avoids for raw data;
   Ada's `Stream_Element'Image` is decimal too. Every engine holds a
   byte as an 8-bit pattern, one byte in arrays natively. It replaces the

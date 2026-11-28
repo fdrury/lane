@@ -3810,74 +3810,96 @@ certification is DO-254 (airborne) and ISO 26262 part 5; HLS tools are
 rarely qualified, so output would need verification as hardware.
 
 #### LN-910: Reference card, section 9, bit numbering
-- Status: open
+- Status: fixed (3c0761d): a mixed byte order and bit numbering warns (L0321), and `lane explain L0321` gives both conventions and a DBC Motorola start bit's position
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 The card lists `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` and `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING` but never says what `bits[first + k for n]` counts for each, or which one a big-endian frame needs. The wrong pairing gives wrong values with no error (see above).
 
+Card: section 9 should say CAN pairs `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT` (Intel, DBC `@1`) and `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (Motorola, DBC `@0`, positions from byte 0's top bit).
+
 #### LN-911: Reference card, section 9, unused bits
-- Status: open
+- Status: annotated: the compiler is right (every bit is a field's or `unused`, LN-278); only the card is wrong
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 "every other bit is `unused`" is wrong for the compiler, which requires `unused := bits[...]` (L0891). The card's own example has that line, so the two statements disagree.
 
+Card: section 9 should say every bit not in a field needs its own `unused := bits[...]` line (L0891).
+
 #### LN-912: Reference card, section 9, signed fields
-- Status: open
+- Status: annotated: the compiler is right; the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 Nothing about signedness. The compiler needs `TWOS_COMPLEMENT__SIGNEDNESS` (L0892).
 
+Card: section 9 should say a field whose range has negative values writes `TWOS_COMPLEMENT__SIGNEDNESS` after its place (L0892).
+
 #### LN-913: Reference card, section 9, offsets
-- Status: open
+- Status: annotated: the compiler is right (the value is the raw bits plus the offset, after two's complement); the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 Nothing about an offset in a bit run. `offset 40` means raw + 40 and is accepted, but the card does not say so.
 
+Card: section 9 should say `bits[...] offset N` decodes the raw value plus N and encodes the value minus N.
+
 #### LN-914: Reference card, section 9, choice fields
-- Status: open
+- Status: annotated: the compiler is right; the card gives no syntax
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 "A choice field needs the choice's own encoding at the same boundary" gives no syntax. The name must match the frame's encoding (L0893).
 
+Card: section 9 should show a choice field's encoding at the same boundary, `encoding engine_can of Gear_State { PARK__GEAR_STATE := 0, ... }` (L0893).
+
 #### LN-915: Reference card, section 9 and section 4, a raw value that decodes to no member
-- Status: open
+- Status: annotated: the compiler is right; the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 Not covered at all. The answer (a nullable field, `_n`, and `null := 3,` in the choice's encoding) comes from the error L0892, not the card.
 
+Card: section 9 should say a raw value that is no member needs a nullable field (`gear__gear_state_n`) and `null := 3,` in the choice's encoding (L0892).
+
 #### LN-916: Reference card, section 4, `to_count`
-- Status: open
+- Status: fixed (f40b7f2): the checker typed each built-in's result but applied the engines' argument rule (`types::builtin`) to only a few; it now applies it to every built-in, so `to_bits8(b__byte)` is L0835 when checking
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 The card says `to_count(b)` converts a bit pattern. It does not say that `to_count(byte)` works, and `to_bits8` is not named anywhere. The composition `to_count(to_bits8(byte))` passes the checker and fails at run time (L1010), so the checker's static typing does not catch it.
 
+Card: section 4 should say `to_count(b)` gives a byte's value and `to_bits8(to_count(b))` its bits.
+
 #### LN-917: Reference card, section 8, printing
-- Status: open
+- Status: fixed (b044db8): a byte still has no form in a hole (raw data, L0860), and its help now says `write_output(b)` writes the byte itself and `to_count(b)` gives its value, which a base-16 format shows (LN-962)
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 "bytes have no plain form yet (L0860)" and nothing else. A hex dump of a frame needs a helper: `to_count(b)`, a division, a `rem`, and a character table. The card does not show a pattern for it.
 
+Card: section 8 should show a byte shown in hex: `to_count(b)` into a whole number, then a hole with a base-16 format.
+
 #### LN-918: Reference card, section 4 and section 2, rational unit factors
-- Status: open
+- Status: annotated: the compiler is right; the card shows only a whole factor
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
 The card gives only `unit kilometres equals 1000 * metres;`. I wanted `unit quarter_revolutions_per_minute equals 1/4 * revolutions_per_minute;`, which the compiler accepted. The fractional form is not on the card.
 
+Card: section 4 should show a fractional factor, `unit feet equals 381/1250 * metres;`, and say the factor is a number times the unit (LN-905).
+
 #### LN-919: Reference card, section 3, byte literals
-- Status: open
+- Status: fixed (b044db8): a byte's literal is a bit-pattern literal of at most 8 bits, as a constant's value (R108); a whole-number literal where a byte is held (L0835) now names the hex form
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
-Card section 2 says numbers other than constants' values are errors (L0851). Hex byte values in a constant array worked, but the card does not say so. 11. (No ID, tooling note.) **Section 1, what `lane check` takes.** The card does not say that `lane check` wants the folder's program files, not a `.recipe` file. Passing the recipe gave 32 errors that were all cascades (my misuse, attempt 4). ## Sources outside the card Being honest about this matters for the experiment: - **`lane help`** (the CLI's own help text) was read once before the build. It is not the card. I used it for the `lane build -o` flag and to confirm the fractional unit syntax, and for the `offset` and `TWOS_COMPLEMENT` hints (the error messages gave the same). Without it, items 4 and 9 above would have cost more attempts. - **`lane explain L1010`** (run-time type mismatch) was read to see what "expected a number, found a bit pattern" meant. - **`language/stage0/src/native/differential.rs`** was read (a search and a short read of the showcase list). The brief said the test list is in `language/stage0/tests/`, but it is in `src/native/differential.rs`, around line 3263. This is compiler source, which the brief said not to read. It was needed only to add the entry, and I added the entry the same way as the others. ## Notes on the program - Three engine frames (driving, reversing, and one with raw gear 3) and two wheel frames. Each is decoded, printed with its units, and encoded again. The program returns `BAD_FRAME__CAN_DECODING_STATUS` if any frame comes back with different bytes. - The bad-gear frame prints `gear: null, raw value 3 is no gear`. That text is written by hand, since the record does not keep the raw 3. It is correct for this frame, but a reader should know it is not computed from the raw value. - The round trip for the bad-gear frame gives the same bytes, because the nullable gear is re-encoded as its `null := 3` value. - Speeds are decoded in quarter revolutions a minute, then converted to revolutions a minute with `.round_toward_zero()`. The frames are chosen so the conversion is exact. - The VM and the native build (`lane build --start ...`) print the same output, checked with `cmp`.
+Card section 2 says numbers other than constants' values are errors
+(L0851). Hex byte values in a constant array worked, but the card does
+not say so.
+
+Card: section 3 should say a byte is written in hex as a constant's value (`constant DASH__BYTE := 0x2D;`) or a constant array's item, never in decimal.
 
 #### LN-960: What a float hole with no format shows
 - Status: decision needed (stage 0 builds (a), the exact value)
@@ -3990,6 +4012,40 @@ column is padded by hand. Options: (a) a hole may add a width from a
 name, `{n:column(width__count_i)}`; (b) a library routine that pads
 text; (c) leave it to the program. Python's `{n:>{w}}` and C's `%*d` take
 the width as an argument; Rust's `{n:>w$}` names it.
+
+#### LN-940: `write_output` of a flag or a wide bit pattern passed check
+- Status: fixed (feb6654)
+- Source: checking LN-916 against the compiler, 2026-11-28
+- Rules: R100; related LN-916, LN-380
+
+`write_output(f__flag)` and `write_output(m__bits16)` passed `lane check`
+and stopped at run time with L1010: a write takes bytes (`byte` or
+`bits8`), text, a character, or a number. The checker now reports a flag
+or a bit pattern wider than 8 bits given to `write_output` or
+`write_error` (L0834), as it does other built-ins' arguments (LN-916).
+
+#### LN-941: A square root's operand is proved at least zero only by its form
+- Status: open
+- Source: building LN-906, 2026-11-28
+- Rules: R100, R115; related LN-623
+
+Floats have no ranges (LN-623), so `square_root`'s check (L1110) is left
+out only where the operand's form shows it never below zero: a square, a
+sum, product or quotient of such values, a module constant at least
+zero, or another square root. A local constant, a guard (`if x > 0.0f`
+through `compare`), or a parameter's contract doesn't count, so a proven
+build refuses those. Ranges for floats would cover all of them.
+
+#### LN-942: The Kalman filter showcase predates `square_root`
+- Status: open
+- Source: building LN-906, 2026-11-28
+- Rules: none
+
+`projects/examples/kalman-filter` computes its root-mean-square error with
+a hand-written Newton's method (`root__metres_f`, a fixed number of steps from a
+guess of one metre), as the writer had no square root (LN-906). It still
+runs; a later pass of the showcase can call `square_root`, whose result
+is correctly rounded where the loop's is not guaranteed to be.
 
 ## Compiler and checker
 
@@ -6521,15 +6577,17 @@ or formal grammar exists, so the VM is not an independent oracle and
 there is no qualification baseline.
 
 #### LN-900: The card says a stored value converts between units; floats do not
-- Status: open
+- Status: fixed (707f506): a float converts between scales of its unit, times the binary64 nearest the factor
 - Source: kalman-filter WRITING-LOG.md (reference card section 4); L0882
 
 Section 4 says a value stored into another unit of its kind converts. For
 floats it does not: `metres` into `centimetres` gives L0882 "a float doesn't
 convert between units yet".
 
+Card: section 4 should say a float converts as a whole number does, rounded to nearest even, with no method written.
+
 #### LN-901: No count-free scale for floats; a ratio has no name
-- Status: open
+- Status: fixed (b173c62): `count` already scaled any unit, floats and whole numbers; now tested on both engines, documented, and L0710 points a `ratio` name to `count`
 - Source: kalman-filter WRITING-LOG.md (card section 2 and 4); L0713
 
 A float can be scaled only by a constant, and a constant carries a unit from
@@ -6538,13 +6596,17 @@ its name. The quotient of two equal units is reported as `count`, and
 compound unit, and the card does not say so. The kalman filter avoided both
 by reshaping its formulas.
 
+Card: section 2 or 4 should say a plain number is named in `count` (`constant HALF__COUNT_F := 0.5f;`), that `count * metres` is metres, and that `metres / metres` is `count`.
+
 #### LN-902: A float local declared with no value passes check and fails at run time
-- Status: open
+- Status: fixed (6ae0366): definite assignment (L0628) already covered every kind, floats included; the lowering gave a float declared with no value the whole number 0 as its unread starting value, which a float can't be stored over, so it stopped at the first assignment; floats now start at 0.0
 - Source: kalman-filter WRITING-LOG.md; L1010 at run time
 
 `variable measured__metres_f;` (card section 3, L0628) passes `lane check`,
 then `lane run` fails with L1010 "cannot store a float where a number is held".
 Initialising to `0.0f` fixes it.
+
+Card: section 3 is right as it stands once this is fixed: a local may start with no value, of any kind.
 
 #### LN-903: Float holes print the full binary64 expansion
 - Status: fixed (7c8c88f): a bakery format gives a float its places and rounding (`places: 2`, `rounding: nearest_even`), rounded exactly; what a plain hole shows is LN-960
@@ -6568,11 +6630,13 @@ The card shows `unit kilometres equals 1000 * metres;`. `metres / 100` gives L07
 `1/100 * metres` is accepted. The rule is not stated.
 
 #### LN-906: No square root built-in
-- Status: open
+- Status: fixed (7dd1edd): `square_root(x)` of a float, correctly rounded (sqrtsd natively, whole-number arithmetic on the VM), in the square root of its unit (L0320), below zero L1110
 - Source: kalman-filter WRITING-LOG.md (card section 4, built-ins)
 
 The built-ins are minimum, maximum, absolute_value and the character functions.
 Newton's method had to be written by hand.
+
+Card: section 4's built-ins should list `square_root(x)` for floats, with `square_metres` giving `metres`.
 
 #### LN-907: The card does not say what an `if` with no `else` does on false
 - Status: open
