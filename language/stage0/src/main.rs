@@ -2517,6 +2517,31 @@ function apply__count_i(kind__gate, a__count_i range -1_000_000_000 to 1_000_000
         )
     }
 
+    /// LN-407: a call that gives a choice compares with `==` and `!=`, on
+    /// either side, as a name holding its result does.
+    #[test]
+    fn a_call_giving_a_choice_compares() {
+        let src = "function same__gate(g__gate) {
+    return g__gate;
+}
+procedure main(void) {
+    constant G__GATE := OR__GATE;
+    constant A__FLAG := G__GATE == same__gate(G__GATE);
+    constant B__FLAG := same__gate(AND__GATE) != G__GATE;
+    constant C__FLAG := same__gate(G__GATE) == same__gate(OR__GATE);
+    start context_all if A__FLAG and B__FLAG and C__FLAG {
+        write_output(\"same\\n\");
+        leave context_all;
+    } else {
+        write_output(\"different\\n\");
+        leave context_all;
+    } end context_all
+    return;
+}
+";
+        assert_eq!(typed(src).unwrap(), "same\n");
+    }
+
     #[test]
     fn choice_and_on_errors() {
         // Every member exactly once, with no `else`.

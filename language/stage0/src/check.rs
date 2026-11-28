@@ -6488,7 +6488,10 @@ impl Checker {
                 );
             } else if lt.kind != Kind::Unknown
                 && rt.kind != Kind::Unknown
-                && (lt.kind != rt.kind || lt.dims != rt.dims)
+                // A routine's result has no dimensions known here (LN-407):
+                // only two known counts can differ.
+                && (lt.kind != rt.kind
+                    || lt.dims.zip(rt.dims).is_some_and(|(l, r)| l != r))
             {
                 let (l, r) = (self.describe(&lt), self.describe(&rt));
                 self.err_help(
