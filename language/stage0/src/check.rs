@@ -152,6 +152,9 @@ struct Sym {
     /// type's characters last), for `grid := { all 0 };` (R113). Empty if
     /// not known.
     sizes: Vec<usize>,
+    /// The name as declared, so a clash that differs only in case can
+    /// say so (LN-982).
+    spelling: String,
 }
 
 impl Sym {
@@ -170,6 +173,7 @@ impl Sym {
             unit: None,
             choice_dims: Vec::new(),
             sizes: Vec::new(),
+            spelling: String::new(),
         }
     }
     fn callable(is_procedure: bool, gives: bool, arity: usize) -> Sym {
@@ -187,6 +191,7 @@ impl Sym {
             unit: None,
             choice_dims: Vec::new(),
             sizes: Vec::new(),
+            spelling: String::new(),
         }
     }
     fn typed(mut self, (ty, nullable, unit): (Kind, bool, Option<String>)) -> Sym {
@@ -1271,14 +1276,15 @@ impl Checker {
         }
         if self.globals.contains_key(&name.norm) {
             if !self.member_clash("L0604", name) {
-                self.err(
-                    "L0604",
-                    name.span,
-                    format!("`{}` is already declared (names ignore case)", name.text),
-                );
+                let msg = self.clash_message(name, "is already declared");
+                self.err("L0604", name.span, msg);
             }
             return;
         }
+        let sym = Sym {
+            spelling: name.text.clone(),
+            ..sym
+        };
         self.globals.insert(name.norm.clone(), sym);
     }
 
@@ -1366,20 +1372,14 @@ impl Checker {
                 .last()
                 .is_some_and(|s| s.contains_key(&name.norm));
             if in_same {
-                self.err(
-                    "L0604",
-                    name.span,
-                    format!("`{}` is already declared (names ignore case)", name.text),
-                );
+                let msg = self.clash_message(name, "is already declared");
+                self.err("L0604", name.span, msg);
             } else {
                 // A member of an outcome or choice is named in the message.
                 if !self.member_clash("L0607", name) {
+                    let msg = self.clash_message(name, "shadows a name from an enclosing scope");
                     self.diags.push(
-                        Diagnostic::error(
-                            "L0607",
-                            name.span,
-                            format!("`{}` shadows a name from an enclosing scope", name.text),
-                        )
+                        Diagnostic::error("L0607", name.span, msg)
                         .with_help(
                             "names ignore case, so this also clashes with any spelling of it outside this block (`LIMIT__COUNT_I` and `limit__count_i` are one name); choose a different name",
                         ),
@@ -1397,10 +1397,28 @@ impl Checker {
             }
             return;
         }
+        let sym = Sym {
+            spelling: name.text.clone(),
+            ..sym
+        };
         self.scopes
             .last_mut()
             .expect("scope")
             .insert(name.norm.clone(), sym);
+    }
+
+    /// L0604's and L0607's message for `name`: when the name it clashes
+    /// with is spelled differently, only in case (`SEED__COUNT_I` and
+    /// `seed__count_i`), that name is given and why they are one (LN-982).
+    fn clash_message(&self, name: &Name, what: &str) -> String {
+        match self.lookup(&name.norm).map(|s| s.spelling.as_str()) {
+            Some(other) if !other.is_empty() && other != name.text => format!(
+                "`{}` {what}: it is `{other}` spelled in another case, and names ignore case, so \
+                 they are one name",
+                name.text
+            ),
+            _ => format!("`{}` {what} (names ignore case)", name.text),
+        }
     }
 
     /// The value of a constant whose initializer is constant arithmetic

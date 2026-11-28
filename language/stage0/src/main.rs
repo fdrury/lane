@@ -1813,6 +1813,24 @@ variable letter__character := \"a\";
         assert!(codes(fine).is_empty());
     }
 
+    /// LN-982: names that clash only by case say so, naming the other
+    /// spelling (L0604, L0607); the same spelling keeps the short message.
+    #[test]
+    fn a_clash_only_by_case_names_the_other_spelling() {
+        let src = "constant SEED__COUNT_I := 42;\nvariable seed__count_i range 0 to 99 := 0;\nprocedure main(void) {\n    variable seed__count_i range 0 to 99 := 0;\n    variable limit__count_i range 0 to 99 := 0;\n    variable limit__count_i range 0 to 99 := 0;\n    return;\n}\n";
+        let d = super::front_end_with(src, &test_units()).1;
+        let found: Vec<(&str, bool)> = d
+            .iter()
+            .filter(|d| matches!(d.code, "L0604" | "L0607"))
+            .map(|d| (d.code, d.message.contains("`SEED__COUNT_I` spelled in another case")))
+            .collect();
+        assert_eq!(
+            found,
+            [("L0604", true), ("L0607", true), ("L0604", false)],
+            "{d:#?}"
+        );
+    }
+
     #[test]
     fn values_cannot_share_a_function_name() {
         let src = "function step__count_i(a__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
