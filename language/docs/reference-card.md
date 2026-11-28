@@ -86,8 +86,8 @@ function parsed__parsed_leg(line__log_line);
 - A value is `description__unit` plus endings: `speed__metres_per_second_i`, `line__text`.
   Built-in units: `count`, `flag`, `character`, `text`, `byte`, `bits8` to `bits64`.
   Declare every other unit in a recipe (L0710).
-- A number ends in `_i` (whole, 64-bit) or `_f` (float, binary64); `_q` and `_r` are not
-  built (LN-730). Nullable puts `n` before the letter (`_ni`) or `_n` after any other unit
+- A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
+  binary64); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after any other unit
   (`found__flag_n`). A choice, record, outcome, or text type value has its type as its
   unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`. Collections end
   in their kind: `todo__count_i_queue`, `seen__point_set`, `age__log_line_to_count_i_map`.
@@ -99,7 +99,8 @@ function parsed__parsed_leg(line__log_line);
   procedure's has a unit only if it gives a result.
 - Literals: in expressions only `0`, `1`, `-1`, `0.0f`, `1.0f`, text and characters
   (`"a"`), `true`, `false`, and `null`. Other numbers appear only as a constant's value,
-  a range, or a size: name them (L0851). A literal takes the unit of where it goes.
+  a range, a size, or a delta: name them (L0851). A literal takes the unit (and a `_q`
+  value's delta) of where it goes. A decimal without `f` (`2.5`) is a `_q` literal.
   Five or more digits are grouped (`20_000`, `0xFFFF_FFFF`), four or fewer never (`1000`).
   A float shows a fraction and ends in `f`: `0.5f`.
 
@@ -175,6 +176,15 @@ function rounded__kilometres_i(d__metres_i range 0 to 50_000, h__kilometres_f)
     constant H__KILOMETRES_I := h__kilometres_f.round_toward_zero();
     return D__KILOMETRES_I + H__KILOMETRES_I;
 }
+
+constant DT__SECONDS_Q delta 0.01 := 0.25;
+
+function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
+        v__metres_per_second_q range -100.0 to 100.0 delta 0.001)
+        range -100.0 to 1100.0 delta 0.01 {
+    constant MOVED__METRES_Q delta 0.01 := (v__metres_per_second_q * DT__SECONDS_Q).round_nearest_even();
+    return at__metres_q + MOVED__METRES_Q;
+}
 ```
 
 - No precedence. A chain may repeat one of `+ * and or xor +% *%`; anything else takes
@@ -193,6 +203,14 @@ function rounded__kilometres_i(d__metres_i range 0 to 50_000, h__kilometres_f)
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==` (L0881).
   A float meets a whole number only through `to_float(n)` and a rounding method
   (`H__KILOMETRES_I` above). Division by zero and overflow stop the program.
+- Fixed point (`_q`): a whole number of steps of its `delta` (`0.01`, `1/256`), which every
+  `_q` declaration states after its range, a constant's after its name (L0303). `+ -`,
+  comparisons (`==` too), `minimum`, `maximum` need one delta (L0306). A product is exact
+  and rounds where it is stored (`MOVED__METRES_Q` above); a quotient by a `_q` value is
+  computed at its destination's delta and stored whole (L0309). Another delta or unit
+  converts where stored, naming its rounding if it can round. `to_fixed(n)` makes one of a
+  whole number; a rounding method stored into `_i` makes a whole number (L0308). A hole
+  shows its exact decimal (`12.50`).
 
 ## 5. Arrays, views, and array operations
 
@@ -380,7 +398,8 @@ procedure io__flights_status(void) {
 ```
 
 - A hole `{name}` or `{record.field}` shows a whole number, a character, text (without
-  padding), or a float (its exact value: `0.1f` shows 55 digits). No expressions in holes
+  padding), a fixed-point value (its exact decimal at its delta: `12.50`), or a float (its
+  exact value: `0.1f` shows 55 digits). No expressions in holes
   (L0115): compute a constant first. Flags, choices, and bytes have no plain form yet
   (L0860). `{{` and `}}` write braces.
 - `{x:column}` shows `x` with a format from the project's bakery (section 1; L0340). Its
@@ -389,7 +408,8 @@ procedure io__flights_status(void) {
   `grouped` (`_` as in literals), `width` (padded with spaces), `align` (`left` or
   `right`), `sign` (`negative` or `always`), `digits` (the least digits, zero-filled),
   and `unit` (a whole number converted first, L0343). Text and characters take only
-  `width` and `align` (L0341). Every engine rounds the same, from the exact digits.
+  `width` and `align` (L0341). Every engine rounds the same, from the exact digits. A
+  fixed-point value takes no format yet (L0310).
 
 ```lane
 constant SPEED__METRES_PER_SECOND_F := 12.345f;

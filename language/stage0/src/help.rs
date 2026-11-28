@@ -298,6 +298,19 @@ RANGES OF WHOLE NUMBERS
           below { ...; leave context_speed; }
       } end context_speed
 
+  A fixed-point value (`_q`) is a whole number of steps of its delta,
+  which every `_q` declaration states (L0303), decimal or binary:
+      variable speed__metres_per_second_q range 0.0 to 60.0 delta 0.001 := 0;
+      constant GAIN__COUNT_Q delta 1/256 := 1.5;
+  It is exact: `+`, `-`, and comparisons (`==` too) need one delta on
+  both sides (L0306), and a value converts to another delta, or unit,
+  only where it is stored, naming its rounding if it can round (L0715).
+  A product is exact and rounds where it is stored; a quotient by a
+  fixed-point value is computed at its destination's delta, rounded once:
+      rate__metres_per_second_q := (d__metres_q / t__seconds_q).round_nearest_even();
+  A whole number becomes fixed point by `to_fixed(n)`, and back by a
+  rounding method (L0308). A hole shows the exact decimal: `12.50`.
+
 NUMBERS HAVE NAMES
   A number is written only where it gets a name or a size: a constant's
   initializer, a range, the size of an array, text, or collection, and

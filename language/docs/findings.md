@@ -4354,7 +4354,7 @@ The direction is set (multi-word arithmetic, identical results on every
 target); nothing is built.
 
 #### LN-108: Fixed point (`_q`) isn't built
-- Status: decided (owner, 2026-11-28): build fixed point (`_q`) now
+- Status: fixed: `_q` values with a declared delta (decimal or binary), exact arithmetic at one delta, products and quotients rounded once where stored, conversions between deltas and units, exact decimals in holes and range-check messages, on the VM and natively (notes 5.1; L0303-L0310). What remains is LN-920 to LN-930
 - Source: notes 13.7
 - Rules: R70
 
@@ -6097,7 +6097,7 @@ Found while writing `reference-card.md` (LN-480) and checking every
 code block on it with `lane check`, as a small model would meet them.
 
 #### LN-730: `lane check` passes `_q` and `_r` values that no engine runs
-- Status: open
+- Status: fixed in part: `_q` runs on every engine (LN-108), and a decimal literal where a whole number goes is L0305 when checking; `_r` still checks and doesn't run
 - Source: reference card (LN-480)
 - Rules: R70, R86; related LN-066
 
@@ -6659,3 +6659,124 @@ can take that unit.
 The card says the body "repeats each signature exactly", and it does. The
 writer forgot to rename the liner signature when renaming the body, which gave
 L0848. The card is right; this entry records the gap in the writer's habit only.
+
+## Fixed point
+
+Found while building fixed point (LN-108), 2026-11-28.
+
+#### LN-920: A fixed-point product must fit 64 bits before it is rounded
+- Status: open
+- Source: building LN-108
+- Rules: R86; related LN-108
+
+`(a * b).round_nearest_even()` multiplies the stored steps exactly, then
+converts the product to the destination's delta. The product is an
+intermediate, so it must fit 64 bits (L1009) even when the rounded result
+would: two values of 2^31 steps each (Q31 at full scale) overflow. A unit
+conversion is already one operation exact in 128 bits; a fused
+multiply-and-rescale would lift the limit. Compared: MATLAB keeps a full
+precision product (word lengths add), Rust's `fixed` widens inside
+`mul`, TR 18037 leaves it to the implementation, and the AUTOSAR IFX
+library names a 32×32→32 multiply with a shift.
+
+#### LN-921: Collections don't hold fixed point
+- Status: open
+- Source: building LN-108
+- Rules: R92; related LN-108
+
+A queue, set, or map of `_q` values is L0310: a collection declares one
+range for everything it holds, and no delta. Proposed: the delta after
+the range, as for arrays (`q__volts_q_queue[8] range 0.0 to 5.0 delta
+0.01`). Fixed point is exact, so it could be a key too.
+
+#### LN-922: Bit encodings don't take fixed-point fields
+- Status: open
+- Source: building LN-108; related LN-207, LN-913
+- Rules: R23
+
+A CAN signal is a raw whole number times a factor plus an offset
+(DBC). A `_q` field whose delta is the factor (`0.05`) would decode to
+its physical value directly, the offset as a reading's (R101). Today an
+encoding's fields are whole numbers, so a program scales them by hand.
+
+#### LN-923: No conversion between fixed point and floats
+- Status: decision needed
+- Source: building LN-108
+- Rules: R59, R116; related LN-622
+
+`to_float` and `to_count` take whole numbers (L0308), so a `_q` value
+reaches a float only through a whole number. Wanted: `to_float(x__q)`
+rounding once to nearest even, and a float to `_q` by a rounding method
+at the destination's delta, as a float to a whole number. Ada converts
+between fixed and float with an explicit type conversion; MATLAB's
+`fi` casts with a rounding method.
+
+#### LN-924: A quotient by a fixed-point value must be stored whole
+- Status: open
+- Source: building LN-108
+- Rules: R104
+
+`(a / b).round_x()` with `b` fixed point takes its delta from its
+destination, so it is the whole value stored (L0309): `(a / b).round_x()
++ c` needs a named constant first. Explicit, but one line longer in
+every filter. An inline form naming the delta was not designed.
+
+#### LN-925: `lane units` shows a fixed-point conversion's factor on steps
+- Status: open
+- Source: building LN-108
+- Rules: R25
+
+A conversion from delta 0.001 to delta 0.01 of one unit shows `× 1/10`,
+the factor on stored steps, beside `metres at delta 0.001` and `metres
+at delta 0.01`. The physical factor (1) and the change of delta would
+read better apart.
+
+#### LN-926: A fixed-point range's bounds are numbers or constants only
+- Status: open
+- Source: building LN-108
+- Rules: R22
+
+A `_q` range bound is a number or a `_q` constant (maybe negated) of the
+same delta (L0305); arithmetic on constants (`LIMIT__VOLTS_Q - MARGIN__VOLTS_Q`),
+which whole-number ranges allow, is refused, since the bound's steps must
+be known before the ranges fold it.
+
+#### LN-927: `lane ranges` shows a fixed-point range in steps
+- Status: open
+- Source: building LN-108
+- Rules: R98
+
+The ranges work on stored steps, so `lane ranges` lists `0 to 12000`
+for `range 0.0 to 120.0 delta 0.01`, and the width it implies. The run
+time message shows decimals (L1020); the listing should too.
+
+#### LN-928: `1` in fixed-point arithmetic means one unit, not one step
+- Status: open
+- Source: building LN-108; related LN-317
+- Rules: R108
+
+A literal takes the unit and delta of where it goes, so `x__volts_q + 1`
+adds 1.00 V (100 steps at delta 0.01), as `x__metres_i + 1` adds a metre.
+LN-317 decided that every literal but `0` will carry its name
+(`1__volts_q`), which would make this visible; until typed literals are
+built the rule is the whole numbers'.
+
+#### LN-929: A fixed-point value converts to a whole number without a method when exact
+- Status: decision needed
+- Source: building LN-108
+- Rules: R25
+
+`x__kilovolts_q` at delta 0.001 is a whole number of volts, so storing it
+in `n__volts_i` is an exact conversion, implicit by R25. A float always
+needs a rounding method to become a whole number. Should leaving fixed
+point always name one, for the reader, even when nothing rounds?
+
+#### LN-930: A fixed-point hole with no known range is 64 characters as text
+- Status: open
+- Source: building LN-108
+- Rules: R21; related LN-253
+
+Used as a value, a literal with holes is text of its longest length. A
+`_q` hole whose range isn't known when its length is worked out (a field,
+a `range ?` local) counts the longest any delta allows, 64 characters
+(`fixed::SHOWN_MAX`); a declared range gives its own length.
