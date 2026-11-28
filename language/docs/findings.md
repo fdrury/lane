@@ -3810,7 +3810,7 @@ certification is DO-254 (airborne) and ISO 26262 part 5; HLS tools are
 rarely qualified, so output would need verification as hardware.
 
 #### LN-910: Reference card, section 9, bit numbering
-- Status: fixed (3c0761d): a mixed byte order and bit numbering warns (L0321), and `lane explain L0321` gives both conventions and a DBC Motorola start bit's position
+- Status: fixed (de6dfaf): section 9 pairs each byte order with its bit numbering and warns of a mixed pair (L0321); earlier: fixed (3c0761d): a mixed byte order and bit numbering warns (L0321), and `lane explain L0321` gives both conventions and a DBC Motorola start bit's position
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3819,7 +3819,7 @@ The card lists `ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING` and `ZERO_IS_MOST_SIGN
 Card: section 9 should say CAN pairs `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT` (Intel, DBC `@1`) and `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (Motorola, DBC `@0`, positions from byte 0's top bit).
 
 #### LN-911: Reference card, section 9, unused bits
-- Status: annotated: the compiler is right (every bit is a field's or `unused`, LN-278); only the card is wrong
+- Status: fixed (de6dfaf): section 9 says every bit not in a field needs `unused := bits[...]` (L0891); earlier: annotated: the compiler is right (every bit is a field's or `unused`, LN-278); only the card is wrong
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3828,7 +3828,7 @@ Card: section 9 should say CAN pairs `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEA
 Card: section 9 should say every bit not in a field needs its own `unused := bits[...]` line (L0891).
 
 #### LN-912: Reference card, section 9, signed fields
-- Status: annotated: the compiler is right; the card is silent
+- Status: fixed (de6dfaf): section 9 shows `TWOS_COMPLEMENT__SIGNEDNESS`; earlier: annotated: the compiler is right; the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3837,7 +3837,7 @@ Nothing about signedness. The compiler needs `TWOS_COMPLEMENT__SIGNEDNESS` (L089
 Card: section 9 should say a field whose range has negative values writes `TWOS_COMPLEMENT__SIGNEDNESS` after its place (L0892).
 
 #### LN-913: Reference card, section 9, offsets
-- Status: annotated: the compiler is right (the value is the raw bits plus the offset, after two's complement); the card is silent
+- Status: fixed (de6dfaf): section 9 shows `offset N`; earlier: annotated: the compiler is right (the value is the raw bits plus the offset, after two's complement); the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3846,7 +3846,7 @@ Nothing about an offset in a bit run. `offset 40` means raw + 40 and is accepted
 Card: section 9 should say `bits[...] offset N` decodes the raw value plus N and encodes the value minus N.
 
 #### LN-914: Reference card, section 9, choice fields
-- Status: annotated: the compiler is right; the card gives no syntax
+- Status: fixed (de6dfaf): section 9 shows a choice field's encoding at the frame's name; earlier: annotated: the compiler is right; the card gives no syntax
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3855,7 +3855,7 @@ Card: section 9 should say `bits[...] offset N` decodes the raw value plus N and
 Card: section 9 should show a choice field's encoding at the same boundary, `encoding engine_can of Gear_State { PARK__GEAR_STATE := 0, ... }` (L0893).
 
 #### LN-915: Reference card, section 9 and section 4, a raw value that decodes to no member
-- Status: annotated: the compiler is right; the card is silent
+- Status: fixed (de6dfaf): section 9 shows a nullable field with `null := 3,`; earlier: annotated: the compiler is right; the card is silent
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3864,7 +3864,7 @@ Not covered at all. The answer (a nullable field, `_n`, and `null := 3,` in the 
 Card: section 9 should say a raw value that is no member needs a nullable field (`gear__gear_state_n`) and `null := 3,` in the choice's encoding (L0892).
 
 #### LN-916: Reference card, section 4, `to_count`
-- Status: fixed (f40b7f2): the checker typed each built-in's result but applied the engines' argument rule (`types::builtin`) to only a few; it now applies it to every built-in, so `to_bits8(b__byte)` is L0835 when checking
+- Status: fixed (f40b7f2): the checker typed each built-in's result but applied the engines' argument rule (`types::builtin`) to only a few; it now applies it to every built-in, so `to_bits8(b__byte)` is L0835 when checking; on the card too (de6dfaf): section 4 says `to_count` takes a byte, and not `to_bits8(byte)`
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3873,7 +3873,7 @@ The card says `to_count(b)` converts a bit pattern. It does not say that `to_cou
 Card: section 4 should say `to_count(b)` gives a byte's value and `to_bits8(to_count(b))` its bits.
 
 #### LN-917: Reference card, section 8, printing
-- Status: fixed (b044db8): a byte still has no form in a hole (raw data, L0860), and its help now says `write_output(b)` writes the byte itself and `to_count(b)` gives its value, which a base-16 format shows (LN-962)
+- Status: fixed (b044db8): a byte still has no form in a hole (raw data, L0860), and its help now says `write_output(b)` writes the byte itself and `to_count(b)` gives its value, which a base-16 format shows (LN-962); on the card too (de6dfaf): section 8 shows a byte through `to_count` and a base-16 format
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3882,7 +3882,7 @@ Card: section 4 should say `to_count(b)` gives a byte's value and `to_bits8(to_c
 Card: section 8 should show a byte shown in hex: `to_count(b)` into a whole number, then a hole with a base-16 format.
 
 #### LN-918: Reference card, section 4 and section 2, rational unit factors
-- Status: annotated: the compiler is right; the card shows only a whole factor
+- Status: fixed (de6dfaf): section 1 shows a fractional factor, `equals 1/100 * metres`; earlier: annotated: the compiler is right; the card shows only a whole factor
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -3891,7 +3891,7 @@ The card gives only `unit kilometres equals 1000 * metres;`. I wanted `unit quar
 Card: section 4 should show a fractional factor, `unit feet equals 381/1250 * metres;`, and say the factor is a number times the unit (LN-905).
 
 #### LN-919: Reference card, section 3, byte literals
-- Status: fixed (b044db8): a byte's literal is a bit-pattern literal of at most 8 bits, as a constant's value (R108); a whole-number literal where a byte is held (L0835) now names the hex form
+- Status: fixed (b044db8): a byte's literal is a bit-pattern literal of at most 8 bits, as a constant's value (R108); a whole-number literal where a byte is held (L0835) now names the hex form; on the card too (de6dfaf): section 2 says a byte's literal is hex
 - Source: Haiku showcase writer (CAN decoding), 2026-11-27; projects/examples/can-decoding/WRITING-LOG.md
 - Rules: related LN-480
 
@@ -6181,35 +6181,35 @@ rules and a second page of examples. Recommended: (a), since a model
 copies checked code more reliably than it follows prose.
 
 #### LN-891: The card lists `minimum`, `maximum` and `absolute_value` without float rules
-- Status: open
+- Status: fixed (de6dfaf): section 4 says floats take no `minimum`, `maximum`, or `absolute_value`, with a clamp written as `on compare`
 - Source: reference card (LN-480), written into a PID controller (`projects/examples/pid-controller/WRITING-LOG.md`)
 - Rules: L0881, L0834
 
 Section 4 lists `minimum`, `maximum` and `absolute_value` as built-ins, and says floats are compared only with `compare`. A float clamp written `minimum(maximum(x, 0.0f), LIMIT)` gets L0881 for each call, since `minimum` and `maximum` of a float count as comparisons, and `absolute_value` of a float gets L0834. The card should say these three are for whole numbers, and show a float clamp written with `compare`.
 
 #### LN-892: The card does not give the text a float hole shows
-- Status: fixed (7c8c88f, the card's section 8): a plain float hole shows its exact value, and a bakery format its places and rounding
+- Status: fixed (7c8c88f, the card's section 8): a plain float hole shows its exact value, and a bakery format its places and rounding; on the card too (de6dfaf): the card's section 8 gives it too
 - Source: reference card (LN-480), PID controller log
 - Rules: none
 
 Section 8 says a hole shows a float, but gives no format: decimals, leading zero, sign. The PID controller did not use a float hole. It rounds to hundredths and prints each part as a whole number, so the output does not depend on a format nobody documented. A writer needs the format, or a statement that holes are not for output.
 
 #### LN-893: The card does not say how a float becomes a plain count
-- Status: open
+- Status: fixed (de6dfaf): section 4 shows a float scaled by a `count` constant, rounded, and `to_count`, and says rounding keeps the unit
 - Source: reference card (LN-480), PID controller log
 - Rules: L0713, L0851
 
 Section 4 says `to_count(x)` strips a unit and that a float meets a whole number through a rounding method. It does not say that rounding keeps the unit (`(seconds * 100.0f).round_nearest_even()` is still seconds, L0713), or how to scale a float by a plain number, since a literal like `100.0f` must be named (L0851). What worked: `constant CENTIS__COUNT_F := 100.0f;` then `to_count((x * CENTIS__COUNT_F).round_nearest_even())`. Section 4 should show this pattern, and list which rounding methods apply to floats.
 
 #### LN-894: The card does not cover `lane build` or the executable
-- Status: open
+- Status: fixed (de6dfaf): the card's head covers `lane build f.lane [-o out]` and the executable
 - Source: reference card (LN-480), PID controller log
 - Rules: none
 
 Section 1 covers only `lane run`. `lane build f.lane --start proc` writes `f.exe` beside the source (`-o` names it), and the card says nothing of this. The PID controller gave the same bytes from `lane run` and from its executable, but a writer who needs a native program must find `lane help` first.
 
 #### LN-895: The card does not say that units cancel in a product or quotient
-- Status: open
+- Status: fixed (de6dfaf): section 4 says units cancel in a product or quotient
 - Source: reference card (LN-480), PID controller log
 - Rules: none
 
@@ -6577,7 +6577,7 @@ or formal grammar exists, so the VM is not an independent oracle and
 there is no qualification baseline.
 
 #### LN-900: The card says a stored value converts between units; floats do not
-- Status: fixed (707f506): a float converts between scales of its unit, times the binary64 nearest the factor
+- Status: fixed (707f506): a float converts between scales of its unit, times the binary64 nearest the factor; on the card too (de6dfaf): section 4 says a float converts between scales with no method
 - Source: kalman-filter WRITING-LOG.md (reference card section 4); L0882
 
 Section 4 says a value stored into another unit of its kind converts. For
@@ -6587,7 +6587,7 @@ convert between units yet".
 Card: section 4 should say a float converts as a whole number does, rounded to nearest even, with no method written.
 
 #### LN-901: No count-free scale for floats; a ratio has no name
-- Status: fixed (b173c62): `count` already scaled any unit, floats and whole numbers; now tested on both engines, documented, and L0710 points a `ratio` name to `count`
+- Status: fixed (b173c62): `count` already scaled any unit, floats and whole numbers; now tested on both engines, documented, and L0710 points a `ratio` name to `count`; on the card too (de6dfaf): section 2 says a pure number is named in `count`, and `count` scales any unit
 - Source: kalman-filter WRITING-LOG.md (card section 2 and 4); L0713
 
 A float can be scaled only by a constant, and a constant carries a unit from
@@ -6599,7 +6599,7 @@ by reshaping its formulas.
 Card: section 2 or 4 should say a plain number is named in `count` (`constant HALF__COUNT_F := 0.5f;`), that `count * metres` is metres, and that `metres / metres` is `count`.
 
 #### LN-902: A float local declared with no value passes check and fails at run time
-- Status: fixed (6ae0366): definite assignment (L0628) already covered every kind, floats included; the lowering gave a float declared with no value the whole number 0 as its unread starting value, which a float can't be stored over, so it stopped at the first assignment; floats now start at 0.0
+- Status: fixed (6ae0366): definite assignment (L0628) already covered every kind, floats included; the lowering gave a float declared with no value the whole number 0 as its unread starting value, which a float can't be stored over, so it stopped at the first assignment; floats now start at 0.0; on the card too (de6dfaf): section 3 says a local may start with no value, floats at 0.0
 - Source: kalman-filter WRITING-LOG.md; L1010 at run time
 
 `variable measured__metres_f;` (card section 3, L0628) passes `lane check`,
@@ -6609,28 +6609,28 @@ Initialising to `0.0f` fixes it.
 Card: section 3 is right as it stands once this is fixed: a local may start with no value, of any kind.
 
 #### LN-903: Float holes print the full binary64 expansion
-- Status: fixed (7c8c88f): a bakery format gives a float its places and rounding (`places: 2`, `rounding: nearest_even`), rounded exactly; what a plain hole shows is LN-960
+- Status: fixed (7c8c88f): a bakery format gives a float its places and rounding (`places: 2`, `rounding: nearest_even`), rounded exactly; what a plain hole shows is LN-960; on the card too (de6dfaf): section 8 says to give floats a format
 - Source: kalman-filter WRITING-LOG.md (card section 8)
 
 The card says a hole shows a float but gives no format. The output is the
 exact binary value, about 45 digits. Whole-number holes are the only readable form.
 
 #### LN-904: Entry procedure naming rule is not in the card
-- Status: open
+- Status: fixed (de6dfaf): section 1 gives the start's naming rule (a status choice, or no unit; the program's file)
 - Source: kalman-filter WRITING-LOG.md (card section 1); L0409, L0506, L0818
 
 The card's example works only because the choice name matches the procedure's
 suffix. A void start named `x__x` is read as a number name. Neither rule is stated.
 
 #### LN-905: Conversion factor must be an exact fraction
-- Status: open
+- Status: fixed (de6dfaf): section 1 says a conversion factor is an exact fraction (`1/100 * metres`, not `metres / 100`)
 - Source: kalman-filter WRITING-LOG.md (card section 4); L0711
 
 The card shows `unit kilometres equals 1000 * metres;`. `metres / 100` gives L0711;
 `1/100 * metres` is accepted. The rule is not stated.
 
 #### LN-906: No square root built-in
-- Status: fixed (7dd1edd): `square_root(x)` of a float, correctly rounded (sqrtsd natively, whole-number arithmetic on the VM), in the square root of its unit (L0320), below zero L1110
+- Status: fixed (7dd1edd): `square_root(x)` of a float, correctly rounded (sqrtsd natively, whole-number arithmetic on the VM), in the square root of its unit (L0320), below zero L1110; on the card too (de6dfaf): section 4 lists `square_root`
 - Source: kalman-filter WRITING-LOG.md (card section 4, built-ins)
 
 The built-ins are minimum, maximum, absolute_value and the character functions.
@@ -6639,21 +6639,21 @@ Newton's method had to be written by hand.
 Card: section 4's built-ins should list `square_root(x)` for floats, with `square_metres` giving `metres`.
 
 #### LN-907: The card does not say what an `if` with no `else` does on false
-- Status: open
+- Status: fixed (de6dfaf): section 6 says an `if` with no `else` skips to the context's end when false
 - Source: kalman-filter WRITING-LOG.md (card section 6)
 
 The false path goes to the context's end. The state-machine example shows the
 pattern; the card does not state it.
 
 #### LN-908: "A literal takes the unit of where it goes" is vague
-- Status: open
+- Status: fixed (de6dfaf): section 2 says a literal takes the unit of where it goes, with `(F + F) - 1.0f` as the example
 - Source: kalman-filter WRITING-LOG.md (card section 2)
 
 `(F + F) - 1.0f` works when `F` is `count`, but the card does not say the literal
 can take that unit.
 
 #### LN-909: The liner must repeat body parameter names exactly
-- Status: open
+- Status: fixed (de6dfaf): section 1 says the body repeats the liner's parameter names (L0848); the common-mistakes table lists it
 - Source: kalman-filter WRITING-LOG.md (card section 1); L0848
 
 The card says the body "repeats each signature exactly", and it does. The
