@@ -3793,6 +3793,22 @@ Not changed: the taster's decision shapes (`ir/probes.rs`) and the fuzzer
 build trees from a chain and still recurse. What the stack must hold now
 is nesting, not chains: LN-835.
 
+#### LN-890: Compiling Lane to FPGA logic (high-level synthesis)
+- Status: open (idea, owner question 2026-11-27)
+- Source: owner, 2026-11-27
+- Rules: R5, R98; related LN-108, LN-072, LN-583
+
+Lane's rules are close to what high-level synthesis needs: static memory,
+fixed array sizes, bounded loops and recursion, no pointers, and ranges
+that give every value an exact bit width (`range 0 .. 120` is 7 bits).
+Tasks map to parallel hardware processes and channels to FIFOs. Floats
+are costly in logic; fixed point (`_q`, LN-108) suits it. Compare Vitis
+HLS and Intel HLS (C/C++ subsets), Clash (Haskell), Chisel (Scala),
+Bluespec, and VHDL's Ada heritage. Cheapest first step: emit HLS-ready C
+from the IR; a direct VHDL/Verilog back end is much larger. Hardware
+certification is DO-254 (airborne) and ISO 26262 part 5; HLS tools are
+rarely qualified, so output would need verification as hardware.
+
 ## Compiler and checker
 
 

@@ -53,6 +53,17 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`,
 ## Before you open a pull request
 
 - `cargo fmt --check` and `cargo test` pass in `language/stage0`.
+- Verification goes in tiers:
+  - **Every change:** `cargo test --release` (unit tests, showcases,
+    the reference card, 200 random programs on the VM and natively) and
+    the coreutils comparison (`projects/coreutils/tests/compare.sh`,
+    in Linux or WSL).
+  - **Compiler-core changes** (back end, IR, prover, semantics): also
+    `LANE_FUZZ_SEEDS=2000 cargo test --release fuzz`, and the fast
+    Advent of Code days on the VM and natively (monorepo only).
+  - **Occasionally** (weekly, or before a release): everything,
+    including plain `cargo test` (debug), `LANE_AUDIT_CHECKS=1`, and the
+    slow native-only Advent of Code days.
 - A new diagnostic has an explanation (`lane explain <code>`).
 - If a language rule changed, the design notes
   (`language/docs/design-notes.md`) say so, rewritten in place: they
