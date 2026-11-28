@@ -453,4 +453,43 @@ last park
         assert_eq!(super::native_too_with(&recipe, src), "4426\nx\n");
     }
 
+    /// LN-119: a for-each over a view, of a length known only when
+    /// running, of an array its body changes walks a snapshot of the
+    /// view; a bit-pattern literal argument takes its parameter's width.
+    #[test]
+    fn changed_views_and_bit_literal_arguments_run_natively() {
+        let src = r#"constant TWO__COUNT_I := 2;
+constant MASK__BITS8 := 0x0F;
+
+function low__bits8(b__bits8) {
+    return b__bits8 and MASK__BITS8;
+}
+
+procedure main(void) {
+    variable xs__count_i[5] range 0 to 99 := { all 1 };
+    variable grid__count_i[row: 2, col: 3] range 0 to 99 := { all 1 };
+    variable n__count_i range 0 to 5 := TWO__COUNT_I;
+    constant ONE__BITS8 := low__bits8(0x1);
+    start context_each for x__count_i in xs__count_i[first + 1 for n__count_i] {
+        xs__count_i[first + 1] := xs__count_i[first + 1] + x__count_i;
+        write_output(x__count_i);
+        restart context_each;
+    } end context_each
+    start context_column for g__count_i in grid__count_i[row: first for n__count_i, col: last] {
+        grid__count_i[row: last, col: last] := grid__count_i[row: last, col: last] + g__count_i;
+        write_output(g__count_i);
+        restart context_column;
+    } end context_column
+    write_output(" ");
+    write_output(xs__count_i.sum());
+    write_output(" ");
+    write_output(grid__count_i[row: last, col: last]);
+    write_output(" ");
+    write_output(to_count(ONE__BITS8));
+    write_output("\n");
+    return;
+}
+"#;
+        assert_eq!(super::native_too(src), "1111 7 3 1\n");
+    }
 }

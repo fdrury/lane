@@ -3007,7 +3007,11 @@ impl<'p> Cg<'p> {
                         ));
                     }
                     let v = self.expr(arg)?;
-                    if v.sc != *ps {
+                    if let (Sc::Bits(_), Sc::Bits(0)) = (*ps, v.sc) {
+                        // A bit-pattern literal takes its parameter's
+                        // width, and must fit it, as on the VM (LN-119).
+                        self.init_check(*ps, v, self.sp(arg))?;
+                    } else if v.sc != *ps {
                         return Err(unsupported(
                             self.sp(arg),
                             format!(

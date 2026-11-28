@@ -1328,16 +1328,61 @@ impl<'p> Cg<'p> {
                 self.op(e),
                 Op::ViewAt(..) | Op::ViewTop(_) | Op::ViewPath(..) | Op::ViewPathTop(..)
             ) {
-                return Err(unsupported(
-                    self.sp(e),
-                    "a for-each over a view of an array that its body changes is not \
-                     supported natively yet",
-                ));
+                return self.each_view_copy(e, r);
             }
             return Ok(r);
         };
         let span = self.sp(e);
         let copy = self.temp_array(r.elem, &dims, span)?;
+        let old = self.tag_item(Ins::Snapshot);
+        self.copy_array(&r, &copy, span, StoreMode::Declare)?;
+        self.untag(old);
+        Ok(copy)
+    }
+
+    /// A view whose length is known only when running, walked by a
+    /// for-each whose body changes its array (LN-119): its items are
+    /// copied first, as the VM walks a snapshot, into frame storage as
+    /// large as the variable the view lies in, with the view's lengths
+    /// kept in slots of their own.
+    fn each_view_copy(&mut self, e: X, r: ArrRef) -> CR<ArrRef> {
+        let span = self.sp(e);
+        let bytes = match self.root_slot(e).and_then(|s| self.var_of(s)).map(|v| &v.var) {
+            Some(Var::Array(a)) => a
+                .fixed_dims()
+                .map(|d| d.iter().product::<u64>() * a.elem.size() as u64),
+            Some(Var::Obj(o)) => Some(o.sc.size() as u64),
+            _ => None,
+        };
+        let Some(bytes) = bytes else {
+            return Err(unsupported(
+                span,
+                "a for-each over a view of an array that its body changes is not \
+                 supported natively yet",
+            ));
+        };
+        let was = self.f.is_init;
+        self.f.is_init = false;
+        let at = self.alloc(bytes, 8, span);
+        self.f.is_init = was;
+        let mut dims = Vec::new();
+        for d in &r.dims {
+            dims.push(match *d {
+                DimV::K(n) => DimV::K(n),
+                DimV::At(_) => {
+                    let slot = self.temp();
+                    self.dim(Rax, *d);
+                    self.a.store(W64, slot.mem(0), Rax);
+                    DimV::At(slot)
+                }
+            });
+        }
+        let copy = ArrRef {
+            base: ABase::At(at?),
+            elem: r.elem,
+            dims,
+            steps: None,
+        };
         let old = self.tag_item(Ins::Snapshot);
         self.copy_array(&r, &copy, span, StoreMode::Declare)?;
         self.untag(old);
