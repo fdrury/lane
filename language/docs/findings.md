@@ -4047,6 +4047,34 @@ guess of one metre), as the writer had no square root (LN-906). It still
 runs; a later pass of the showcase can call `square_root`, whose result
 is correctly rounded where the loop's is not guaranteed to be.
 
+#### LN-980: A nullable choice dispatches on the VM but not natively
+- Status: open
+- Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/can-decoding/WRITING-LOG-2.md
+- Rules: R27; related LN-443
+
+Dispatching on a nullable choice held in a constant runs under `lane run` but `lane build` refuses it (L0701); a nested `on` over it fails with L0811. Only a `variable` assigned inside the `not null` arm works on both engines. Every program that checks must build natively the same way (VM and native agree, R110).
+
+#### LN-981: Misleading message for a start procedure named like a function
+- Status: open
+- Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/pid-controller/WRITING-LOG-2.md
+- Rules: related LN-243, K10
+
+A start procedure that gives nothing, named `cruise__report`, gets L0409 suggesting `__report_i`; the rule is that such a start is named plain `report` (and K10 renames the entry point `main`). The message should state the naming rule.
+
+#### LN-982: Names that differ only in case clash without a hint
+- Status: open
+- Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/kalman-filter/WRITING-LOG-2.md
+- Rules: R3; related LN-003
+
+`SEED__COUNT_I` (constant) and `seed__count_i` (variable) clash because names ignore case, but L0604/L0607 give no hint of that. Add the reason to the message.
+
+#### LN-983: Reference card gaps found by the rerun
+- Status: open
+- Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/kalman-filter/WRITING-LOG-2.md
+- Rules: related LN-480
+
+The card does not state: the no-result start procedure name; L0508 (code after a context whose arms all return); whether a float local may be declared with no value; whether float record fields and file-level variables need ranges, with an example of a file-level variable; that `use local` imports `.liner` constants; how to dispatch on a nullable choice; what encoding writes to `unused` bits.
+
 ## Compiler and checker
 
 
