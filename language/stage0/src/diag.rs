@@ -2195,7 +2195,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The operands of this operator, this condition, or this stored value have types that \
       can never work together, whatever the input: `\"a\" + 1`, a number as a condition \
       (`if 5`), `+` on bit patterns (they use `+%`), a built-in given an argument of a type \
-      it never takes (`to_count(c__character)`), a bit-pattern literal too wide for \
+      it never takes (`to_count(c__character)`, or a flag to `write_output`), a bit-pattern literal too wide for \
       its name, or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
       range ? := ZERO__COUNT_I;`: write `{ all ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \

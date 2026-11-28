@@ -547,8 +547,12 @@ procedure main(void) {
         assert_eq!(
             found,
             [
+                // A flag has nothing to write (LN-940).
+                ("L0834", 5),
                 ("L0835", 6),
+                ("L0834", 7),
                 ("L0835", 7),
+                ("L0834", 8),
                 ("L0835", 8),
                 ("L0835", 9),
                 ("L0835", 10)

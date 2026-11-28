@@ -289,7 +289,7 @@ fn stores_need_the_destination_unit() {
         // For-each items, collection items, and map keys and values.
         "    variable ts__seconds_i[2] range ? := { all 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
         "    variable q__metres_i_queue[2] range ? := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
-        "    variable q__metres_i_set[2] range ? := {};\n    write_output(q__metres_i_set.index_of(t__seconds_i) is null);\n",
+        "    variable q__metres_i_set[2] range ? := {};\n    variable found__flag := q__metres_i_set.index_of(t__seconds_i) is null;\n",
         "    variable q__metres_i_set[2] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.

@@ -194,6 +194,21 @@ impl Pass<'_> {
         if name == "compare" || (matches!(name, "minimum" | "maximum") && ts.contains(&T::Float)) {
             return;
         }
+        // `write_output` and `write_error` (`process::bytes_of`, LN-940):
+        // a flag, or a bit pattern wider than a byte, alone or in an array,
+        // has no bytes to write.
+        if matches!(name, "write_output" | "write_error") {
+            if let [t @ (T::Flag | T::Bits(16 | 32 | 64))] = ts {
+                self.err(
+                    span,
+                    format!(
+                        "`{name}` takes bytes (`byte` or `bits8`), text, a character, or a number, not a {}",
+                        t.kind()
+                    ),
+                );
+            }
+            return;
+        }
         let Some(ops) = ts.iter().map(|t| t.operand()).collect::<Option<Vec<_>>>() else {
             return;
         };
@@ -802,10 +817,10 @@ mod tests {
     fn uncertain_types_are_left_alone() {
         for body in [
             // A name without a unit may change type in stage 0.
-            "    variable x := 1;\n    x := \"a\";\n    write_output(x == \"a\");\n",
-            "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n    write_output(a__bits8 == LOW_NIBBLE__BITS8);\n",
-            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    write_output((n__count_i < LIMIT__COUNT_I) and (n__count_i > 1));\n",
-            "    variable t__text[4] := \"ab\";\n    write_output(t__text[first] == \"a\");\n",
+            "    variable x := 1;\n    variable same__flag := false;\n    x := \"a\";\n    same__flag := x == \"a\";\n",
+            "    constant LOW_NIBBLE__BITS8 := 0x0f;\n    variable a__bits8 := LOW_NIBBLE__BITS8;\n    variable same__flag := a__bits8 == LOW_NIBBLE__BITS8;\n    write_output(a__bits8 +% 0x01);\n",
+            "    constant START__COUNT_I := 3;\n    constant LIMIT__COUNT_I := 4;\n    variable n__count_i range ? := START__COUNT_I;\n    variable inside__flag := (n__count_i < LIMIT__COUNT_I) and (n__count_i > 1);\n",
+            "    variable t__text[4] := \"ab\";\n    variable starts__flag := t__text[first] == \"a\";\n",
             "    constant SAMPLE__COUNT_I := 7;\n    write_output(to_count(to_bits8(SAMPLE__COUNT_I)) + 1);\n",
         ] {
             let src = main_with(body);
@@ -854,6 +869,9 @@ mod tests {
             ("    write_output(to_bits8(F__FLAG));\n", "L0834"),
             ("    write_output(to_count(C__CHARACTER));\n", "L0834"),
             ("    write_output(absolute_value(C__CHARACTER));\n", "L0834"),
+            // LN-940: nothing to write.
+            ("    write_output(F__FLAG);\n", "L0834"),
+            ("    write_error(to_bits16(to_count(B__BYTE)));\n", "L0834"),
         ] {
             let src = with_constants(body);
             let got = codes(&src);
@@ -862,7 +880,7 @@ mod tests {
         for body in [
             "    write_output(to_count(B__BYTE));\n",
             "    write_output(to_bits8(to_count(B__BYTE)));\n",
-            "    write_output(to_byte(C__CHARACTER) == B__BYTE);\n",
+            "    write_output(to_bits8(to_count(B__BYTE)));\n    write_output(B__BYTE);\n    write_output(C__CHARACTER);\n",
         ] {
             let src = with_constants(body);
             assert_eq!(codes(&src), vec![], "{src}");

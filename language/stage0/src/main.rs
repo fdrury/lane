@@ -5668,7 +5668,7 @@ procedure main(void) {
         }
         // `first()` and `last()` are still a collection's methods.
         assert!(check_source(&main_with(
-            "    variable q__count_i_queue[2] range ? := {};\n    write_output(q__count_i_queue.last() is null);\n    write_output(q__count_i_queue.first() is null);\n"
+            "    variable q__count_i_queue[2] range ? := {};\n    variable empty__flag := q__count_i_queue.last() is null;\n    variable none__flag := q__count_i_queue.first() is null;\n"
         ))
         .is_empty());
         // Counting back by hand: unanchored, it is L0827 with the `last`

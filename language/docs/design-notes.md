@@ -774,7 +774,7 @@ gives every value a slot and a static type; the checker of the program as writte
 the lowering removes (LN-381). A type error certain from the names'
 units and the literals is a check error (L0834, L0835), and so is a
 built-in given an argument of a type its rule refuses (`to_bits8` of a
-byte, LN-916); any other the VM stops at when it gets there, and native
+byte, LN-916; a flag to `write_output`, LN-940); any other the VM stops at when it gets there, and native
 code refuses to compile (LN-380).
 
 Compared: rustc lowers to HIR and keeps types in side tables

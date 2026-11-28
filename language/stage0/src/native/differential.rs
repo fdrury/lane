@@ -1403,7 +1403,7 @@ function speed__count_i(wheel__wheel_state) range -1_000_000_000 to 1_000_000_00
 /// (nullable named text types are).
 #[test]
 fn nullable_text_and_bit_patterns_are_rejected_natively() {
-    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    write_output(mask__bits8_n is null);\n    return;\n}\n";
+    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    variable gone__flag := mask__bits8_n is null;\n    return;\n}\n";
     let e = build(src, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
     assert!(e.contains("bit patterns"), "{e}");
