@@ -1617,7 +1617,8 @@ is (R84, R99): `bits[first + 3 for 12]`, `bits[first]`, `bits[last]`,
 `bits[first + 15 for all]`. The byte order says which end of the run is
 the field's most significant bit: the last position with
 `LEAST_SIGNIFICANT_FIRST`, the first with `MOST_SIGNIFICANT_FIRST`. All
-four pairs are allowed (LN-274):
+four pairs are allowed (LN-274), and the two mixed ones warn (L0321,
+LN-910) once a field is wider than a bit:
 
 | Byte order | Numbering | What it is |
 |---|---|---|
@@ -1629,7 +1630,14 @@ four pairs are allowed (LN-274):
 In the two mixed pairs a field's bits run against its bytes' own order:
 with `LEAST_SIGNIFICANT_FIRST` and `ZERO_IS_MOST_SIGNIFICANT`, a 3-bit
 field at `bits[first for 3]` has its least significant bit in byte 0's
-top bit, and its most significant in byte 0's bit 5 (LN-644).
+top bit, and its most significant in byte 0's bit 5 (LN-644). A frame
+meant as Intel or Motorola order that names the other numbering reads
+every byte reversed and decodes wrong values with no error, which a
+writer from the reference card did (LN-910), so the warning names the
+matching numbering. CAN uses only the two matching pairs. Compared:
+GNAT makes a record's `Scalar_Storage_Order` and `Bit_Order` agree; a
+DBC file can't write a mixed pair at all, since `@0` and `@1` each
+fix both; C bit-fields leave both to the compiler.
 
 Positions are Lane's own (LN-275): an Intel DBC start bit is the
 position, and a Motorola one, which DBC gives as its most significant

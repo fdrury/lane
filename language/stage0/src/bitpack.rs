@@ -18,7 +18,7 @@
 //! field's run is its most significant bit: the first position with
 //! `MOST_SIGNIFICANT_FIRST`, the last with `LEAST_SIGNIFICANT_FIRST`. The
 //! two matching pairs are Intel and Motorola order; all four are allowed
-//! (LN-274).
+//! (LN-274), and the two mixed ones warn (L0321, LN-910).
 //!
 //! **What runs** (`expand`). Each call is replaced, before anything else
 //! checks the program, by a call to a Lane function the compiler writes
@@ -226,6 +226,59 @@ struct Context<'a> {
     choices: &'a HashMap<&'a str, &'a ChoiceDecl>,
     readings: &'a HashSet<&'a str>,
     choice_encodings: &'a HashMap<(String, String), &'a EncodingDecl>,
+}
+
+/// L0321, a warning (LN-910): a byte order and a bit numbering that don't
+/// match, while a field is wider than one bit. Most significant first
+/// with bit 0 the least significant (or the reverse) puts a field's bits
+/// in the opposite order to its byte's own, so every byte it touches reads
+/// reversed. Buses pair them: Intel (little-endian) is
+/// `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`, Motorola
+/// (big-endian, a DBC file's `@0`) is `MOST_SIGNIFICANT_FIRST` with
+/// `ZERO_IS_MOST_SIGNIFICANT`. Still allowed (LN-274): a warning says so.
+fn unusual_pairing(
+    e: &EncodingDecl,
+    msb_first: bool,
+    zero_is_msb: bool,
+    fields: &[Plan],
+) -> Option<Diagnostic> {
+    if msb_first == zero_is_msb {
+        return None;
+    }
+    let wide = fields.iter().find(|f| f.width > 1)?;
+    let numbering = e
+        .frame
+        .iter()
+        .find(|w| BIT_NUMBERINGS.contains(&w.name.norm.as_str()))?;
+    let (order, bit0, usual, family) = if msb_first {
+        (
+            "MOST_SIGNIFICANT_FIRST__BYTE_ORDER",
+            "ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING",
+            "ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING",
+            "big-endian (Motorola)",
+        )
+    } else {
+        (
+            "LEAST_SIGNIFICANT_FIRST__BYTE_ORDER",
+            "ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING",
+            "ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING",
+            "little-endian (Intel)",
+        )
+    };
+    Some(
+        Diagnostic::warning(
+            "L0321",
+            numbering.name.span,
+            format!(
+                "`{order}` with `{bit0}` reverses the bits within each byte: `{}` ({} bits at position {}) reads its bits in the opposite order to its bytes'",
+                wide.field, wide.width, wide.start
+            ),
+        )
+        .with_help(format!(
+            "a {family} frame pairs `{order}` with `{usual}`; positions then count from the first byte's {} bit, so move each field's `first + k` to match (`lane explain L0321` shows both conventions and a DBC file's numbering)",
+            if msb_first { "most significant" } else { "least significant" }
+        )),
+    )
 }
 
 fn err(code: &'static str, span: Span, msg: String, help: String) -> Diagnostic {
@@ -442,6 +495,9 @@ impl Context<'_> {
         }
         if diags.len() > before_errors || fields.len() != record.fields.len() {
             return None;
+        }
+        if let Some(w) = unusual_pairing(e, msb_first, zero_is_msb, &fields) {
+            diags.push(w);
         }
         Some(Layout {
             boundary: e.target.text.clone(),

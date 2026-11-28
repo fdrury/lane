@@ -187,7 +187,9 @@ fn run_with(recipes: &[Recipe], main: &str) -> Result<String, Vec<&'static str>>
     let src = format!("{SHOW}\n{main}");
     let (_, diags) = crate::front_end_with(&src, recipes);
     let errors = diags.iter().any(|d| d.severity == Severity::Error);
-    assert!(errors || diags.is_empty(), "{diags:#?}");
+    // The two mixed encodings are meant (L0321, a warning).
+    let said: Vec<_> = diags.iter().filter(|d| d.code != "L0321").collect();
+    assert!(errors || said.is_empty(), "{diags:#?}");
     run_in(recipes, &src, "main", ".".into())
 }
 
@@ -421,6 +423,71 @@ fn the_mixed_orders_run_each_field_against_its_bytes() {
 ")
     .unwrap();
     assert_eq!(out, "16 12 8 \n8 48 16 \n513 513 129 129\n");
+}
+
+/// LN-910: a byte order and a bit numbering that don't match (the two
+/// mixed encodings above) warn, at the numbering's line, naming a field
+/// wider than one bit and the matching numbering; Intel and Motorola
+/// order, and a mixed frame of flags only, say nothing.
+#[test]
+fn a_mixed_byte_order_and_bit_numbering_warns() {
+    let src = format!(
+        "{SHOW}
+{NOTHING}"
+    );
+    let (_, diags) = crate::front_end_with(&src, &types());
+    let warned: Vec<(u32, &str, &str)> = diags
+        .iter()
+        .map(|d| {
+            assert_eq!(d.code, "L0321", "{d:#?}");
+            assert_eq!(d.severity, Severity::Warning);
+            (
+                d.span.line,
+                d.message.as_str(),
+                d.help.as_deref().unwrap_or(""),
+            )
+        })
+        .collect();
+    let line = |text: &str| {
+        TYPES
+            .lines()
+            .position(|l| l.contains(text))
+            .map(|k| k as u32 + 1)
+            .unwrap()
+    };
+    let lsb = line("encoding lsb_stream") + 3;
+    let msb = line("encoding msb_stream") + 3;
+    assert_eq!(warned.len(), 2, "{warned:#?}");
+    assert_eq!(warned[0].0, lsb);
+    assert!(
+        warned[0].1.contains("`level__count_i` (10 bits"),
+        "{}",
+        warned[0].1
+    );
+    assert!(warned[0]
+        .2
+        .contains("`ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING`"));
+    assert!(warned[0].2.contains("little-endian (Intel)"));
+    assert_eq!(warned[1].0, msb);
+    assert!(warned[1]
+        .2
+        .contains("`ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING`"));
+    assert!(warned[1].2.contains("big-endian (Motorola)"));
+    let flags = "record Lights {
+    left__flag;
+    right__flag;
+}
+encoding wire of Lights {
+    byte[1],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
+    left__flag := bits[first],
+    right__flag := bits[first + 1],
+    unused := bits[first + 2 for all],
+}
+";
+    let (_, diags) = crate::front_end_with(&src, &types_with(&format!("{TYPES}{flags}")));
+    assert_eq!(diags.len(), 2, "{diags:#?}");
 }
 
 #[test]

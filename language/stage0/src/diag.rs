@@ -2589,6 +2589,31 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       unit is always one a recipe can declare.",
     ),
     (
+        "L0321",
+        "A byte order and a bit numbering that don't match",
+        "A bit encoding's frame names two conventions (LN-910). The bit numbering says how \
+      positions count: position p is in byte p / 8, at bit p mod 8 counted from that \
+      byte's least significant bit (`ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING`) or from \
+      its most significant (`ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING`). The byte order says \
+      which end of a field's run of positions is its most significant bit: the last \
+      (`LEAST_SIGNIFICANT_FIRST__BYTE_ORDER`) or the first \
+      (`MOST_SIGNIFICANT_FIRST__BYTE_ORDER`).\n\n\
+      Two pairings match, and CAN uses both. Intel order, little-endian (a DBC file's \
+      `@1`): `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`; positions count \
+      up from bit 0 of byte 0, and a field's first position is its least significant bit, \
+      which is a DBC Intel signal's start bit as written. Motorola order, big-endian (a DBC \
+      file's `@0`): `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT`; positions \
+      count from bit 7 of byte 0 down and on into byte 1, and a field's first position is \
+      its most significant bit. A DBC Motorola start bit `s` is that bit numbered from \
+      each byte's least significant, so its position here is `8 * (s / 8) + 7 - s mod 8`: \
+      `speed__count_i := bits[first + 0 for 16],` is the first two bytes, byte 0 the high \
+      one.\n\n\
+      The other two pairings put a field's bits in the opposite order to its bytes' own, \
+      so every byte a field wider than one bit touches reads reversed, and a frame decodes \
+      to wrong values with no error: a warning, since a device could mean it. Write the \
+      matching numbering and move each field's `first + k`.",
+    ),
+    (
         "L1110",
         "The square root of a float below zero",
         "`square_root(x)` of a float below zero has no real result, and a float is never \
