@@ -701,7 +701,8 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
 - **Bit pattern** (`__bits8` to `__bits64`, R61): exactly that many bits.
   A literal (`0x0f`) has no width until it is used.
 - **Byte** (`__byte`, LN-246): raw data, held as 8 bits, only compared
-  with another byte and converted (`to_byte`, `to_count`).
+  with another byte and converted (`to_byte`, `to_count`); its literal
+  is a bit literal of 8 bits or fewer (`0x2d`).
 - **Choice** (R80): a member of one choice. **Record** (R79): its fields,
   by name. **Outcome** (R38): a choice whose members may carry values;
   once checked it is a record holding the member and every payload
@@ -4133,9 +4134,17 @@ covers them).
   (L0835): `b == to_byte("-")`; `to_byte(x)` makes one from a whole
   number in 0..255 (else L1017) or a character, `to_count(b)` gives its
   value (range 0 to 255), and `to_bits8(to_count(b))` its bits; `bits8`
-  stays for bit-pattern work (R63). A bit literal may initialise a byte
-  (`constant DASH__BYTE := 0x2d;`). Every engine holds a byte as an
-  8-bit pattern, one byte in arrays natively. It replaces the
+  stays for bit-pattern work (R63). A byte's literal is a bit-pattern
+  literal of at most 8 bits, written as a constant's value (R108):
+  `constant DASH__BYTE := 0x2d;`, or an item of a constant array of
+  bytes; a whole-number literal is not one, and L0835 names the hex form
+  (LN-919). A byte is written by `write_output(b)` as itself, data; it
+  has no form in a hole (L0860), since a number or a character would
+  misread it, so its value is shown as `to_count(b)`, and a base (hex)
+  waits for formats (LN-237, LN-917). Rust and C print a `u8` or
+  `unsigned char` as a decimal number, which Lane avoids for raw data;
+  Ada's `Stream_Element'Image` is decimal too. Every engine holds a
+  byte as an 8-bit pattern, one byte in arrays natively. It replaces the
   provisional `Byte_Chunk` record. Compared: Rust's `u8`, Go's `byte`,
   and C#'s `byte` are integers with arithmetic; Ada's
   `Stream_Element` is a modular type; Python's `bytes` items are `int`s.

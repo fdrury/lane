@@ -1806,7 +1806,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Bytes are data",
         "A byte (`data__byte`, LN-246) is raw data, a value from 0 to 255, such as a file or an \
       argument holds. It compares only with another byte (`==`, `!=`): `b == \
-      to_byte(\"-\")`. `to_byte(x)` makes one from a whole number in 0..255 or a character, \
+      to_byte(\"-\")`. A byte's literal is a bit-pattern literal of at most 8 bits, \
+      written as a constant's value (R108): `constant DASH__BYTE := 0x2D;`, or an item of \
+      a constant array of bytes; a whole-number literal is not a byte (LN-919). \
+      `to_byte(x)` makes one from a whole number in 0..255 or a character, \
       `to_count(b)` gives its value (range 0 to 255), and `to_bits8(to_count(b))` its bits \
       for bit-pattern work. A byte is not a number to compute with, nor a bit pattern, nor \
       a character (text is 7-bit ASCII, R21), so arithmetic, bit operators, and stores \
@@ -2447,7 +2450,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `0.1000000000000000055511151231257827021181583404541015625`, since nothing is \
       rounded); a character as it is; and text as it is, without its padding (R21). \
       Every other kind has no plain form:\n\
-      - a byte is raw data, neither a number nor a character;\n\
+      - a byte is raw data, neither a number nor a character: `write_output(b)` writes \
+      the byte itself, and its value, 0 to 255, is `to_count(b)`, a whole number that a \
+      hole shows, in hex with a format of `base: 16` (LN-917);\n\
       - a `_q` or `_r` number needs its places and rounding;\n\
       - a bit pattern needs its base (hex, binary, or octal);\n\
       - a flag, a choice, and a record have no default form;\n\

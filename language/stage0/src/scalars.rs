@@ -322,10 +322,25 @@ impl Pass<'_> {
         let literal = matches!(e.kind, ExprKind::Bits(_));
         if (want == T::Byte) != (t == T::Byte) && t != T::Unknown && want != T::Unknown && !literal
         {
-            let help = if want == T::Byte {
-                "make a byte with `to_byte(x)`, from a whole number in 0..255 or a character"
-            } else {
-                "a byte gives its value with `to_count(b)`, and its bits with `to_bits8(to_count(b))`"
+            // A byte's literal is a bit-pattern literal of at most 8 bits,
+            // `0x2D` (LN-919): a whole-number literal is shown in that form.
+            let byte_literal = match &e.kind {
+                ExprKind::Int(digits) if want == T::Byte => crate::semantics::literal(digits)
+                    .filter(|v| (0..=255).contains(v))
+                    .map(|v| format!("0x{v:02X}")),
+                _ => None,
+            };
+            let help = match byte_literal {
+                Some(hex) => format!(
+                    "a byte's literal is written in hex, `{hex}`, as a constant's value; or make a byte with `to_byte(x)`, from a whole number in 0..255 or a character"
+                ),
+                None if want == T::Byte && matches!(e.kind, ExprKind::Int(_)) => {
+                    "a byte holds 0 to 255, and its literal is written in hex, `0x00` to `0xFF`".into()
+                }
+                None if want == T::Byte => {
+                    "make a byte with `to_byte(x)`, from a whole number in 0..255 or a character, or write a byte literal in hex, `0x2D`".into()
+                }
+                None => "a byte gives its value with `to_count(b)`, and its bits with `to_bits8(to_count(b))`".into(),
             };
             self.byte_err(
                 e.span,
@@ -334,7 +349,7 @@ impl Pass<'_> {
                     t.kind(),
                     want.kind()
                 ),
-                help,
+                &help,
             );
             return;
         }
@@ -805,6 +820,26 @@ mod tests {
         format!(
             "constant B__BYTE := 0xFB;\nconstant F__FLAG := true;\nconstant C__CHARACTER := \"a\";\nprocedure main(void) {{\n{body}    return;\n}}\n"
         )
+    }
+
+    /// LN-919, LN-917: a whole-number literal where a byte is held names
+    /// the byte literal, in hex; a byte in a hole names `to_count`.
+    #[test]
+    fn byte_literals_and_holes_say_how_to_write_them() {
+        let help = |src: &str, code: &str| -> String {
+            let (_, diags) = crate::front_end(src);
+            let d = diags
+                .iter()
+                .find(|d| d.code == code)
+                .unwrap_or_else(|| panic!("{src}\n{diags:#?}"));
+            d.help.clone().unwrap_or_default()
+        };
+        let main = "procedure main(void) {\n    return;\n}\n";
+        assert!(help(&format!("constant DASH__BYTE := 45;\n{main}"), "L0835").contains("`0x2D`"));
+        assert!(help(&format!("constant BIG__BYTE := 300;\n{main}"), "L0835").contains("0 to 255"));
+        let hole = "constant DASH__BYTE := 0x2D;\nprocedure main(void) {\n    write_output(\"{DASH__BYTE}\\n\");\n    return;\n}\n";
+        assert!(help(hole, "L0860").contains("`to_count(b)`"));
+        assert_eq!(codes("constant DASH__BYTE := 0x2D;\nconstant FRAME__BYTE[2] := {\n    0x12,\n    0xFB,\n};\nprocedure main(void) {\n    write_output(DASH__BYTE);\n    write_output(FRAME__BYTE);\n    return;\n}\n"), vec![]);
     }
 
     /// LN-916: a built-in's argument of a type its rule refuses is a check

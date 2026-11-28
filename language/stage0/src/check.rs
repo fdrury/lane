@@ -3670,13 +3670,16 @@ impl Checker {
                     ))
                 }
             }
-            0 if unit == "byte" => later(
+            // LN-917: what shows a byte or a bit pattern today.
+            0 if unit == "byte" => Err((
                 "a byte has no plain form (it is raw data, not a number or a character), and no format shows one yet".into(),
-            ),
+                "`write_output(b)` writes the byte itself, as data; to show its value, store `to_count(b)` (0 to 255) in a whole number and show that, in hex with a format of `base: 16` (LN-962)".into(),
+            )),
             0 if unit == "flag" => later("a flag has no plain form, and no format shows one yet".into()),
-            0 if unit.starts_with("bits") => later(
+            0 if unit.starts_with("bits") => Err((
                 "a bit pattern has no plain form (it needs a base: hex, binary, or octal), and no format shows one yet".into(),
-            ),
+                "to show its value, store `to_count(m)` in a whole number and show that, with a format of `base: 16` or `base: 2` (LN-962)".into(),
+            )),
             0 => Err((
                 "its name has no unit, so its kind isn't known".into(),
                 "a hole shows a whole number (`_i`), a character, or text, which the name's unit says".into(),
