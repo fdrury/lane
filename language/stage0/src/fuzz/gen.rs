@@ -2365,6 +2365,7 @@ impl Gen {
             67..=72 => self.guard(),
             73..=79 if self.kind == Kind::Procedure => self.proc_call(),
             80..=83 if !deep && self.kind == Kind::Procedure => Some(self.float_ctx()),
+            84..=86 if !deep && self.kind == Kind::Procedure => Some(self.fixed_ctx()),
             _ => self.assign_stmt(),
         }
     }
@@ -2955,6 +2956,281 @@ impl Gen {
                 }
             }
         }
+        b.stmts.push(S::Exit {
+            id: self.id(),
+            kw: "leave",
+            target: Some(name.clone()),
+            value: None,
+            guard: None,
+        });
+        self.ctxs.last_mut().unwrap().left = true;
+        let left = self.exit_ctx();
+        self.last_falls = left;
+        S::Ctx {
+            id,
+            name,
+            body: Ctx::Block(b),
+        }
+    }
+
+    /// A fixed-point literal (LN-108) of `k` steps at delta 1/`den`, as the
+    /// program writes it: its exact decimal, grouped (R105).
+    fn fixed_literal(k: i64, den: u64) -> String {
+        let shown = crate::fixed::show(k, den);
+        match shown.strip_prefix('-') {
+            Some(rest) => format!("-{}", crate::lexer::show_int(rest)),
+            None => crate::lexer::show_int(&shown),
+        }
+    }
+
+    /// A whole number in scope whose range is within ±1000 (else `1`), to
+    /// scale a fixed-point value: no product is then certain to overflow,
+    /// which the checker would refuse (L0724).
+    fn small_whole(&mut self) -> E {
+        let leaves: Vec<E> = self
+            .int_leaves()
+            .into_iter()
+            .filter(|(e, (lo, hi))| matches!(e, E::Raw(_)) && *lo >= -1000 && *hi <= 1000)
+            .map(|(e, _)| e)
+            .collect();
+        if leaves.is_empty() {
+            return E::raw("1");
+        }
+        self.rng.pick(&leaves).clone()
+    }
+
+    /// A fixed-point expression (LN-108) over `pool` (names at one
+    /// delta) and the whole numbers in scope: `+ - ` and negation at the
+    /// delta, `*` and a rounded `/` by a whole number, `minimum`, `maximum`
+    /// and `absolute_value`.
+    fn fixed_expr(&mut self, pool: &[String], depth: u32) -> E {
+        // Every operand is a fixed-point name: a literal takes its delta
+        // only beside one (`+`, `-`, comparisons) or where it is stored.
+        if depth == 0 || self.rng.chance(35) {
+            return E::raw(self.rng.pick(pool).clone());
+        }
+        let a = self.fixed_expr(pool, depth - 1);
+        let b = self.fixed_expr(pool, depth - 1);
+        match self.rng.below(8) {
+            0 => E::Bin("-", Box::new(a), Box::new(b)),
+            1 => E::Chain("+", vec![a, b]),
+            2 => E::Un("-", Box::new(a)),
+            3 => {
+                let n = self.small_whole();
+                E::Chain("*", vec![n, a])
+            }
+            4 => {
+                let n = self.small_whole();
+                let method = *self.rng.pick(ROUNDINGS);
+                E::Div(Box::new(a), Box::new(n), method)
+            }
+            5 => E::Call("minimum".into(), vec![a, b]),
+            6 => E::Call("maximum".into(), vec![a, b]),
+            _ => E::Call("absolute_value".into(), vec![a]),
+        }
+    }
+
+    /// A context of fixed point (LN-108): named constants at one delta, a
+    /// variable computed from them, its exact decimal written, products and
+    /// quotients rounded once where they are stored by each method, a
+    /// conversion to another delta and to a whole number, `to_fixed`, and
+    /// `on compare`. Division by zero (L1002) and overflow (L1009) stop it
+    /// as they stop whole numbers, on every engine.
+    fn fixed_ctx(&mut self) -> S {
+        const DELTAS: &[(&str, u64)] = &[
+            ("0.01", 100),
+            ("0.001", 1000),
+            ("0.05", 20),
+            ("0.5", 2),
+            ("0.25", 4),
+            ("1/8", 8),
+            ("1/256", 256),
+            ("1/65_536", 65_536),
+        ];
+        let id = self.id();
+        let name = format!("context_c{}", self.fresh());
+        self.enter_ctx(&name, false, None);
+        let n = self.fresh();
+        let mut b = Block::default();
+        let (delta, den) = *self.rng.pick(DELTAS);
+        let (delta2, den2) = *self.rng.pick(DELTAS);
+        let full = |den: u64| {
+            format!(
+                " range {} to {} delta",
+                Self::fixed_literal(i64::MIN, den),
+                Self::fixed_literal(i64::MAX, den)
+            )
+        };
+        let mut pool = Vec::new();
+        for k in 0..2 + self.rng.below(3) {
+            let c = format!("Q{n}_{k}__COUNT_Q");
+            let steps = match self.rng.below(10) {
+                0 => 0,
+                1 => self.rng.between(-(1 << 24), 1 << 24) as i64,
+                _ => self.rng.between(-100_000, 100_000) as i64,
+            };
+            b.decls.push(S::Decl {
+                id: self.id(),
+                kw: "constant",
+                name: format!("{c} delta {delta}"),
+                shape: String::new(),
+                range: String::new(),
+                init: Some(Init::E(E::raw(Self::fixed_literal(steps, den)))),
+            });
+            pool.push(c);
+        }
+        let x = format!("x{n}__count_q");
+        let y = format!("y{n}__count_q");
+        let w = format!("w{n}__count_i");
+        let first = self.fixed_expr(&pool, 1);
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: x.clone(),
+            shape: String::new(),
+            range: format!("{} {delta}", full(den)),
+            init: Some(Init::E(first)),
+        });
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: y.clone(),
+            shape: String::new(),
+            range: format!("{} {delta2}", full(den2)),
+            init: Some(Init::E(E::raw("0"))),
+        });
+        b.decls.push(S::Decl {
+            id: self.id(),
+            kw: "variable",
+            name: w.clone(),
+            shape: String::new(),
+            range: int_range_text((MIN, MAX)),
+            init: Some(Init::E(E::raw("0"))),
+        });
+        pool.push(x.clone());
+        let write = |g: &mut Gen, b: &mut Block, v: &str| {
+            let word = g.rng.pick(WORDS);
+            b.stmts.push(S::Write {
+                id: g.id(),
+                value: E::raw(format!("\"{word}={{{v}}}\\n\"")),
+            });
+        };
+        for _ in 0..2 + self.rng.below(5) {
+            let id = self.id();
+            let method = *self.rng.pick(ROUNDINGS);
+            match self.rng.below(8) {
+                0 | 1 => {
+                    let e = match self.rng.below(10) {
+                        0 => E::raw("1"),
+                        1 => E::Chain("+", vec![E::raw(x.clone()), E::raw("1")]),
+                        _ => self.fixed_expr(&pool, 2),
+                    };
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(x.clone()),
+                        value: Init::E(e),
+                    });
+                }
+                2 => write(self, &mut b, &x),
+                // A product, exact at the square of the delta, rounded
+                // where it is stored.
+                3 => {
+                    let (p, q) = (self.rng.pick(&pool).clone(), self.rng.pick(&pool).clone());
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(x.clone()),
+                        value: Init::E(E::raw(format!("({p} * {q}).{method}()"))),
+                    });
+                    write(self, &mut b, &x);
+                }
+                // A quotient, at the destination's delta, rounded once.
+                4 => {
+                    let (p, q) = (self.rng.pick(&pool).clone(), self.rng.pick(&pool).clone());
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(y.clone()),
+                        value: Init::E(E::raw(format!("({p} / {q}).{method}()"))),
+                    });
+                    write(self, &mut b, &y);
+                }
+                // Another delta, implicit when it is finer by a whole factor.
+                5 => {
+                    let rounded = if den2 % den == 0 {
+                        x.clone()
+                    } else {
+                        format!("{x}.{method}()")
+                    };
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(y.clone()),
+                        value: Init::E(E::raw(rounded)),
+                    });
+                    write(self, &mut b, &y);
+                }
+                6 => {
+                    b.stmts.push(S::Assign {
+                        id,
+                        place: E::raw(w.clone()),
+                        value: Init::E(E::raw(format!("{x}.{method}()"))),
+                    });
+                    b.stmts.push(S::Write {
+                        id: self.id(),
+                        value: E::raw(format!("\"{w}={{{w}}}\\n\"")),
+                    });
+                }
+                _ => {
+                    let leaves: Vec<E> = self
+                        .int_leaves()
+                        .into_iter()
+                        // A whole number small enough that its steps fit 64
+                        // bits at any delta here: the conversion never
+                        // overflows.
+                        .filter(|(e, (lo, hi))| {
+                            matches!(e, E::Raw(_)) && *lo >= -1_000_000 && *hi <= 1_000_000
+                        })
+                        .map(|(e, _)| e)
+                        .collect();
+                    if let Some(leaf) = (!leaves.is_empty()).then(|| self.rng.pick(&leaves).clone())
+                    {
+                        b.stmts.push(S::Assign {
+                            id,
+                            place: E::raw(x.clone()),
+                            value: Init::E(E::Call("to_fixed".into(), vec![leaf])),
+                        });
+                        write(self, &mut b, &x);
+                    }
+                }
+            }
+        }
+        // Compared with a constant of its delta, with three outcomes.
+        let other = self.rng.pick(&pool).clone();
+        let cname = format!("context_c{}", self.fresh());
+        self.enter_ctx(&cname, false, None);
+        let mut branches = Vec::new();
+        for label in ["above", "overlap", "below"] {
+            let mut arm = Block::default();
+            arm.stmts.push(S::Write {
+                id: self.id(),
+                value: E::raw(format!("\"{label}\\n\"")),
+            });
+            arm.stmts.push(S::Exit {
+                id: self.id(),
+                kw: "leave",
+                target: Some(cname.clone()),
+                value: None,
+                guard: None,
+            });
+            branches.push((vec![label.to_string()], arm));
+        }
+        self.exit_ctx();
+        b.stmts.push(S::Ctx {
+            id: self.id(),
+            name: cname,
+            body: Ctx::On(
+                E::Call("compare".into(), vec![E::raw(x.clone()), E::raw(other)]),
+                branches,
+            ),
+        });
         b.stmts.push(S::Exit {
             id: self.id(),
             kw: "leave",
