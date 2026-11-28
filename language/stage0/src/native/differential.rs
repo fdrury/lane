@@ -3301,6 +3301,11 @@ fn showcase_programs_print_their_expected_output() {
         "kalman_filter",
         "kalman_filter__kalman_filter_status",
     );
+    showcase(
+        "number-formats",
+        "number_formats",
+        "number_formats__number_formats_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
