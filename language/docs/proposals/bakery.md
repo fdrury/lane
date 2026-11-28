@@ -9,8 +9,8 @@ keyword stays `use lib`; a program's path is written with `::`
 `url` in the bakery (LN-521); and there is no `profile` block, since the
 target is chosen with `--target` (LN-524). The bakery as built is
 described in the [design notes](../design-notes.md) 13.2 and its grammar
-in [grammar.md](../grammar.md) 5. What is left: holes that name a format
-(LN-660), fetching over the network (LN-661), the complexity lint
+in [grammar.md](../grammar.md) 5; holes that name a format are built too
+(LN-660). What is left: fetching over the network (LN-661), the complexity lint
 (LN-662), and tasks and interrupts (LN-663). It answered LN-249 (one
 bakery redesign session) and LN-473 (one word for module and library);
 each decision has an entry in the [findings register](../findings.md),
@@ -230,8 +230,8 @@ Every row comes from a decided item. The keys are option C's (section
 | Each dependency, at its full, exact version; no ranges, no `latest` | R119, LN-200 | `dependency`, `version` | no (L0847) |
 | Each dependency's content hash | 13.3 | `sha256` | no |
 | A second copy of a dependency, in another directory, under another name | LN-470, LN-073 | `copy_of`, `directory` | no |
-| Named formats: key and value options, a numeric base | LN-236, LN-237, LN-248 | `format` | no (L0860) |
-| A hole names a format with a colon: `{TOTAL__DOLLARS_Q:money}` | LN-484 | (the format's name) | no |
+| Named formats: key and value options, a numeric base | LN-236, LN-237, LN-248 | `format` | built: design notes 13.2 lists the keys |
+| A hole names a format with a colon: `{TOTAL__DOLLARS_Q:money}` | LN-484 | (the format's name) | built (LN-660) |
 | Targets, chosen in plain words, with an explanatory comment | 13.7, 13.8 | `target`, `system` | `--target` |
 | The target's memory; array limits derived from it | LN-352, LN-353 | `memory__mebibytes`, `stack__kibibytes` | no (fixed 2^27) |
 | The array dimension limit | LN-352 | `limits`, `dimensions` | no (fixed 8) |

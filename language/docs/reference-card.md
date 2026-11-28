@@ -20,6 +20,13 @@ project flights {
 program flights {
     start: flights__flights_status,
 }
+
+// A hole names it as `{x:column}` (section 8).
+format column {
+    places: 2,
+    rounding: nearest_even,
+    width: 8,
+}
 ```
 
 ```recipe
@@ -373,8 +380,25 @@ procedure io__flights_status(void) {
 ```
 
 - A hole `{name}` or `{record.field}` shows a whole number, a character, text (without
-  padding), or a float. No expressions in holes (L0115): compute a constant first. Flags,
-  choices, and bytes have no plain form yet (L0860). `{{` and `}}` write braces.
+  padding), or a float (its exact value: `0.1f` shows 55 digits). No expressions in holes
+  (L0115): compute a constant first. Flags, choices, and bytes have no plain form yet
+  (L0860). `{{` and `}}` write braces.
+- `{x:column}` shows `x` with a format from the project's bakery (section 1; L0340). Its
+  keys, all optional: `base` (2, 8, 10, 16; default 10), `places` (digits after the
+  point), `rounding` (one of the five; required when `places` cuts digits, L0342),
+  `grouped` (`_` as in literals), `width` (padded with spaces), `align` (`left` or
+  `right`), `sign` (`negative` or `always`), `digits` (the least digits, zero-filled),
+  and `unit` (a whole number converted first, L0343). Text and characters take only
+  `width` and `align` (L0341). Every engine rounds the same, from the exact digits.
+
+```lane
+constant SPEED__METRES_PER_SECOND_F := 12.345f;
+
+procedure show_speed(void) {
+    write_output("speed {SPEED__METRES_PER_SECOND_F:column} m/s\n");
+    return;
+}
+```
 - `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
   exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent
   literals, one per line. Escapes: `\\ \" \n \t \r \a \b \e \f \v`.

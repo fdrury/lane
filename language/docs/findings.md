@@ -1556,7 +1556,7 @@ Options: (a) words after `as`, in a fixed order: a unit to convert to,
 a code mini-language such as `{x:>6.2}`. Recommended: (a).
 
 #### LN-237: Setting formats once for a project
-- Status: decided (owner, 2026-11-20): formats are declared in the bakery, and only bakery formats can be used in text holes; the bakery syntax itself is to be revisited (LN-249)
+- Status: fixed (7c8c88f; decided by the owner, 2026-11-20): formats are declared in the bakery, and only bakery formats can be used in text holes; the bakery syntax itself is to be revisited (LN-249); built (7c8c88f, LN-660)
 - Source: [proposal](proposals/text-formatting-and-programs.md) 2.7; related LN-196; showcase pack 1
 - Rules: R43, R53
 
@@ -2923,7 +2923,7 @@ A function or procedure may return early only through guards
 (single exit) and MISRA C:2012 Rule 15.5 (advisory).
 
 #### LN-484: A hole names a bakery format with a colon
-- Status: decided (owner, 2026-11-26)
+- Status: fixed (7c8c88f; decided by the owner, 2026-11-26): built as LN-660 says
 - Source: owner, 2026-11-26
 - Rules: R21; related LN-236, LN-237
 
@@ -3011,7 +3011,7 @@ program uses. `limits` also sets the parser's nesting limit (`nesting`,
 `Parser::with_max_nesting`.
 
 #### LN-526: Formats belong to the project that declares them
-- Status: decided (owner, 2026-11-26): a project's formats apply only to its own packages; a dependency's holes use its own bakery. Built so far (c5ed8b8): each bakery's formats are read and checked on their own; holes that name a format are LN-660
+- Status: fixed (7c8c88f; decided by the owner, 2026-11-26): a project's formats apply only to its own packages; a dependency's holes use its own bakery. Built (c5ed8b8, 7c8c88f): each package's holes find their formats in its own bakery, and an importer can't name a dependency's (L0340)
 - Source: [proposal](proposals/bakery.md) 6
 - Rules: R43, R53; related LN-237, LN-313, LN-484
 
@@ -3726,7 +3726,7 @@ and L-coded errors for `_f` names in a program without it, as SPARK's
 `pragma Profile` and MISRA's deviation records switch rules per unit.
 
 #### LN-626: How a float shows with no format
-- Status: decision needed (stage 0 builds (a))
+- Status: duplicate of LN-960 (the question, asked again once formats were built)
 - Source: float profile build (track B), 2026-11-27; related LN-196, LN-237, LN-253
 - Rules: R25, R59
 
@@ -3878,6 +3878,118 @@ The card gives only `unit kilometres equals 1000 * metres;`. I wanted `unit quar
 - Rules: related LN-480
 
 Card section 2 says numbers other than constants' values are errors (L0851). Hex byte values in a constant array worked, but the card does not say so. 11. (No ID, tooling note.) **Section 1, what `lane check` takes.** The card does not say that `lane check` wants the folder's program files, not a `.recipe` file. Passing the recipe gave 32 errors that were all cascades (my misuse, attempt 4). ## Sources outside the card Being honest about this matters for the experiment: - **`lane help`** (the CLI's own help text) was read once before the build. It is not the card. I used it for the `lane build -o` flag and to confirm the fractional unit syntax, and for the `offset` and `TWOS_COMPLEMENT` hints (the error messages gave the same). Without it, items 4 and 9 above would have cost more attempts. - **`lane explain L1010`** (run-time type mismatch) was read to see what "expected a number, found a bit pattern" meant. - **`language/stage0/src/native/differential.rs`** was read (a search and a short read of the showcase list). The brief said the test list is in `language/stage0/tests/`, but it is in `src/native/differential.rs`, around line 3263. This is compiler source, which the brief said not to read. It was needed only to add the entry, and I added the entry the same way as the others. ## Notes on the program - Three engine frames (driving, reversing, and one with raw gear 3) and two wheel frames. Each is decoded, printed with its units, and encoded again. The program returns `BAD_FRAME__CAN_DECODING_STATUS` if any frame comes back with different bytes. - The bad-gear frame prints `gear: null, raw value 3 is no gear`. That text is written by hand, since the record does not keep the raw 3. It is correct for this frame, but a reader should know it is not computed from the raw value. - The round trip for the bad-gear frame gives the same bytes, because the nullable gear is re-encoded as its `null := 3` value. - Speeds are decoded in quarter revolutions a minute, then converted to revolutions a minute with `.round_toward_zero()`. The frames are chosen so the conversion is exact. - The VM and the native build (`lane build --start ...`) print the same output, checked with `cmp`.
+
+#### LN-960: What a float hole with no format shows
+- Status: decision needed (stage 0 builds (a), the exact value)
+- Source: named formats build (LN-660), 2026-11-28; LN-903; supersedes LN-626
+- Rules: R25, R59; related LN-253, LN-484
+
+Today `{x__metres_f}` shows the float's exact binary64 value, every digit:
+`0.1f` shows as `0.1000000000000000055511151231257827021181583404541015625`.
+That is exact and the same on every engine, but unfriendly, and it is
+the one plain default that is longer than the value a person wrote. Now
+that a format can say `places: 2` and `rounding: nearest_even`, the plain
+form need not carry precision. Options:
+(a) keep the exact value;
+(b) the shortest decimal text that reads back as the same float (`0.1`,
+`2.675`, `1e300` written out as `1` and 300 zeros, `0.30000000000000004` for
+`0.1f + 0.2f`), as Rust's `{}`, Python's `repr`, Java's
+`Double.toString` and JavaScript do, with Ryu or Grisu. It is a function
+of the binary64 value alone, so every engine gives the same text, and it
+can be worked out with integers in the runtime as the exact value is;
+(c) no plain form: a float needs a format, as `_q` does (L0860).
+Recommended: (b). It is what a reader expects, it loses nothing (the
+text reads back exactly), and a format is there when the digits matter.
+It changes the output of every program that shows a float in a plain
+hole: the stage 0 tests of floats (`tests_floats.rs`) and the float
+examples of the card. The showcase programs now use formats, so their
+output stays.
+
+#### LN-961: The separator a grouped number uses
+- Status: decision needed (stage 0 builds (a))
+- Source: named formats build (LN-660), 2026-11-28
+- Rules: R105; related LN-236
+
+`grouped: true` writes R105's `_`: `1_234_567.89`, and a number of four or
+fewer digits has none (`1234`). The text then reads back as a Lane
+literal and doesn't depend on a locale. Options: (a) `_` only, as
+built; (b) a `separator` key (`separator: ","`), still with no locale,
+for reports read by people; (c) `,` by default. C's `%'d` and Java's
+`DecimalFormat` follow the locale; Python's `{:,}` and `{:_}` name the
+separator in the format; Rust has none. Recommended: (a) now, (b) when a
+program needs commas: a locale is a hidden global (proposal 2.1).
+
+#### LN-962: Formats don't show flags, choices, bit patterns, bytes, or fractions yet
+- Status: open
+- Source: named formats build (LN-660), 2026-11-28; LN-917
+- Rules: R63, R80; related LN-253, LN-108
+
+A format shows a whole number, a float, a character, or text; any other
+kind is L0341, and with no format L0860. A bit pattern needs only what
+exists (`base: 16`, `digits: 8`); a byte the same, once it is a number
+to show (today `to_count(b)` first, then a hex format, which is the
+pattern LN-917 asks the card to show). A flag and a choice need words of
+their own (`true: "on"`, or a member's label), which is a design of its
+own. Fixed point (`_q`) takes the converted path of `formats::raw_ratio`
+when LN-108 is built, with `places` and `rounding` as for a converted
+whole number.
+
+#### LN-963: A format can't convert a float to another unit
+- Status: open
+- Source: named formats build (LN-660), 2026-11-28
+- Rules: R25, R59; related LN-622, L0882
+
+`unit: feet` converts a whole number exactly before it is shown; a float
+with such a format is L0343, as a float stored in another unit is L0882,
+until float conversions are decided (LN-622). A float would always round
+at the conversion, then again at `places`.
+
+#### LN-964: A converted hole with no range is counted at 39 digits
+- Status: open
+- Source: named formats build (LN-660), 2026-11-28
+- Rules: R21, R109
+
+A literal with holes used as a value has its longest length worked out
+when compiling (LN-253). A whole number shown in another unit counts its
+range converted (cents up to 100_000_000 are at most `1_000_000.00` in
+dollars). With no range, or a factor the recipes don't give yet, it
+counts a 128-bit quotient, 39 digits, so storing it needs a long text.
+
+#### LN-965: A format can't show a unit's label
+- Status: open
+- Source: named formats build (LN-660), 2026-11-28
+- Rules: R96; related LN-236, LN-067
+
+The bakery's first format keys had `labelled` (the unit's label after
+the number, `837 ft`), `signed`, and `align: zeros`. Recipes have no
+labels for units yet, so `labelled` had nothing to show and is gone;
+`sign: always` and `digits` replace the other two. A label belongs to
+the unit in its recipe (`label "ft"`, proposal 2.4), and could come back
+as a key when units have labels.
+
+#### LN-966: A value that rounds to zero shows no minus sign
+- Status: decision needed (stage 0 builds (a))
+- Source: named formats build (LN-660), 2026-11-28
+- Rules: R25
+
+`-0.001` at 2 places shows as (a) `0.00`, as built, and `-0.0` as `0.0`;
+or (b) `-0.00`, as C's `printf`, Python, Rust, and Java do, keeping the
+sign of the value before rounding. Recommended: (a): the text shows the
+rounded number, and a reader takes `-0.00` for a different number from
+`0.00`; `toward_negative` still shows `-0.01`.
+
+#### LN-967: A width known only when the program runs can't be written
+- Status: open
+- Source: named formats build (LN-660), 2026-11-28; proposal 2.4, 2.8
+- Rules: R43, R53; related LN-237
+
+`wc` lines its columns up to the widest count, known only when it runs;
+the proposal let a hole's `width` be a name for it. A bakery format's
+`width` is a number, and a hole adds nothing to its format, so such a
+column is padded by hand. Options: (a) a hole may add a width from a
+name, `{n:column(width__count_i)}`; (b) a library routine that pads
+text; (c) leave it to the program. Python's `{n:>{w}}` and C's `%*d` take
+the width as an argument; Rust's `{n:>w$}` names it.
 
 ## Compiler and checker
 
@@ -4544,7 +4656,7 @@ Not built.
 The tooling is planned.
 
 #### LN-660: Holes that name a bakery format are not built
-- Status: open
+- Status: fixed (7c8c88f): `{x:money}` names a format of the bakery of the file's own project (L0340), checked against the value's kind (L0341, L0342) and its unit (L0343), and shown the same on the VM and natively (`formats.rs`, `native/format_runtime.rs`); the keys are design notes 13.2's
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R21, R43, R53; related LN-236, LN-237, LN-484, LN-526
 
@@ -6020,7 +6132,7 @@ copies checked code more reliably than it follows prose.
 Section 4 lists `minimum`, `maximum` and `absolute_value` as built-ins, and says floats are compared only with `compare`. A float clamp written `minimum(maximum(x, 0.0f), LIMIT)` gets L0881 for each call, since `minimum` and `maximum` of a float count as comparisons, and `absolute_value` of a float gets L0834. The card should say these three are for whole numbers, and show a float clamp written with `compare`.
 
 #### LN-892: The card does not give the text a float hole shows
-- Status: open
+- Status: fixed (7c8c88f, the card's section 8): a plain float hole shows its exact value, and a bakery format its places and rounding
 - Source: reference card (LN-480), PID controller log
 - Rules: none
 
@@ -6435,7 +6547,7 @@ then `lane run` fails with L1010 "cannot store a float where a number is held".
 Initialising to `0.0f` fixes it.
 
 #### LN-903: Float holes print the full binary64 expansion
-- Status: open
+- Status: fixed (7c8c88f): a bakery format gives a float its places and rounding (`places: 2`, `rounding: nearest_even`), rounded exactly; what a plain hole shows is LN-960
 - Source: kalman-filter WRITING-LOG.md (card section 8)
 
 The card says a hole shows a float but gives no format. The output is the

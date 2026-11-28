@@ -125,7 +125,7 @@ meaning.
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
-| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
+| R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
@@ -828,9 +828,11 @@ Every number's name ends with a letter that says which one it uses
    - **Shown** in a hole, or written by `write_output`, as its exact
      decimal value, which every binary64 value has: `0.5`, `3.0`,
      `0.1000000000000000055511151231257827021181583404541015625`, up to
-     1077 characters. Nothing is rounded, so no rounding needs naming;
-     a rounded form waits for bakery formats (LN-196, LN-237, LN-626).
-     Zero shows as `0.0` whatever its sign.
+     1077 characters. Nothing is rounded, so no rounding needs naming.
+     A bakery format gives it places and names their rounding
+     (`{x__metres_f:two}`, 10.3, 13.2), rounded exactly from those
+     digits; whether the plain form should be the shortest text that
+     reads back instead is LN-960. Zero shows as `0.0` whatever its sign.
    - **Natively** every float operation is an SSE2 scalar instruction
      (`addsd`, `subsd`, `mulsd`, `divsd`, `ucomisd`, `cvtsi2sd`,
      `cvttsd2si`), with the control word every process starts with
@@ -2596,17 +2598,60 @@ constant LABEL__TEXT := "volts";
     decimal, with `-` only if it is negative and no grouping; a
     character as it is; and text as it is, without its padding (trailing
     spaces are not data); and a float (`_f`) as its exact decimal value
-    (5.1, LN-626), since showing it exactly rounds nothing. These are the
-    only defaults (LN-253). A byte, a `_q` or `_r` number, a bit pattern,
-    a flag, a choice, and a record need a format, declared in the bakery
-    (`format money {`, LN-237, 13.2) and named in the hole (`{x:money}`,
-    LN-484), which is not built yet (LN-660); until then each is L0860,
-    which says so. Flags and choices could have had a default (`true`,
-    the member's name), but a flag's `true` rarely says what it means to
-    a reader of the output, and a choice member's name is a source
+    (5.1), since showing it exactly rounds nothing. Whether a float's
+    plain form should instead be the shortest text that reads back as
+    the same float (`0.1`, as Rust, Python, and Java show it) is LN-960.
+    These are the only defaults (LN-253). A byte, a `_q` or `_r` number,
+    a bit pattern, a flag, a choice, and a record have none, and are
+    L0860. Flags and choices could have had a default (`true`, the
+    member's name), but a flag's `true` rarely says what it means to a
+    reader of the output, and a choice member's name is a source
     identifier (`NORTH__HEADING`), so both wait for a format the program
-    names, as bytes do. An array, a collection, or an outcome has no
-    plain form at all: write its items, or `on` its members.
+    names, as bytes do (LN-962). An array, a collection, or an outcome
+    has no plain form at all: write its items, or `on` its members.
+  - **Named formats (LN-237, LN-484, implemented in stage 0 and
+    natively).** A hole may name a format after a colon,
+    `{total__cents_i:money}`. Formats are declared in the bakery (13.2),
+    and a file's holes find them in the bakery of its own project: the
+    root's for the program and its `local` modules, a dependency's own
+    for that dependency's modules, so a library's output doesn't change
+    with whoever builds it, and an importer can't name a dependency's
+    formats (LN-526; a name no bakery format has is L0340). The format
+    is checked at each hole against its value's kind (L0341): a whole
+    number takes every key, but `places` and `rounding` only with a
+    `unit` that converts it; a float every key but a `base` other than
+    10, and no `unit` yet (L0343, LN-963); a character or text only
+    `width` and `align`. Digits are never cut without a named rounding
+    (R25): a float with `places` and no `rounding`, or a conversion that
+    can need more places than the format has, is L0342. A conversion is
+    the one R25 gives the value stored in that unit, `(value * num +
+    add) / den`, checked as units are (L0343: a unit no recipe declares,
+    another dimension, a reading against a difference).
+  - **How a value is shown, the same everywhere.** First its exact
+    digits, as text: `-` if it is negative, then its digits in its
+    base, and for a float or a converted whole number `.` and the digits
+    after it. A float's are its exact binary64 value (every one of up to
+    1074 places); a converted number's are the 128-bit quotient's, then
+    `places + 1` digits and a final `1` if anything is left over (a
+    sticky digit, which keeps exactly half apart from more than half).
+    Then the layout: round the decimal digits to `places` by the named
+    method (the digit after the last kept one, and whether any later one
+    isn't 0, decide it), fill with zeros to `digits`, group by R105,
+    sign, and pad to `width`. So `nearest_even` gives 0.12 for 0.125 and
+    2.67 for `2.675f`, whose exact value is just below the half. A value
+    that rounds to zero shows no `-` (LN-966). The VM runs
+    `formats::show`; native code the same steps in runtime routines of
+    its own (`native/format_runtime.rs`, emitted only when a program
+    uses a format), with no floating-point instruction and no library.
+    Compared: C's `printf("%.2f")` and Python's `format(x, ".2f")`
+    round correctly to nearest with ties to even and name no other
+    method, and depend on the C library (glibc's is exact; older
+    Microsoft ones were not); Rust's `{:.2}` is exact, ties to even;
+    Java's `DecimalFormat` names its `RoundingMode` (`HALF_EVEN` by
+    default) in a pattern, `#,##0.00`, and follows the locale; Ada's
+    `Put (X, Fore => 5, Aft => 2, Exp => 0)` names the widths, and
+    Ada's `'Image` has none. Lane names the rounding and the layout in
+    one place, by key, and never reads a locale.
   - A nullable value is shown only where it is known present (R82,
     L0815).
   - `{{` and `}}` write a brace. A literal with holes is never a
@@ -2616,8 +2661,11 @@ constant LABEL__TEXT := "volts";
     value (stored, passed, compared), it is text of its longest length:
     its characters, each whole number's longest decimal form from its
     range or constant value (20, the widest 64-bit number, with no
-    range), 1 for a character, and each text's capacity, padded with
-    spaces. With `distance__kilometres_i range 0 to 40_000`,
+    range), 1 for a character, each text's capacity, and a formatted
+    hole's longest layout (its width, if wider: a float's 309 whole
+    digits, a converted number's range converted, or 39 digits with no
+    range, LN-964), padded with spaces. With `distance__kilometres_i
+    range 0 to 40_000`,
     `constant LINE__TEXT := "Flew {distance__kilometres_i} km";` is text
     of 13 (R109). Stored where its longest text doesn't fit, or with a
     hole whose length is known only when the program runs (a `name[]`
@@ -3484,14 +3532,32 @@ for the owner (LN-833).
   package are refused with both requirements named (L0847, 13.3). A
   second copy has `copy_of`, the package it copies, and a name and
   folder of its own; it may be edited, so its hash is its own.
-- **`format`** declares a named format (LN-236, LN-237): `unit`, `base`
-  (2, 8, 10, or 16), `places` (base 10 only), `rounding` (R25's five:
-  `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`,
-  `nearest_even`), `grouped`, `signed`, `width`, `align` (`left`,
-  `right`, `zeros`, with a `width`), and `labelled` (with a `unit`). A
-  project's formats apply only to its own packages; a dependency's holes
-  use its own bakery's (LN-526). Stage 0 reads and checks them; a hole
-  that names one (`{x:money}`, LN-484) is not built yet (LN-660).
+- **`format`** declares a named format (LN-236, LN-237), which a hole
+  names as `{x:money}` (LN-484, 10.3). Its keys are a closed set, each
+  optional with its default; an unknown key is L0883, a wrong value
+  L0884:
+
+  | Key | Values | Default |
+  |---|---|---|
+  | `base` | 2, 8, 10, 16 (hex in lower case; a negative number keeps its `-`, `-ff`); 10 with `places` or `unit` | 10 |
+  | `places` | 0 to 18 digits after the point; base 10 only | a float: every digit of its exact value; a whole number: none |
+  | `rounding` | R25's five: `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`, `nearest_even` | none: required wherever digits are cut (L0342), and refused where nothing can round |
+  | `grouped` | `true`: R105's `_` groups (a decimal number of five or more digits by threes, its places by threes from the point, hex and binary by fours, octal by threes) | `false` |
+  | `width` | 1 to 1000: the least characters, padded with spaces; nothing is cut | as wide as needed |
+  | `align` | `left`, `right` in the `width` (it needs one) | right for a number, left for a character or text |
+  | `sign` | `negative` (only `-`), `always` (`+` before zero and positive numbers) | `negative` |
+  | `digits` | 1 to 64: the least digits before the point, filled with zeros after the sign | 1 |
+  | `unit` | a unit a recipe declares: a whole number converts to it first, exactly or by `rounding` (R25) | the value's own unit |
+
+  `labelled` (the unit's label) waits for unit labels (LN-965); a
+  separator other than `_` is LN-961. A project's formats apply only to
+  its own packages; a dependency's holes use its own bakery's (LN-526).
+  Compared: Python's format specification (`{x:>12,.2f}`) and Rust's
+  (`{x:>12.2}`) are codes inside the literal; C's `printf` codes are
+  positional and unchecked; Java's `DecimalFormat` is a pattern
+  (`#,##0.00`) with a `RoundingMode`; Ada's `Put` takes `Fore`, `Aft`,
+  and `Exp` as named parameters at each call; Fortran declares a
+  labelled `FORMAT` once and names it, as Lane does, with words.
 - **`target`** names a `system` (`windows-x86-64`, `linux-x86-64`), its
   static `memory__mebibytes` (1024 by default, at most 1536, the native
   back end's largest object), and its `stack__kibibytes` (LN-524,

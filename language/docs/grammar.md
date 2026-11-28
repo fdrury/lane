@@ -231,10 +231,13 @@ escape = "\" ( "\" | '"' | "n" | "t" | "r" | "a" | "b" | "e" | "f" | "v" ) .
 brace = "{{" | "}}" .
 
 (* A hole (LN-253): a name or a field path whose value is written into
-   the text, `{distance__kilometres_i}` or `{car.speed__count_i}`. It
-   holds no expression (L0115). Checked: the value can be shown as text
-   (R120). *)
-hole = "{" word { "." word } "}" .
+   the text, `{distance__kilometres_i}` or `{car.speed__count_i}`, and
+   after a colon, with no spaces, the name of a format from the bakery
+   (LN-484), `{total__cents_i:money}`. It holds no expression (L0115).
+   Checked: the value can be shown as text (R120, L0860); a format is one
+   the bakery of the file's own project declares (L0340, LN-526) and
+   suits the value (L0341 to L0343). *)
+hole = "{" word { "." word } [ ":" word ] "}" .
 
 (* The symbols of the syntax. *)
 operator = ":=" | ":" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "+" | "-"
@@ -850,7 +853,9 @@ BakeryWord = name | "true" | "false" .
 BakeryPair = BakeryKey ":" BakeryValue "," .
 
 (* A key: a name, or the keyword `start` (a program's start procedure,
-   R45) or `unit` (a format's unit). *)
+   R45) or `unit` (a format's unit). A `format` block's keys are a closed
+   set, each optional (design notes 13.2): `base`, `places`, `rounding`,
+   `grouped`, `width`, `align`, `sign`, `digits`, and `unit`. *)
 BakeryKey = name | "start" | "unit" .
 
 (* A value: text, a whole number, a flag, or a name. Nothing is computed:

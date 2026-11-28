@@ -515,6 +515,15 @@ the programs is about 2 to 3 agent-hours and 3 to 6 million tokens.
 
 ## 2. Formatting: putting values into text (LN-196)
 
+Since this was written: holes are built (2.2, LN-253), and the owner
+chose formats declared in the bakery with `key: value` options and named
+in a hole after a colon, `{total__cents_i:money}` (LN-236, LN-237,
+LN-484), not format words after `as` in the hole (2.4) or formats in
+recipes (2.7). They are built as the [design notes](../design-notes.md)
+10.3 and 13.2 describe; the keys follow 2.4's words (`base`, `places`,
+`rounding`, `grouped`, `width`, `align`, `sign`, `digits`, `unit`). This
+section is kept as the record of the comparison.
+
 ### 2.1 Elsewhere
 
 | Language | Form | Checked | Notes |

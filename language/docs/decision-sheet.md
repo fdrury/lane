@@ -359,6 +359,26 @@ sites in Advent of Code and 230 in the test programs. Medium risk only
 because of the count.
 Answer: A
 
+**LN-960, 961, 966. Three choices left by named formats.**
+Named formats are built: `format two { places: 2, rounding: nearest_even, }`
+in the bakery, and `{x__metres_f:two}` in a hole shows `2.67`.
+- LN-960, what a float shows with no format. Today `{x}` for `0.1f` shows
+  `0.1000000000000000055511151231257827021181583404541015625`, its exact
+  value. (a) keep that. (b) show the shortest text that reads back as the
+  same float, `0.1`, as Rust, Python and Java do. (c) no plain form: a
+  float always names a format. Recommend (b): it is what a reader
+  expects and loses nothing. It changes the output of programs that show
+  floats with no format (the float tests; the showcases now use formats).
+- LN-961, the separator in `grouped: true`. Today `1_234_567.89`, as
+  Lane writes numbers, so the output reads back. (a) keep `_`. (b) add a
+  key, `separator: ","`, for reports. (c) `,` by default. Recommend (a)
+  now, (b) when a program needs it. A locale is never read.
+- LN-966, a value that rounds to zero. `-0.001` with two places shows
+  (a) `0.00`, as built, or (b) `-0.00`, as C, Python, Rust and Java do.
+  Recommend (a): the text shows the rounded number, and `-0.00` reads as a
+  different number from `0.00`.
+Low risk: each is one rule in one place (`formats.rs` and its native twin).
+
 ### Group 5. Program start, arguments, files, bakery
 
 **LN-163, 240, 241, 242, 243. Command-line arguments.**
