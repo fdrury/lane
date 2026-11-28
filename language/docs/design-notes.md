@@ -607,7 +607,7 @@ queue item.
   ("arithmetic overflow converting feet to metres"; 64 bits natively, as
   for all whole numbers). A fixed-point value converts the same way, its
   delta part of its scale, so one conversion changes unit and delta with
-  one rounding (5.1, LN-108); floats don't convert yet (L0882).
+  one rounding (5.1, LN-108).
 - **Not yet:** quantity kinds (torque and energy share a dimension, so
   they would convert today if declared that way), and SI prefixes.
 
