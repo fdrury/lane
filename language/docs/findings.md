@@ -3794,7 +3794,7 @@ build trees from a chain and still recurse. What the stack must hold now
 is nesting, not chains: LN-835.
 
 #### LN-890: Compiling Lane to FPGA logic (high-level synthesis)
-- Status: open (idea, owner question 2026-11-27)
+- Status: decided (owner, 2026-11-28): target FPGA by direct synthesis (not HLS-ready C); floats banned on the FPGA target at first; fixed point first; attempt when weekly tokens are left over
 - Source: owner, 2026-11-27
 - Rules: R5, R98; related LN-108, LN-072, LN-583
 
@@ -4186,7 +4186,7 @@ The direction is set (multi-word arithmetic, identical results on every
 target); nothing is built.
 
 #### LN-108: Fixed point (`_q`) isn't built
-- Status: open
+- Status: decided (owner, 2026-11-28): build fixed point (`_q`) now
 - Source: notes 13.7
 - Rules: R70
 
