@@ -3296,6 +3296,11 @@ fn showcase_programs_print_their_expected_output() {
         "can_decoding",
         "can_decoding__can_decoding_status",
     );
+    showcase(
+        "kalman-filter",
+        "kalman_filter",
+        "kalman_filter__kalman_filter_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared

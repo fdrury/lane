@@ -6337,3 +6337,79 @@ and say the VM copies each argument (it shares them, 13.7).
 The design notes describe the language, but no normative specification
 or formal grammar exists, so the VM is not an independent oracle and
 there is no qualification baseline.
+
+#### LN-900: The card says a stored value converts between units; floats do not
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (reference card section 4); L0882
+
+Section 4 says a value stored into another unit of its kind converts. For
+floats it does not: `metres` into `centimetres` gives L0882 "a float doesn't
+convert between units yet".
+
+#### LN-901: No count-free scale for floats; a ratio has no name
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 2 and 4); L0713
+
+A float can be scaled only by a constant, and a constant carries a unit from
+its name. The quotient of two equal units is reported as `count`, and
+`metres * count` is not `metres`. So halving or any pure scale needs a declared
+compound unit, and the card does not say so. The kalman filter avoided both
+by reshaping its formulas.
+
+#### LN-902: A float local declared with no value passes check and fails at run time
+- Status: open
+- Source: kalman-filter WRITING-LOG.md; L1010 at run time
+
+`variable measured__metres_f;` (card section 3, L0628) passes `lane check`,
+then `lane run` fails with L1010 "cannot store a float where a number is held".
+Initialising to `0.0f` fixes it.
+
+#### LN-903: Float holes print the full binary64 expansion
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 8)
+
+The card says a hole shows a float but gives no format. The output is the
+exact binary value, about 45 digits. Whole-number holes are the only readable form.
+
+#### LN-904: Entry procedure naming rule is not in the card
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 1); L0409, L0506, L0818
+
+The card's example works only because the choice name matches the procedure's
+suffix. A void start named `x__x` is read as a number name. Neither rule is stated.
+
+#### LN-905: Conversion factor must be an exact fraction
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 4); L0711
+
+The card shows `unit kilometres equals 1000 * metres;`. `metres / 100` gives L0711;
+`1/100 * metres` is accepted. The rule is not stated.
+
+#### LN-906: No square root built-in
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 4, built-ins)
+
+The built-ins are minimum, maximum, absolute_value and the character functions.
+Newton's method had to be written by hand.
+
+#### LN-907: The card does not say what an `if` with no `else` does on false
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 6)
+
+The false path goes to the context's end. The state-machine example shows the
+pattern; the card does not state it.
+
+#### LN-908: "A literal takes the unit of where it goes" is vague
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 2)
+
+`(F + F) - 1.0f` works when `F` is `count`, but the card does not say the literal
+can take that unit.
+
+#### LN-909: The liner must repeat body parameter names exactly
+- Status: open
+- Source: kalman-filter WRITING-LOG.md (card section 1); L0848
+
+The card says the body "repeats each signature exactly", and it does. The
+writer forgot to rename the liner signature when renaming the body, which gave
+L0848. The card is right; this entry records the gap in the writer's habit only.
