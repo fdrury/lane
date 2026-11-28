@@ -482,6 +482,98 @@ constant WIDTH__METRES_I := 4;",
         .is_some_and(|h| h.contains("`HALF__COUNT_F`")));
 }
 
+pub(crate) const ROOT_UNITS: &str = "unit metres;
+unit square_metres is metres * metres;
+unit hectares equals 10_000 * square_metres;
+unit acres equals 316_160_658/78_125 * square_metres;
+unit kelvin;
+unit celsius is reading of kelvin offset 27_315/100;
+";
+
+/// Square roots: their recipe, program, and output (LN-906).
+pub(crate) fn square_roots() -> (Vec<crate::Recipe>, String, String) {
+    let recipes = vec![crate::Recipe {
+        file: "units.recipe".into(),
+        source: ROOT_UNITS.into(),
+    }];
+    let src = program(
+        &format!("constant AREA__SQUARE_METRES_F := 2.0f;
+constant FIELD__HECTARES_F := 4.0f;
+constant TINY__COUNT_F := {}f;
+constant DX__METRES_F := 3.0f;
+constant DY__METRES_F := 4.0f;", grouped(&format!("0.{}1", "0".repeat(320)))),
+        "    variable side__metres_f := square_root(AREA__SQUARE_METRES_F);
+    variable edge__metres_f := square_root(FIELD__HECTARES_F);
+    variable small__count_f := square_root(TINY__COUNT_F);
+    variable d__metres_f := square_root((DX__METRES_F * DX__METRES_F) + (DY__METRES_F * DY__METRES_F));
+    variable zero__count_f := square_root(-0.0f);
+    write_output(\"{side__metres_f}\\n{edge__metres_f}\\n{small__count_f}\\n{d__metres_f}\\n{zero__count_f}\\n\");
+",
+    );
+    let tiny = crate::floats::literal(&format!("0.{}1", "0".repeat(320))).unwrap();
+    let want = [2.0_f64.sqrt(), 200.0, tiny.sqrt(), 5.0, 0.0]
+        .map(crate::floats::show)
+        .join("\n")
+        + "\n";
+    (recipes, src, want)
+}
+
+/// LN-906: `square_root` is IEEE 754's correctly rounded root on both
+/// engines, in the square root of its operand's unit; below zero stops
+/// with L1110 unless the operand's form shows it never is.
+#[test]
+fn square_root_is_correctly_rounded_in_the_root_of_its_unit() {
+    let (recipes, src, want) = square_roots();
+    assert_eq!(run_in(&recipes, &src, "main", ".".into()).unwrap(), want);
+    let below = program(
+        "constant TWO__COUNT_F := 2.0f;",
+        "    variable x__count_f := 0.0f - TWO__COUNT_F;\n    x__count_f := square_root(x__count_f);\n",
+    );
+    assert_eq!(
+        run_in(&recipes, &below, "main", ".".into()).unwrap_err(),
+        vec!["L1110"]
+    );
+    let codes_in = |body: &str| -> Vec<&'static str> {
+        let src = program(
+            "constant D__METRES_F := 2.0f;\nconstant A__ACRES_F := 2.0f;\nconstant T__CELSIUS_F := 2.0f;\nconstant N__COUNT_I := 2;",
+            body,
+        );
+        crate::front_end_with(&src, &recipes)
+            .1
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    };
+    for (body, code) in [
+        (
+            "    variable x__metres_f := square_root(D__METRES_F);\n",
+            "L0320",
+        ),
+        (
+            "    variable x__metres_f := square_root(A__ACRES_F);\n",
+            "L0320",
+        ),
+        (
+            "    variable x__count_f := square_root(T__CELSIUS_F);\n",
+            "L0716",
+        ),
+        (
+            "    variable x__count_f := square_root(N__COUNT_I);\n",
+            "L0834",
+        ),
+        (
+            "    variable x__square_metres_f := square_root(D__METRES_F * D__METRES_F);\n",
+            "L0713",
+        ),
+    ] {
+        assert_eq!(codes_in(body), vec![code], "{body}");
+    }
+    assert_eq!(
+        codes_in("    variable x__metres_f := square_root(D__METRES_F * D__METRES_F);\n"),
+        Vec::<&str>::new()
+    );
+}
+
 #[test]
 fn a_float_takes_no_range() {
     let src = main_with("    variable x__count_f range 0 to 1 := 1.0f;\n");

@@ -662,6 +662,7 @@ impl Pass<'_> {
                     "to_bits32" => T::Bits(32),
                     "to_bits64" => T::Bits(64),
                     "to_byte" => T::Byte,
+                    "square_root" => T::Float,
                     "to_float" => {
                         if !matches!(ts.first(), Some(T::Number | T::Unknown)) {
                             let t = ts.first().copied().unwrap_or(T::Unknown);

@@ -775,6 +775,8 @@ fn floats_match_the_vm() {
     ok("floats", &src, "main", &[], &out);
     let (recipes, src, out) = crate::tests_floats::float_conversions();
     recipes_ok("float_conversions", &src, &recipes, &out);
+    let (recipes, src, out) = crate::tests_floats::square_roots();
+    recipes_ok("square_roots", &src, &recipes, &out);
     // 10^308: doubled, multiplied by itself, or divided by zero, it would
     // be an infinity.
     let big = format!("constant BIG__COUNT_F := 100{}.0f;\n\n", "_000".repeat(102));
@@ -4250,6 +4252,46 @@ fn a_variable_with_no_value_is_not_written_where_declared() {
     assert!(
         scalar("variable y__count_i range 0 to 9;")
             < scalar("variable y__count_i range 0 to 9 := 0;")
+    );
+}
+
+/// LN-906: a square root's check (L1110) is left out where the operand's
+/// form shows it never below zero (a square, a constant at least zero),
+/// and kept, so a proven build refuses it, where it may be.
+#[test]
+fn a_square_root_of_a_square_needs_no_check() {
+    use super::certify;
+    let recipes = vec![Recipe {
+        file: "units.recipe".into(),
+        source: crate::tests_floats::ROOT_UNITS.into(),
+    }];
+    let roots = |body: &str| -> Vec<u32> {
+        let src = format!(
+            "constant D__METRES_F := 2.0f;\nconstant A__SQUARE_METRES_F := 2.0f;\nprocedure main(void) {{\n{body}    write_output(\"{{x__metres_f}}\\n\");\n    return;\n}}\n"
+        );
+        let (program, diags) = crate::front_end_with(&src, &recipes);
+        assert!(
+            diags
+                .iter()
+                .all(|d| d.severity != crate::diag::Severity::Error),
+            "{diags:#?}"
+        );
+        let files = vec![(FILE.to_string(), src.clone())];
+        let built =
+            super::codegen::build_files_for(&program, "main", files, Target::WindowsX64).unwrap();
+        let (list, _) = certify::unproven(&built.listing.trace, &certify::stopping_calls(&program));
+        list.iter()
+            .filter(|u| u.code == "L1110")
+            .map(|u| u.span.line)
+            .collect()
+    };
+    assert_eq!(
+        roots("    variable x__metres_f := square_root((D__METRES_F * D__METRES_F) + A__SQUARE_METRES_F);\n"),
+        Vec::<u32>::new()
+    );
+    assert_eq!(
+        roots("    variable x__metres_f := square_root(A__SQUARE_METRES_F);\n    x__metres_f := square_root(x__metres_f * D__METRES_F);\n"),
+        vec![5]
     );
 }
 

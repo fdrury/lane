@@ -294,6 +294,7 @@ pub fn decode(code: &[u8], at: usize, address: u64) -> Option<Insn> {
                 (true, false, 0x59, false) => format!("mulsd {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x5C, false) => format!("subsd {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x5E, false) => format!("divsd {}, {}", xmm(m.reg), xmm(rm)),
+                (true, false, 0x51, false) => format!("sqrtsd {}, {}", xmm(m.reg), xmm(rm)),
                 (true, false, 0x2A, true) => {
                     format!("cvtsi2sd {}, {}", xmm(m.reg), R64[rm as usize])
                 }
@@ -622,6 +623,7 @@ mod tests {
         check("F2 0F 58 C1", "addsd xmm0, xmm1");
         check("F2 0F 5C C1", "subsd xmm0, xmm1");
         check("F2 0F 59 C1", "mulsd xmm0, xmm1");
+        check("F2 0F 51 C0", "sqrtsd xmm0, xmm0");
         check("F2 0F 5E C1", "divsd xmm0, xmm1");
         check("66 0F 2E C1", "ucomisd xmm0, xmm1");
         check("F2 48 0F 2A C8", "cvtsi2sd xmm1, rax");

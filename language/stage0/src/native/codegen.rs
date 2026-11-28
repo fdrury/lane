@@ -4465,6 +4465,14 @@ impl<'p> Cg<'p> {
                 }
                 a => Err(expected("a number", a)),
             },
+            "square_root" => match &vals[0] {
+                Arg::S(v, t) if v.sc == Sc::Float => {
+                    self.a.load(W64, Rax, t.mem(0));
+                    self.square_root(x, span);
+                    Ok(Val::of(Sc::Float))
+                }
+                a => Err(expected("a float", a)),
+            },
             // `on compare(a, b)` (R20): a member of `Compare_Outcome`.
             "compare" => {
                 let operand = |a: &Arg| match a {

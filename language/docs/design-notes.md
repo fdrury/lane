@@ -847,6 +847,25 @@ Every number's name ends with a letter that says which one it uses
      program multiplies by its double, as Lane does for it. A whole
      array, a set item or map key, and a value that may be null still
      never convert (L0713).
+   - **Square root** (LN-906). `square_root(x)` is the binary64 value
+     nearest the exact root, as IEEE 754 requires: natively one
+     `sqrtsd`, and on the VM worked out in whole numbers
+     (`floats::square_root`), so the bits match and depend on no host
+     library. Its unit is the square root of the operand's: each base
+     unit's power is halved and the scale's exact root taken
+     (`square_metres` gives `metres`, `hectares` gives 100 metres,
+     `count` gives `count`). A unit with an odd power, or a scale with no
+     exact rational root, has none (L0320), as in Boost.Units and Rust's
+     `uom`, which allow only even powers; F# allows fractional powers
+     (`m^(1/2)`), which no Lane recipe could name. Units are kept as
+     each base unit's whole power and an exact rational scale, so
+     halving needs no new representation. Below zero stops with L1110
+     (C and Rust give NaN; Ada raises `Argument_Error`); `-0.0` is its
+     own root. The check is left out where the operand's form shows it
+     never below zero (a square `x * x`, a sum, product or quotient of
+     such values, a module constant at least zero, a square root), since
+     floats have no ranges yet (LN-623); a proven build refuses any
+     other.
    - **Shown** in a hole, or written by `write_output`, as its exact
      decimal value, which every binary64 value has: `0.5`, `3.0`,
      `0.1000000000000000055511151231257827021181583404541015625`, up to

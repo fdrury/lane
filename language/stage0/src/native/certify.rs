@@ -67,6 +67,7 @@ pub fn kind(code: &str) -> &'static str {
         "L1018" => "full collection",
         "L1019" => "character code",
         "L1020" => "range",
+        "L1110" => "square root",
         _ => "other",
     }
 }
@@ -187,6 +188,7 @@ pub fn why(u: &Unproven, ranges: &Report) -> String {
         "L1009" => Some(Obligation::Fits),
         "L1002" => Some(Obligation::Divisor),
         "L1001" => Some(Obligation::Index),
+        "L1110" => Some(Obligation::Root),
         _ => None,
     };
     if let Some(p) = what.and_then(|w| ranges.proof_entry(u.span, w)) {
@@ -234,6 +236,7 @@ pub fn why(u: &Unproven, ranges: &Report) -> String {
         "L1017" => "the value may not fit the bit pattern's width".into(),
         "L1018" => "the collection may be full when an item is added (LN-032)".into(),
         "L1019" => "the character code may be outside 0..127".into(),
+        "L1110" => "the operand may be below zero: floats have no ranges yet (LN-623)".into(),
         "L0620" => "the text may be longer than the array it is stored in".into(),
         _ => "stage 0 can't prove this check never fails".into(),
     }
@@ -269,6 +272,7 @@ fn fix(u: &Unproven) -> &'static str {
         "L1009" => "declare ranges on the values it is computed from, narrow them with a condition or guard, or bound the loop that changes them (R86)",
         "L1002" => "divide by a constant, or by a value whose range excludes zero (a declared range, or a condition such as `if d > 0`)",
         "L1008" => "read the file with `open_file` and `read_chunk` and handle their outcomes (LN-223)",
+        "L1110" => "take the square root of a value never below zero: a square (`x * x`), a sum, product or quotient of such values, a constant at least zero, or another square root",
         _ => "make the check provable, or build without `--proven` while developing",
     }
 }

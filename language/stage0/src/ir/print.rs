@@ -328,6 +328,7 @@ pub fn builtin_name(b: super::Builtin) -> String {
         B::ToByte => "to_byte".into(),
         B::AbsoluteValue => "absolute_value".into(),
         B::ToFloat => "to_float".into(),
+        B::SquareRoot => "square_root".into(),
         B::Compare => "compare".into(),
         B::ToWhole(r) => r.method().into(),
         B::Process(k) => crate::process::NAMES[k as usize].into(),

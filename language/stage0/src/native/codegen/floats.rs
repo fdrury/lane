@@ -104,6 +104,24 @@ impl<'p> Cg<'p> {
         self.a.alu_rr(Alu::Xor, W64, Rax, Rcx);
     }
 
+    /// `square_root(x)` (`floats::square_root`, LN-906): the float in rax
+    /// through `sqrtsd`, IEEE 754's correctly rounded root, the VM's bits.
+    /// A value below zero stops with L1110 unless its form proves it
+    /// never is (`ranges::never_negative`); `-0.0` compares equal to zero
+    /// and is its own root.
+    pub(super) fn square_root(&mut self, x: X, span: Span) {
+        self.a.movq_to_xmm(X0, Rax);
+        if !self.proved_at(x, CheckKind::SquareRoot, "L1110 square root") {
+            let below = self.fail_stub("L1110", span, Fault::NegativeRoot.message(), vec![]);
+            self.imm(Rcx, 0);
+            self.a.movq_to_xmm(X1, Rcx);
+            self.a.ucomisd(X0, X1);
+            self.a.jcc(Cond::B, below);
+        }
+        self.a.sse(Sse::Sqrt, X0, X0);
+        self.a.movq_from_xmm(Rax, X0);
+    }
+
     /// `to_float(n)`: the whole number in rax as the nearest float.
     pub(super) fn to_float(&mut self) {
         self.a.cvtsi2sd(X0, Rax);

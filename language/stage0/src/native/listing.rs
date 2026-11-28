@@ -316,6 +316,7 @@ fn check_name(code: &str) -> &'static str {
         "L1020" => "RANGE",
         "L1040" => "RECURSION-MEASURE",
         "L1041" => "RECURSION-DEPTH",
+        "L1110" => "SQUARE-ROOT",
         _ => "OTHER",
     }
 }
@@ -337,6 +338,7 @@ fn check_title(code: &str) -> &'static str {
         "L1020" => "a whole number outside its declared range",
         "L1040" => "a recursion's measure below 0, or not smaller than its caller's",
         "L1041" => "a recursion deeper than its stated depth",
+        "L1110" => "the square root of a float below zero",
         _ => "other",
     }
 }

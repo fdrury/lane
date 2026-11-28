@@ -289,7 +289,9 @@ RANGES OF WHOLE NUMBERS
   a divisor of zero stops the program (L1002), and so does a result too
   large (L1009). Its literals show their fraction and end in `f` (`0.5f`).
   It meets a whole number only through `to_float(n)` and a rounding
-  method (`x__metres_f.round_nearest_even()`), and is compared only with
+  method (`x__metres_f.round_nearest_even()`). `square_root(x)` is
+  correctly rounded, in the root of x's unit (`square_metres` gives
+  `metres`, L0320), and stops below zero (L1110). It is compared only with
   `compare` (L0881), whose three arms are each written once (L0880):
       start context_speed on compare(speed__knots_f, LIMIT__KNOTS_F) {
           above, overlap { ...; leave context_speed; }

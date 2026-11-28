@@ -162,6 +162,57 @@ pub fn convert(x: f64, num: i64, add: i64, den: i64) -> Result<f64, Fault> {
     }
 }
 
+/// `square_root(x)` (LN-906): the binary64 value nearest the exact square
+/// root, as IEEE 754 requires of its square root operation (natively one
+/// `sqrtsd`). Worked out here in whole numbers, so the VM's answer is the
+/// standard's and no host's library: `x = m * 2^e` with `e` even, the
+/// root of `m * 2^s` (`s` even, so the root has 53 bits) is `q` with a
+/// remainder, and `q` rounds up when the remainder is more than `q`, since
+/// `(q + 1/2)^2 = q^2 + q + 1/4`; a root is never halfway. `-0.0` is its
+/// own root, as IEEE 754 says; below zero is L1110.
+pub fn square_root(x: f64) -> Result<f64, Fault> {
+    if x == 0.0 {
+        return Ok(x);
+    }
+    if x < 0.0 {
+        return Err(Fault::NegativeRoot);
+    }
+    let bits = x.to_bits();
+    let (field, fraction) = ((bits >> 52) as i32, bits & ((1 << 52) - 1));
+    let (mut m, mut e) = if field == 0 {
+        (u128::from(fraction), -1074)
+    } else {
+        (u128::from(fraction | 1 << 52), field - 1075)
+    };
+    if e % 2 != 0 {
+        m <<= 1;
+        e -= 1;
+    }
+    let length = 128 - m.leading_zeros() as i32;
+    let s = (106 - length) & !1;
+    let n = m << s;
+    let mut q = integer_root(n);
+    if n - q * q > q {
+        q += 1;
+    }
+    // `q` is at most 2^53, exact, and the power of two is a normal
+    // binary64 (a root lies between 2^-537 and 2^512).
+    Ok(q as f64 * f64::from_bits((((e - s) / 2 + 1023) as u64) << 52))
+}
+
+/// The whole square root of `n`, rounded down (Newton's method from above).
+fn integer_root(n: u128) -> u128 {
+    if n < 2 {
+        return n;
+    }
+    let (mut x, mut y) = (n, n / 2 + 1);
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    x
+}
+
 /// `to_float(n)`: the float nearest a whole number, ties to even (exact
 /// up to 2^53 in size).
 pub fn from_whole(n: i64) -> f64 {
@@ -423,6 +474,47 @@ mod tests {
         assert_eq!(literal(&huge), None);
         let vanishing = format!("0.{}1", "0".repeat(400));
         assert_eq!(literal(&vanishing), None);
+    }
+
+    /// `square_root` is IEEE 754's correctly rounded root: the host's
+    /// `sqrt` (the hardware's, correctly rounded) on random bit patterns
+    /// of every exponent, subnormals and the ends included, and exact
+    /// squares give their roots.
+    #[test]
+    fn square_root_is_correctly_rounded() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut check = |x: f64| {
+            assert_eq!(
+                square_root(x).map(f64::to_bits),
+                Ok(x.sqrt().to_bits()),
+                "{x:e}"
+            )
+        };
+        for _ in 0..200_000 {
+            let x = f64::from_bits(next() >> 1);
+            if x.is_finite() {
+                check(x);
+            }
+        }
+        for b in [1_u64, 2, 3, (1 << 52) - 1, 1 << 52, 0x7FEF_FFFF_FFFF_FFFF] {
+            check(f64::from_bits(b));
+        }
+        for k in 1..=100_000_u64 {
+            let k = k as f64;
+            assert_eq!(square_root(k * k), Ok(k));
+        }
+        assert_eq!(square_root(2.0), Ok(std::f64::consts::SQRT_2));
+        assert_eq!(
+            square_root(-0.0).map(f64::to_bits),
+            Ok((-0.0_f64).to_bits())
+        );
+        assert_eq!(square_root(-1e-300), Err(Fault::NegativeRoot));
     }
 
     /// A conversion factor is the binary64 nearest the exact fraction:

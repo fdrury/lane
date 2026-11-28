@@ -317,6 +317,37 @@ impl Iv {
 
 // ----- names ----------------------------------------------------------------
 
+/// Why a float expression is never below zero, if its form shows it
+/// (LN-906): floats have no ranges yet (LN-623), but every engine rounds
+/// a product or quotient to the sign its operands give and a sum of two
+/// values at least zero to at least zero, and none is ever NaN. So a
+/// literal (the parser keeps a sign apart, as `-`), a constant of the
+/// module shown so (`nonneg`), a square (`x * x`, its two sides written
+/// alike), a sum, product or quotient of such values, a square root, and
+/// a conversion with no change of zero are never below zero.
+pub fn never_negative(e: &Expr, nonneg: &HashSet<String>) -> Option<&'static str> {
+    let ok = |e: &Expr| never_negative(e, nonneg).is_some();
+    match &e.kind {
+        ExprKind::Float(_) => Some("a literal at least zero"),
+        ExprKind::Name(n) if nonneg.contains(&n.norm) => Some("a constant at least zero"),
+        ExprKind::Binary {
+            op: BinOp::Mul,
+            lhs,
+            rhs,
+        } if show(lhs) == show(rhs) => Some("a square"),
+        ExprKind::Binary {
+            op: BinOp::Add | BinOp::Mul | BinOp::Div(_),
+            lhs,
+            rhs,
+        } if ok(lhs) && ok(rhs) => Some("a sum, product or quotient of values never below zero"),
+        ExprKind::Call { callee, .. } if callee.norm == "square_root" => Some("a square root"),
+        ExprKind::Convert { value, add: 0, .. } | ExprKind::RangeCheck { value, .. } => {
+            never_negative(value, nonneg)
+        }
+        _ => None,
+    }
+}
+
 /// A unit that is a whole number: `count_i`, `metres_ni`.
 fn whole_unit(unit: &str) -> bool {
     matches!(unit.rsplit_once('_'), Some((base, "i" | "ni")) if !base.is_empty())
@@ -446,6 +477,9 @@ struct Globals {
     records: HashMap<String, HashMap<String, FieldSig>>,
     vars: HashMap<String, GVar>,
     consts: HashMap<String, i128>,
+    /// The module's float constants never below zero (`never_negative`),
+    /// for `square_root` (LN-906).
+    nonneg_floats: HashSet<String>,
     /// The sizes each array parameter can have, from every call of its
     /// function (by function, then parameter, then dimension). A function
     /// called from outside the program (a module's public one) or never
@@ -762,6 +796,8 @@ pub enum Obligation {
     /// `argument(k)` names an argument (L1001): `k` is below
     /// `argument_count()`.
     Argument,
+    /// The operand of `square_root` isn't below zero (L1110, LN-906).
+    Root,
 }
 
 impl Obligation {
@@ -771,6 +807,7 @@ impl Obligation {
             Obligation::Fits => "L1009",
             Obligation::Divisor => "L1002",
             Obligation::Index | Obligation::Argument => "L1001",
+            Obligation::Root => "L1110",
         }
     }
 
@@ -779,6 +816,7 @@ impl Obligation {
             Obligation::Fits => "overflow",
             Obligation::Divisor => "division",
             Obligation::Index | Obligation::Argument => "bounds",
+            Obligation::Root => "square-root",
         }
     }
 }
@@ -1426,7 +1464,10 @@ impl<'p, 'g> Fa<'p, 'g> {
             ),
             ExprKind::Unary { op, .. } => *op == UnOp::Neg,
             ExprKind::Call { callee, .. } => {
-                callee.norm == "absolute_value" || callee.norm == "argument"
+                matches!(
+                    callee.norm.as_str(),
+                    "absolute_value" | "argument" | "square_root"
+                )
             }
             ExprKind::Convert { .. } | ExprKind::Element { .. } => true,
             ExprKind::Index { base, .. } => !is_coll(&base.norm),
@@ -5044,6 +5085,17 @@ impl<'p, 'g> Fa<'p, 'g> {
                     };
                     report.add_proof(entry(Obligation::Argument, e.span, text, verdict));
                 }
+                ExprKind::Call { callee, args } if callee.norm == "square_root" => {
+                    let Some(arg) = args.first() else { continue };
+                    let verdict = match never_negative(arg, &self.g.nonneg_floats) {
+                        Some(why) => Ok(format!("`{}` is never below zero: {why}", show(arg))),
+                        None => Err(format!(
+                            "`{}` may be below zero: floats have no ranges yet (LN-623), so only a square, a sum, product or quotient of values never below zero, a constant at least zero, or a square root is known not to be",
+                            show(arg)
+                        )),
+                    };
+                    report.add_proof(entry(Obligation::Root, e.span, text, verdict));
+                }
                 ExprKind::Call { args, .. } => {
                     let Some(arg) = args.first() else { continue };
                     let verdict = self.negate_verdict(arg, facts);
@@ -5913,6 +5965,11 @@ pub fn check(program: &Program, quiet: bool) -> (Vec<Diagnostic>, Report, Plan) 
                 if let Some(Init::Expr(e)) = &d.init {
                     if let Some(v) = fold(e, &|n: &Name| g.consts.get(&n.norm).copied()) {
                         g.consts.insert(d.name.norm.clone(), v);
+                    }
+                    if crate::floats::is_float_name(&d.name.norm)
+                        && never_negative(e, &g.nonneg_floats).is_some()
+                    {
+                        g.nonneg_floats.insert(d.name.norm.clone());
                     }
                 }
             }

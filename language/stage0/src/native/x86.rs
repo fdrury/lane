@@ -25,6 +25,8 @@ pub struct Xmm(pub u8);
 pub enum Sse {
     Add = 0x58,
     Mul = 0x59,
+    /// `sqrtsd`: the correctly rounded square root of the source.
+    Sqrt = 0x51,
     Sub = 0x5C,
     Div = 0x5E,
 }

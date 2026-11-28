@@ -630,6 +630,13 @@ pub fn builtin(name: &str, args: &[Operand]) -> Option<Rule> {
         },
         "absolute_value" => whole(first).map(|_| Operand::Whole),
         "to_float" => whole(first).map(|_| Operand::Float),
+        "square_root" => match first {
+            Operand::Float => Ok(Operand::Float),
+            a => Err(Fault::new(
+                "L1010",
+                format!("expected a float, found a {}", a.kind()),
+            )),
+        },
         // `on compare(a, b)` (R20): two whole numbers or two floats.
         "compare" => {
             let second = args.get(1).copied().unwrap_or(Operand::Unknown);
@@ -808,6 +815,7 @@ mod tests {
                     "to_count",
                     "absolute_value",
                     "to_float",
+                    "square_root",
                 ] {
                     let id = crate::builtins::Id::from_name(name).unwrap();
                     let engine = run(id, vec![sample(l)]);

@@ -116,6 +116,13 @@ pub const ALL: &[Builtin] = &[
         is_procedure: false,
         arity: 1,
     },
+    // The correctly rounded square root of a float (LN-906), in the
+    // square root of its unit.
+    Builtin {
+        name: "square_root",
+        is_procedure: false,
+        arity: 1,
+    },
     // `on compare(a, b)` (R20): only that head writes it, since `compare`
     // is a keyword.
     Builtin {
@@ -347,6 +354,8 @@ pub enum Id {
     AbsoluteValue,
     /// `to_float(n)`.
     ToFloat,
+    /// `square_root(x)`, of a float.
+    SquareRoot,
     /// `compare(a, b)`, giving a `Compare_Outcome`.
     Compare,
     /// `x.round_toward_zero()` and the other methods on a float: a whole
@@ -373,6 +382,7 @@ impl Id {
             "to_byte" => Id::ToByte,
             "absolute_value" => Id::AbsoluteValue,
             "to_float" => Id::ToFloat,
+            "square_root" => Id::SquareRoot,
             "compare" => Id::Compare,
             _ => Id::Process(crate::process::NAMES.iter().position(|n| *n == name)? as u8),
         })
@@ -488,6 +498,16 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             let n = int(next())?;
             Ok(Some(Value::Float(crate::floats::from_whole(n))))
         }
+        Id::SquareRoot => match next() {
+            Value::Float(x) => crate::floats::square_root(x)
+                .map(|v| Some(Value::Float(v)))
+                .map_err(|f| rt(f.code(), span, f.message())),
+            v => Err(rt(
+                "L1010",
+                span,
+                format!("expected a float, found a {}", v.kind()),
+            )),
+        },
         Id::Compare => {
             let a = next();
             let b = next();

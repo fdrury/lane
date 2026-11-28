@@ -35,6 +35,8 @@ pub enum Fault {
     Overflow,
     /// A divisor of 0 (L1002).
     DivideByZero,
+    /// The square root of a float below zero (L1110, LN-906).
+    NegativeRoot,
 }
 
 impl Fault {
@@ -43,6 +45,7 @@ impl Fault {
         match self {
             Fault::Overflow => "L1009",
             Fault::DivideByZero => "L1002",
+            Fault::NegativeRoot => "L1110",
         }
     }
 
@@ -51,6 +54,7 @@ impl Fault {
         match self {
             Fault::Overflow => "arithmetic overflow",
             Fault::DivideByZero => "division by zero",
+            Fault::NegativeRoot => "square root of a number below zero",
         }
     }
 }

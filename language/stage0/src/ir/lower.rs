@@ -415,6 +415,11 @@ impl Compiler<'_> {
             (_, CheckKind::Overflow) => {
                 add(CheckKind::Overflow, "L1009", proved(Obligation::Fits, span))
             }
+            (_, CheckKind::SquareRoot) => add(
+                CheckKind::SquareRoot,
+                "L1110",
+                proved(Obligation::Root, span),
+            ),
             (Op::RangeCheck(id), _) => {
                 let decision = match &self.ir.ranges[*id as usize].3 {
                     Some(proof) => Decision::Audited(proof.clone()),
@@ -550,6 +555,7 @@ fn code_of(kind: CheckKind) -> &'static str {
         CheckKind::FullCollection => "L1018",
         CheckKind::CharacterCode => "L1019",
         CheckKind::File => "L1008",
+        CheckKind::SquareRoot => "L1110",
     }
 }
 
@@ -594,6 +600,7 @@ pub(super) fn site_kind(op: &Op, paths: &[Vec<PStep>]) -> Option<CheckKind> {
             Builtin::CharacterFromCode => CheckKind::CharacterCode,
             Builtin::ToBits(_) => CheckKind::BitsRange,
             Builtin::AbsoluteValue | Builtin::ToWhole(_) => CheckKind::Overflow,
+            Builtin::SquareRoot => CheckKind::SquareRoot,
             Builtin::ReadFile | Builtin::FileLength => CheckKind::File,
             _ => return None,
         },

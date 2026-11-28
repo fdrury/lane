@@ -3151,6 +3151,11 @@ impl UnitChecker {
                 U::Skip
             }
             "absolute_value" | "to_float" => arg(0),
+            "square_root" if arg(0).reading() => {
+                self.reading_operand(call, ("takes the square root of", "square-rooted"), &arg(0));
+                U::Skip
+            }
+            "square_root" => self.square_root(call, args.first().copied(), arg(0)),
             // `on compare(a, b)` (R20): one unit on both sides, as a
             // comparison.
             "compare" if args.len() == 2 => {
@@ -3183,6 +3188,70 @@ impl UnitChecker {
                 count_u()
             }
             _ => U::Skip,
+        }
+    }
+
+    /// The unit of `square_root(x)` (LN-906): the square root of `x`'s,
+    /// each base unit's power halved and the scale's exact root, so
+    /// `square_metres` gives `metres` and `hectares` (10_000 square
+    /// metres) gives 100 metres. A unit with an odd power (`metres`), or
+    /// whose scale has no exact rational root, has no square root: L0320.
+    fn square_root(&mut self, call: &Expr, value: Option<&Expr>, u: U) -> U {
+        let U::Dim {
+            dim,
+            scale,
+            zero: None,
+            how,
+            null,
+        } = u
+        else {
+            return u;
+        };
+        let name = self.name_of(&dim, scale, None);
+        let shown = value.map_or_else(|| show(call), show);
+        let odd: Vec<&str> = dim
+            .iter()
+            .filter(|(_, p)| *p % 2 != 0)
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let root = match (exact_root(scale.num), exact_root(scale.den)) {
+            (Some(num), Some(den)) => Some(Ratio { num, den }),
+            _ => None,
+        };
+        let problem = if !odd.is_empty() {
+            Some((
+                format!(
+                    "`{shown}` is {name} ({}), which has no square root: {} has an odd power",
+                    self.base_formula(&dim),
+                    odd.join(" and ")
+                ),
+                "a square root takes a unit that is a square, as `square_metres` (`unit square_metres is metres * metres;`) gives metres; to take the root of a plain number, name it in `count`".to_string(),
+            ))
+        } else if root.is_none() {
+            Some((
+                format!(
+                    "`{shown}` is {name}, whose scale ({}) has no exact square root, so its root has no unit",
+                    self.scaled_formula(&dim, scale)
+                ),
+                format!(
+                    "store it first in a variable named in {} (a float converts, LN-900), and take the root of that",
+                    self.name_of(&dim, Ratio::ONE, None)
+                ),
+            ))
+        } else {
+            None
+        };
+        if let Some((msg, help)) = problem {
+            self.err("L0320", call.span, msg, help);
+            return U::Skip;
+        }
+        let half: Dim = dim.into_iter().map(|(k, p)| (k, p / 2)).collect();
+        U::Dim {
+            dim: half,
+            scale: root.expect("checked above"),
+            zero: None,
+            how: format!("square root of {how}"),
+            null,
         }
     }
 
@@ -3240,6 +3309,19 @@ impl UnitChecker {
 }
 
 /// The same unit, as something that may be null (a lookup's result).
+/// The whole square root of `n`, if it has an exact one.
+fn exact_root(n: i128) -> Option<i128> {
+    if n < 2 {
+        return (n >= 0).then_some(n);
+    }
+    let (mut x, mut y) = (n, n / 2 + 1);
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    (x * x == n).then_some(x)
+}
+
 fn may_be_null(u: U) -> U {
     with_null(u, true)
 }

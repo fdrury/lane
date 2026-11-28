@@ -3745,7 +3745,7 @@ numbers); rounded forms with `places N` and a rounding method when
 formats exist.
 
 #### LN-627: No float library
-- Status: open
+- Status: open in part: `square_root` is built (LN-906); `absolute_value` of a float and the turns library are not
 - Source: float profile build (track B), 2026-11-27; related LN-025, R18
 - Rules: R16, R59
 

@@ -2573,6 +2573,34 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       double that the program multiplies by, as Lane does implicitly.",
     ),
     (
+        "L0320",
+        "A unit with no square root",
+        "`square_root(x)` (LN-906) gives a float in the square root of `x`'s unit: each base \
+      unit's power is halved and the scale's exact root is taken, so \
+      `square_root(area__square_metres_f)` is metres, `square_root(f__hectares_f)` is 100 \
+      metres (a hectare is 10_000 square metres), and `count` gives `count`. A unit with \
+      an odd power of a base unit has no square root: `square_root(d__metres_f)` would be \
+      in \"square root metres\", which no recipe can name. Nor has a unit whose scale has \
+      no exact rational root (`unit acres equals 316_160_658/78_125 * square_metres;`): \
+      store the value in `square_metres` first (a float converts, LN-900) and take the \
+      root of that. To take the root of a plain number, name it in `count`. Compared: \
+      F# units of measure give `sqrt` the unit `'u ^ (1/2)` and allow fractional powers; \
+      Boost.Units and Rust's `uom` allow only even powers, as Lane does, so a result's \
+      unit is always one a recipe can declare.",
+    ),
+    (
+        "L1110",
+        "The square root of a float below zero",
+        "`square_root(x)` of a float below zero has no real result, and a float is never \
+      NaN (R59), so the program stops (LN-906). `-0.0` is not below zero: its root is \
+      itself, as IEEE 754 says. The check is left out where the operand's form shows it is \
+      never below zero (a square `x * x`, a sum, product or quotient of such values, a \
+      module constant at least zero, or another square root), since floats have no ranges \
+      yet (LN-623); a `--proven` build refuses any other (L0853). Compared: C's `sqrt` \
+      returns NaN and may set `errno`, Rust's `f64::sqrt` returns NaN, and Ada raises \
+      `Argument_Error`, a stop as here; SPARK must prove the operand at least zero.",
+    ),
+    (
         "L0861",
         "A literal with holes doesn't fit where it is stored",
         "Used as a value (stored, passed, or compared), a literal with holes is text of its \

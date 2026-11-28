@@ -47,10 +47,12 @@ pub enum CheckKind {
     FullCollection,
     CharacterCode,
     File,
+    /// The square root of a float below zero (L1110, LN-906).
+    SquareRoot,
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 11] = [
+    pub const ALL: [CheckKind; 12] = [
         CheckKind::Index,
         CheckKind::Division,
         CheckKind::Overflow,
@@ -62,6 +64,7 @@ impl CheckKind {
         CheckKind::FullCollection,
         CheckKind::CharacterCode,
         CheckKind::File,
+        CheckKind::SquareRoot,
     ];
 
     pub fn name(self) -> &'static str {
@@ -77,6 +80,7 @@ impl CheckKind {
             CheckKind::FullCollection => "full-collection",
             CheckKind::CharacterCode => "character-code",
             CheckKind::File => "file",
+            CheckKind::SquareRoot => "square-root",
         }
     }
 
@@ -98,6 +102,7 @@ impl CheckKind {
             CheckKind::FullCollection => &["L1018"],
             CheckKind::CharacterCode => &["L1019"],
             CheckKind::File => &["L1008"],
+            CheckKind::SquareRoot => &["L1110"],
         }
     }
 }
