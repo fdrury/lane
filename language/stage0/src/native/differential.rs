@@ -3291,6 +3291,11 @@ fn showcase_programs_print_their_expected_output() {
         "pid_controller",
         "pid_controller__pid_controller_status",
     );
+    showcase(
+        "can-decoding",
+        "can_decoding",
+        "can_decoding__can_decoding_status",
+    );
 }
 
 /// Range checks (R22) natively: a compare and a branch to the shared
