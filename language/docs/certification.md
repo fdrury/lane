@@ -223,7 +223,7 @@ one operand changes the outcome, so `n` operands need `n + 1` tests.
 
 ### 1.8 Examples
 
-The examples compile and run on stage 0 (except `xor` on flags, decided in D2 and not yet built).
+The examples compile and run on stage 0, `xor` on flags included (D2, LN-144).
 "–" means not evaluated.
 
 **An arm with `and` and `or`:**

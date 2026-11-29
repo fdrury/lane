@@ -54,19 +54,19 @@ sits in the section where it was registered, whatever its ID):
 
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
-| Language design | 001-994 | 97 | 15 | 95 | 151 | 7 | 1 | 1 | 367 |
-| Consistency audit, 2026-11-29 | 987-1140 | 17 | 5 | 0 | 9 | 0 | 0 | 0 | 31 |
+| Language design | 001-994 | 97 | 15 | 92 | 154 | 7 | 1 | 1 | 367 |
+| Consistency audit, 2026-11-29 | 987-1140 | 13 | 5 | 0 | 13 | 0 | 0 | 0 | 31 |
 | Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-988 | 18 | 0 | 1 | 9 | 0 | 0 | 0 | 28 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
 | Tooling | 140-672 | 7 | 1 | 2 | 6 | 0 | 0 | 0 | 16 |
-| Certification | 143-162 | 7 | 0 | 8 | 5 | 0 | 0 | 0 | 20 |
-| coreutils | 163-460 | 32 | 0 | 7 | 6 | 0 | 0 | 0 | 45 |
+| Certification | 143-162 | 7 | 0 | 7 | 6 | 0 | 0 | 0 | 20 |
+| coreutils | 163-1170 | 32 | 0 | 7 | 7 | 0 | 0 | 0 | 46 |
 | Random programs | 430-653 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 6 |
 | Showcase pack 1 | 700-709 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 10 |
 | Showcase comparison | 750-752 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 |
 | Native optimisation | 830-835 | 3 | 0 | 0 | 2 | 1 | 0 | 0 | 6 |
-| Reference card | 730-895 | 4 | 0 | 1 | 6 | 0 | 0 | 0 | 11 |
+| Reference card | 730-895 | 3 | 0 | 1 | 7 | 0 | 0 | 0 | 11 |
 | Array operations | 680-691 | 8 | 0 | 0 | 4 | 0 | 0 | 0 | 12 |
 | Publication | 753-757 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 5 |
 | Bounded recursion | 770-990 | 6 | 2 | 0 | 2 | 0 | 0 | 0 | 10 |
@@ -74,7 +74,7 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1164 | 11 | 3 | 0 | 3 | 0 | 0 | 0 | 17 |
-| **Total** | | **262** | **30** | **118** | **247** | **8** | **1** | **1** | **667** |
+| **Total** | | **257** | **30** | **114** | **257** | **8** | **1** | **1** | **668** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -162,7 +162,7 @@ parentheses. Proposed: `.capacity()` and `.used()`, and `::` for
 modules.
 
 #### LN-007: Keywords with more than one meaning
-- Status: fixed (LN007-COMMIT): no binding order for `not`: an operand that starts with `not` in a chain of `and` or `or` is L0301, whose help writes `(not p) and q` or `not (p and q)`; the grammar says so (`NotOperand`, `OtherChain`). The other words went to the keyword review (K1 to K17)
+- Status: fixed (be1224e): no binding order for `not`: an operand that starts with `not` in a chain of `and` or `or` is L0301, whose help writes `(not p) and q` or `not (p and q)`; the grammar says so (`NotOperand`, `OtherChain`). The other words went to the keyword review (K1 to K17)
 - Source: review 11-18 other; learnability (words with several roles, stale notes)
 - Rules: R27, R93
 
@@ -241,7 +241,7 @@ have emptied the file before `-a` was read, a real bug. Proposed:
 read (definite assignment, as in Ada, Java and Rust).
 
 #### LN-015: Effects: reading the outside world
-- Status: fixed (LN015-COMMIT): functions stay pure; `read_file`, `file_length`, `argument_count`, `argument` and `standard_input` are for procedures only, as the file built-ins were (L0622, help "make it a procedure"), and no proof line reads them (L0908); a procedure reads them anywhere in an expression. The coreutils and the AoC day 7 test copies pass what was read as a parameter, or became procedures
+- Status: fixed (fc0951f): functions stay pure; `read_file`, `file_length`, `argument_count`, `argument` and `standard_input` are for procedures only, as the file built-ins were (L0622, help "make it a procedure"), and no proof line reads them (L0908); a procedure reads them anywhere in an expression. The coreutils and the AoC day 7 test copies pass what was read as a parameter, or became procedures
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19 and OQ (from the AoC 2015 samples); AoC 2015 finding 21; coreutils finding 2
 - Rules: R37, R53, R72; L0622
 
@@ -1341,7 +1341,7 @@ compiled against, with the bakery pinning each module's version so two
 programs can't see different definitions.
 
 #### LN-201: Effects: functions must not read the outside world
-- Status: fixed (LN015-COMMIT): every outside-world built-in, reads included, is procedure-only (L0622); see LN-015
+- Status: fixed (fc0951f): every outside-world built-in, reads included, is procedure-only (L0622); see LN-015
 - Source: owner question about LN-015, 2026-11-20
 - Rules: R37, R53
 
@@ -4173,7 +4173,7 @@ Documentation pass (e3ae886). Done: 3.1 and the statuses of R42, R56 and R113 sa
 `lane help`, and LN-204's pointer to LN-482.
 
 #### LN-1004: The grammar and the card give `not` a binding order that LN-007 removed
-- Status: fixed (e3ae886, d837166, LN007-COMMIT)
+- Status: fixed (e3ae886, d837166, be1224e)
 - Source: consistency audit, 2026-11-29
 - Rules: R14; LN-007
 
@@ -4188,7 +4188,7 @@ the decision is parentheses whenever `not` meets `and` or `or`, not yet
 built. Remains: grammar.md `Unary`, and the compiler still accepts `not p
 and q`.
 
-Stage 0 pass (LN007-COMMIT). Done: `not p and q` is L0301; grammar.md's
+Stage 0 pass (be1224e). Done: `not p and q` is L0301; grammar.md's
 `Expression`, `Chain`, `OtherChain`, `NotOperand` and `PlainOperand` (and
 their header forms) say an operand of `and` or `or` doesn't start with
 `not`; R14 and the card say it is built.
@@ -4418,7 +4418,7 @@ Two readings:
 Section 15 item 13b (:4678-4682) still lists LN-070 as open.
 
 #### LN-1015: R-table statuses cite settled entries as still open
-- Status: fixed (a3c597e, TEXTS-COMMIT)
+- Status: fixed (a3c597e, 9abf66c)
 - Source: consistency audit, 2026-11-29
 - Rules: R1, R20, R41, R47, R70, R77; LN-002, LN-008, LN-009, LN-012, LN-066, LN-075
 
@@ -4449,7 +4449,7 @@ paragraph, and 6.1 now say what is built, decided or retired. R70 says
 `_r` is decided and not built. Remains (stage 0 source): the module doc in
 names.rs:3-6, and the lexer's comment on `compare` (lexer.rs:275).
 
-Stage 0 pass (TEXTS-COMMIT). Done: names.rs's module doc follows 4.1
+Stage 0 pass (9abf66c). Done: names.rs's module doc follows 4.1
 (plural units, the letter, `_n` last, a collection's kind), and the
 lexer's comment on `compare` gives the `on compare(a, b)` head.
 
@@ -4518,7 +4518,7 @@ questions 15, 18 and 20 are gone; R51 is described as retired and L0114 is
 no longer cited; section 7 says which of D2 it follows.
 
 #### LN-1018: The card and the design notes say what the compiler doesn't do, on effects and on flags
-- Status: fixed (e3ae886, d837166, LN015-COMMIT, LN144-COMMIT)
+- Status: fixed (e3ae886, d837166, fc0951f, fe94f98)
 - Source: consistency audit, 2026-11-29
 - Rules: R37, R63, R17; LN-015, LN-201, LN-144
 
@@ -4549,8 +4549,8 @@ is exact (L0310 for a `_q` collection). Remains: the compiler accepts
 `read_file`, `file_length` and `argument_count` in a function, `p__flag ==
 true`, and refuses `xor` on flags (stage 0 source).
 
-Stage 0 pass. Effects: fixed (LN015-COMMIT): a read in a function is L0622,
-and the card and notes say so. Flags: fixed (LN144-COMMIT): `xor` of flags
+Stage 0 pass. Effects: fixed (fc0951f): a read in a function is L0622,
+and the card and notes say so. Flags: fixed (fe94f98): `xor` of flags
 works, `p__flag == true` and `a__flag != b__flag` are L0838, and R19, 4.8,
 5.8 and the card say so. Remains: nothing on effects or flags; set keys
 were fixed in the documentation pass.
@@ -4599,7 +4599,7 @@ Remains: the collections of plain `text` in decision-sheet.md:518-519 and
 keyword-review.md:260, 263 and 341-343, which are quoted in options.
 
 #### LN-1021: Diagnostic codes the docs and `lane explain` describe that no check emits, and one emitted with no explanation
-- Status: fixed (d837166, TEXTS-COMMIT)
+- Status: fixed (d837166, 9abf66c)
 - Source: consistency audit, 2026-11-29
 - Rules: R47, R67; L0503, L0955, L1005, L1007
 
@@ -4619,7 +4619,7 @@ Documentation pass (d837166). Done: the card no longer cites L0503 and the
 notes say L0502 only. Remains (stage 0 source): an `EXPLANATIONS` entry for
 L0955, and L1005 and L1007, which no check emits.
 
-Stage 0 pass (TEXTS-COMMIT). Done: `lane explain L0955` explains a loop
+Stage 0 pass (9abf66c). Done: `lane explain L0955` explains a loop
 with no bound and no measure. L1005 is kept and documented: it names the
 stop after an `on`, which the back end leaves out and a native listing
 lists among the omitted checks; its text now says an `if` context with no
@@ -4654,7 +4654,7 @@ array stops with L0620.
   yet", and R26 says `lib` imports are built. The comment on `compare`
   is in LN-1015.
 
-Stage 0 pass (TEXTS-COMMIT). Done: `lane help` says whole numbers are 64
+Stage 0 pass (9abf66c). Done: `lane help` says whole numbers are 64
 bits on the VM too (L1009); L0413 writes `-- requires`; L1012 says a
 decimal is fixed point or a float and the checker refuses it elsewhere
 (L0305); L0101 writes `__microseconds`; L0413, L0905, L1005 and L1090
@@ -4815,7 +4815,7 @@ notes and the card. Remains: `lane explain L0321`'s formula (stage 0
 source), the shortened member names in prose, and the unit spellings in the
 recipes.
 
-Stage 0 pass (TEXTS-COMMIT). Done: `lane explain L0321` writes the card's
+Stage 0 pass (9abf66c). Done: `lane explain L0321` writes the card's
 `((8 * (s / 8)) + 7) - (s mod 8)`. Remains: the shortened member names in
 prose, and the unit spellings in the recipes.
 
@@ -5713,7 +5713,7 @@ Yes: left to right, stopping once the result is known; coverage is
 masking MC/DC.
 
 #### LN-144: `xor`, `==` and `!=` on flags (D2)
-- Status: fixed (LN144-COMMIT): `xor` works on flags, on every engine and natively; `==` and `!=` with a flag on either side, two flags or a flag and `true` or `false`, are L0838, whose help writes `p`, `not p`, `a xor b` or `not (a xor b)`. The coreutils, AoC 2016 day 18 and a Taster test now write `xor`
+- Status: fixed (fe94f98): `xor` works on flags, on every engine and natively; `==` and `!=` with a flag on either side, two flags or a flag and `true` or `false`, are L0838, whose help writes `p`, `not p`, `a xor b` or `not (a xor b)`. The coreutils, AoC 2016 day 18 and a Taster test now write `xor`
 - Source: certification D2, 3.6, section 7; AoC 2016 finding 37
 - Rules: R63, R106
 
@@ -6283,7 +6283,7 @@ in spirit. Suggested fix: a parameter typed as a subset of an outcome's
 members, or a `requires` that the checker uses to drop the arm.
 
 #### LN-455: `xor` on a flag field still passes `lane check`
-- Status: open
+- Status: fixed (fe94f98): `xor` of two flags works on every engine (LN-144), and `test` writes `read__test_value.value__flag xor negate__flag`
 - Source: coreutils fourth chunk (`test`)
 - Rules: R63, R100; L0834, L1010; related LN-144
 
@@ -6362,6 +6362,22 @@ holds a view for the rest of its block (the view's array outlives it),
 or a conditional view expression.
 
 ---
+
+#### LN-1170: `tail` with no arguments stops instead of reading standard input
+- Status: open
+- Source: building LN-015, 2026-11-29
+- Rules: R100; L1001
+
+`older_form__flag` in `projects/coreutils/tail.lane` declares
+`constant SIZE__COUNT_I := argument(0).length;` before it returns false
+for no arguments, so `printf 'a
+b
+' | lane run tail.lane` stops with
+L1001 ("argument 0 doesn't exist") where GNU's `tail` prints both lines.
+It was so before LN-015 made the routine a procedure; `compare.sh` has no
+case with no arguments. Suggested fix: read the length only once an
+argument is known to exist (a block of its own after the test, or a
+guard at the call), and add a `tail_no_arguments` case.
 
 ## Random programs
 
@@ -6955,7 +6971,7 @@ fix: L0106 alone, saying typed literals are decided and not built yet,
 and what to write today (`x__count_i + 1`).
 
 #### LN-732: `xor` of two flags is still an error, with help about run time
-- Status: open
+- Status: fixed (fe94f98): `xor` of two flags works (LN-144); the card's `(p and (not q))` is still right, and `p != q` is L0838, whose help writes `p xor q`
 - Source: reference card (LN-480); related LN-144, LN-455
 - Rules: R63, R91
 

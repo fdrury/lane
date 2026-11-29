@@ -733,11 +733,11 @@ decided. Items marked (C) are conditional on your answers in Part 1.
 | 19 | Nullable marker (LN-005, 193, C) | 14 | 2.5 | 6M |
 | 20 | Typed literals (LN-317, C) | 14, LN-471 | 2 | 5M |
 | 21 | `.capacity()`, `.used()` (LN-006, C) | 14, text answer | 3 | 7M |
-| 22 | `for rest` (LN-010, C) and `not` and `out` fixes (LN-007, C) | 14 | 1 | 2M |
+| 22 | `for rest` (LN-010, C) and `not` and `out` fixes (LN-007, C). `not` done | 14 | 1 | 2M |
 | 23 | No parentheses on comparisons (LN-039, C) | 14 | 1 | 2M |
-| 24 | `xor` on flags (LN-144, C; not a rewrite) | none | 1 | 2M |
+| 24 | `xor` on flags (LN-144, C; not a rewrite). Done | none | 1 | 2M |
 | 25 | Bakery syntax: proposal, then build (LN-249, C) | answers in Group 5 | 6 | 14M |
-| 26 | Effects: reads procedure-only (LN-015, 201, C) | none | 1.5 | 3M |
+| 26 | Effects: reads procedure-only (LN-015, 201, C). Done | none | 1.5 | 3M |
 
 Batch 2 total: about 31.5 hours, 72M tokens. Of that, decided items
 (14 to 17) are 11.5 hours and 26M tokens.
