@@ -386,7 +386,8 @@ last park
             !unknown.is_empty() && unknown.iter().all(|c| *c == "L0811"),
             "{unknown:?}"
         );
-        let guard = "    g__gear_state_n := PARK__GEAR_STATE;\n    return if g__gear_state_n is null;\n";
+        let guard =
+            "    g__gear_state_n := PARK__GEAR_STATE;\n    return if g__gear_state_n is null;\n";
         let guarded = format!("{guard}{members}");
         assert!(codes(&guarded).is_empty(), "{:?}", codes(&guarded));
         let mixed = format!(

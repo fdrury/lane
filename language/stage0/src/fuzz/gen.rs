@@ -2337,7 +2337,11 @@ impl Gen {
                     let init = self.value_of(&Ty::NChoice(ci), 1)?;
                     (format!("k{n}__{unit}_n"), init, Ty::NChoice(ci))
                 } else {
-                    (format!("k{n}__{unit}"), self.choice_value(ci), Ty::Choice(ci))
+                    (
+                        format!("k{n}__{unit}"),
+                        self.choice_value(ci),
+                        Ty::Choice(ci),
+                    )
                 };
                 self.add_var(name.clone(), ty, true);
                 S::Decl {

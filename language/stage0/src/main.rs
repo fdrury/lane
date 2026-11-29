@@ -1822,7 +1822,13 @@ variable letter__character := \"a\";
         let found: Vec<(&str, bool)> = d
             .iter()
             .filter(|d| matches!(d.code, "L0604" | "L0607"))
-            .map(|d| (d.code, d.message.contains("`SEED__COUNT_I` spelled in another case")))
+            .map(|d| {
+                (
+                    d.code,
+                    d.message
+                        .contains("`SEED__COUNT_I` spelled in another case"),
+                )
+            })
             .collect();
         assert_eq!(
             found,

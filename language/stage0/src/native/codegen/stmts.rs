@@ -1347,7 +1347,11 @@ impl<'p> Cg<'p> {
     /// kept in slots of their own.
     fn each_view_copy(&mut self, e: X, r: ArrRef) -> CR<ArrRef> {
         let span = self.sp(e);
-        let bytes = match self.root_slot(e).and_then(|s| self.var_of(s)).map(|v| &v.var) {
+        let bytes = match self
+            .root_slot(e)
+            .and_then(|s| self.var_of(s))
+            .map(|v| &v.var)
+        {
             Some(Var::Array(a)) => a
                 .fixed_dims()
                 .map(|d| d.iter().product::<u64>() * a.elem.size() as u64),
