@@ -496,7 +496,7 @@ encoding engine_can of Engine_Frame {
   them: Intel (DBC `@1`) is `LEAST_SIGNIFICANT_FIRST` with `ZERO_IS_LEAST_SIGNIFICANT`
   (`bits[first + k for n]` counts from each byte's low bit); Motorola (DBC `@0`) is
   `MOST_SIGNIFICANT_FIRST` with `ZERO_IS_MOST_SIGNIFICANT` (from byte 0's top bit; a DBC
-  start bit `s` is position `8 * (s / 8) + 7 - s mod 8`). A mixed pair warns (L0321) and
+  start bit `s` is position `((8 * (s / 8)) + 7) - (s mod 8)`). A mixed pair warns (L0321) and
   reads wrong values.
 - Every bit is in one field or an `unused := bits[...]` line (L0891), and every field of
   the record has one line (L0893). A run's range must be exactly what its bits hold

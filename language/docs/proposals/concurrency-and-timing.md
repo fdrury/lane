@@ -1,7 +1,7 @@
 # Proposal: concurrency and timing
 
-Status: **proposal for the owner to review**, 2026-11-26. Nothing here
-is decided or built. It answers LN-072, where the owner said "get
+Status: **decided, not built.** The owner decided LN-500 to LN-512 on
+2026-11-26 and 2026-11-28; design notes 11.1 gives the result. It answers LN-072, where the owner said "get
 started on this". The decisions it asks for are at the end, and each one
 has an entry in the [findings register](../findings.md) (LN-500 to
 LN-512).

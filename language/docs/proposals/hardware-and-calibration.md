@@ -434,10 +434,10 @@ encoding timer_control of Timer_Setting {
 }
 
 encoding timer_control of Timer_Mode {
-    ONE_SHOT__TIMER_MODE := 0,
-    PERIODIC__TIMER_MODE := 1,
-    CAPTURE__TIMER_MODE := 2,
-    null := 3,
+    ONE_SHOT__TIMER_MODE := 0b00,
+    PERIODIC__TIMER_MODE := 0b01,
+    CAPTURE__TIMER_MODE := 0b10,
+    null := 0b11,
 }
 ```
 Why two records is section 4.4. The boundary, `timer_control`, names
@@ -506,7 +506,7 @@ target brake_ecu {
     chip: "devices/brake_mcu.target",
 }
 
-register control__timer_control_register {
+register control__timer_control_device {
     at: timer2_control,
 }
 
@@ -531,9 +531,9 @@ nowhere. Options:
 - **(a) A connection parameter**, named with the ending `_register`, as
   shared values end in `_shared` and channels in `_channel`. The type
   part of the name is the register's read record
-  (`control__timer_control_register` reads a `Timer_Control`), or its
+  (`control__timer_control_device` reads a `Timer_Control`), or its
   write record if it can't be read. Two built-in procedures use it:
-  `read_register(r)` and `write_register(r, value)`.
+  `read_device(r)` and `write_device(r, value)`.
 - **(b) A peripheral as one parameter**: all of a timer's registers in
   one connection, `timer__timer_peripheral`, with the register named at
   each use.
@@ -566,13 +566,13 @@ constant LAST_TICK__COUNT_I := TICKS__COUNT_I - 1;
 // count, and clears the pending flag. The other fields are written
 // back as they were read.
 procedure ticked__count_i(old__count_i range 0 .. LAST_TICK__COUNT_I,
-        control__timer_control_register,
+        control__timer_control_device,
         ticks__count_i_shared) range 0 .. LAST_TICK__COUNT_I {
-    constant NOW__TIMER_CONTROL := read_register(control__timer_control_register);
+    constant NOW__TIMER_CONTROL := read_device(control__timer_control_device);
     constant NEW__COUNT_I := (old__count_i + 1__count_i) mod TICKS__COUNT_I;
     // A spurious interrupt: nothing is pending, so nothing is counted.
     return old__count_i if not NOW__TIMER_CONTROL.pending__flag;
-    write_register(control__timer_control_register, Timer_Setting {
+    write_device(control__timer_control_device, Timer_Setting {
         enabled__flag := NOW__TIMER_CONTROL.enabled__flag,
         mode__timer_mode_n := NOW__TIMER_CONTROL.mode__timer_mode_n,
         divider__count_i := NOW__TIMER_CONTROL.divider__count_i,
@@ -587,9 +587,9 @@ declared is left for later, section 12):
 ```
 // Starts the timer in periodic mode with the given divider, and clears
 // any interrupt left pending from before.
-procedure start_timer(control__timer_control_register,
+procedure start_timer(control__timer_control_device,
         divider__count_i range 1 .. 256) {
-    write_register(control__timer_control_register, Timer_Setting {
+    write_device(control__timer_control_device, Timer_Setting {
         enabled__flag := true,
         mode__timer_mode_n := PERIODIC__TIMER_MODE,
         divider__count_i := divider__count_i,
@@ -610,7 +610,7 @@ and nothing in the source can turn them off.
   `write_register` is `encoded`, then one store of that width. Never
   split into bytes, never merged with a neighbour, never widened.
 - **Every access happens, once.** A read whose value is unused still
-  happens; the source says so with `null := read_register(x);` (the
+  happens; the source says so with `null := read_device(x);` (the
   discard statement). Nothing is removed, repeated, or cached in a
   machine register between two reads.
 - **In source order.** Register accesses happen in the order of the
@@ -625,7 +625,7 @@ and nothing in the source can turn them off.
 - **Listed.** `lane build --listing` shows each access with its width
   and register:
   ```
-  timer.lane:11  read_register(control__timer_control_register)
+  timer.lane:11  read_device(control__timer_control_device)
                  ldr   r3, [r0]          ; one 32-bit load, timer2_control
   ```
 
@@ -1449,7 +1449,7 @@ assigned here.
 R93 reserves every keyword everywhere. This proposal adds one word to
 `.lane` source:
 - **`register`**, used only as the last word of a connection's name
-  (`control__timer_control_register`), as `channel` and `shared` are
+  (`control__timer_control_device`), as `channel` and `shared` are
   (LN-512) and `queue`, `set`, and `map` are for collections (R89).
 
   R27 says no keyword is a false friend in C, C++, Ada, MATLAB, Python,

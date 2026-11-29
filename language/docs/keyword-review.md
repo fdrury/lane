@@ -16,7 +16,7 @@ choice. That is what a reserved word really costs.
 
 ## 1. The current reserved words
 
-61 words. All are reserved everywhere, in any case (R93). The lexer
+62 words. All are reserved everywhere, in any case (R93), until K11 is built (a word reserved only in its own kind of file). The lexer
 table marks each as declaration, control, operator, contract, literal,
 collection, or other. Words with two or more meanings are marked **TWO**
 or **MANY**.
@@ -43,8 +43,9 @@ or **MANY**.
 | `unused` | Bits of a bit layout that are no field's: written 0, ignored when read (LN-278; the word is K1). |
 | `use` | Imports items from another package. |
 | `local` | Names a package of this project in `use`. |
-| `lib` | Names a pinned library in `use` (not implemented yet). |
+| `lib` | Names a pinned package in `use`. |
 | `range` | A whole number's range: `range 0 to 9`, `range ?`. |
+| `delta` | A fixed-point value's step: `delta 0.01`. |
 | `order` | A set's sort order. |
 | `ascending`, `descending` | A sort direction inside `order`. |
 
@@ -58,7 +59,7 @@ or **MANY**.
 | `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A view's length `[6 for all]` (to go, LN-010). A proof quantifier `for all`. See K13. |
 | `on` **TWO** | The branch head `start c on value { ... }`. Also a bakery key (`on: samples`). See K16. |
 | `narrow` | Checked narrowing, `start c on narrow(raw to dest) { ... }` (LN-547). |
-| `is` **MANY** | Null test `x is null`. Dimension mapping `x is row`. A unit's definition. A type's definition. An encoding member `NAME is 0`. A bit field `0 is bits[...]`. See K15. |
+| `is` **MANY** | Null test `x is null`. Dimension mapping `x is row`. A unit's definition. A type's definition. See K15. (An encoding member and a bit field are written `:=` now, L0836.) |
 | `of` **TWO** | `reading of kelvin` and `encoding x of Type`. See K5. |
 | `to` | One meaning today: `range 0 to 9`. Goes when ranges are written `a .. b` (LN-010). See K9. |
 | `null` **MANY** | A value, a branch label (`on` arms), and the discard target `null := f();`. LN-005 keeps these as one idea: "no value". |
@@ -74,7 +75,7 @@ or **MANY**.
 | `leave` | Exits a named context. |
 | `restart` | Goes round a named context again. |
 | `if`, `else` | Conditions, as a context head or an arm. |
-| `compare` | Reserved for the three-way comparison (LN-008). Not built. |
+| `compare` | The three-way comparison, `start c on compare(a, b) { ... }` (LN-008, built). |
 | `requires`, `ensures` | Proof lines after a signature: `-- requires c;`, `-- ensures c;` (LN-206). |
 | `decreases`, `invariant` | Proof lines: a loop's measure and invariant, first in its block; `invariant` also a variable's predicate after its declaration (LN-012, LN-546). |
 | `recursion` | Proof line: `-- recursion <= N;` (LN-550); refused while R5 stands. |

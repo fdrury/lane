@@ -1856,8 +1856,8 @@ fix both; C bit-fields leave both to the compiler.
 
 Positions are Lane's own (LN-275): an Intel DBC start bit is the
 position, and a Motorola one, which DBC gives as its most significant
-bit numbered from the byte's bottom, is position `8 * (s / 8) + 7 - s
-mod 8` (`4|12@0+` is `bits[first + 3 for 12]`). A DBC importer would
+bit numbered from the byte's bottom, is position `((8 * (s / 8)) + 7) -
+(s mod 8)` (`4|12@0+` is `bits[first + 3 for 12]`). A DBC importer would
 convert (LN-640); a frame mixing Intel and Motorola signals is refused
 until a real one needs it.
 
@@ -2176,7 +2176,7 @@ analyse statically. Users write ordinary functions.
   has `+=`; Python and Rust have `+=` but no `++`; Ada and Fortran have
   neither, and Ada writes `X := X + 1;` as Lane does. The literal `1`
   takes the unit of what it is added to, as any `0` or `1` does (R108);
-  how a literal names its kind is open (LN-317).
+  decided, not yet built: every literal but `0` carries its name (LN-317).
 - One statement per line. Statements end with `;`. Lines ending in `{`
   or `}` don't.
 
@@ -2609,8 +2609,8 @@ constant SAMPLES__VOLTS_Q[3] delta 0.5 := {
 variable history__volts_q[64] range 0.0 to 5.0 delta 0.5 := { all 0.0 };
 constant LABEL__TEXT := "volts";
 ```
-- Explicit size, plus a complete initializer or the fill form `{ all v }`
-  with any value. A size (or a collection's capacity) is constant
+- Explicit size. A declaration with a value gives a complete initializer
+  or the fill form `{ all v }` with any value; a local may have no value (R112). A size (or a collection's capacity) is constant
   arithmetic, folded when checking (L0615): integer literals, constants
   whose value is constant arithmetic, `+ - *`, `/` (exact, or rounded as written, R104), `rem`,
   `mod`, negation, and parentheses, e.g. `ways__count_i[CAPACITY__LITRES_I + 1]`
@@ -3537,8 +3537,9 @@ source (LN-510); they are in the bakery, in the same units.
   (L1090). `lane proof` writes the build's certificate and checks it
   with a separate small checker (5.2a), an interim aid (LN-541).
 - **Checked narrowing** (LN-547): `on narrow(raw to dest)`, 5.2a.
-- **Open:** predicates in records (LN-546); quantifiers in proof lines (LN-551); a construct for
-  defensive code. Decided: no `assume` (LN-017), no `global` (LN-545).
+- **Decided, not yet built:** `-- invariant` after a declaration and inside a record
+  (LN-546); `for all k in a .. b: c` in proof lines only (LN-551). No `assume`
+  (LN-017), no `global` (LN-545).
 
 ### 12.2 Testing and MC/DC (proposed)
 
@@ -4525,7 +4526,7 @@ covers them).
   filled through an `out` parameter. Lane's parameters are read-only and
   procedures give one value, so the value carries the buffer and the
   count together, as an outcome member with two payloads.
-- **Arguments (provisional, LN-163; LN-198 proposes typed commands):**
+- **Arguments (provisional, LN-163; LN-198 decided typed commands, to be built):**
   `argument_count()` gives how many arguments follow the program's name;
   `argument(position)` gives one as a view of its bytes, exactly as long
   as it is (`byte`; positions count from 0, R99's from `first`; a
