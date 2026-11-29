@@ -15,7 +15,8 @@
 //! none for `limits` and `lints`), and its pairs. A value is a text
 //! literal, a whole number, `true` or `false`, or a name. Nothing is
 //! computed: there are no expressions, constants, or references to code
-//! but a program's start, so the bakery can't become a build script (R34).
+//! but a program's main procedure, so the bakery can't become a build
+//! script (R34).
 //!
 //! This module reads and checks one bakery on its own (its form, L0883,
 //! and its values, L0884). What needs the file system or the program (a
@@ -188,14 +189,14 @@ pub struct TargetBlock {
     pub stack_kibibytes: u64,
 }
 
-/// `program tools::compare_routes { start: compare__compare_status, }`:
+/// `program tools::compare_routes { main: compare__compare_status, }`:
 /// a program, named by its file's path from the project root (LN-527),
-/// and its start procedure (R45).
+/// and its main procedure (R45, K10).
 #[derive(Debug, Clone)]
 pub struct Program {
     /// The path's parts: `tools::compare_routes` is `tools/compare_routes.lane`.
     pub path: Written<Vec<String>>,
-    pub start: Option<Written<String>>,
+    pub main: Option<Written<String>>,
 }
 
 impl Program {
@@ -498,8 +499,9 @@ impl Reader<'_> {
         let k = self.next();
         let key = match &k.tok {
             Tok::Ident(s) => s.to_ascii_lowercase(),
-            // A program's start procedure (R45) and a format's unit: the
-            // two keywords that are keys.
+            // A format's unit, the one keyword that is a key; `start`, the
+            // key a program's main procedure had before K10, is read so
+            // that its error can name `main`.
             Tok::Keyword(Kw::Start) => "start".to_string(),
             Tok::Keyword(Kw::Unit) => "unit".to_string(),
             Tok::Error => {
@@ -724,7 +726,7 @@ const KINDS: &[Kind] = &[
         name: "program",
         naming: Naming::Path,
         many: true,
-        keys: &[required("start", Want::Name)],
+        keys: &[required("main", Want::Name)],
     },
     Kind {
         name: "limits",
@@ -983,7 +985,12 @@ impl Checker {
         let mut kept: Vec<Pair> = Vec::new();
         for p in &b.pairs {
             let Some(k) = kind.keys.iter().find(|k| k.name == p.key.value) else {
+                let renamed = kind.name == "program" && p.key.value == "start";
                 let help = match nearest(&p.key.value, kind.keys.iter().map(|k| k.name)) {
+                    // K10: the entry point is the main procedure.
+                    _ if renamed => {
+                        "the key is `main:` now (K10): `main: head__head_status,`".to_string()
+                    }
                     Some(n) => format!("did you mean `{n}`?"),
                     None => {
                         let all: Vec<String> =
@@ -1164,7 +1171,7 @@ impl Checker {
             "program" => {
                 self.bakery.programs.push(Program {
                     path: b.name.expect("named"),
-                    start: v.text("start"),
+                    main: v.text("main"),
                 });
             }
             "limits" => {
@@ -1343,7 +1350,7 @@ fn example(kind: &str, key: &str) -> String {
         (_, "directory") => "directory: \"vendor/geodesy_1_9\",",
         (_, "url") => "url: \"file:../geodesy\",",
         (_, "system") => "system: \"linux-x86-64\",",
-        (_, "start") => "start: head__head_status,",
+        (_, "main") => "main: head__head_status,",
         (_, "unit") => "unit: feet,",
         (_, "rounding") => "rounding: nearest_even,",
         (_, "align") => "align: left,",
@@ -1433,15 +1440,15 @@ target server {
 }
 
 program flight_log {
-    start: flight_log__flight_status,
+    main: flight_log__flight_status,
 }
 
 program tools::compare_routes {
-    start: compare_routes__compare_status,
+    main: compare_routes__compare_status,
 }
 
 program true {
-    start: true__true_status,
+    main: true__true_status,
 }
 
 lints {
@@ -1536,9 +1543,9 @@ limits {
         assert!(m.contains("expected `,`"), "{m}");
         let (_, m, _) = one("format money {\n    places: \"2\",\n}\n");
         assert_eq!(m, "`places` takes a whole number, not text");
-        let (_, m, _) = one("program tools.report {\n    start: s,\n}\n");
+        let (_, m, _) = one("program tools.report {\n    main: s,\n}\n");
         assert!(m.contains("expected `{`"), "{m}");
-        let (_, m, _) = one("program tools: :report {\n    start: s,\n}\n");
+        let (_, m, _) = one("program tools: :report {\n    main: s,\n}\n");
         assert!(m.contains("written with no space"), "{m}");
         let (_, m, _) = one("target pc {\n    memory__mebibytes: 1,\n}\n");
         assert_eq!(m, "this `target` block needs `system`");

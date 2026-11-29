@@ -80,8 +80,8 @@ cargo test
 ./target/debug/lane check ../examples/mistakes.lane
 ./target/debug/lane check ../examples/mistakes.lane --format json
 ./target/debug/lane explain L0301
-./target/debug/lane run ../examples/temperature.lane --start main
-./target/debug/lane build ../examples/temperature.lane --start main
+./target/debug/lane run ../examples/temperature.lane --main main
+./target/debug/lane build ../examples/temperature.lane --main main
 ```
 
 Implemented so far: lexer, parser, checker, the Lane IR virtual machine,

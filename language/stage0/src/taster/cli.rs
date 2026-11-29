@@ -8,7 +8,7 @@ use crate::diag::Severity;
 use crate::project;
 
 const USAGE: &str = "usage:
-  lane taste <file.lane> --start <procedure> [--report text|json|none] [--output <file>]
+  lane taste <file.lane> --main <procedure> [--report text|json|none] [--output <file>]
              [--save <file.taste>] [--load <file.taste>]... [--gaps] [--checks]
   lane taste <file.lane> --load <file.taste>... [options]     (report only, no run)
   lane taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
@@ -60,7 +60,7 @@ fn parse(args: &[String]) -> Option<Options> {
                 o.args = args[k + 1..].to_vec();
                 break;
             }
-            "--start" => o.start = Some(value?),
+            "--main" => o.start = Some(value?),
             "--report" => {
                 o.format = match value?.as_str() {
                     "text" => Format::Text,
@@ -139,7 +139,7 @@ pub fn command(args: &[String]) -> ExitCode {
         }
     };
     if o.start.is_none() && o.load.is_empty() {
-        eprintln!("lane taste needs `--start <procedure>` to run the program, or `--load <file.taste>` to report on earlier runs");
+        eprintln!("lane taste needs `--main <procedure>` to run the program, or `--load <file.taste>` to report on earlier runs");
         return ExitCode::from(crate::diag::exit::USAGE);
     }
     let source = match std::fs::read_to_string(&program) {

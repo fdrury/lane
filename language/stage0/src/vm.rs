@@ -101,7 +101,7 @@ impl<'a> Vm<'a> {
         let gives = f.gives;
         self.run(f.entry, Some(index))?;
         let _ = self.out.flush();
-        // The start's result is a member of its status choice, which
+        // The main procedure's result is a member of its status choice, which
         // leaves the process as that member's exit code (R37, R122).
         if gives {
             if let Value::Choice { index, .. } = self.pop() {

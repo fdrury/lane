@@ -1,5 +1,5 @@
 // Readings and differences (R101), with the units in readings.recipe:
-//   lane run temperature.lane --start main
+//   lane run temperature.lane --main main
 //   lane units temperature.lane      (lists each conversion, and how it rounds)
 //
 // A temperature or a time stamp is a reading: a point on a scale whose 0

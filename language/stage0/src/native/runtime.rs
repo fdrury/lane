@@ -1046,7 +1046,7 @@ impl Runtime {
         // `lane run`.
         a.store_imm(W64, Mem::Symbol(self.call_line, 0), 0);
         a.call(entry);
-        // A start that gives a result gives a member of its status choice
+        // A main procedure that gives a result gives a member of its status choice
         // in rax, its position; the exit code is that member's entry in a
         // table of the encoding's codes (R37, R122, `start.rs`).
         if let Some(codes) = exit_codes {

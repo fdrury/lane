@@ -5,7 +5,7 @@
 # nothing but comments. This script keeps those comments and adds:
 #   - a `project` block, named after the folder, pinning the Lane version
 #     the project is built with (LN-523), read from stage 0's Cargo.toml;
-#   - a `program` block for each program at the root whose start follows
+#   - a `program` block for each program at the root whose main procedure follows
 #     the coreutils convention, `procedure head__head_status(...)` in
 #     `head.lane` (R45, LN-260, LN-527).
 # A bakery that already holds a block is left alone, so running it twice
@@ -38,7 +38,7 @@ for bakery in "$@"; do
             [ -f "$file" ] || continue
             stem=$(basename "$file" .lane)
             if grep -q "^procedure ${stem}__${stem}_status(" "$file"; then
-                printf '\nprogram %s {\n    start: %s__%s_status,\n}\n' "$stem" "$stem" "$stem"
+                printf '\nprogram %s {\n    main: %s__%s_status,\n}\n' "$stem" "$stem" "$stem"
             fi
         done
     } >> "$bakery"

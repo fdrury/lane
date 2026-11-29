@@ -1,6 +1,6 @@
 //! The process interface (design notes 13.10): the program's arguments,
 //! standard input and output as bytes, files opened, created, or appended
-//! to by name, and the current folder. The exit status is the start
+//! to by name, and the current folder. The exit status is the main procedure
 //! procedure's result, a status the program declares with its exit codes
 //! (R37, R122, `start.rs`). The VM uses this, as it uses
 //! `collections.rs`; the native back end compiles the same built-ins
@@ -124,8 +124,8 @@ pub struct Process<'a> {
     /// The status to exit with when the program ends normally: the start
     /// procedure's result, or 0.
     pub exit_status: u8,
-    /// The exit code of each member of the start's status, in member
-    /// order (R122, `start::exit_codes`); empty for a start that gives
+    /// The exit code of each member of the main procedure's status, in member
+    /// order (R122, `start::exit_codes`); empty for a main procedure that gives
     /// nothing.
     pub exit_codes: Vec<u8>,
     files: HashMap<i64, std::fs::File>,
@@ -154,7 +154,7 @@ impl<'a> Process<'a> {
         }
     }
 
-    /// End with the start's status, the member at `index` of its choice:
+    /// End with the main procedure's status, the member at `index` of its choice:
     /// the process exits with that member's exit code (R122).
     pub fn set_status(&mut self, index: u32) {
         self.exit_status = self.exit_codes.get(index as usize).copied().unwrap_or(1);

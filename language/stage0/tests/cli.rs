@@ -63,7 +63,7 @@ fn each_diagnostic_is_reported_once() {
     for (name, source, code) in cases {
         let p = Program::new(name, source);
         let file = p.file();
-        let run = stderr_of(&["run", &file, "--start", "main"]);
+        let run = stderr_of(&["run", &file, "--main", "main"]);
         let headers: Vec<&str> = run
             .lines()
             .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
@@ -81,7 +81,7 @@ fn each_diagnostic_is_reported_once() {
         // Check reports what `run` reports before running.
         if name != "run_error" {
             let check = stderr_of(&["check", &file]);
-            let run = stderr_of(&["run", &file, "--start", "main"]);
+            let run = stderr_of(&["run", &file, "--main", "main"]);
             let headers = |t: &str| -> Vec<String> {
                 t.lines()
                     .filter(|l| l.starts_with("error[") || l.starts_with("warning["))
@@ -136,7 +136,7 @@ fn proven_builds_refuse_unproven_checks() {
         "proven",
         "procedure main(void) {\n    variable n__count_i range 0 to 9;\n    n__count_i := argument_count();\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n",
     );
-    let check = stderr_of(&["check", &p.file(), "--proven", "--start", "main"]);
+    let check = stderr_of(&["check", &p.file(), "--proven", "--main", "main"]);
     assert!(
         check.contains("[L0853]: unproven range check (L1020)"),
         "{check}"
@@ -147,7 +147,7 @@ fn proven_builds_refuse_unproven_checks() {
             "check",
             &p.file(),
             "--proven",
-            "--start",
+            "--main",
             "main",
             "--format",
             "json",
@@ -164,7 +164,7 @@ fn proven_builds_refuse_unproven_checks() {
         .args([
             "build",
             &p.file(),
-            "--start",
+            "--main",
             "main",
             "--proven",
             "-o",
@@ -177,14 +177,14 @@ fn proven_builds_refuse_unproven_checks() {
     assert!(err.contains("[L0853]"), "{err}");
     assert!(!exe.exists(), "a refused build writes nothing");
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
-        .args(["build", &p.file(), "--start", "main", "-o", &exe_arg])
+        .args(["build", &p.file(), "--main", "main", "-o", &exe_arg])
         .output()
         .expect("run lane");
     assert_eq!(out.status.code(), Some(0));
     assert!(exe.exists());
-    // Without `--start` there is nothing to certify.
+    // Without `--main` there is nothing to certify.
     let missing = stderr_of(&["check", &p.file(), "--proven"]);
-    assert!(missing.contains("write `--start <procedure>`"), "{missing}");
+    assert!(missing.contains("write `--main <procedure>`"), "{missing}");
 }
 
 /// Exit status of `lane <args>`.
@@ -211,7 +211,7 @@ fn deep_nesting_is_reported_not_a_crash() {
     assert_eq!(count(&check, "L0120"), 1, "{check}");
     assert!(check.contains("1 error(s)"), "{check}");
     assert_eq!(status_of(&["check", &file]), Some(65));
-    let run = stderr_of(&["run", &file, "--start", "main"]);
+    let run = stderr_of(&["run", &file, "--main", "main"]);
     assert_eq!(count(&run, "L0120"), 1, "{run}");
 }
 
@@ -236,7 +236,7 @@ fn exit_statuses_tell_what_happened() {
     assert_eq!(status_of(&["check", &run.file()]), Some(0));
     let go = |p: &Program| {
         let file = p.file();
-        status_of(&["run", &file, "--start", "main"])
+        status_of(&["run", &file, "--main", "main"])
     };
     assert_eq!(go(&compile), Some(65));
     assert_eq!(go(&run), Some(70));
@@ -245,7 +245,7 @@ fn exit_statuses_tell_what_happened() {
     // from the executables.
     let build = |p: &Program| {
         let exe = p.0.join("main.exe").display().to_string();
-        let status = status_of(&["build", &p.file(), "--start", "main", "-o", &exe]);
+        let status = status_of(&["build", &p.file(), "--main", "main", "-o", &exe]);
         (status, exe)
     };
     assert_eq!(build(&compile).0, Some(65));
@@ -272,7 +272,7 @@ fn ir_prints_the_lowered_program() {
         "procedure main(void) {\n    variable total__count_i range ? := 1;\n    total__count_i := total__count_i + 1;\n    write_output(\"{total__count_i}\\n\");\n    return;\n}\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_lane"))
-        .args(["ir", &p.file(), "--start", "main"])
+        .args(["ir", &p.file(), "--main", "main"])
         .output()
         .expect("run lane");
     assert_eq!(out.status.code(), Some(0));
@@ -287,10 +287,7 @@ fn ir_prints_the_lowered_program() {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert_eq!(status_of(&["ir", &p.file()]), Some(64));
-    assert_eq!(
-        status_of(&["ir", &p.file(), "--start", "nowhere"]),
-        Some(65)
-    );
+    assert_eq!(status_of(&["ir", &p.file(), "--main", "nowhere"]), Some(65));
 }
 
 /// Run `cmd` with its standard output a pipe whose reader has gone, and
@@ -326,12 +323,12 @@ fn a_failed_write_exits_1_quietly_on_every_engine() {
     );
     let file = p.file();
     let vm = into_closed_pipe(
-        Command::new(env!("CARGO_BIN_EXE_lane")).args(["run", &file, "--start", "main"]),
+        Command::new(env!("CARGO_BIN_EXE_lane")).args(["run", &file, "--main", "main"]),
     );
     assert_eq!(vm, (Some(1), String::new()), "lane run");
     let exe = p.0.join("closed_pipe.exe").display().to_string();
     assert_eq!(
-        status_of(&["build", &file, "--start", "main", "-o", &exe]),
+        status_of(&["build", &file, "--main", "main", "-o", &exe]),
         Some(0)
     );
     let native = into_closed_pipe(&mut Command::new(&exe));
@@ -342,7 +339,7 @@ fn a_failed_write_exits_1_quietly_on_every_engine() {
             status_of(&[
                 "build",
                 &file,
-                "--start",
+                "--main",
                 "main",
                 "--target",
                 "linux-x86-64",

@@ -1001,12 +1001,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0623",
         "Where a program starts",
-        "There is no `main`: the build names where a program starts. Until manifests exist, \
-      stage 0 takes it on the command line: `lane run file.lane --start solve` runs \
-      `procedure solve(void)`. A program always starts with a procedure with no \
+        "A program starts at its main procedure (R45, K10), which the bakery names \
+      (`program head {` with `main: head__head_status,`) or the command line does: \
+      `lane run file.lane --main solve` runs `procedure solve(void)`. No procedure is the \
+      main one by its name. A program always starts with a procedure with no \
       parameters (R37): a function is pure, so it can't read input or write output, and the \
-      start is where a program's effects begin. Its result, if it gives one, is the exit \
-      status (L0631).",
+      main procedure is where a program's effects begin. Its result, if it gives one, is \
+      the exit status (L0631).",
     ),
     (
         "L0701",
@@ -1272,7 +1273,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0626",
         "Module-level value used before it is initialized",
         "Module-level constants and variables are initialized once, in the order they are \
-      declared, before the start procedure runs. An initializer may call functions \
+      declared, before the main procedure runs. An initializer may call functions \
       (`constant SIX__COUNT_I := twice__count_i(3);`), but it may use only values declared \
       above it, directly or through the functions it calls, since the later ones hold \
       nothing yet. Move the declaration it needs above it.",
@@ -1799,19 +1800,19 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0631",
-        "The start's result: a status the program declares",
-        "A program's start may give a result, the status it ends with (R37, R122). There is \
+        "The main procedure's result: a status the program declares",
+        "A program's main procedure may give a result, the status it ends with (R37, R122). There is \
       no built-in exit-status number: the program declares a choice that says what each \
       status means, and, separately, an encoding that gives each member its exit code at \
       the boundary (R80), both in a recipe:\n\n\
       choice Head_Status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
       encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
-      The start, `procedure head__head_status(void)`, ends with `return \
+      The main procedure, `procedure head__head_status(void)`, ends with `return \
       FAILED__HEAD_STATUS;` to fail, and helpers give their status back to it as members of \
-      the same choice: `procedure copied__head_status(...)`. A start is named after its \
+      the same choice: `procedure copied__head_status(...)`. A main procedure is named after its \
       program (`head`), with the program's status as its result, so a build can always \
-      name it the same way. A start that gives nothing exits with 0 when it ends normally; \
+      name it the same way. A main procedure that gives nothing exits with 0 when it ends normally; \
       a run-time error exits with 1. The encoding's rules are L0836.",
     ),
     (
@@ -1910,7 +1911,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0632",
         "`set_exit_status` was removed",
         "The provisional `set_exit_status(status)` set a program-wide status (a hidden global, \
-      R53). The start procedure's result is the program's status now (L0631), a choice the \
+      R53). The main procedure's result is the program's status now (L0631), a choice the \
       program declares with an exit code for each member: `procedure \
       head__head_status(void) { ... return FAILED__HEAD_STATUS; }`, and a helper that can \
       fail gives its status back to its caller: `procedure copied__head_status(...)`.",
@@ -1937,7 +1938,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A choice's members have no numbers of their own (R80): where a value leaves the \
       program, an encoding declared in a recipe gives each member its outside value, one \
       line each, written `:=` as in a keyed list (LN-301). The boundary `exit_code` is the \
-      status a process exits with, read when the start gives a member of the choice (R122, \
+      status a process exits with, read when the main procedure gives a member of the choice (R122, \
       L0631):\n\n\
       encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
@@ -2423,7 +2424,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`base`, `places`, `rounding`, `grouped`, `separator`, `width`, `align`, `sign`, \
       `digits`, `unit`; \
       L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
-      (named by its file's path with `::`, `program tools::compare_routes`, and its `start`), \
+      (named by its file's path with `::`, `program tools::compare_routes`, and its `main`), \
       `limits` (`nesting`, `operators`, `dimensions`), and `lints` (`cyclomatic`, \
       `statements`, `parameters`, `context_depth`). `limits` and `lints` have no name. A \
       value is text in quotes, a whole number, `true` or `false`, or a name. There are no \
@@ -2501,9 +2502,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A program's file",
         "A `program` block is named by its file's path from the project root, with `::` \
       between folders (LN-527): `program tools::compare_routes` is \
-      `tools/compare_routes.lane`. Its `start` names the procedure it starts at (R45), so \
-      `lane run tools/compare_routes.lane` needs no `--start` (and `--start` still chooses \
-      another). A file holds one program (LN-665): a second program that shares its code \
+      `tools/compare_routes.lane`. Its `main` names the procedure it starts at (R45, K10), \
+      so `lane run tools/compare_routes.lane` needs no `--main` (and `--main` still \
+      chooses another). A file holds one program (LN-665): a second program that shares its code \
       goes in its own file and imports what it shares, as coreutils' `bracket.lane` (the \
       program `bracket`, built as `[`) imports `evaluated__test_status` from `test`.\n\
       Fix: name the program by its file, or create the file.",
@@ -2585,7 +2586,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0853",
         "Unproven check in a proven build",
-        "A proven build (`lane build --proven`, or `lane check --proven --start \
+        "A proven build (`lane build --proven`, or `lane check --proven --main \
       <procedure>`) keeps no run-time check (R115): every check the compiler inserts must \
       be proven never to fail, so it is left out of the code (R100). This one remains, so \
       the build is refused and nothing is written. The message gives the check's kind \

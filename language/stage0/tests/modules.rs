@@ -161,7 +161,7 @@ fn project(name: &str, main: &str) -> Project {
 #[test]
 fn a_program_with_a_module_runs_on_every_engine() {
     let p = project("engines", MAIN);
-    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
     assert_eq!(vm.0, "10\n7\n1001\n10\n7\nempty\n0\n");
     assert_eq!(vm.2, 70);
     // `show("3,")` reads past the text, in the module's code.
@@ -171,7 +171,7 @@ fn a_program_with_a_module_runs_on_every_engine() {
     if cfg!(windows) {
         let built = p.lane(
             "app",
-            &["build", "main.lane", "--start", "main", "-o", "main.exe"],
+            &["build", "main.lane", "--main", "main", "-o", "main.exe"],
         );
         assert_eq!(built.2, 0, "{}", built.1);
         let out = Command::new(p.0.join("app").join("main.exe"))
@@ -372,7 +372,7 @@ procedure main(void) {
         )
     };
     let p = files("shared_named", spec, body, main);
-    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
     assert_eq!(vm.0, "2 3 2\n", "{}", vm.1);
     // The importer's array names other dimensions.
     let turned = main
@@ -484,7 +484,7 @@ procedure main(void) {
 }
 ";
     let p = Project::new("below", &[BAKERY, TYPES, ("deep/er/main.lane", main)]);
-    let (out, err, code) = p.lane("deep/er", &["run", "main.lane", "--start", "main"]);
+    let (out, err, code) = p.lane("deep/er", &["run", "main.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("2\n", 0), "{err}");
 }
 
@@ -523,7 +523,7 @@ procedure main(void) {
             ("app/main.lane", main),
         ],
     );
-    let (out, err, code) = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    let (out, err, code) = p.lane("app", &["run", "main.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("7\n", 0), "{err}");
     // Passing a set in another order is an error at the call.
     let unordered = main.replace(" order (descending) := {", " := {");
@@ -612,11 +612,11 @@ procedure main(void) {
         )
     };
     let p = files("choice_table", main);
-    let vm = p.lane("app", &["run", "main.lane", "--start", "main"]);
+    let vm = p.lane("app", &["run", "main.lane", "--main", "main"]);
     assert_eq!(vm.0, "-1 1\n", "{}", vm.1);
     let built = p.lane(
         "app",
-        &["build", "main.lane", "--start", "main", "-o", "main.exe"],
+        &["build", "main.lane", "--main", "main", "-o", "main.exe"],
     );
     assert_eq!(built.2, 0, "{}", built.1);
     let native = Command::new(p.0.join("app").join("main.exe"))

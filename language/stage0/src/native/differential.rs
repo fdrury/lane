@@ -3462,7 +3462,7 @@ fn process_same(name: &str, src: &str, args: &[&str], stdin: &[u8], dir: &Path) 
     process_same_with(name, src, &[], args, stdin, dir)
 }
 
-/// `process_same`, with these recipes. A start that gives a status is
+/// `process_same`, with these recipes. A main procedure that gives a status is
 /// `main__main_status` (R122); one that gives nothing is `main`.
 fn process_same_with(
     name: &str,
@@ -3580,7 +3580,8 @@ fn status_recipe() -> Vec<Recipe> {
     }]
 }
 
-const ECHO_ARGUMENTS: &str = "// The start gives the program's status (R37, R122); an argument is a
+const ECHO_ARGUMENTS: &str =
+    "// The main procedure gives the program's status (R37, R122); an argument is a
 // view of its bytes.
 
 // Writes a word and its length; an empty one gives EMPTY.
@@ -3751,7 +3752,7 @@ fn arguments_and_the_exit_status_match_the_vm() {
     assert_eq!((none.stdout.as_slice(), none.exit), (&b"0\n"[..], 0));
 }
 
-/// The start's status leaves the process as its encoding's exit code
+/// The main procedure's status leaves the process as its encoding's exit code
 /// (R122): every member, natively on Windows and Linux as on the VM,
 /// through a member chosen when the program runs.
 #[test]
@@ -3780,7 +3781,7 @@ fn every_status_leaves_as_its_exit_code() {
     let args = vec!["x"; 6];
     let o = process_same_with("status_stop", src, &recipes, &args, b"", &dir.0);
     assert_eq!((o.error_at().0.as_str(), o.exit), ("L1001", 70));
-    // A start that gives nothing exits with 0.
+    // A main procedure that gives nothing exits with 0.
     let quiet = "procedure main(void) {\n    write_output(argument_count());\n    return;\n}\n";
     let o = process_same_with("status_none", quiet, &recipes, &["x"], b"", &dir.0);
     assert_eq!((o.stdout.as_slice(), o.exit), (&b"1"[..], 0));

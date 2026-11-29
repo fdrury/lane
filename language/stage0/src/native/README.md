@@ -1,6 +1,6 @@
 # Native back end (phase 1): x86-64 for Windows and Linux
 
-`lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+`lane build <file.lane> --main <procedure> [--target <target>] [-o out]
 [--listing <file> [--listing-format json]]` compiles a program to an
 x86-64 executable: a Windows console executable
 (`windows-x86-64`, the default on Windows) or a static Linux executable
@@ -12,7 +12,7 @@ reads are found relative to the executable's own folder.
 The goal is that a native program behaves exactly as `lane run` does on
 the VM: the same standard output, the same coded run-time errors printed
 to standard error (rendered as `lane run` renders them, with the source
-line), and exit code 70 when a run-time check fails (`diag::exit::CHECK_FAILED`); otherwise 0, or the start's result (R37). `differential.rs` checks
+line), and exit code 70 when a run-time check fails (`diag::exit::CHECK_FAILED`); otherwise 0, or the main procedure's result (R37). `differential.rs` checks
 this on every stage 0 test program (including those for records,
 choices, outcomes, nullable values, `on`, methods, named text types,
 collections, views, and the text helpers) and on the ten Advent of Code
@@ -97,7 +97,7 @@ its file, line, kind (range, bounds, overflow, division, length, file,
 ...), and why it couldn't be proven: for a range check, the stored
 value's interval against the declared range (`lane ranges`); for the
 others, what stage 0 proves of that kind. `lane check --proven
---start <procedure>` reports the same without building. A build with
+--main <procedure>` reports the same without building. A build with
 none writes the development build's executable, byte for byte (R110).
 
 ## Declared with no value, and whole-array assignment (R112, R113)
@@ -135,7 +135,7 @@ on Linux, `CreateFileA` with their access and disposition on Windows.
 `current_folder` is `getcwd` on Linux, and `GetCurrentDirectoryW` then
 `WideCharToMultiByte` (UTF-8, as the arguments) on Windows. The exit
 status is a word of static memory that the entry point passes to the
-exit call: 0, or the start's result (in rax when it returns, R37). File
+exit call: 0, or the main procedure's result (in rax when it returns, R37). File
 numbers are Linux descriptors or Windows handles; standard input is
 never closed.
 

@@ -983,7 +983,7 @@ pub fn summary(v: &Verdict) -> String {
     out
 }
 
-/// `lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check
+/// `lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check
 /// <file.proof>]`: write the certificate of the build from `procedure`,
 /// then check it (or check a certificate written before).
 pub fn command(args: &[String]) -> std::process::ExitCode {
@@ -995,7 +995,7 @@ pub fn command(args: &[String]) -> std::process::ExitCode {
     let mut k = 0;
     while k < args.len() {
         match args[k].as_str() {
-            "--start" => {
+            "--main" => {
                 entry = args.get(k + 1).cloned();
                 k += 1;
             }
@@ -1012,7 +1012,7 @@ pub fn command(args: &[String]) -> std::process::ExitCode {
         k += 1;
     }
     let (Some(file), Some(entry)) = (file, entry) else {
-        eprintln!("usage: lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]");
+        eprintln!("usage: lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]");
         return ExitCode::from(crate::diag::exit::USAGE);
     };
     let source = match std::fs::read_to_string(&file) {

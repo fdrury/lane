@@ -16,8 +16,8 @@ GETTING STARTED
   lane preheat                         Check that everything is installed
                                        and working ("is the oven ready?").
   lane check day01.lane                Check a program without running it.
-  lane run day01.lane --start solve    Check, then run, starting at
-                                       `procedure solve(void)`.
+  lane run day01.lane --main solve     Check, then run, starting at the
+                                       main procedure, `procedure solve(void)`.
   lane explain L0301                   Explain an error code in detail.
 
 COMMANDS
@@ -25,7 +25,7 @@ COMMANDS
       Checks names, contexts, arrays, and the other rules, and reports
       every problem it finds. `--format json` produces machine-readable
       output for editors, scripts, and AI assistants.
-      --proven [--start <procedure>]
+      --proven [--main <procedure>]
                      also compiles the program as `build --proven`
                      would, and reports every run-time check that
                      remains unproven (L0853) and every proof line it
@@ -33,22 +33,24 @@ COMMANDS
                      precondition not shown at its call is an error in
                      every build (L0909).
 
-  run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks]
+  run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks]
       Checks the program, then runs it on the Lane virtual machine: a
       program inside `lane` that executes Lane's compiled instructions
       (`lane build` makes an executable instead, with identical results).
-      Lane has no implicit `main`: you say where to start, with `--start`
-      or in the bakery (`program head {` with `start: head__head_status,`,
-      see BAKERY below), and a program always starts with a procedure
-      (a function is pure, so it can't read or write). If the start gives a result, it is a status the
-      program declares, a choice, and its recipe gives each member an
-      exit code (R122):
+      A program starts at its main procedure, which you name with
+      `--main` or in the bakery (`program head {` with
+      `main: head__head_status,`, see BAKERY below); no procedure is the
+      main one by its name. It is always a procedure (a function is
+      pure, so it can't read or write). If the main procedure gives a
+      result, it is a status the program declares, a choice, and its
+      recipe gives each member an exit code (R122):
         choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
         encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0,
             FAILED__HEAD_STATUS := 1, }
       (one member per line), and `procedure head__head_status(void)`
-      ends with `return FAILED__HEAD_STATUS;` to fail. A start that gives
-      nothing exits with 0; a failed run-time check exits with 70. Paths that the
+      ends with `return FAILED__HEAD_STATUS;` to fail. A main procedure
+      that gives nothing exits with 0; a failed run-time check exits
+      with 70. Paths that the
       program reads (read_file) are relative to the program's own folder.
       --audit-checks evaluates every run-time check the compiler left
                      out because it proved the check can't fail; one
@@ -58,7 +60,7 @@ COMMANDS
                      reads it with argument_count() and argument(k),
                      the argument's bytes (`byte`).
 
-  build <file.lane> [--start <procedure>] [--target <target>] [-o out]
+  build <file.lane> [--main <procedure>] [--target <target>] [-o out]
       Checks the program, then compiles it to a program for this
       computer that starts at that procedure. Lane writes the machine
       code and the executable itself: no C compiler or linker is
@@ -104,7 +106,7 @@ COMMANDS
       (named alternatives), outcomes (results that may have failed),
       encodings (the value each member of a choice has outside the
       program, provisional: `encoding exit_code of Head_Status { ... }`
-      gives the start's status its exit codes), and units that the
+      gives the main procedure's status its exit codes), and units that the
       programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,
       `unit feet equals 381/1250 * metres;` one that converts, and
@@ -164,7 +166,7 @@ COMMANDS
       `system`, `memory__mebibytes` (every array must fit), and
       `stack__kibibytes`; `--target server` picks it. `program
       tools::compare_routes {` names `tools/compare_routes.lane` and its
-      `start`. `limits {` sets `nesting`, `operators`, and `dimensions`;
+      `main` procedure. `limits {` sets `nesting`, `operators`, and `dimensions`;
       `lints {` the complexity thresholds; `format money {` a named
       format, which a hole names as `{x:money}` (`lane explain L0340`).
       `lane explain L0883` lists every key.
@@ -174,7 +176,7 @@ COMMANDS
       into the project, and writes each dependency's SHA-256 hash into
       the bakery. Fetching over the network is not built yet (LN-661).
 
-  ir <file.lane> --start <procedure>
+  ir <file.lane> --main <procedure>
       Checks the program, then writes the Lane IR it is lowered to: the
       one list of instructions that `run` executes, `build` compiles,
       and `taste` measures. One line per instruction: `%n =` when it
@@ -205,7 +207,7 @@ COMMANDS
       each callee's `-- requires` at each call and each `-- ensures`,
       shown by the ranges or not.
 
-  proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]
+  proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]
       Writes the build's proof certificate (`<file>.proof`): the IR's
       fingerprint, each whole number's range, and each run-time check
       the build leaves out with the prover's reason; then checks it with
@@ -220,7 +222,7 @@ COMMANDS
       after a signature is checked against it (L0914); a proven build
       needs one on every public routine of a module (L0916).
 
-  taste <file.lane> --start <procedure> [--report text|json|none]
+  taste <file.lane> --main <procedure> [--report text|json|none]
         [--output <file>] [--save <file.taste>] [--load <file.taste>]...
         [--gaps] [--checks]
   taste merge <a.taste> <b.taste>... [--save <file.taste>] [options]
@@ -249,7 +251,7 @@ COMMANDS
       inserted checks; `--report json` is for tools.
       Coverage adds up over runs, the way requirements-based testing
       works: `--save run1.taste` keeps a run's counts, `--load` adds
-      earlier ones (without `--start`, it only reports), and
+      earlier ones (without `--main`, it only reports), and
       `taste merge a.taste b.taste` combines files. A .taste file is
       refused if the program has changed since. The rules it measures
       are in language/docs/certification.md (sections 1 and 7).

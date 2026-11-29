@@ -147,7 +147,7 @@ a real name carries its unit (L0406).
 | R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all <value> }`; a local with no value is allowed (R112). | Decided; implemented; fills written `{ all := v }` are decided, not yet built (LN-482) |
 | R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
-| R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's start (13.2, LN-527), and `--start` chooses another |
+| R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is retired (LN-009, wontfix); `on` with arms is the one way; The one return point after the guards is decided, not yet built (LN-483) |
 | R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are package specs, and **Cookbook** is the documentation tool. | Decided |
@@ -217,14 +217,14 @@ a real name carries its unit (L0406).
 | R112 | A variable may be declared with no value (`variable space__count_i_n;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4); Fills written `{ all := v }` are decided, not yet built (LN-482) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
-| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
+| R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --main` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
 | R117 | Layout, enforced by the formatter (Tin): 4 spaces per level, no tabs; a continued line is indented twice and later continuation lines stay there; at most 90 characters per line (two panes side by side on a 1080p screen); a long expression breaks before an operator. | Decided; formatter not yet built |
 | R118 | Map keys and set items are never nullable. | Decided |
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
-| R122 | The start procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); The encoding's word order is decided, not yet built (3.1) |
+| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); The encoding's word order is decided, not yet built (3.1) |
 
 ### 3.1 Decided, not yet built
 
@@ -1536,7 +1536,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   Code, the coreutils, and the showcase examples are shown (LN-803:
   before phase 3, 38 of 109).
 - **Certificates and the checker (LN-321; interim, LN-541).** `lane
-  proof <file> --start <procedure>` writes the build's certificate
+  proof <file> --main <procedure>` writes the build's certificate
   (`proofcheck.rs`): the format's version, the SHA-256 of the `lane ir`
   text, the proof rules' version, each whole number's range as the IR
   declares it (a claim), and each left-out check with the prover's
@@ -2310,7 +2310,7 @@ still accepts them until that is built. The `day03` solution uses one,
 which records and array results now make unnecessary.
 
 Package-level constants (and, until then, variables) are initialized once, in
-declaration order, before the start procedure runs. An initializer may
+declaration order, before the main procedure runs. An initializer may
 call functions (`constant SIX__COUNT_I := twice__count_i(3);`); it has
 no caller, so it is no part of the recursion check (L0619). It may use
 only values declared above it, directly or through the functions it
@@ -2333,19 +2333,20 @@ calls (L0626), the same on the VM and natively.
 
 ### 7.5 Entry points (R45)
 
-There is no `main`. The bakery names each program's entry procedure
-(`program head {` with `start: head__head_status,`, 13.2, LN-527);
-packages have none. Embedded programs' entry points are declared tasks
+A program starts at its main procedure, which the bakery names
+(`program head {` with `main: head__head_status,`, 13.2, LN-527, K10);
+no procedure is the main one by its name, and packages have none. Embedded programs' entry points are declared tasks
 and interrupt handlers (not built, LN-663). `lane run head.lane` starts
-where the bakery says; `--start solve` chooses another, and runs a file
-the bakery doesn't name. A start may give the program's status (R122,
-13.10). A project that builds many programs names each start after its
-program, with the program's status as its result (`procedure
-head__head_status(void)` in `head.lane`, LN-260); a start that can't
-fail gives its one status too (`true__true_status`), rather than a
-differently named `procedure true(void)`. A file with two starts
-(`test.lane`'s `test` and `[`) has one program block; the second start
-is still chosen with `--start` (LN-665).
+where the bakery says; `--main solve` chooses another, and runs a file
+the bakery doesn't name (`--start`, its name before K10, is refused
+with the new spelling). A main procedure may give the program's status
+(R122, 13.10). A project that builds many programs names each main
+procedure after its program, with the program's status as its result
+(`procedure head__head_status(void)` in `head.lane`, LN-260); one that
+can't fail gives its one status too (`true__true_status`), rather than a
+differently named `procedure true(void)`. A file with two main
+procedures (`test.lane`'s `test` and `[`) has one program block; the
+second is still chosen with `--main` (LN-665).
 
 ---
 
@@ -3649,7 +3650,7 @@ interference need abstract cache models or measurement.
   file, line, kind (range, bounds, overflow, division, length, file,
   contract, ...), and why it couldn't be proven, as errors (L0853) for a
   person or, with `--format json`, as JSON diagnostics; `lane check
-  --proven --start <procedure>` reports the same without building.
+  --proven --main <procedure>` reports the same without building.
   "Unproven" is exactly what the listing's catalogue counts as kept
   (`CHK-...` failure paths, and `STOP-...` statements that stop every
   time), except a failure from outside the program (LN-223): an outcome
@@ -3831,7 +3832,7 @@ for the owner (LN-833).
   }
 
   program tools::compare_routes {
-      start: compare_routes__compare_status,
+      main: compare_routes__compare_status,
   }
 
   limits {
@@ -3948,7 +3949,7 @@ for the owner (LN-833).
 - **`program`** is named by its file's path from the root, with `::`
   between folders (`program tools::compare_routes` is
   `tools/compare_routes.lane`, LN-527), and names its `start` (R45).
-  `lane run`, `check --proven`, and `build` start there unless `--start`
+  `lane run`, `check --proven`, and `build` start there unless `--main`
   says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
   **One program per file (LN-665, decided).** Since a block is named by
@@ -4221,10 +4222,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Lane IR (13.11) and VM (the reference engine):** the program is
   lowered once to one typed, linear IR that every engine consumes: the
   VM runs it, native code compiles it, Taster adds its probes to it, and
-  `lane ir file.lane --start <procedure>` prints it. A stack VM runs the
+  `lane ir file.lane --main <procedure>` prints it. A stack VM runs the
   flat instruction list as it is (MD5: 0.048 ms per hash), and reaches a
   record field by its position, from the field's symbol. `lane run
-  file.lane --start <procedure>`. The VM and native code share
+  file.lane --main <procedure>`. The VM and native code share
   whole-number arithmetic (`semantics.rs`); the VM's values, storing
   rules, operators and built-ins (`value.rs`, `operators.rs`,
   `builtins::run`) are what the typing rules (`types.rs`) are tested
@@ -4249,7 +4250,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   on a long generated sum); 8 array dimensions (L0870), and 2^27 elements or collection
   items (L0871). The compiler runs on a 256 MiB thread as a backstop,
   and its own arithmetic has overflow checks in release builds.
-- **Native back end, phase 1** (`lane build file.lane --start <procedure>
+- **Native back end, phase 1** (`lane build file.lane --main <procedure>
   [--target windows-x86-64|linux-x86-64]`): executables written by Lane
   itself, with no C, linker, or libc (x86-64 encoder; a PE32+ writer
   calling kernel32 only, the default on Windows; and a static ELF64
@@ -4276,7 +4277,7 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
   `language/stage0/src/native/README.md`.
 - **Run-time checks** standing in for proofs, as listed in 12.1.
 - **Coverage, Taster** (R48, 12.2; certification.md sections 1 and 7):
-  `lane taste file.lane --start <procedure>` runs on the VM with probes
+  `lane taste file.lane --main <procedure>` runs on the VM with probes
   added to the shared Lane IR, which is otherwise exactly what native
   code compiles (same output, errors, and exit code as
   `lane run`; about 1.35x the time on 2015 day 18) and reports
@@ -4445,7 +4446,7 @@ covers them).
 
 - **The start and its status (decided, LN-197, LN-238, LN-255, R37,
   R122):** a program starts with a procedure with no parameters
-  (the bakery's `program` block, or `--start`, R45). If it gives a result,
+  (the bakery's `program` block, or `--main`, R45). If it gives a result,
   that is the program's status when it ends normally: a member of a
   choice the program declares, saying what each status means, and a
   separate encoding gives each member its exit code (R80), both in a
@@ -4465,11 +4466,12 @@ covers them).
   FAILED__HEAD_STATUS;` to fail. The encoding lists every member once,
   one per line, in any order, each with a whole number in 0 to 255
   (operating systems keep 8 bits); members may share a code, and a
-  choice has one encoding at each boundary (L0836). A start whose result
-  isn't a choice, or whose choice has no `exit_code` encoding, is L0631.
-  A start that gives nothing exits with 0. A function can't be the start
-  (L0623): it is pure, so it can't read input or write output, and the
-  start is where a program's effects begin. A helper that can fail gives
+  choice has one encoding at each boundary (L0836). A main procedure
+  whose result isn't a choice, or whose choice has no `exit_code`
+  encoding, is L0631. A main procedure that gives nothing exits with 0.
+  A function can't be the main procedure (L0623): it is pure, so it
+  can't read input or write output, and the main procedure is where a
+  program's effects begin. A helper that can fail gives
   its status back to its caller as a member of the same choice
   (`procedure copied__cat_status(...)`), which combines them (the
   coreutils' `worse__cat_status`). There is no built-in exit-status unit,
@@ -4483,8 +4485,8 @@ covers them).
   rustc exit 1 on a compile error; a Rust panic exits 101, a Go panic 2;
   `cargo run` and `go run` fold the program's status into their own).
   Every
-  engine reads the codes from `start::exit_codes`; natively, the start's
-  member indexes a table of the codes in the image's data.
+  engine reads the codes from `start::exit_codes`; natively, the main
+  procedure's member indexes a table of the codes in the image's data.
   The encoding's form is decided (LN-301): `encoding <boundary> of
   <Type>`, one line per member written `:=` as a keyed list is (`is`, the
   form before, is L0836 with the fix); the same form gives a record its
@@ -4541,10 +4543,10 @@ covers them).
   bytes with L1011). Like a view (R84), it is read where it is written:
   passed to a `name__byte[]` parameter, written, looped over, indexed,
   viewed (`argument(k)[first + 1 for argument(k).length - 1]`), or
-  `.length`. Built-ins, not a parameter of the start, so a procedure
+  `.length`. Built-ins, not a parameter of the main procedure, so a procedure
   anywhere can read them; they never change while the program runs. The
   decision is that only procedures may read the outside world
-  (LN-015, LN-201); stage 0 still lets a function call them. `lane run file.lane --start main -- args...`
+  (LN-015, LN-201); stage 0 still lets a function call them. `lane run file.lane --main main -- args...`
   passes them to the VM.
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
@@ -4619,7 +4621,7 @@ One typed, linear intermediate representation sits between the checked
 program and every engine (LN-322): `ir/lower.rs` produces it once, after
 every lowering decision; the VM runs it (`vm.rs`), native code compiles
 it (`native/codegen.rs`), and Taster adds its probes to it
-(`ir/probes.rs`). `lane ir file.lane --start <procedure>` prints it
+(`ir/probes.rs`). `lane ir file.lane --main <procedure>` prints it
 (`ir/print.rs`), the text a listing checker would compare native code
 against (LN-323), and whose SHA-256 a proof certificate names (5.2a).
 
@@ -4697,7 +4699,7 @@ old way too, from the slots and what was compiled, and stops if the two
 differ. It still carries machine types while it emits (LN-382) and lays
 out the frame and static memory itself, as it should.
 
-Example (`lane ir day01.lane --start solve`, 2015 day 1):
+Example (`lane ir day01.lane --main solve`, 2015 day 1):
 
 ```
   ; 14:5 start

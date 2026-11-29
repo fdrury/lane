@@ -694,7 +694,7 @@ template, as its forms.
 
 ### 4.3 Listing format
 
-`lane build file.lane --start solve --listing file.lst` writes a human
+`lane build file.lane --main solve --listing file.lst` writes a human
 listing; `--listing-format json` writes the same content as JSON. The
 build is unchanged by the flag (R34: no option changes generated code);
 the listing is a report, and the same input gives the same listing, byte
@@ -861,7 +861,7 @@ written `-- decreases` for never-ending contexts, LN-012):
   CONVERT, REM-MOD, SHIFT-AMOUNT, MIN-MAX-ABS; SNAPSHOT;
   ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
 - the removals of 4.6, and L0834 in the checker;
-- `lane build --proven` and `lane check --proven --start <p>`
+- `lane build --proven` and `lane check --proven --main <p>`
   (R115, D3): a build refuses while any class C entry remains (every
   CHK-* failure path and STOP-* statement), and lists each with its
   file, line, kind, and why it couldn't be proven (L0853), for a person
@@ -1053,7 +1053,7 @@ and Taster is part of the one `lane` binary for now.
 ### 7.1 Use
 
 ```
-lane taste day01.lane --start solve [--report text|json|none] [--output report.txt]
+lane taste day01.lane --main solve [--report text|json|none] [--output report.txt]
            [--save run1.taste] [--load earlier.taste]... [--gaps] [--checks]
 lane taste day01.lane --load run1.taste --load run2.taste      (report only)
 lane taste merge run1.taste run2.taste [--save all.taste]

@@ -2,7 +2,7 @@
 
 Lane as the stage 0 compiler accepts it today (LN-480). Every code block below passes
 `lane check` (`.lane` files; a `.liner` through them); together they make one project.
-`lane run f.lane [--start proc] [-- args]` runs; `lane build f.lane [-o out]` writes native
+`lane run f.lane [--main proc] [-- args]` runs; `lane build f.lane [-o out]` writes native
 code with the same output for every checked program. `lane explain L0301` explains a code.
 
 The owner has decided some changes that are not built yet; the card shows the form the
@@ -25,7 +25,7 @@ project flights {
 }
 
 program flights {
-    start: flights__flights_status,
+    main: flights__flights_status,
 }
 
 // A hole names a format as `{x:column}` (section 8).
@@ -88,9 +88,9 @@ function parsed__parsed_leg(line__log_line);
   `legs.lane` sees the liner's constants and types (don't declare them again) and repeats
   each signature exactly, parameter names too (L0848). A dependency's `.liner` works the
   same way: `use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`.
-- The start is a `procedure` with `(void)`, in the file named for its program
+- The main procedure (bakery `main:`, or `--main`; K10) is a `procedure` with `(void)`, in the file named for its program
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
-  `report(void)` with `start: report,`; `cruise__report` reads as a result, L0409) or a
+  `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a
   status choice its name ends in (`flights__flights_status`). `encoding exit_code` gives
   each member its code; a failed run-time check exits 70. One program per file (LN-665):
   a second program that shares code is its own file, importing what it shares.
@@ -605,7 +605,7 @@ exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 | L0881, L0834 | `minimum`, `maximum`, `absolute_value` of floats | `on compare(a, b)` clamp or band (section 4) |
 | L0627 | a declaration after a statement | declare at the top of the block, assign later |
 | L0502, L0508, L0201 | a context can reach its end; a `return` after one that can't; `on` outside `start` | end every path with `leave`, `restart`, or `return`; delete code after; wrap `on` |
-| L0409, L0506 | start `cruise__report(void)` that gives nothing | `report(void)` and `start: report,`, or `cruise__cruise_status` |
+| L0409, L0506 | main procedure `cruise__report(void)` that gives nothing | `report(void)` and `main: report,`, or `cruise__cruise_status` |
 | L0848 | liner parameter names differ from the body | repeat the signature exactly in both |
 | L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 to 99` |
 | L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |

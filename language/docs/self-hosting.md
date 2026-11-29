@@ -453,7 +453,7 @@ today, on milestone 1's 1,300 lines:
 |--------|----------------------------------|-----------------|
 | Nullable `_i_n` instead of `_ni` | done (LN-005): the names are migrated; the checker's reading of names (milestone 5) follows the new rule | mechanical |
 | `..` ranges | 45 `range a to b`; both lexers' number rule (LN-1127) | mechanical, plus a lexer change in stage 0 and stage 1 together |
-| `main` instead of `start` | the start procedure and the bakery's `start:` key; the keyword table if keywords change | mechanical |
+| `main` instead of `start` | done (K10): the bakery's key is `main:`; `start` stays the context keyword | mechanical |
 | `.capacity()` and `.used()` | 16 uses of `.length` and `.size()` | mechanical |
 | Literals carrying names | about 120 uses of `0`, `1`, `-1` | mechanical; may remove LN-1131's constants |
 | One return point | 149 `return`s, about 90 of them guards (`return x if c;`) | **not mechanical**: each function is restructured |

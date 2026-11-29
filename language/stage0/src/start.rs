@@ -1,10 +1,10 @@
 //! Where a program starts (R37, R45, R122): a procedure with no
-//! parameters, named by the build (`--start` in stage 0). Its result, if it
+//! parameters, named by the build (`--main`, or the bakery's `main:`, K10). Its result, if it
 //! gives one, is a status the program declares: a member of a choice
 //! (`choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }`)
 //! with an encoding to process exit codes, declared in a recipe
 //! (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0,
-//! FAILED__HEAD_STATUS := 1, }`). A start that gives nothing exits with 0
+//! FAILED__HEAD_STATUS := 1, }`). A main procedure that gives nothing exits with 0
 //! when it ends normally; a run-time error exits with 1.
 //!
 //! Elsewhere: C's `int main` and Zig's `u8` main give a plain integer;
@@ -14,7 +14,7 @@
 //! written once, at the boundary, as Ada's representation clause (`for
 //! Status use (Success => 0, Failed => 1);`) gives an enumeration its
 //! outside values apart from the type (R80). Every engine and the native
-//! back end ask this module, so they refuse the same starts with the same
+//! back end ask this module, so they refuse the same main procedures with the same
 //! message, and read the same exit codes.
 
 use crate::ast::{ChoiceDecl, EncodingDecl, Function, Item, Program};
@@ -53,7 +53,7 @@ pub fn find<'p>(program: &'p Program, entry: &str) -> Result<&'p Function, Diagn
         )
         .with_help(
             "a function is pure (R37): it can't read input, write output, or give an exit status \
-             that depends on them, and a program's start is where its effects begin; write \
+             that depends on them, and a program's main procedure is where its effects begin; write \
              `procedure head(void)`, or `procedure head__head_status(void)` to give a status \
              (R122)",
         ));
@@ -63,7 +63,7 @@ pub fn find<'p>(program: &'p Program, entry: &str) -> Result<&'p Function, Diagn
             "L0623",
             f.name.span,
             format!(
-                "the start takes no parameters: `procedure {}(void)`",
+                "the main procedure takes no parameters: `procedure {}(void)`",
                 f.name.text
             ),
         )
@@ -75,8 +75,8 @@ pub fn find<'p>(program: &'p Program, entry: &str) -> Result<&'p Function, Diagn
     Ok(f)
 }
 
-/// The exit code of each member of the start's status, in member order,
-/// or `None` for a start that gives nothing. `find` has accepted `f`.
+/// The exit code of each member of the main procedure's status, in member order,
+/// or `None` for a main procedure that gives nothing. `find` has accepted `f`.
 pub fn exit_codes(program: &Program, f: &Function) -> Option<Vec<u8>> {
     f.result.as_ref()?;
     exit_codes_of(program, f).ok()
@@ -99,7 +99,7 @@ fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic>
                 "L0631",
                 f.name.span,
                 format!(
-                    "the start's result is a status the program declares, a choice, and `{unit}` is not one"
+                    "the main procedure's result is a status the program declares, a choice, and `{unit}` is not one"
                 ),
             )
             .with_help(format!(
@@ -120,7 +120,7 @@ fn exit_codes_of(program: &Program, f: &Function) -> Result<Vec<u8>, Diagnostic>
             "L0631",
             f.name.span,
             format!(
-                "`{}` has no `exit_code` encoding, so the start's status has no exit code",
+                "`{}` has no `exit_code` encoding, so the main procedure's status has no exit code",
                 choice.name.text
             ),
         )
@@ -285,7 +285,7 @@ procedure quiet(void) {
         let d = super::find(&program, "main__count_i").unwrap_err();
         assert_eq!(
             d.message,
-            "the start's result is a status the program declares, a choice, and `count_i` is not one"
+            "the main procedure's result is a status the program declares, a choice, and `count_i` is not one"
         );
         assert!(
             d.help
@@ -299,7 +299,7 @@ procedure quiet(void) {
         let d = super::find(&program, "main__plain_status").unwrap_err();
         assert_eq!(
             d.message,
-            "`Plain_Status` has no `exit_code` encoding, so the start's status has no exit code"
+            "`Plain_Status` has no `exit_code` encoding, so the main procedure's status has no exit code"
         );
         assert!(
             d.help

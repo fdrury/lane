@@ -53,7 +53,7 @@ or **MANY**.
 
 | Word | Meanings |
 |---|---|
-| `start` **TWO** | Opens a context: `start context_x ...`. Also names the program's entry point in prose and as a bakery key. See K10. |
+| `start` | Opens a context: `start context_x ...`. It named the program's entry point too, until K10 renamed that the main procedure (bakery key `main:`, command line `--main`). |
 | `end` | Closes a context: `end context_x`. One meaning. |
 | `for` **TWO now, three today** | The for-each head `start c for x in a`. A view's length `[i for n]` (to go, LN-010). A proof quantifier `for all` (decided, LN-551). See K14. |
 | `all` **MANY** | A fill `{ all := v }`. A whole dimension `[all]`. A view's length `[6 for all]` (to go, LN-010). A proof quantifier `for all`. See K13. |

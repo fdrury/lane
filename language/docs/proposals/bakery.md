@@ -226,7 +226,7 @@ Every row comes from a decided item. The keys are option C's (section
 | The project root: the nearest directory at or above the program's that holds `lane.bakery` | R26, 13.2 | (the file itself) | yes (L0841) |
 | The project's name and version; `--version` prints it | R45, LN-243 | `project`, `version` | no |
 | The Lane version the project is built with | R34 (bit-for-bit builds) | `lane` | no (LN-523) |
-| Each program and its start procedure; libraries have none | R45, R122, LN-260 | `program`, `start` | no (`--start`) |
+| Each program and its main procedure; libraries have none | R45, R122, LN-260, K10 | `program`, `main` | no (`--main`) |
 | Each dependency, at its full, exact version; no ranges, no `latest` | R119, LN-200 | `dependency`, `version` | no (L0847) |
 | Each dependency's content hash | 13.3 | `sha256` | no |
 | A second copy of a dependency, in another directory, under another name | LN-470, LN-073 | `copy_of`, `directory` | no |
@@ -259,7 +259,7 @@ substitution at `.liner` boundaries (R34, R43, LN-068); workspaces
 upward, as `project.rs` does today. An empty bakery, or one with only
 comments, stays valid: every key has a default (R34, zero
 configuration). The two bakeries in `projects/` need no change.
-`lane run file.lane --start <procedure>` keeps working without a
+`lane run file.lane --main <procedure>` keeps working without a
 bakery, for one file.
 
 ---
@@ -275,7 +275,7 @@ fleet's flight records and reports distances and fuel costs. It has:
   version, imported as `geodesy_1_9`;
 - two named formats, `money` and `distance`;
 - two targets, a Windows PC and a Linux server, with memory limits;
-- two programs, each with its start procedure;
+- two programs, each with its main procedure;
 - complexity thresholds, tighter compiler limits, and a `--proven`
   profile.
 
@@ -456,8 +456,8 @@ target pc system:windows-x86-64 memory_mebibytes:1536 stack_kibibytes:1024
 // A Linux server: an x86-64 processor, Linux, and ELF files.
 target server system:linux-x86-64 memory_mebibytes:1024 stack_kibibytes:8192
 
-program flight_log start:flight_log__flight_status
-program tools.compare_routes start:compare_routes__compare_status
+program flight_log main:flight_log__flight_status
+program tools.compare_routes main:compare_routes__compare_status
 
 // The HIS thresholds, checked by the lint.
 lints cyclomatic:10 statements:50 parameters:5 context_depth:4
@@ -554,11 +554,11 @@ target server {
 }
 
 program flight_log {
-    start: flight_log__flight_status,
+    main: flight_log__flight_status,
 }
 
 program tools.compare_routes {
-    start: compare_routes__compare_status,
+    main: compare_routes__compare_status,
 }
 
 // The HIS thresholds, checked by the lint.
@@ -594,7 +594,7 @@ profile proven {
 - Lane's layout rules apply unchanged: one pair per line, each with a
   comma, the closing `}` on its own line (L0602, L0603), K&R braces,
   90 columns.
-- No expressions, no constants, no references to code except the start
+- No expressions, no constants, no references to code except the main
   procedure and a format's unit. Nothing can be computed, so the bakery
   can't become a build script (R34).
 - No new keywords (R93). Kinds and keys are names the bakery checker
@@ -655,8 +655,8 @@ BakeryBlock = name [ BakeryName ] "{" { BakeryKey ":" BakeryValue "," } "}" .
 (* A block's name, which may be a root-relative path (a program). *)
 BakeryName = name { "." name } .
 
-(* A key: a name, or `start` (a program's start procedure, R45). *)
-BakeryKey = name | "start" .
+(* A key: a name, such as `main` (a program's main procedure, R45, K10). *)
+BakeryKey = name .
 
 (* A value: text, a whole number, a flag, or a name. *)
 BakeryValue = TextLiteral | whole_number | "true" | "false" | name .
@@ -673,7 +673,7 @@ body.
 - Two dependencies that are the same project at different versions are
   an error, unless one is a named copy (`copy_of`, LN-470). The error
   walks the developer through making the copy.
-- Each program's file exists, its start is a procedure with no
+- Each program's file exists, its main procedure is a procedure with no
   parameters or one command record (R45, LN-240), and its result, if
   any, is a status choice with an `exit_code` encoding (R122).
 - Each format's keys suit each other (LN-236); a format's `unit` is one

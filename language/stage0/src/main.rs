@@ -2,12 +2,12 @@
 //!
 //! Usage (see `lane help` for the full explanation):
 //!   lane check <file.lane>... [--format human|json] [--target <target>]
-//!   lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
-//!   lane build <file.lane> [--start <procedure>] [--target <target>] [-o out]
+//!   lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]
+//!   lane build <file.lane> [--main <procedure>] [--target <target>] [-o out]
 //!   lane fetch [<folder>]
-//!   lane ir <file.lane> --start <procedure>
+//!   lane ir <file.lane> --main <procedure>
 //!   lane units <file.lane>
-//!   lane taste <file.lane> --start <procedure> [--save run.taste]  (coverage)
+//!   lane taste <file.lane> --main <procedure> [--save run.taste]  (coverage)
 //!   lane explain <CODE>
 //!   lane preheat
 //!   lane help
@@ -519,15 +519,17 @@ pub fn run_process(
     }
 }
 
-/// `lane ir <file.lane> --start <procedure>`: the Lane IR every engine
+/// `lane ir <file.lane> --main <procedure>`: the Lane IR every engine
 /// runs or compiles, written out (`ir/print.rs`).
 fn ir_command(args: &[String]) -> ExitCode {
     let (file, entry) = match args {
-        [file, flag, entry] if flag == "--start" => (file, entry),
-        [flag, entry, file] if flag == "--start" => (file, entry),
+        [file, flag, entry] if flag == "--main" => (file, entry),
+        [flag, entry, file] if flag == "--main" => (file, entry),
         [file] => {
             let _ = file;
-            eprintln!("lane ir needs `--start <procedure>` (there is no implicit `main`)");
+            eprintln!(
+                "lane ir needs `--main <procedure>`: no procedure is the main one by its name"
+            );
             return ExitCode::from(diag::exit::USAGE);
         }
         _ => return usage(),
@@ -566,15 +568,15 @@ fn arguments_bytes(arguments: &[String]) -> Vec<Vec<u8>> {
     arguments.iter().map(|a| a.as_bytes().to_vec()).collect()
 }
 
-/// The error when a command has no start: none on the command line, and
-/// no bakery `program` block for the file (R45).
-pub fn no_start(command: &str) -> String {
-    format!("{command} needs a start: write `--start <procedure>`, or give the program a block in the bakery, `program head {{` with `start: head__head_status,` (there is no implicit `main`)")
+/// The error when a command has no main procedure: none on the command
+/// line, and no bakery `program` block for the file (R45, K10).
+pub fn no_main(command: &str) -> String {
+    format!("{command} needs a main procedure: write `--main <procedure>`, or give the program a block in the bakery, `program head {{` with `main: head__head_status,` (no procedure is the main one by its name)")
 }
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--main <procedure>]]\n  lane run <file.lane> [--main <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --main <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --main <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --main <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -629,6 +631,14 @@ fn command() -> ExitCode {
     let Some(cmd) = args.first() else {
         return usage();
     };
+    // K10: the entry point is the main procedure, named with `--main`.
+    let own = args.iter().take_while(|a| *a != "--");
+    if own.into_iter().any(|a| a == "--start") {
+        eprintln!(
+            "`--start` is now `--main` (K10): `lane run day01.lane --main solve` runs from the main procedure `solve`"
+        );
+        return ExitCode::from(diag::exit::USAGE);
+    }
     match cmd.as_str() {
         "help" | "--help" | "-h" => {
             print!("{}", help::HELP);
@@ -664,7 +674,7 @@ fn command() -> ExitCode {
             let mut k = 2;
             while k < args.len() {
                 match (args[k].as_str(), args.get(k + 1).map(String::as_str)) {
-                    ("--start", Some(e)) => entry = Some(e.to_string()),
+                    ("--main", Some(e)) => entry = Some(e.to_string()),
                     ("--target", Some(t)) => target = Some(t.to_string()),
                     ("--audit-checks", _) => {
                         // Every check the ranges left out is evaluated
@@ -699,10 +709,10 @@ fn command() -> ExitCode {
                     return ExitCode::from(e.exit_code());
                 }
             };
-            // R45: the start is the bakery's for this program, unless
-            // `--start` names another.
-            let Some(entry) = entry.or(loaded.start.clone()) else {
-                eprintln!("{}", no_start("lane run"));
+            // R45: the main procedure is the bakery's for this program,
+            // unless `--main` names another.
+            let Some(entry) = entry.or(loaded.main.clone()) else {
+                eprintln!("{}", no_main("lane run"));
                 return ExitCode::from(diag::exit::USAGE);
             };
             let stdout = std::io::stdout();
@@ -754,7 +764,7 @@ fn command() -> ExitCode {
                         i += 1;
                     }
                     "--proven" => proven = true,
-                    "--start" => {
+                    "--main" => {
                         let Some(e) = args.get(i + 1) else {
                             return usage();
                         };
@@ -794,13 +804,13 @@ fn command() -> ExitCode {
                             return ExitCode::from(e.exit_code());
                         }
                     };
-                // R45: the start is the bakery's for this program, unless
-                // `--start` names another.
-                let start = entry.clone().or(loaded.start.clone());
+                // R45: the main procedure is the bakery's for this program,
+                // unless `--main` names another.
+                let start = entry.clone().or(loaded.main.clone());
                 if proven && start.is_none() {
                     eprintln!(
-                        "{}: a proven build compiles what the program's start reaches",
-                        no_start("lane check --proven")
+                        "{}: a proven build compiles what the program's main procedure reaches",
+                        no_main("lane check --proven")
                     );
                     return ExitCode::from(diag::exit::USAGE);
                 }

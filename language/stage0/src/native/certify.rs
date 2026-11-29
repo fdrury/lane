@@ -277,7 +277,7 @@ fn fix(u: &Unproven) -> &'static str {
     }
 }
 
-/// The routines a build compiles: the start, and every routine it calls,
+/// The routines a build compiles: the main procedure, and every routine it calls,
 /// directly or not.
 pub fn reached<'p>(program: &'p Program, entry: &str) -> Vec<&'p Function> {
     let funcs: std::collections::HashMap<&str, &Function> = program

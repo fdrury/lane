@@ -1409,10 +1409,10 @@ fn grammar_accepts_and_rejects_samples() {
     version: \"1.0.0\",
 }
 program tools::report {
-    start: report__report_status,
+    main: report__report_status,
 }
 program true {
-    start: true__true_status,
+    main: true__true_status,
 }
 format distance {
     unit: feet,
@@ -1451,7 +1451,7 @@ limits {
     places: 2
 }", "a comma after every pair"),
         ("Bakery", "program tools.report {
-    start: s,
+    main: s,
 }", "a program's path is joined by `::` (LN-527)"),
         ("Program", "procedure p(x__flag)\nrequires x__flag;\n{ return; }", "a contract is a proof line (LN-206)"),
         ("Program", "procedure p(void) {\n    leave context_a;\n    -- invariant true;\n}", "a proof line in a block is first in it, or after a declaration"),

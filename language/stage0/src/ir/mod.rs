@@ -5,7 +5,7 @@
 //! after every lowering decision; the VM (`vm.rs`) runs it, native code
 //! generation (`native/codegen.rs`) compiles it, and Taster
 //! (`taster/`) adds its probes to it. `print.rs` writes it out
-//! (`lane ir <file> --start <procedure>`).
+//! (`lane ir <file> --main <procedure>`).
 //!
 //! **Form.** A program is one flat list of instructions (`Op`), with a
 //! span, a static type and a template ID per instruction, and side tables

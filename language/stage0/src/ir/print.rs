@@ -1,4 +1,4 @@
-//! `lane ir <file> --start <procedure>`: the Lane IR, written out to read.
+//! `lane ir <file> --main <procedure>`: the Lane IR, written out to read.
 //!
 //! One line per instruction: its number, `%n =` when it gives a value
 //! (`%n` is then how later instructions name that value: the stack code

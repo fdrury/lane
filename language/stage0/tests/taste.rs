@@ -95,8 +95,8 @@ fn taste_runs_every_aoc_day_exactly_like_run() {
                 let name = format!("{year}-{file}-{entry}");
                 let report = reports.0.join(format!("{name}.txt"));
                 let report = report.to_str().unwrap();
-                let run = lane(dir, &["run", file, "--start", entry]);
-                let taste = lane(dir, &["taste", file, "--start", entry, "--output", report]);
+                let run = lane(dir, &["run", file, "--main", entry]);
+                let taste = lane(dir, &["taste", file, "--main", entry, "--output", report]);
                 let text = std::fs::read_to_string(report).unwrap_or_default();
                 let mut f = failures.lock().unwrap();
                 if run != taste {
@@ -164,7 +164,7 @@ fn coverage_accumulates_across_runs() {
             &[
                 "taste",
                 "main.lane",
-                "--start",
+                "--main",
                 t,
                 "--save",
                 &save,
@@ -205,7 +205,7 @@ fn coverage_accumulates_across_runs() {
         &[
             "taste",
             "main.lane",
-            "--start",
+            "--main",
             "t4",
             "--load",
             "all.taste",
@@ -237,7 +237,7 @@ fn coverage_accumulates_across_runs() {
     assert_eq!(code, 66);
     assert!(err.contains("`main.lane` has changed"), "{err}");
     // Stage 0 programs take no arguments.
-    let (_, _, code) = lane(d, &["taste", "main.lane", "--start", "t1", "--", "x"]);
+    let (_, _, code) = lane(d, &["taste", "main.lane", "--main", "t1", "--", "x"]);
     assert_eq!(code, 64);
 }
 
@@ -259,10 +259,10 @@ procedure main(void) {
 ",
     )
     .unwrap();
-    let run = lane(d, &["run", "main.lane", "--start", "main"]);
+    let run = lane(d, &["run", "main.lane", "--main", "main"]);
     let taste = lane(
         d,
-        &["taste", "main.lane", "--start", "main", "--output", "r.txt"],
+        &["taste", "main.lane", "--main", "main", "--output", "r.txt"],
     );
     assert_eq!(run, taste);
     assert_eq!(run.2, 70);

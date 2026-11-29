@@ -121,9 +121,9 @@ pub struct Loaded {
     pub sources: Sources,
     /// The target the build is for (LN-524).
     pub target: Selected,
-    /// The program's start, from its bakery `program` block (R45), if it
-    /// has one.
-    pub start: Option<String>,
+    /// The program's main procedure, from its bakery `program` block
+    /// (R45, K10), if it has one.
+    pub main: Option<String>,
 }
 
 /// How a program is loaded: the target chosen with `--target`, and
@@ -305,7 +305,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
     ld.find_root(&shown_dir, &dir)?;
     let target = ld.select_target(options)?;
     ld.limits.memory_mebibytes = target.memory_mebibytes;
-    let mut start = None;
+    let mut main = None;
     if let Some((b, file)) = ld.bakery.clone() {
         ld.limits.nesting = b.limits.nesting;
         ld.limits.operators = b.limits.operators;
@@ -313,7 +313,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         ld.check_lane_version(&b, &file, options.proven);
         ld.check_programs(&b, &file);
         ld.check_dependencies(&b, &file)?;
-        start = ld.start_of(&b, path);
+        main = ld.main_of(&b, path);
     }
     let recipes = ld.recipes_for(&shown_dir, &dir, None)?;
     let mut parsed = parse_file_with(source, 0, &ld.limits);
@@ -363,7 +363,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         diags: all,
         sources: ld.sources,
         target,
-        start,
+        main,
     })
 }
 
@@ -599,14 +599,14 @@ impl Loader {
         }
     }
 
-    /// The start of the program in `path`, from its bakery block.
-    fn start_of(&self, b: &Bakery, path: &Path) -> Option<String> {
+    /// The main procedure of the program in `path`, from its bakery block.
+    fn main_of(&self, b: &Bakery, path: &Path) -> Option<String> {
         let (_, root) = self.root.as_ref()?;
         let me = std::fs::canonicalize(path).ok()?;
         b.programs
             .iter()
             .find(|p| std::fs::canonicalize(root.join(p.file())).is_ok_and(|c| c == me))
-            .and_then(|p| p.start.as_ref())
+            .and_then(|p| p.main.as_ref())
             .map(|s| s.value.clone())
     }
 

@@ -906,12 +906,12 @@ BakeryWord = name | "true" | "false" .
 (* One setting, with its comma, the last one too (L0602). *)
 BakeryPair = BakeryKey ":" BakeryValue "," .
 
-(* A key: a name, or the keyword `start` (a program's start procedure,
-   R45) or `unit` (a format's unit). A `format` block's keys are a closed
+(* A key: a name, such as `main` (a program's main procedure, R45,
+   K10), or the keyword `unit` (a format's unit). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
    `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
    `unit`. *)
-BakeryKey = name | "start" | "unit" .
+BakeryKey = name | "unit" .
 
 (* A value: text, a whole number, a flag, or a name. Nothing is computed:
    no expressions and no constants, so the bakery can't become a build
@@ -948,7 +948,7 @@ target server {
 }
 
 program tools::compare_routes {
-    start: compare_routes__compare_status,
+    main: compare_routes__compare_status,
 }
 
 limits {

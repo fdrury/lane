@@ -6,7 +6,7 @@ project stage1 {
 }
 
 program tokens {
-    start: tokens__tokens_status,
+    main: tokens__tokens_status,
 }
 
 // A byte the token listing writes as `\xHH`.

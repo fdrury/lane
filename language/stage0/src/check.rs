@@ -1183,8 +1183,8 @@ impl Checker {
     /// A procedure's name with `__` says it gives a result of that unit
     /// (R37, R66). When the part after `__` is no unit a value can have
     /// (`cruise__report`), the naming rule is stated (LN-981): a procedure
-    /// that gives nothing has no `__` part, and the start that gives
-    /// nothing is named plainly (`report`).
+    /// that gives nothing has no `__` part, and the main procedure that
+    /// gives nothing is named plainly (`report`).
     fn check_procedure_name(&mut self, name: &Name) {
         if names::collection_of(&name.norm).is_some()
             || names::representation_problem(&name.norm, &|u| self.is_type(u)).is_none()
@@ -1204,8 +1204,8 @@ impl Checker {
                 ),
             )
             .with_help(format!(
-                "a procedure that gives nothing has no `__` part in its name: `{plain}` (the start \
-                 is often just `report`, named in the bakery's `start:`); one that gives a result \
+                "a procedure that gives nothing has no `__` part in its name: `{plain}` (the main procedure \
+                 is often just `report`, named in the bakery's `main:`); one that gives a result \
                  ends with the result's unit, e.g. `{head}__count_i` or `{head}__{head}_status` for \
                  a status choice"
             )),
@@ -2288,7 +2288,7 @@ impl Checker {
                     "L0836",
                     null.span,
                     "an exit code can't stand for `null`",
-                    "the start gives a member of the choice, never `null`: drop this line",
+                    "the main procedure gives a member of the choice, never `null`: drop this line",
                 );
             }
         }
@@ -5862,8 +5862,8 @@ impl Checker {
                 self.err_help(
                     "L0632",
                     callee.span,
-                    "`set_exit_status` was removed: the start procedure's result is the exit status",
-                    "give the status as the start's result, a choice the program declares with its exit codes: `procedure head__head_status(void) { ... return FAILED__HEAD_STATUS; }` (R122), and have helpers return theirs to it: `procedure copied__head_status(...)`",
+                    "`set_exit_status` was removed: the main procedure's result is the exit status",
+                    "give the status as the main procedure's result, a choice the program declares with its exit codes: `procedure head__head_status(void) { ... return FAILED__HEAD_STATUS; }` (R122), and have helpers return theirs to it: `procedure copied__head_status(...)`",
                 );
                 return;
             }

@@ -1,5 +1,5 @@
 // Unit conversions (R25), with the units in units.recipe:
-//   lane run units.lane --start main
+//   lane run units.lane --main main
 //   lane units units.lane      (lists every conversion, and how it rounds)
 //
 // A value converts only where it is stored (a declaration, an assignment,

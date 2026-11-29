@@ -1036,15 +1036,15 @@ program false {
 
 - `start` names a function or procedure in `source`. The compiler checks
   it has a permitted shape (3.3).
-- The command type comes from the start's parameter, so the bakery
+- The command type comes from the main procedure's parameter, so the bakery
   doesn't repeat it.
 - `version` is what `--version` prints (4.5).
-- `lane run head.lane --start head_status__count_i -- -n 3 a.txt` keeps
+- `lane run head.lane --main head_status__count_i -- -n 3 a.txt` keeps
   working for one file without a bakery.
 
 ### 3.6 Exit statuses
 
-- A normal end gives the start's result, or 0 if it gives none.
+- A normal end gives the main procedure's result, or 0 if it gives none.
 - A usage error found by the runtime (section 4) gives the command's
   declared `usage_status` (4.2).
 - A run-time stop (a check that failed in a development build) gives a
@@ -1213,7 +1213,7 @@ Compared:
 | Tests | Call with a list | Build the record with a literal (R87) and call |
 | Examples elsewhere | PowerShell `param`, Python's `typer` | `clap`, Swift's `ArgumentParser` |
 
-**Recommended: one record parameter.** It keeps the start's signature
+**Recommended: one record parameter.** It keeps the main procedure's signature
 short, puts each option's whole description in one place, and marks
 every use of outside input at the point of use, which helps a reviewer
 check R100's validation.
@@ -1800,7 +1800,7 @@ Section 13.10 lists the provisional built-ins. Each, with the proposal:
 | Today | Proposal | Why |
 |---|---|---|
 | `argument_count()`, `argument(k)` | **Replace** by the command (section 4) | The parser lives in one place |
-| `set_exit_status(n)` | **Replace** by the start's result (section 3) | A hidden global (R53) |
+| `set_exit_status(n)` | **Replace** by the main procedure's result (section 3) | A hidden global (R53) |
 | `write_output(x)`, `write_error(x)` | **Keep the names**; text, bytes, or a character; no numbers | Holes format numbers |
 | `print(x)` | **Retire**, in favour of `write_output("{x}\n")` | Two ways to write to standard output |
 | `standard_input()` | **Keep**; gives a `File` | |
@@ -1964,7 +1964,7 @@ needed`.
 | LN-235 | Holes in text literals | (a) names and field paths only, `\{` and `\}` escapes; (b) any expression in a hole | (a) |
 | LN-236 | Format words | (a) words after `as` in a fixed order (unit, base, `places`, rounding, `grouped`, `signed`, `width`, `labelled`), R105 grouping, numbers in formats are sizes; (b) a code mini-language like `{x:>6.2}` | (a) |
 | LN-237 | Setting formats once | (a) global defaults in the bakery; (b) formats attached to units; (c) named formats in recipes, used by name | (c) |
-| LN-238 | The start and its exit status | (A) a single exception: the start procedure may give a status; (B) procedures may give one result, read only as a whole declaration, assignment, or `return`, and the start is a function or procedure that may give its status; (C) keep `set_exit_status` | (B) |
+| LN-238 | The start and its exit status | (A) a single exception: the main procedure may give a status; (B) procedures may give one result, read only as a whole declaration, assignment, or `return`, and the start is a function or procedure that may give its status; (C) keep `set_exit_status` | (B) |
 | LN-239 | Exit status values | Start's range must lie in 0 to 255; no result is 0; a run-time stop gives (a) 70 (`EX_SOFTWARE`), (b) 1 as today, (c) 101 like Rust | (a) |
 | LN-240 | Where arguments are declared | (a) a `command` in a recipe, given to the start as one record parameter; (b) the same, as separate parameters; (c) a `getopt`-like library over raw arguments | (a) |
 | LN-241 | GNU conventions in the runtime | Clustering, `--`, `--name=value`, options after operands, `-` as an operand, the negative-number rule: all as GNU. Long-name prefixes: (a) accept, as GNU and `argparse`; (b) exact names only, as `clap` and Go | (a) |

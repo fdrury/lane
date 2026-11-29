@@ -236,13 +236,13 @@ pub fn proven_program(program: &crate::ast::Program) -> crate::ast::Program {
     p
 }
 
-/// `lane build <file.lane> --start <procedure> [--target <target>] [-o out]
+/// `lane build <file.lane> --main <procedure> [--target <target>] [-o out]
 /// [--listing <file> [--listing-format text|json]] [--proven [--format
 /// human|json]]`.
 pub fn build_command(args: &[String]) -> ExitCode {
     let usage = || {
         eprintln!(
-            "usage: lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
+            "usage: lane build <file.lane> [--main <procedure>] [--target <target>] [-o out] [--listing <file> [--listing-format text|json]] [--proven] [--format human|json]"
         );
         ExitCode::from(crate::diag::exit::USAGE)
     };
@@ -269,7 +269,7 @@ pub fn build_command(args: &[String]) -> ExitCode {
                 "json" => json = true,
                 _ => return usage(),
             },
-            ("--start", Some(e)) => entry = Some(e.clone()),
+            ("--main", Some(e)) => entry = Some(e.clone()),
             ("-o", Some(o)) => output = Some(std::path::PathBuf::from(o)),
             ("--listing", Some(l)) => listing_path = Some(std::path::PathBuf::from(l)),
             ("--listing-format", Some(f)) => match f.as_str() {
@@ -307,10 +307,10 @@ pub fn build_command(args: &[String]) -> ExitCode {
         }
     };
     let target = loaded.target.system;
-    // R45: the start is the bakery's for this program, unless `--start`
-    // names another.
-    let Some(entry) = entry.or(loaded.start.clone()) else {
-        eprintln!("{}", crate::no_start("lane build"));
+    // R45: the main procedure is the bakery's for this program, unless
+    // `--main` names another.
+    let Some(entry) = entry.or(loaded.main.clone()) else {
+        eprintln!("{}", crate::no_main("lane build"));
         return ExitCode::from(crate::diag::exit::USAGE);
     };
     // By default the executable goes next to the source, where the files

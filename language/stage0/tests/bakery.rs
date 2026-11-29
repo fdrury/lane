@@ -72,31 +72,36 @@ procedure other(void) {
 ";
 
 #[test]
-fn a_program_block_gives_the_start() {
+fn a_program_block_gives_the_main_procedure() {
     let f = Folder::new(
         "start",
         &[
             (
                 "lane.bakery",
-                "// A project of one program.\n\nproject hello {\n    version: \"1.0.0\",\n}\n\nprogram tools::hello {\n    start: greet,\n}\n",
+                "// A project of one program.\n\nproject hello {\n    version: \"1.0.0\",\n}\n\nprogram tools::hello {\n    main: greet,\n}\n",
             ),
             ("tools/hello.lane", HELLO),
         ],
     );
     let (out, err, code) = f.lane("tools", &["run", "hello.lane"]);
     assert_eq!((out.as_str(), code), ("hello\n", 0), "{err}");
-    // `--start` still chooses another.
-    let (out, _, _) = f.lane("tools", &["run", "hello.lane", "--start", "other"]);
+    // `--main` still chooses another.
+    let (out, _, _) = f.lane("tools", &["run", "hello.lane", "--main", "other"]);
     assert_eq!(out, "other\n");
-    // A program with no block and no `--start` has none.
+    // A program with no block and no `--main` has none.
     f.write("tools/plain.lane", HELLO);
     let (_, err, code) = f.lane("tools", &["run", "plain.lane"]);
     assert_eq!(code, 64);
-    assert!(err.contains("needs a start"), "{err}");
+    assert!(err.contains("needs a main procedure"), "{err}");
+    // K10: `--start` was the flag's name before; it is refused with the
+    // new one.
+    let (_, err, code) = f.lane("tools", &["run", "hello.lane", "--start", "other"]);
+    assert_eq!(code, 64);
+    assert!(err.contains("`--start` is now `--main`"), "{err}");
     // A block names a file that exists (LN-527).
     f.write(
         "lane.bakery",
-        "program tools::missing {\n    start: greet,\n}\n",
+        "program tools::missing {\n    main: greet,\n}\n",
     );
     let (_, err, code) = f.lane("tools", &["check", "plain.lane"]);
     assert_eq!(code, 65);
@@ -143,7 +148,7 @@ fn dependencies_are_fetched_hashed_and_imported() {
     }
     f.write(
         "app/lane.bakery",
-        "project app {\n    version: \"0.1.0\",\n}\n\n// Distances.\ndependency geodesy {\n    version: \"2.1.0\",\n    url: \"file:../geodesy_source\",\n}\n\nprogram main {\n    start: main,\n}\n",
+        "project app {\n    version: \"0.1.0\",\n}\n\n// Distances.\ndependency geodesy {\n    version: \"2.1.0\",\n    url: \"file:../geodesy_source\",\n}\n\nprogram main {\n    main: main,\n}\n",
     );
     f.write("app/main.lane", APP);
     // Not fetched yet: the build never fetches (LN-521).
@@ -249,7 +254,7 @@ fn a_packages_liner_declares_the_types_it_exports() {
     f.write("geodesy_source/distance.lane", NAUTICAL_BODY);
     f.write(
         "app/lane.bakery",
-        "project app {\n    version: \"0.1.0\",\n}\n\ndependency geodesy {\n    version: \"3.0.0\",\n    url: \"file:../geodesy_source\",\n}\n\nprogram main {\n    start: main,\n}\n",
+        "project app {\n    version: \"0.1.0\",\n}\n\ndependency geodesy {\n    version: \"3.0.0\",\n    url: \"file:../geodesy_source\",\n}\n\nprogram main {\n    main: main,\n}\n",
     );
     f.write("app/main.lane", NAUTICAL_APP);
     let (out, err, code) = f.lane("app", &["fetch"]);
@@ -329,7 +334,7 @@ fn formats_belong_to_their_project() {
     f.write("shown_source/shown.lane", SHOWN_BODY);
     f.write(
         "app/lane.bakery",
-        "project app {\n    version: \"0.1.0\",\n}\n\ndependency shown {\n    version: \"1.0.0\",\n    url: \"file:../shown_source\",\n}\n\nformat wide {\n    width: 4,\n    align: left,\n}\n\nprogram main {\n    start: main,\n}\n",
+        "project app {\n    version: \"0.1.0\",\n}\n\ndependency shown {\n    version: \"1.0.0\",\n    url: \"file:../shown_source\",\n}\n\nformat wide {\n    width: 4,\n    align: left,\n}\n\nprogram main {\n    main: main,\n}\n",
     );
     f.write(
         "app/main.lane",
@@ -441,7 +446,7 @@ fn one_version_of_each_package() {
     );
     let (_, err, code) = f.lane(".", &["fetch"]);
     assert_eq!(code, 0, "{err}");
-    let (out, err, code) = f.lane(".", &["run", "compare.lane", "--start", "main"]);
+    let (out, err, code) = f.lane(".", &["run", "compare.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("0\n", 0), "{err}");
     // A copy whose bakery names another package is refused.
     f.write(
@@ -497,7 +502,7 @@ fn targets_give_the_memory() {
     // A system's own name gives its defaults.
     let (out, err, code) = f.lane(
         ".",
-        &["run", "main.lane", "--start", "main", "--target", host()],
+        &["run", "main.lane", "--main", "main", "--target", host()],
     );
     assert_eq!((out.as_str(), code), ("200000\n", 0), "{err}");
     let (_, err, code) = f.lane(".", &["check", "main.lane", "--target", "large"]);
@@ -513,7 +518,7 @@ fn targets_give_the_memory() {
         &[
             "build",
             "main.lane",
-            "--start",
+            "--main",
             "main",
             "--target",
             "tiny_stack",
@@ -574,7 +579,7 @@ fn the_lane_version_warns_then_refuses() {
         &[
             (
                 "lane.bakery",
-                "project old {\n    lane: \"9.9.9\",\n}\n\nprogram hello {\n    start: greet,\n}\n",
+                "project old {\n    lane: \"9.9.9\",\n}\n\nprogram hello {\n    main: greet,\n}\n",
             ),
             ("hello.lane", HELLO),
         ],
@@ -607,6 +612,16 @@ fn bakery_errors_are_in_the_bakery() {
             && err.contains("did you mean `places`?"),
         "{err}"
     );
+    // K10: a program's key was `start:` before; its help names `main:`.
+    f.write("lane.bakery", "program hello {\n    start: greet,\n}\n");
+    let (_, err, code) = f.lane(".", &["check", "hello.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0883]")
+            && err.contains("has no key `start`")
+            && err.contains("the key is `main:` now (K10)"),
+        "{err}"
+    );
 }
 
 /// The bakery may raise the limits for generated code up to the
@@ -626,7 +641,7 @@ fn limits_up_to_the_ceilings_hold() {
         "deep.lane",
         &format!("procedure main(void) {{\n    variable x__count_i range ? := 1;\n    variable y__count_i range ? := {parens};\n    write_output(y__count_i);\n    write_output(\"\\n\");\n    write_output({chain});\n    write_output(\"\\n\");\n    return;\n}}\n"),
     );
-    let (out, err, code) = f.lane(".", &["run", "deep.lane", "--start", "main"]);
+    let (out, err, code) = f.lane(".", &["run", "deep.lane", "--main", "main"]);
     assert_eq!((out.as_str(), code), ("1\n99990\n", 0), "{err}");
     f.write(
         "lane.bakery",

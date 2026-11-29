@@ -2,7 +2,7 @@
 //! and output as bytes, files opened, created, or appended to by name and
 //! written, and the current folder. The semantics are those of
 //! `crate::process`, which the VM uses; the routines are in
-//! `native/io_runtime.rs`. (The exit status is the start's result,
+//! `native/io_runtime.rs`. (The exit status is the main procedure's result,
 //! `runtime.rs`.)
 //!
 //! `argument(k)` is a view of the argument's bytes: a pointer to a buffer

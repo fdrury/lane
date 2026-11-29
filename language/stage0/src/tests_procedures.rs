@@ -1,4 +1,4 @@
-//! Tests of procedures that give a result (R37, LN-252), the start's exit
+//! Tests of procedures that give a result (R37, LN-252), the main procedure's exit
 //! status (LN-197), and bytes (LN-246): the checker's rules, and the same
 //! results on the VM and natively (`tests::run_in`; on Linux too in
 //! `native/differential.rs`).
