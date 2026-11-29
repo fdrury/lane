@@ -2743,7 +2743,7 @@ expression's address. Fix: lower after resolving, or resolve the written
 program first and keep node numbers through the lowerings (with LN-373).
 
 #### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
-- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, and reads its shapes, array elements and sizes from those types (LN-443); it still carries machine types while it emits, and refuses the programs listed below
+- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, and reads its shapes, array elements and sizes from those types (LN-443); it still carries machine types while it emits, and refuses the programs listed below. Narrowed on 2026-11-29: nullable bit patterns (LN118-COMMIT), returns of different lengths (LN452-COMMIT), `ensures` on array, record and collection results (LN382-ENSURES-COMMIT), `read_file` into a view (LN382-READ-COMMIT), fractions (LN382-FRACTIONS-COMMIT)
 - Source: LN-357 build
 - Rules: related LN-322, LN-357
 
@@ -2751,18 +2751,29 @@ Native code reads names, declaration types and the operators' rules from
 the type table, with no sample values, but still passes each value's
 machine type up from what it compiled, and compiles a function when a
 call first needs its result, so the order of functions in the executable
-follows the calls. What it refuses (L0701) once checked is unimplemented
-features: `_q`, `_r`, `_f` numbers and decimal literals; nullable plain
-text and bit patterns; collections of some item types; `ensures` on a
-function with an array, record or collection result; an array result
-whose size is known only when running, or whose `return`s differ in
-size; `write_output` of an array of numbers; views with steps of their
-own in some places (`read_file` into a view, holes, assigning part of
-the same array); a module-level value read by a function run while the
-values are initialized, before it is declared; very large frames or
-arrays. The start's own errors (a function, parameters, a status that
-isn't a choice) are reported as L0701 too. The rest are defensive and
-can't be reached by a checked program. Fix: the shared IR (LN-322).
+follows the calls. What it still refuses (L0701) once checked is
+unimplemented features: nullable plain text (`name__text_n[20]`,
+LN-118); an array result whose size is known only when running (a
+parameter returned whole, `return t__text;`); a hole of text with steps
+of its own (a column) whose length is known only when running;
+assigning a view part of the same array when the array's size isn't
+known when compiling; `argument` in a recursive routine (LN-777); text
+that isn't a literal where bytes are held (LN-1181); very large frames
+or arrays. The rest are defensive and can't be reached by a checked
+program. Fix: the shared IR (LN-322).
+
+No longer refused: `_q` numbers and decimal literals (LN-108); `_r`
+fractions, held as whole numbers on every engine until bounded
+fractions are built (LN-066, LN382-FRACTIONS-COMMIT); nullable bit
+patterns (LN-118, LN118-COMMIT); collections of every item type the
+checker allows (it refuses nullable items and plain text, L0821);
+`ensures` on a function with an array, record or collection result
+(LN382-ENSURES-COMMIT); `return`s of different lengths (LN-452,
+LN452-COMMIT); `read_file` into a view laid out as one row
+(LN382-READ-COMMIT). `write_output` of an array of numbers (L0834), a
+module-level value read by a function before it is declared (L0626)
+and the start's own errors (L0623) are refused by `lane check` and on
+every engine.
 
 #### LN-383: The type table is built again after late lowerings and after merging modules
 - Status: open
