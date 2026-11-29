@@ -2354,7 +2354,8 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       \n    project flight_log {\n        version: \"1.4.0\",\n        lane: \"0.0.1\",\n    }\n\n\
       The kinds are `project` (its name, `version`, and the exact `lane` version), \
       `dependency` (`version`, `sha256`, and `copy_of`, `directory`, `url`), `format` \
-      (`base`, `places`, `rounding`, `grouped`, `width`, `align`, `sign`, `digits`, `unit`; \
+      (`base`, `places`, `rounding`, `grouped`, `separator`, `width`, `align`, `sign`, \
+      `digits`, `unit`; \
       L0340 gives each one's values and default), `target` (`system`, `memory__mebibytes`, `stack__kibibytes`), `program` \
       (named by its file's path with `::`, `program tools::compare_routes`, and its `start`), \
       `limits` (`nesting`, `operators`, `dimensions`), and `lints` (`cyclomatic`, \
@@ -2375,8 +2376,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `memory__mebibytes` is 1 to 1536; `dimensions` 1 to 8, `nesting` 1 to 4096, and \
       `operators` 1 to 100_000; a format's `base` is 2, 8, 10, or 16, its `places` need base \
       10, as does its `unit`; its `rounding` needs `places` or a `unit`; its `align` needs \
-      a `width` and is `left` or `right`; its `sign` is `negative` or `always`; and its \
-      `digits` are 1 to 64.",
+      a `width` and is `left` or `right`; its `sign` is `negative` or `always`; its \
+      `digits` are 1 to 64; and its `separator` is `\"_\"`, `\",\"`, `\"'\"`, or `\" \"`, \
+      never `\".\"` (the decimal point), needs `grouped: true`, and other than `_` needs \
+      base 10 (LN-961).",
     ),
     (
         "L0885",
@@ -2574,6 +2577,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       number of five or more digits by threes from the right and its places by threes \
       from the point, hex and binary by fours, octal by threes, so the text reads back \
       as a Lane literal.\n\
+      - `separator`: what goes between the groups, with `grouped: true` (default \
+      `\"_\"`, LN-961): `\",\"`, `\"'\"`, or `\" \"` (a space) for a report read by \
+      people, so `format report {` with `grouped: true,` and `separator: \",\",` shows \
+      1234567 as `1,234,567`. Other than `_`, base 10 only, and the places after the \
+      point aren't grouped (`1,234.56789`), as Python, Java and C write them. `.` is \
+      refused, since it is the decimal point, and so is anything that could be read as \
+      part of the number. No locale is ever read.\n\
       - `width`: the least characters shown, 1 to 1000, padded with spaces (default: as \
       wide as needed; nothing is ever cut).\n\
       - `align`: `left` or `right` in the width (default: right for a number, left for \

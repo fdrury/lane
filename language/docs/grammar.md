@@ -865,7 +865,8 @@ BakeryPair = BakeryKey ":" BakeryValue "," .
 (* A key: a name, or the keyword `start` (a program's start procedure,
    R45) or `unit` (a format's unit). A `format` block's keys are a closed
    set, each optional (design notes 13.2): `base`, `places`, `rounding`,
-   `grouped`, `width`, `align`, `sign`, `digits`, and `unit`. *)
+   `grouped`, `separator`, `width`, `align`, `sign`, `digits`, and
+   `unit`. *)
 BakeryKey = name | "start" | "unit" .
 
 (* A value: text, a whole number, a flag, or a name. Nothing is computed:

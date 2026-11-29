@@ -138,6 +138,12 @@ pub enum Sign {
 
 const SIGNS: &[(&str, Sign)] = &[("negative", Sign::Negative), ("always", Sign::Always)];
 
+/// The characters a format's `separator` may be (LN-961): R105's `_`
+/// (the default, so the text reads back as a Lane literal), `,`, `'`,
+/// and a space. Each is one ASCII character that can't be read as part
+/// of a number; `.` is the decimal point, so it is refused.
+pub const SEPARATORS: &[u8] = b"_,' ";
+
 /// A named format (LN-236, LN-237), used in a hole as `{x:money}`
 /// (LN-484). It applies only to its own project's packages (LN-526):
 /// `formats.rs` finds it for each hole, checks it against the value's
@@ -157,6 +163,9 @@ pub struct Format {
     pub rounding: Option<Rounding>,
     /// R105's `_` groups; false by default.
     pub grouped: bool,
+    /// What goes between groups (LN-961): one of `SEPARATORS`, `_` by
+    /// default.
+    pub separator: u8,
     /// `negative` by default.
     pub sign: Sign,
     /// The least characters shown, padded with spaces; none by default.
@@ -687,6 +696,7 @@ const KINDS: &[Kind] = &[
             key("places", Want::Number(0, 18)),
             key("rounding", Want::Name),
             key("grouped", Want::Flag),
+            key("separator", Want::Text),
             key("width", Want::Number(1, 1000)),
             key("align", Want::Name),
             key("sign", Want::Name),
@@ -1249,6 +1259,7 @@ impl Checker {
                 "a format rounds only where `places` cuts digits or `unit` converts: add `places: 2`, for example, or remove `rounding`",
             );
         }
+        let separator = self.separator(&name, &v, shown_base);
         if align.is_some() && v.number("width").is_none() {
             let span = v.get("align").map_or(name.span, |a| a.span);
             self.value(
@@ -1264,11 +1275,61 @@ impl Checker {
             places,
             rounding,
             grouped: v.flag("grouped"),
+            separator,
             sign,
             width: v.number("width").map(|n| n as u32),
             align,
             digits: v.number("digits").map_or(1, |n| n as u32),
         });
+    }
+
+    /// A format's `separator` (LN-961), checked: one of `SEPARATORS`,
+    /// never the decimal point, with `grouped: true`, and other than `_`
+    /// only in base 10 (hex and binary group by fours with `_`, as
+    /// Python allows only `_` with `x` and `b`). L0884 otherwise, and
+    /// the default `_`.
+    fn separator(&mut self, name: &Written<String>, v: &Values, base: u32) -> u8 {
+        let Some(w) = v.text("separator") else {
+            return b'_';
+        };
+        let options =
+            "`\"_\"` (the default, as Lane writes numbers), `\",\"`, `\"'\"`, or `\" \"` (a space)";
+        let c = match w.value.as_bytes() {
+            [b'.'] => {
+                self.value(
+                    w.span,
+                    format!("`{}` can't separate groups with `.`: it is the decimal point", name.value),
+                    format!("`1.234` would read as either a thousand and more or one and a fraction; write {options}"),
+                );
+                return b'_';
+            }
+            [c] if SEPARATORS.contains(c) => *c,
+            _ => {
+                self.value(
+                    w.span,
+                    format!("`\"{}\"` is not a separator a format can take", w.value),
+                    format!("a separator is one character that can't be read as part of a number: {options}"),
+                );
+                return b'_';
+            }
+        };
+        if !v.flag("grouped") {
+            self.value(
+                w.span,
+                format!(
+                    "`{}` has a `separator` but isn't grouped, so there is nothing to separate",
+                    name.value
+                ),
+                "add `grouped: true,`, or remove `separator`",
+            );
+        } else if c != b'_' && base != 10 {
+            self.value(
+                w.span,
+                format!("`{}` is base {base}, and only a decimal number takes a separator other than `_`", name.value),
+                "hex, octal, and binary group with `_`, as Lane writes them: remove `separator`, or show the number in base 10",
+            );
+        }
+        c
     }
 }
 
@@ -1291,6 +1352,7 @@ fn example(kind: &str, key: &str) -> String {
         (_, "width") => "width: 8,",
         (_, "base") => "base: 16,",
         (_, "grouped") => "grouped: true,",
+        (_, "separator") => "separator: \",\",",
         _ => "places: 2,",
     };
     format!("write `{e}`")
@@ -1549,6 +1611,37 @@ limits {
         assert!(one("format a {\n    align: zeros,\n    width: 4,\n}\n").contains("not a `align`"));
         assert!(one("format a {\n    sign: plus,\n}\n").contains("not a `sign`"));
         assert!(one("format a {\n    digits: 65,\n}\n").contains("outside 1 to 64"));
+        // LN-961: a separator is one of four, never the decimal point,
+        // with `grouped`, and other than `_` in base 10 only.
+        let point = one("format a {\n    grouped: true,\n    separator: \".\",\n}\n");
+        assert!(point.contains("it is the decimal point"), "{point}");
+        for bad in ["\"\"", "\",,\"", "\"0\"", "\"x\"", "\"-\"", "\";\""] {
+            let m = one(&format!(
+                "format a {{\n    grouped: true,\n    separator: {bad},\n}}\n"
+            ));
+            assert!(
+                m.contains("not a separator a format can take"),
+                "{bad}: {m}"
+            );
+        }
+        assert!(one("format a {\n    separator: \",\",\n}\n").contains("nothing to separate"));
+        assert!(
+            one("format a {\n    base: 16,\n    grouped: true,\n    separator: \",\",\n}\n")
+                .contains("only a decimal number takes a separator other than `_`")
+        );
+        let named = parse("format a {\n    grouped: true,\n    separator: comma,\n}\n").1;
+        assert_eq!(named[0].code, "L0883");
+        assert!(named[0].message.contains("takes text"), "{named:#?}");
+        for good in ["_", ",", "'", " "] {
+            let (b, d) = parse(&format!(
+                "format a {{\n    grouped: true,\n    separator: \"{good}\",\n}}\n"
+            ));
+            assert!(d.is_empty(), "{good}: {d:#?}");
+            assert_eq!(b.formats[0].separator, good.as_bytes()[0]);
+        }
+        let (b, _) =
+            parse("format a {\n    base: 16,\n    grouped: true,\n    separator: \"_\",\n}\n");
+        assert_eq!(b.formats[0].separator, b'_');
         assert!(one("project p {\n    lane: \"latest\",\n}\n").contains("not a full version"));
     }
 

@@ -413,9 +413,10 @@ procedure io__flights_status(void) {
   `to_count(b)` in a constant, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
 - `{x:column}` shows `x` with a bakery format (section 1; L0340). Keys, all optional:
   `base` (2, 8, 10, 16), `places` (digits after the point), `rounding` (one of the five;
-  required when `places` cuts digits, L0342), `grouped` (`_` as in literals), `width`,
-  `align` (`left` or `right`), `sign` (`negative` or `always`), `digits` (least digits,
-  zero-filled), `unit` (a whole number converted first, L0343). Text and characters take
+  required when `places` cuts digits, L0342), `grouped` (`_` as in literals),
+  `separator` (with `grouped`: `","`, `"'"`, or `" "` instead of `_`; base 10, never `"."`),
+  `width`, `align` (`left` or `right`), `sign` (`negative` or `always`), `digits` (least
+  digits, zero-filled), `unit` (a whole number converted first, L0343). Text and characters take
   only `width` and `align` (L0341). Rounding is exact, the same on every engine.
 - `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
   exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent

@@ -460,7 +460,8 @@ impl FormatRuntime {
         a.jcc(Cond::E, no_point_len);
         a.alu_ri(Alu::Add, W64, Rsi, 1);
         a.alu_rr(Alu::Add, W64, Rsi, R12);
-        a.load_u8(Rcx, Mem::Base(R8, 3));
+        // The places are grouped by threes with `_` only (byte 11).
+        a.load_u8(Rcx, Mem::Base(R8, 11));
         a.cmp_ri(W32, Rcx, 3);
         a.jcc(Cond::Ne, no_point_len);
         a.cmp_ri(W64, R12, 4);
@@ -497,8 +498,8 @@ impl FormatRuntime {
         a.store8(Mem::Base(Rdi, 0), R15);
         a.alu_ri(Alu::Add, W64, Rdi, 1);
         a.bind(no_sign);
-        // The whole digits: rdx zeros, then the kept ones, with a `_`
-        // before each group but the first. rcx = the group size (0: none),
+        // The whole digits: rdx zeros, then the kept ones, with the
+        // separator (byte 10, LN-961) before each group but the first. rcx = the group size (0: none),
         // r15 = digits left in this group.
         let (groups_off, groups_set, whole_loop, whole_end, no_sep, counted, put) =
             (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
@@ -528,7 +529,7 @@ impl FormatRuntime {
         a.jcc(Cond::E, no_sep);
         a.test_rr(W64, R15, R15);
         a.jcc(Cond::Ne, counted);
-        a.mov_ri(W32, Rbx, b'_' as i32);
+        a.load_u8(Rbx, Mem::Base(R8, 10));
         a.store8(Mem::Base(Rdi, 0), Rbx);
         a.alu_ri(Alu::Add, W64, Rdi, 1);
         a.mov_rr(W64, R15, Rcx);
@@ -562,7 +563,7 @@ impl FormatRuntime {
         a.mov_ri(W32, Rbx, b'.' as i32);
         a.store8(Mem::Base(Rdi, 0), Rbx);
         a.alu_ri(Alu::Add, W64, Rdi, 1);
-        a.load_u8(Rcx, Mem::Base(R8, 3));
+        a.load_u8(Rcx, Mem::Base(R8, 11));
         a.cmp_ri(W32, Rcx, 3);
         a.jcc(Cond::Ne, fraction_off);
         a.cmp_ri(W64, R12, 4);
@@ -581,7 +582,7 @@ impl FormatRuntime {
         a.jcc(Cond::E, fraction_put);
         a.test_rr(W64, R15, R15);
         a.jcc(Cond::Ne, fraction_counted);
-        a.mov_ri(W32, Rbx, b'_' as i32);
+        a.load_u8(Rbx, Mem::Base(R8, 10));
         a.store8(Mem::Base(Rdi, 0), Rbx);
         a.alu_ri(Alu::Add, W64, Rdi, 1);
         a.mov_ri(W32, R15, 3);

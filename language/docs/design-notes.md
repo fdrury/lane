@@ -3695,15 +3695,41 @@ for the owner (LN-833).
   | `places` | 0 to 18 digits after the point; base 10 only | a float: every digit of its exact value; a whole number: none |
   | `rounding` | R25's five: `toward_negative`, `toward_positive`, `toward_zero`, `away_from_zero`, `nearest_even` | none: required wherever digits are cut (L0342), and refused where nothing can round |
   | `grouped` | `true`: R105's `_` groups (a decimal number of five or more digits by threes, its places by threes from the point, hex and binary by fours, octal by threes) | `false` |
+  | `separator` | what goes between groups, with `grouped: true`: `"_"`, `","`, `"'"`, or `" "`; other than `_`, base 10 only, and the places aren't grouped (LN-961) | `"_"` |
   | `width` | 1 to 1000: the least characters, padded with spaces; nothing is cut | as wide as needed |
   | `align` | `left`, `right` in the `width` (it needs one) | right for a number, left for a character or text |
   | `sign` | `negative` (only `-`), `always` (`+` before zero and positive numbers) | `negative` |
   | `digits` | 1 to 64: the least digits before the point, filled with zeros after the sign | 1 |
   | `unit` | a unit a recipe declares: a whole number converts to it first, exactly or by `rounding` (R25) | the value's own unit |
 
-  `labelled` (the unit's label) waits for unit labels (LN-965); a
-  separator other than `_` is LN-961. A project's formats apply only to
-  its own packages; a dependency's holes use its own bakery's (LN-526).
+  `labelled` (the unit's label) waits for unit labels (LN-965). A
+  project's formats apply only to its own packages; a dependency's holes
+  use its own bakery's (LN-526).
+
+  **The separator (LN-961).** `grouped: true` alone writes R105's `_`,
+  `1_234_567.89`, so the text reads back as a Lane literal. A report
+  for people names another: `format report {` with `grouped: true,` and
+  `separator: ",",` gives `1,234,567`. The choice is a closed set of
+  four, each one ASCII character, chosen for what reports use and what
+  can't be mistaken for part of a number: `_` (Lane, Python's `{:_}`),
+  `,` (English, Python's `{:,}`), `'` (Swiss, and C++14's digit
+  separator), and a space (SI and ISO 80000 write a thin space; a plain
+  one is the ASCII stand-in). Refused, by L0884: `.`, since Lane's
+  decimal point is always `.` and `1.234` would then read as either a
+  thousand and more or one and a fraction; any digit, letter, sign, or
+  other character, which could be read as part of the number; text of
+  more than one character, or none; a `separator` without `grouped:
+  true`, which has nothing to separate; and a separator other than `_`
+  with `base` 2, 8, or 16, since hex and binary group by fours with `_`
+  only, as Python allows only `_` with `x` and `b`. Other than `_`, the
+  places after the point are not grouped (`1,234.56789`), as Python,
+  Java and C write them; `_` keeps R105's groups on both sides. No
+  locale is read, ever: the separator is in the format, so the text is
+  the same on every machine (proposal 2.1). Compared: C's `%'d` and
+  Java's `DecimalFormat` take the separator from the locale, a hidden
+  global that changes output from one machine to the next; Python names
+  it in the format, from two (`,` and `_`); Rust has none; Ada's
+  `Put` has none, though its `Text_IO.Editing` pictures can place one.
   Compared: Python's format specification (`{x:>12,.2f}`) and Rust's
   (`{x:>12.2}`) are codes inside the literal; C's `printf` codes are
   positional and unchecked; Java's `DecimalFormat` is a pattern

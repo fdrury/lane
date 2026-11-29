@@ -114,6 +114,39 @@ format table {
     width: 12,
     sign: always,
 }
+
+format report {
+    grouped: true,
+    separator: \",\",
+}
+
+format report_money {
+    unit: dollars,
+    places: 2,
+    grouped: true,
+    separator: \",\",
+}
+
+format swiss {
+    places: 6,
+    rounding: nearest_even,
+    grouped: true,
+    separator: \"'\",
+    width: 16,
+}
+
+format spaced {
+    grouped: true,
+    separator: \" \",
+    digits: 7,
+}
+
+format underscored {
+    places: 6,
+    rounding: nearest_even,
+    grouped: true,
+    separator: \"_\",
+}
 ";
 
 const RECIPE: &str = "unit cents;
@@ -255,6 +288,31 @@ fn floats_round_exactly_by_the_named_method() {
              0.000_000_000_000_000_000 [      +9.999] [      -0.001]\n\
              {big}\n"
         )
+    );
+}
+
+const SEPARATED: &str = r#"constant TOTAL__CENTS_I := 123_456_789;
+constant BIG__COUNT_I := 1_234_567;
+constant FOUR__COUNT_I := 1234;
+constant LOWEST__COUNT_I := -9_223_372_036_854_775_807;
+constant SMALL__COUNT_I := 42;
+constant PI__COUNT_F := 31_415.926_535f;
+
+procedure main(void) {
+    write_output("{BIG__COUNT_I:report} {FOUR__COUNT_I:report} {LOWEST__COUNT_I:report} {TOTAL__CENTS_I:report_money}\n");
+    write_output("[{PI__COUNT_F:swiss}] {PI__COUNT_F:underscored} {SMALL__COUNT_I:spaced} {BIG__COUNT_I:spaced}\n");
+    return;
+}
+"#;
+
+/// LN-961: a format's `separator` goes between the groups, and only the
+/// whole digits are grouped unless it is `_`.
+#[test]
+fn a_separator_goes_between_the_groups() {
+    assert_eq!(
+        run(SEPARATED),
+        "1,234,567 1234 -9,223,372,036,854,775,807 1,234,567.89\n\
+         [   31'415.926535] 31_415.926_535 0 000 042 1 234 567\n"
     );
 }
 

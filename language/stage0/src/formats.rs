@@ -56,6 +56,8 @@ pub struct Plan {
     pub places: Option<u32>,
     pub rounding: Option<Rounding>,
     pub grouped: bool,
+    /// What goes between groups (LN-961).
+    pub separator: u8,
     pub sign_always: bool,
     pub width: u32,
     pub align: Option<Align>,
@@ -73,6 +75,7 @@ impl Plan {
             places: f.places,
             rounding: f.rounding,
             grouped: f.grouped,
+            separator: f.separator,
             sign_always: f.sign == Sign::Always,
             width: f.width.unwrap_or(0),
             align: f.align,
@@ -94,6 +97,8 @@ impl Plan {
                 places: None,
                 rounding: 0,
                 group: 0,
+                separator: b'_',
+                fraction_group: false,
                 sign_always: false,
                 left,
                 digits: 1,
@@ -116,6 +121,10 @@ impl Plan {
             places: places.map(|p| p as u8),
             rounding: rounding_code(self.rounding.unwrap_or(Rounding::TowardZero)),
             group,
+            separator: self.separator,
+            // R105 groups the places by threes too; another separator
+            // groups only the whole digits, as reports write them.
+            fraction_group: group == 3 && self.separator == b'_',
             sign_always: self.sign_always,
             left,
             digits: self.digits.min(u32::from(u16::MAX)) as u16,
@@ -144,6 +153,11 @@ pub struct Spec {
     pub rounding: u8,
     /// Digits in a group (3 or 4), or 0 for none.
     pub group: u8,
+    /// The character between groups (LN-961): `_` by default.
+    pub separator: u8,
+    /// Whether the places are grouped by threes from the point: only
+    /// with `_` (R105).
+    pub fraction_group: bool,
     pub sign_always: bool,
     /// Pad on the right (the value on the left).
     pub left: bool,
@@ -157,7 +171,8 @@ pub const ALL_PLACES: u8 = 0xFF;
 impl Spec {
     /// The 16 bytes native code reads: mode, places (or `ALL_PLACES`),
     /// rounding, group, sign, align, then digits and width as 16-bit
-    /// little-endian numbers, then zeros.
+    /// little-endian numbers, the separator, the places' group (3 or 0),
+    /// then zeros.
     pub fn bytes(&self) -> [u8; 16] {
         let mut b = [0u8; 16];
         b[0] = u8::from(self.text);
@@ -168,6 +183,8 @@ impl Spec {
         b[5] = u8::from(self.left);
         b[6..8].copy_from_slice(&self.digits.to_le_bytes());
         b[8..10].copy_from_slice(&self.width.to_le_bytes());
+        b[10] = self.separator;
+        b[11] = if self.fraction_group { 3 } else { 0 };
         b
     }
 }
@@ -321,17 +338,18 @@ fn number(raw: &[u8], spec: &Spec) -> Vec<u8> {
     let whole_digits = std::iter::repeat_n(b'0', fill).chain(kept[..n_whole].iter().copied());
     for (k, c) in whole_digits.enumerate() {
         if group > 0 && shown_whole > 4 && k > 0 && (shown_whole - k).is_multiple_of(group) {
-            out.push(b'_');
+            out.push(spec.separator);
         }
         out.push(c);
     }
     if point {
         out.push(b'.');
-        // A fraction's digits group by threes from the point (R105).
-        let grouped = group == 3 && n_fraction > 4;
+        // A fraction's digits group by threes from the point (R105),
+        // with `_` only.
+        let grouped = spec.fraction_group && n_fraction > 4;
         for (k, &c) in kept[n_whole..].iter().enumerate() {
             if grouped && k > 0 && k.is_multiple_of(3) {
-                out.push(b'_');
+                out.push(spec.separator);
             }
             out.push(c);
         }
@@ -436,7 +454,7 @@ fn number_len(f: &Format, whole: usize, places: usize, base: u32) -> usize {
     }
     if places > 0 {
         n += 1 + places;
-        if group == 3 && places > 4 {
+        if group == 3 && f.separator == b'_' && places > 4 {
             n += (places - 1) / 3;
         }
     }
@@ -571,6 +589,8 @@ mod tests {
             places,
             rounding: rounding_code(rounding),
             group: 0,
+            separator: b'_',
+            fraction_group: false,
             sign_always: false,
             left: false,
             digits: 1,
@@ -720,6 +740,7 @@ mod tests {
     fn layout_fills_groups_signs_and_pads() {
         let mut s = spec(None, TowardZero);
         s.group = 3;
+        s.fraction_group = true;
         let at = |raw: &str, s: &Spec| String::from_utf8(apply(raw.as_bytes(), s)).unwrap();
         assert_eq!(at("1234", &s), "1234");
         assert_eq!(at("12345", &s), "12_345");
@@ -729,6 +750,15 @@ mod tests {
         s.digits = 6;
         assert_eq!(at("42", &s), "000_042");
         assert_eq!(at("-42", &s), "-000_042");
+        // Another separator groups only the whole digits (LN-961).
+        let mut c = spec(None, TowardZero);
+        c.group = 3;
+        c.separator = b',';
+        assert_eq!(at("1234567", &c), "1,234,567");
+        assert_eq!(at("-12345.678901", &c), "-12,345.678901");
+        assert_eq!(at("1234", &c), "1234");
+        c.separator = b' ';
+        assert_eq!(at("1234567", &c), "1 234 567");
         s.group = 0;
         s.sign_always = true;
         assert_eq!(at("42", &s), "+000042");
@@ -751,6 +781,8 @@ mod tests {
             places: None,
             rounding: 0,
             group: 0,
+            separator: b'_',
+            fraction_group: false,
             sign_always: false,
             left: true,
             digits: 1,
@@ -765,6 +797,15 @@ mod tests {
         let mut s = spec(Some(2), NearestEven);
         s.width = 300;
         s.digits = 5;
-        assert_eq!(s.bytes(), [0, 2, 4, 0, 0, 0, 5, 0, 44, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            s.bytes(),
+            [0, 2, 4, 0, 0, 0, 5, 0, 44, 1, b'_', 0, 0, 0, 0, 0]
+        );
+        s.group = 3;
+        s.separator = b',';
+        assert_eq!(s.bytes()[10..12], [b',', 0]);
+        s.separator = b'_';
+        s.fraction_group = true;
+        assert_eq!(s.bytes()[10..12], [b'_', 3]);
     }
 }
