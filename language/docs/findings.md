@@ -7719,7 +7719,7 @@ and (a) with it, since an outcome is the R38 way to report a malformed
 input.
 
 #### LN-1106: A guard on a record field doesn't show a `requires` on it
-- Status: open
+- Status: fixed (21568b9): a whole-number field read through a callee's parameter has its declared range at the call, so `return null if x.count__count_i == 10_000;` shows `x.count__count_i < 10_000` by the decision procedure; the kit's `>=` guards still work and STARTER.md no longer lists the trap
 - Source: AoC starter kit, 2026-11-29
 - Rules: R100; related LN-601
 
