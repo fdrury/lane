@@ -122,11 +122,11 @@ meaning.
 | R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117) |
-| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and module-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
+| R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026) |
 | R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
-| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` modules, and `lib` modules of the dependencies the bakery pins (13.2, 13.3) |
+| R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3) |
 | R27 | English keywords over symbols and shorthand. Each keyword has exactly one meaning, and none is a false friend in C, C++, Ada, MATLAB, Python, or Rust. | Decided |
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
@@ -141,14 +141,14 @@ meaning.
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
-| R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528); implemented as the `lints` block of the bakery, read and checked (LN-662 is the lint) |
+| R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
-| R43 | Modules have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370) |
+| R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's start (13.2, LN-527), and `--start` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
 | R47 | Every condition belongs to a named context: `start context_x if a { ... } else if b { ... } else { ... } end context_x`. If no arm is true and there is no `else`, the context is skipped. A bare `if` statement is an error (L0209). `leave`, `restart`, and `return` accept a trailing `if cond` (a guard). | Decided; implemented. The dispatch-header alternative is retired (LN-009, wontfix); `on` with arms is the one way |
-| R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are module specs, and **Cookbook** is the documentation tool. | Decided |
+| R48 | Bakery naming: the **bakery** is the build file/manifest, **`.recipe`** files declare types and units, **`.liner`** files are package specs, and **Cookbook** is the documentation tool. | Decided |
 | R49 | Only a chain containing `else if` must end with an `else` arm (L0211), matching MISRA C Rule 15.7. An `else` that only exits must carry a comment saying why (L0210). | Decided; implemented |
 | R50 | License: Apache-2.0. | Decided |
 | R51 | Retired (LN-316): there is no `++`, `--`, `+=`, `-=`, `*=`, or `/=`. A change is an assignment, `x := x + 1;` (6.2). Each shortcut is a targeted error whose fix-it is the assignment (L0111, L0110). | Retired; the errors are implemented |
@@ -172,7 +172,7 @@ meaning.
 | R69 | No lambdas and no built-in aggregate forms; users write ordinary functions. | Decided |
 | R70 | Every number's name ends with a representation letter after its unit: `_i` whole number, `_q` fixed point (embedded engineers' Q format), `_r` bounded fraction (rational), `_f` float. Example: `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, characters, text, bit patterns, records, and choices take none (L0409). The compiler also takes none for `byte`. | Decided; `_i`, `_q` and `_f` implemented. `_r` is decided, not yet built (LN-066): `_r` names and arithmetic check and run with no rational meaning, and only a hole refuses one (L0860) |
 | R71 | Retired: `here.` would only be a second way to write a local call (unqualified already means local). | Retired |
-| R72 | Input/output and utilities such as `write_output` and `read_file` come from standard-library modules that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library modules don't yet (LN-125) |
+| R72 | Input/output and utilities such as `write_output` and `read_file` come from standard-library packages that a program imports, since not every project needs them (e.g. embedded targets without a console or files). | Decided; imports exist (R26), the standard-library packages don't yet (LN-125) |
 | R73 | A variable, constant, or parameter may not share a name with a function (L0410), even though the compiler could tell them apart. | Decided; implemented |
 | R74 | Units are written in their plural, naturally readable form: `altitude__feet_q`, `speed__metres_per_second_q`, `torque__newton_metres_q`, `steps__count_i`. One spelling per unit, declared in the recipe (including irregular plurals such as foot to feet, and invariant ones such as hertz). | Decided; applied to all code |
 | R75 | Array parameters are written `name[]` and take any length: the length travels with the array (as Ada unconstrained arrays and Rust slices do), so one compiled function serves every size, with no hidden generic copies. A required size is a precondition (`-- requires name.length == 16;`), not a second syntax (L0413). A parameter without brackets is a single value (L0411). | Decided; implemented |
@@ -339,7 +339,7 @@ operation distance / duration gives speed;
 ```
 
 **Stage 0** implements a first slice. Before checking a file (a program
-or a module) it reads every `*.recipe` file in the file's folder and in
+or a package) it reads every `*.recipe` file in the file's folder and in
 each folder above it up to the project root, the folder holding
 `lane.bakery` (13.2; without one, only the file's own folder), each
 folder's in file-name order: a recipe applies to its folder and every
@@ -635,7 +635,7 @@ variable indicated_airspeed__knots_q := 0;
 variable main__engine_state := STOPPED__ENGINE_STATE;
 ```
 - `constant` or `variable`, then the name, then `:=` and a starting
-  value. A constant always has one (L0629), and so does a module-level
+  value. A constant always has one (L0629), and so does a package-level
   variable, which any procedure may read.
 - **A variable in a block may be declared with no value (R112,
   implemented in stage 0):** `variable space__count_ni;`, with sizes, a
@@ -1028,7 +1028,7 @@ Every number's name ends with a letter that says which one it uses
      (C and Rust give NaN; Ada raises `Argument_Error`); `-0.0` is its
      own root. The check is left out where the operand's form shows it
      never below zero (a square `x * x`, a sum, product or quotient of
-     such values, a module constant at least zero, a square root), since
+     such values, a package constant at least zero, a square root), since
      floats have no ranges yet (LN-623); a proven build refuses any
      other.
    - **Shown** only with a bakery format, in a hole or written by
@@ -1105,7 +1105,7 @@ and a reviewer can check. The edge cases, decided:
 - **Proof lines** (`-- requires`, `-- ensures`, `-- invariant`,
   `-- decreases`) follow the rule: a bound in a contract restates a
   limit the program declares elsewhere, and a name keeps the two in
-  step. In a module the `.liner`'s are checked too. The depth of
+  step. In a package the `.liner`'s are checked too. The depth of
   `-- recursion <= N;` is a bound, as a range's is, and may be written.
 - **Views** follow the rule in their start and their length: a view's
   length is a count read when the program runs, not a size the compiler
@@ -1144,7 +1144,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
 ```
 - **Where ranges are required (decided, implemented in stage 0).**
   Parameters, function results, record fields, outcome payloads, and
-  module-level variables declare an explicit range: they are where values
+  package-level variables declare an explicit range: they are where values
   cross from one part of a program to another. Local variables declare
   one or `range ?`. Constants declare none: their value is their range
   (a local constant's range is calculated from its initializer). Flags,
@@ -1155,7 +1155,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   when compiling, and may be negative. Errors: a missing range (L0720),
   one where none belongs (L0721), bad bounds (L0722). A `.liner`
   repeats its signatures' ranges exactly (L0848); importers see them as
-  numbers, so they need none of the module's constants.
+  numbers, so they need none of the package's constants.
 - **Units.** A range is in the variable's own unit. A conversion at a
   destination (R25) is checked against the destination's range.
 - **Intervals.** Every whole-number expression has an interval: from the
@@ -1194,7 +1194,7 @@ outcome Parsed { NUMBER__PARSED gives value__count_i range 0 to 9, }
   limits are deliberate: relations only as 5.2a's rules find them,
   `-- requires` used only as facts at the function's entry, a for-each over
   an array parameter bounded only when every call of its function passes
-  an array of known size (a module's public function has callers outside
+  an array of known size (a package's public function has callers outside
   it, so never), multiplicative growth (`x := (x * 10) + d`) is never
   calculated, and a step inside branches that exclude each other counts
   once per branch. On the Advent of Code solutions, every one of the 122
@@ -1298,7 +1298,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   reach it). Sizes: a declared size is exact; `x[n]` is `n` where it is
   declared; a view's length is its length's interval; an array
   parameter's is the hull of the sizes every call passes, over three
-  rounds, when every call is seen and the function isn't a module's
+  rounds, when every call is seen and the function isn't a package's
   public one (whose callers are outside); otherwise unknown, which is 0
   to 2^63 - 1 while proving (no array is longer on any engine).
   `argument(k)` is at most 65,536 bytes long (a longer one stops where
@@ -1338,7 +1338,7 @@ it can't prove stays, and `--proven` refuses it (R115).
   parameter and an array parameter's length, or a parameter and
   `argument_count()` that holds at every call (shown there by these same
   rules) holds at its entry, for a function every call of which is seen
-  (not a module's public one, not one named as a value), over the same
+  (not a package's public one, not one named as a value), over the same
   three rounds. A store ends every relation that reads what it stores;
   a fact whose bound reads it becomes stale, still bounding an interval
   but no longer a relation. To show `g <= m`, the search eliminates a
@@ -2365,7 +2365,7 @@ One family, each a generalization of the last:
      ignore case, so a value can't take a member's name: in `outcome
      Measured_Length { LENGTH__MEASURED_LENGTH gives ..., }`, a parameter
      `length__measured_length` is the member's name, and L0607 (L0604 at
-     module level) names the member and its outcome (or choice) instead
+     package level) names the member and its outcome (or choice) instead
      of reporting each use.
    - **Building:** `VALID__AIRSPEED_READING(speed__knots_q)` for a member
      with a payload (stored as a field is, converting units, R25), and
@@ -2447,7 +2447,7 @@ One family, each a generalization of the last:
    into a constant first). It holds in statement order, at most to the
    end of its block, until the first statement that may assign to that
    variable: an assignment, a method statement `x.f();`, or a nested context with an
-   assignment anywhere inside it (for a module-level variable, also a
+   assignment anywhere inside it (for a package-level variable, also a
    call to one of the program's procedures; built-ins such as
    `write_output` write no variables). The proof ends before that statement and stays ended
    to the end of the branch, so none of that statement's reads are
@@ -2529,7 +2529,7 @@ Front_Left__Wheel_State.braked__wheel_state(2000);
 - A value holding a record is written in capitalized words
   (`Front__Wheel_State`, R79); the casing warning L0902 also accepts
   lower case.
-- Private fields are those omitted from the module's `.liner`.
+- Private fields are those omitted from the package's `.liner`.
 
 **Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
 user function or procedure whose first parameter takes `x` (the same
@@ -2612,7 +2612,7 @@ constant LABEL__TEXT := "volts";
   size or a row of one, a record field, a view whose length is a
   constant, or a call to a function whose `return`s all give arrays of
   one size known when compiling (`constant HASH__TEXT :=
-  keyed_digest_hex__text(...);` is `[32]`, through a module boundary
+  keyed_digest_hex__text(...);` is `[32]`, through a package boundary
   too: each function carries its result's size to its importers). The
   size is written into the declaration before checking, so the checker,
   the engines, and native code see a sized constant. When the value's
@@ -2772,7 +2772,7 @@ constant LABEL__TEXT := "volts";
     and transposes by name, as Lane does, but at run time. A view
     keeps the names of the dimensions it keeps (`grid[x: first for 2,
     y: all]` is `x` by `y`); a view of one dimension, a row or a column,
-    has no names and passes to a `name[]` parameter. A module's `.liner`
+    has no names and passes to a `name[]` parameter. A package's `.liner`
     repeats each parameter's names exactly (L0848). Compared: Fortran's
     assumed-shape `a(:, :)` and Ada's unconstrained `Matrix` match by
     rank only; xarray aligns arguments by name and may broadcast or
@@ -2918,8 +2918,8 @@ constant LABEL__TEXT := "volts";
     natively).** A hole may name a format after a colon,
     `{total__cents_i:money}`. Formats are declared in the bakery (13.2),
     and a file's holes find them in the bakery of its own project: the
-    root's for the program and its `local` modules, a dependency's own
-    for that dependency's modules, so a library's output doesn't change
+    root's for the program and its `local` packages, a dependency's own
+    for that dependency's packages, so a library's output doesn't change
     with whoever builds it, and an importer can't name a dependency's
     formats (LN-526; a name no bakery format has is L0340). The format
     is checked at each hole against its value's kind (L0341): a whole
@@ -3288,7 +3288,7 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
 - **Where it stands.** An operation is never a value by itself: it is
   the right side of `:=` to an array, a row, a field, or a view, a local
   declaration's value, an operand of another, or a reduction's array
-  (L0920). Not an argument, a result, a condition, or a module
+  (L0920). Not an argument, a result, a condition, or a package
   constant's value (LN-685); store it first. A single value in it is read
   once, before the pass (LN-689), as Fortran reads its right side first.
 - **Overlap (LN-595).** A source that views the target's array at another
@@ -3500,7 +3500,7 @@ source (LN-510); they are in the bakery, in the same units.
   (`flow.rs`): which parameters reach its result, by data or by
   control; a written `-- derives` line must list each (L0914), and one
   it lists but the result doesn't use is a warning (L0915). A proven
-  build needs `-- derives` on every public routine of a module it
+  build needs `-- derives` on every public routine of a package it
   compiles (L0916, LN-544).
 - **Stage 0 also** checks the bounds, divisions, overflows, and stores
   into ranged whole numbers (L1020) its intervals can't prove (5.2,
@@ -3588,7 +3588,7 @@ interference need abstract cache models or measurement.
 
 ---
 
-## 13. Toolchain, build, and modules
+## 13. Toolchain, build, and packages
 
 ### 13.1 Compilation (R15)
 
@@ -3624,7 +3624,7 @@ interference need abstract cache models or measurement.
   instead. A proven build also proves every proof line written (LN-552,
   12.1): each `-- requires` at each call it compiles (L0909), each
   `-- ensures`, loop line, and predicate (L0917), and it needs
-  `-- derives` on each public routine of a module (L0916). It has no
+  `-- derives` on each public routine of a package (L0916). It has no
   code for proof lines (LN-150), so it differs from a development build
   in exactly that: the checks of the proof lines, which a development
   build runs (R110, LN-542); every other instruction is the same. Compared: Ada keeps its checks unless
@@ -3683,7 +3683,7 @@ random programs (`native/agree.rs`, `fuzz/`), and the disassembler
    first. `low__count_i := low__count_i + 1;` is then `mov rax,
    r12`, `mov rcx, 0x1`, `add rax, rcx`, `mov r12, rax`, with no memory.
 2. **Operands read where they are.** The right operand of a binary
-   operator that is a literal, `first`, a module-level constant given by
+   operator that is a literal, `first`, a package-level constant given by
    a literal (rule 3), or a variable's single value is read straight
    into rcx after the left operand, instead of the left operand waiting
    in a temporary while the right one is evaluated. The order of
@@ -3692,11 +3692,11 @@ random programs (`native/agree.rs`, `fuzz/`), and the disassembler
    element, is read where it is when the bounds are checked, when it is
    a literal or a local variable: an expression never assigns a local
    variable, so nothing evaluated meanwhile can change it (a procedure
-   may assign a module-level variable, which is therefore not read
+   may assign a package-level variable, which is therefore not read
    late).
-3. **Module-level constants given by a literal.** A module-level value
+3. **Package-level constants given by a literal.** A package-level value
    declared once, with a single literal (a whole number, float, bit
-   pattern, flag or character), before the module initialization's
+   pattern, flag or character), before the package initialization's
    first call, and stored into nowhere else, is used inside functions as
    the literal itself (`mov rcx, 0x8`), not loaded from static memory.
    The initialization still stores it.
@@ -3741,7 +3741,7 @@ for the owner (LN-833).
 ### 13.2 Build: the bakery (R34, R45)
 
 - A project is a folder with a bakery (manifest) at its root, plus its
-  `.recipe` files. `lane build` derives the module graph from explicit
+  `.recipe` files. `lane build` derives the package graph from explicit
   imports. The bakery is a file named `lane.bakery`, found by searching
   upward from the program's folder. An empty bakery, or one of only
   comments, is valid: every key has a default (zero configuration).
@@ -3946,14 +3946,14 @@ for the owner (LN-833).
   Advent of Code bakery has no program blocks: its folders (`2015`) are
   not names, and each day has several starts (LN-666).
 - Declarative escape hatches, not built yet:
-  - variants, by module substitution at `.liner` boundaries;
+  - variants, by package substitution at `.liner` boundaries;
   - workspaces;
   - target files (memory map, partitions, timing model).
 
   Generated sources are produced by an explicit separate step and
   checked in.
 
-### 13.3 Modules and imports (R26, R43)
+### 13.3 Packages and imports (R26, R43)
 
 ```
 use lib geodesy.distance { great_circle__nautical_miles_q };
@@ -3966,14 +3966,14 @@ use local flight.control.pid { update };
   (the body) and `pid.liner` (the spec) from the project root, the
   folder holding the bakery (13.2; none found is L0841, a missing file
   L0842).
-- `use lib geodesy.distance` reads the module `distance` of the
+- `use lib geodesy.distance` reads the package `distance` of the
   dependency `geodesy`, which the root bakery pins by version and
   content hash (13.2): `distance.lane` and `distance.liner` in its folder
   (`dependencies/geodesy/`). The first word is the dependency's name in
-  the bakery, the rest the module's path in it; a name the bakery doesn't
+  the bakery, the rest the package's path in it; a name the bakery doesn't
   pin is L0842. Inside a dependency, `use local` reads from the
   dependency's own root, and `use lib` names the root bakery's
-  dependencies: a build is flat. A dependency's modules are named
+  dependencies: a build is flat. A dependency's packages are named
   `geodesy::distance` in messages and in the merged program. The word is
   package (LN-473); the keyword stays `use lib` for now.
 - A type or unit that a dependency's signature names is declared in
@@ -4007,10 +4007,10 @@ use local flight.control.pid { update };
   must be public, and is imported once (L0843).
 - No cycles (L0844 names the cycle, `a.b -> c.d -> a.b`). Unused imports
   are errors (L0845). An imported name may not clash with a name the
-  file declares or imports from another module, in any case (L0846).
+  file declares or imports from another package, in any case (L0846).
 - Proposed: criticality-aware imports, i.e. no lower-assurance code in
-  higher-criticality modules without a justification.
-- Each module has a `.liner` spec and a `.lane` body. The spec lists the
+  higher-criticality packages without a justification.
+- Each package has a `.liner` spec and a `.lane` body. The spec lists the
   public items: constants with their values (declared only there; the
   body uses them), the signatures of functions and procedures with
   their proof lines (`-- requires`, `-- ensures`, `-- derives`,
@@ -4027,21 +4027,21 @@ use local flight.control.pid { update };
   procedure with the same parameters (their dimensions' names too,
   R56) and contracts (L0848). Everything else in the body is private.
   Dependents compile and prove against the spec only: stage 0 checks
-  each module once, on its own, and an importer sees only the
+  each package once, on its own, and an importer sees only the
   signatures.
 - **Shared constants (LN-340).** A `.liner`'s constants are the
-  module's public constants: its body and its signatures use them, and
+  package's public constants: its body and its signatures use them, and
   an importer lists the ones it uses like any other item and uses them
   anywhere a constant goes, in sizes, ranges, and contracts too: `use
   local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`.
   A constant array keeps its dimensions' names. So a limit that two
-  modules or a module and its importers share is written once, in the
+  packages or a package and its importers share is written once, in the
   `.liner`. Compared: Ada's package specifications declare public
   constants the same way, and C shares them through a header's
   `#define` or `extern const`. A recipe still can't name a constant, so
   a record's sizes and ranges are still restated where code needs them
   (LN-370).
-- **Types across the boundary (LN-664, decided).** A module's `.liner`
+- **Types across the boundary (LN-664, decided).** A package's `.liner`
   may declare the records, choices, outcomes, named text types, and
   units its public items use, written as in a recipe (encodings stay
   in recipes). They are public: the body sees them as it sees its
@@ -4066,17 +4066,17 @@ use local flight.control.pid { update };
   a constant, a record's fields, an outcome's payloads, the units a
   unit is defined from), or else read the recipe that declares it, so
   both sides mean the same type (L0849, whose help gives the `use` line
-  to write, naming the module whose `.liner` declares it even when it
-  reaches the importer through another module). A listed type is used
+  to write, naming the package whose `.liner` declares it even when it
+  reaches the importer through another package). A listed type is used
   when a name in the file or an item it imports relies on it, else
   L0845.
   Types are named in values (`leg__nautical_miles_q`), so they can't
   be qualified by package as Ada's `Geodesy.Distance` is: a type name
   means one type in a file. A listed type that a recipe the importer
   reads declares too is L0846, whose help says to drop one declaration
-  if they mean the same or rename one if they don't. A module's
+  if they mean the same or rename one if they don't. A package's
   internal types may still come from its own recipes, which only it
-  reads; stage 0 merges every module into one program (below), so an
+  reads; stage 0 merges every package into one program (below), so an
   internal type, or a `.liner` type the program doesn't list, may not
   share a name with one of the program's (L0849).
   Compared: Ada declares a package's public types in its specification,
@@ -4084,14 +4084,14 @@ use local flight.control.pid { update };
   shares them through a header every user includes; Rust exports them
   with `pub` and the user imports them by path (`use geodesy::Fix;`),
   as Lane's `use` line lists them. Shared types in a package of their
-  own (LN-664's option c) still work: a module whose `.liner` holds
+  own (LN-664's option c) still work: a package whose `.liner` holds
   only types, and whose body is empty.
 - **Units** come from recipes, or from a `.liner` as above; an imported
   function keeps its units, which are in its names (R66).
-- **Running (stage 0).** The program and every module it imports are
-  merged into one program: modules first, a module before its importers;
-  items the program imports keep their names, and every other module item
-  is renamed `module:name` (`common.parsing:helper__count_i`), which no
+- **Running (stage 0).** The program and every package it imports are
+  merged into one program: packages first, a package before its importers;
+  items the program imports keep their names, and every other package item
+  is renamed `package:name` (`common.parsing:helper__count_i`), which no
   Lane name can spell. The VM and the native back end then run one
   ordinary program, and `lane build` links everything into
   one executable. Every span records its source file, so diagnostics at
@@ -4112,7 +4112,7 @@ use local flight.control.pid { update };
   - Incoming values are validated at the boundary.
   - Later: AUTOSAR ARXML generation.
 - **Lane calls C (deferred):** if adopted, it is opt-in per project,
-  limited to quarantined modules, declared with full Lane types and
+  limited to quarantined packages, declared with full Lane types and
   contracts marked as trusted assumptions, validated at runtime on
   return, given no pointers into Lane memory, isolated by MPU/partition
   where possible, and reported in the build's purity statement.
@@ -4151,7 +4151,7 @@ use local flight.control.pid { update };
 |------|------|
 | Build file / manifest | bakery |
 | Type and unit registry | `.recipe` files |
-| Module spec | `.liner` files |
+| Package spec | `.liner` files |
 | Documentation | Cookbook |
 | Toolchain (idea) | Muffin Man (`muffinman`) |
 | Formatter (idea) | Tin |
@@ -4308,10 +4308,10 @@ interpolation, lookup tables; unit- and frame-aware) and `plotting`
 - **Outcomes** (R38, section 8): checked in the checker (L0829-L0832),
   lowered to a record and a choice, and run on every engine and
   natively.
-- **Imports and modules** (R26, R43, section 13.3): `lane.bakery` marks
+- **Imports and packages** (R26, R43, section 13.3): `lane.bakery` marks
   the project root, recipes apply to their folder and below, `use local`
-  reads a module's `.liner` and `.lane`, `use lib` a dependency's, each
-  module is checked once on its own, and the program and its modules are
+  reads a package's `.liner` and `.lane`, `use lib` a dependency's, each
+  package is checked once on its own, and the program and its packages are
   merged into one program for the engines and the native back end
   (`project.rs`; L0840-L0849).
 - **The bakery** (R34, R48, section 13.2): read by Lane's lexer
@@ -4403,7 +4403,7 @@ What a command-line tool needs from its process, added for the coreutils
 (`projects/coreutils/`) in the smallest form that fits Lane's rules, on
 every engine and natively (Windows and Linux). Each piece is marked
 **decided** (the owner chose it) or **provisional** (a placeholder for
-the owner to redesign, ideally as the standard library modules of R72;
+the owner to redesign, ideally as the standard library packages of R72;
 the proposal in `proposals/text-formatting-and-programs.md`, section 5,
 covers them).
 

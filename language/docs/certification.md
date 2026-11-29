@@ -44,13 +44,12 @@ back end agree):
   else`"). The checker depends on it: `x is not null and ...` proves `x`
   present on the right (R82, section 8 of the notes), and so does every
   bounds-guarded index such as `(i < n) and (a[first + i] > 0)`.
-- **`xor` is not accepted on flags.** Section 5.8 of the notes says
-  `and`, `or`, `xor`, `not` act logically on flags, but stage 0 refuses
-  it: a check error (L0834, "`xor` needs bit patterns") where both sides
-  are known to be flags, and L1010 at run time otherwise. Decision D2
-  settles this.
+- **`xor` is not accepted on flags.** D2 decided that `xor` works on
+  flags, but stage 0 refuses it: a check error (L0834, "`xor` needs bit
+  patterns") where both sides are known to be flags, and L1010 at run
+  time otherwise.
 - **`==` and `!=` between flags are accepted**, including `a__flag ==
-  true`.
+  true`, though D2 decided they are errors.
 - **Functions have no side effects** (R37). Evaluating or skipping a
   condition can't change any variable, so early stopping is visible only
   through run-time checks (today) or proof obligations (later) in the
@@ -78,7 +77,7 @@ outcomes of a decision, 1.4), `end` lines, braces, comments, folded
 constants (data, listed separately), `use` lines, everything in `.liner`
 and `.recipe` files, `requires`/`ensures` (1.6), and ghost code.
 
-Module-level declarations are the statements of the initialization
+Package-level declarations are the statements of the initialization
 routine, which runs once before the entry procedure (notes 7.3).
 
 **Statement coverage**: every statement executed at least once. With R13
@@ -91,7 +90,7 @@ is an outcome of its decision.
 ### 1.3 Entry and exit points
 
 - **Entries**: each function and procedure (one entry each, no other
-  way in), the program's entry procedure, and the module initialization
+  way in), the program's entry procedure, and the package initialization
   routine.
 - **Exits**: each `return` statement, guarded or not. `leave` and
   `restart` move within the function and are not exits.
@@ -122,7 +121,7 @@ operator (`not` is allowed inside it):
   not survive the prover).
 
 The **Boolean operators** are `and`, `or`, `xor` on flags, and `==` and
-`!=` when both operands are flags (proposed, D2). On bit patterns
+`!=` when both operands are flags (as built; D2 decided to refuse the last two and accept `xor`, not yet built). On bit patterns
 `and`, `or`, `xor`, `not` are arithmetic, not Boolean operators.
 
 A **decision** is:
@@ -151,7 +150,7 @@ decision coverage, as a `switch` is in C practice:
 | `on` over a choice or outcome (R81, R38) | each branch; with D5, each member listed |
 | `on` over a nullable value | `null`, `not null` (a condition `x is null` in all but name) |
 | for-each (R76) | "take the next item" and "no items left" |
-| `compare` (R20, syntax open) | each of above / overlap / below; with D5, each one listed |
+| `compare` (R20) | each of above / overlap / below; with D5, each one listed |
 
 ### 1.5 Construct by construct
 
@@ -224,7 +223,7 @@ one operand changes the outcome, so `n` operands need `n + 1` tests.
 
 ### 1.8 Examples
 
-The examples compile and run on stage 0 (except `xor` on flags, D2).
+The examples compile and run on stage 0 (except `xor` on flags, decided in D2 and not yet built).
 "–" means not evaluated.
 
 **An arm with `and` and `or`:**
@@ -335,7 +334,7 @@ first true; first false and second false; first false and second true.
 A later `start context_x if gate__flag` is another decision with one
 condition. Each is counted where it is written (D6).
 
-**`xor` (proposed for flags, D2):**
+**`xor` (decided for flags, D2; not yet built):**
 `(left__flag xor right__flag)` needs three tests, for example (F, F),
 (T, F), (F, T).
 
@@ -386,7 +385,7 @@ The target design:
   a test with no requirement ID (6.4.4.1.d), which needs F04's ID
   annotation.
 - **Per configuration.** Coverage from a test variant (test doubles
-  substituted at the `.liner` boundary, R43) counts for the modules that
+  substituted at the `.liner` boundary, R43) counts for the packages that
   weren't replaced.
 
 ---
@@ -423,8 +422,8 @@ add, and what stays with the project.
 - **Data coupling is the parameter lists and results**: parameters by
   value and read-only (R37, L0606, L0624), functions write nothing
   outside themselves (L0614, L0622), no program-wide globals (R53).
-  Gap: stage 0 still accepts module-level variables (notes 7.3).
-- **Module boundaries are checked**: an importer sees only the `.liner`
+  Gap: stage 0 still accepts package-level variables (notes 7.3).
+- **Package boundaries are checked**: an importer sees only the `.liner`
   spec, and the body must match it (R43, L0848); types crossing the
   boundary must be the same type on both sides (L0849).
 - A coupling report (F13) can therefore be generated, not reconstructed
@@ -449,9 +448,8 @@ add, and what stays with the project.
 
 - Most of a code standard is grammar, each rule with a stable diagnostic
   code (section 3). Expression complexity is bounded by R14 (no
-  precedence, L0301, L0302) and R51 (changes only as statements, L0110,
-  L0111, L0114).
-- Nesting and size limits are R41 (proposed, not built). Coupling is
+  precedence, L0301, L0302) and R51 (retired: the shortcuts `++` and `+=` are gone, each a targeted error, L0110, L0111).
+- Nesting and size limits are R41 (decided; the lint is not built, LN-662). Coupling is
   bounded by explicit imports.
 - **Deviations**: rules enforced by the compiler have no deviation path
   by design. Limits a project adds on top (section 3.6) need a
@@ -473,11 +471,11 @@ add, and what stays with the project.
 | stack usage | recursion only bounded (R5): exact stack per function from the call graph, a recursive cycle at its stated depth (native README, Stack); margin above that is asserted (256 KiB for Windows), to be derived (F08) |
 | memory usage | all memory static (R5, notes 9); every size a constant (L0615) |
 | fixed-point overflow and resolution | `_q` designed (R70), not built; overflow ruled out by proof (notes 5.3, 12.1); stage 0 checks at run time (L1009) |
-| floating point | allowed but discouraged (R59); rules open (open question 9) |
+| floating point | allowed but discouraged (R59); float rules open, open question 9 in the design notes |
 | resource contention | tasks share data only through channels or protected objects (R53; notes 11.1, proposed) |
 | worst-case execution time | fixed templates and the fixed rules of notes 13.1a, no other optimisation (notes 13.1); every loop bounded (R7, R76, R77); sorted collection inserts are O(n) and data-dependent (notes 10.5) |
 | exception handling | no exceptions; failures are outcomes handled with `on` (R38, L0829-L0832) |
-| uninitialized variables | a starting value is mandatory (notes 4.7), arrays fully initialized (R42), declarations first (R97, L0627); module-level values initialized in order (L0626) |
+| uninitialized variables | a starting value is mandatory (notes 4.7), arrays fully initialized (R42), declarations first (R97, L0627); package-level values initialized in order (L0626) |
 | cache management | DMA buffers do it inside the built-in (R62, proposed) |
 | unused variables | unused imports are errors (L0845), discarded results too (L0612); **no unused-variable diagnostic yet** (F06) |
 | data corruption between tasks | R53; atomicity of wide shared data open (notes 5.2) |
@@ -543,10 +541,10 @@ plus these limits".
 
   | Concern | Rules and codes |
   |---|---|
-  | expression complexity | R14 (L0301, L0302); R51 (L0110, L0111, L0114); R19 (L0104, L0105); R64 (L0116) |
+  | expression complexity | R14 (L0301, L0302); R51 (L0110, L0111); R19 (L0104, L0105); R64 (L0116) |
   | changes visible | R37 (L0606, L0624, L0621); R85, R92 (L0809, L0822) |
   | side effects | functions can't call procedures or write outside themselves (L0614, L0622) |
-  | coupling | R26 (L0840-L0847); R43 (L0848, L0849); R53 (not yet enforced for module-level variables) |
+  | coupling | R26 (L0840-L0847); R43 (L0848, L0849); R53 (not yet enforced for package-level variables) |
   | control structure | R5 (L0619); R7, R8 (L0501-L0504); R47 (L0209); R49 (L0211); unreachable code (L0508) |
   | exhaustive handling | R81 (L0811, L0812); R38 (L0829-L0832); R82, R91, R94 (L0813-L0817, L0825) |
   | indexing | R58 (L0215); R99 (L0826, L0827); R102 (L0828); R75 (L0411, L0413) |
@@ -558,7 +556,7 @@ plus these limits".
   check (F06).
 - **Project adds:** until R41 exists, its own limits and a review
   checklist for them; a maximum number of conditions per decision (an
-  MC/DC cost control); limits on imports per module.
+  MC/DC cost control); limits on imports per package.
 
 ### 3.5 Tools (11.8.e)
 
@@ -574,14 +572,15 @@ plus these limits".
 
 ### 3.6 Gaps found while writing this outline
 
-- `xor` on flags is refused (L0834, or L1010 at run time) though the
-  notes allow it (D2) (LN-144).
+- `xor` on flags is refused (L0834, or L1010 at run time) though D2
+  decided it works (LN-144); `==` and `!=` between flags are accepted
+  though D2 decided they are errors.
 - Type errors decided from types alone (L1010, L1017) are check errors
   where the checker is sure of the types (L0834), and native build
   errors otherwise; the native back end compiles no stop for them
   (4.6). The checker is sure only where names carry their type; a full
   type check of single values is still to come (LN-121).
-- No unused-variable diagnostic; module-level variables still accepted
+- No unused-variable diagnostic; package-level variables still accepted
   (R53) (LN-094).
 
 ---
@@ -631,7 +630,7 @@ its function that calls `fail` or `fail_bounds`:
 - zeroing a record before its fields are written (canonical bytes);
 - byte copies for declarations, assignments, results, arguments;
 - a temporary and a second copy when the destination is also an
-  argument (`grid := step(grid);`, notes 7.2) or module-level;
+  argument (`grid := step(grid);`, notes 7.2) or package-level;
 - a for-each's snapshot of an array or collection its body may change;
 - padding text with spaces when it is fitted (R21, R95);
 - the presence byte of a nullable value; zeroing a value set to null.
@@ -650,7 +649,7 @@ output (`out`, `out_byte`, `out_i64`, `out_hex`, `out_text`, `flush`,
 `write`, number formatting); `text_size`; the text helpers
 (`text_starts`, `text_find`, `text_find_last`, `parse_integer`);
 `read_file`; `fail` and `fail_bounds`; the process entry point (console
-handles, module initialization, the entry procedure, flush, exit).
+handles, package initialization, the entry procedure, flush, exit).
 
 **Frame and control glue:** function prologue and epilogue; a restart
 counter, zeroed on entry and incremented on `restart`, for a for-each
@@ -659,7 +658,7 @@ other; the jumps that make contexts and `on`; the compare chain of
 `on`, which doesn't test the last branch.
 
 **Data and image:** literals, failure records and member-name tables
-in `.rdata`; module-level values in `.bss`; the import table
+in `.rdata`; package-level values in `.bss`; the import table
 (kernel32); the stack reserve, set to the entry procedure's computed
 need plus 256 KiB.
 
@@ -676,7 +675,7 @@ names the class, and an instruction with none is a build error.
 | **M** data movement | copies, zeroing, padding, snapshots, temporaries | the statement that causes it; template ID | template tests; copy sizes listed |
 | **G** generated routine | comparison and search per key type; collection operations | catalogue ID and its type parameter; the declaration that needed it | catalogue entry with requirements, tests and object-level MC/DC, per type shape |
 | **R** runtime routine | `runtime.rs` | catalogue ID and version hash | catalogue entry with requirements, tests and object-level MC/DC |
-| **F** frame and glue | prologue, epilogue, context counters and jumps, `on` dispatch, entry point, module initialization | the function, context or `on` line; template ID | template tests |
+| **F** frame and glue | prologue, epilogue, context counters and jumps, `on` dispatch, entry point, package initialization | the function, context or `on` line; template ID | template tests |
 | **D** data | literals, records, tables, `.bss`, imports, headers | the declaration or catalogue entry | the memory map review (6.3.5) |
 
 The point of the classes: a template or routine is verified **once**,
@@ -748,7 +747,7 @@ the code section read from the executable's headers.
 Each line is an address, the bytes, the instruction (branch and call
 targets as addresses, with the routine or failure path they reach), the
 class of 4.2, and the catalogue entry; source lines are printed as they
-are written, from the file they are in (modules included, D4 (a)). The
+are written, from the file they are in (packages included, D4). The
 code is grouped by function and routine group (runtime, generated
 routines, entry point). After the code come the catalogue entries used,
 each with what it does, and a summary: instructions and bytes per class
@@ -829,7 +828,7 @@ scans the listing of a sample program for each, so they don't come back:
   64 bits) is still a compiled stop (catalogue STOP), as `lane run`
   stops there; making those check errors is open (LN-122);
 - the restart counter of a context that never uses `.restarts()`
-  (D7 (b)); a for-each keeps its counter, which is its position;
+  (D7); a for-each keeps its counter, which is its position;
 - the second call made for `last` of a call's result: a function's
   array result has a size known when compiling, so `last` is a constant.
 
@@ -845,11 +844,10 @@ verified once per release.
 
 ### 4.7 What stage 0 builds, and what remains
 
-Built (2026-11-20), following the recommendations of D3 (a) for what
-the compiler already knows (no check that can't fail; the prover is not
-built, so the other checks stay, D3's interim), D4 (a) (sources as
-written), and D7 (b) (counters only where `.restarts()` is read; the
-bound for never-ending contexts, open question 20, is not):
+Built, following D3 for what the compiler already knows (no check that
+can't fail; the other checks stay until proved), D4 (sources as
+written), and D7 (counters only where `.restarts()` is read, and a bound
+written `-- decreases` for never-ending contexts, LN-012):
 
 - `lane build ... --listing <file> [--listing-format json]` (4.3), on
   both targets, matching the executable byte for byte (tested), with
@@ -864,7 +862,7 @@ bound for never-ending contexts, open question 20, is not):
   ROUTINE-COMPARE, ROUTINE-SEARCH; RUNTIME, RUNTIME-IO, ENTRY);
 - the removals of 4.6, and L0834 in the checker;
 - `lane build --proven` and `lane check --proven --start <p>`
-  (R115, D3 (a)): a build refuses while any class C entry remains (every
+  (R115, D3): a build refuses while any class C entry remains (every
   CHK-* failure path and STOP-* statement), and lists each with its
   file, line, kind, and why it couldn't be proven (L0853), for a person
   or as JSON. A proven build that passes writes the development
@@ -873,7 +871,7 @@ bound for never-ending contexts, open question 20, is not):
 Still needed for full object-code verification (6.4.4.2.b):
 
 1. **The listing checker** (4.4) (LN-153) as a separate, qualified tool
-   (D9 (b)): today the listing is written by the compiler, from the
+   (D9): today the listing is written by the compiler, from the
    compiler's own tags; only the decoding is independent. The checker
    must confirm every instruction against its template's pattern and
    every routine against its catalogued bytes.
@@ -972,116 +970,83 @@ Points that shape the plan:
 
 ---
 
-## 6. Open decisions for the owner
+## 6. Decisions the owner has made
+
+Each question this outline raised is decided. The register entry has the
+owner's words; this section says what was chosen and why it matters for
+certification.
 
 **D1. Do `and` and `or` stop early?** (LN-143)
-- (a) Yes, as today in every engine: Lane's MC/DC is masking with early
-  stopping (1.7).
-- (b) No, both sides always evaluated: unique-cause MC/DC possible, but
-  `(i < n) and (a[first + i] > 0)` and the null proofs through `and` (R82)
-  stop working.
-- (c) Both, with separate words: two ways to do one thing.
-
-**Decided (a)** by the owner (R106): early stopping is kept for speed, and
-so safety and null tests can guard the comparison that follows. Pure
-functions (R37) make the early stop invisible except for which
-obligations apply.
+Yes (R106): Lane's MC/DC is masking with early stopping (1.7). Early
+stopping is kept for speed, and so safety and null tests can guard the
+comparison that follows, as in `(i < n) and (a[first + i] > 0)` and the
+null proofs through `and` (R82). Pure functions (R37) make the early
+stop invisible except for which obligations apply.
 
 **D2. `xor`, `==` and `!=` on flags.** (LN-144)
-- (a) `xor` works on flags as the notes say (both sides evaluated);
-  `==`/`!=` between flags count as Boolean operators for coverage; a
-  comparison with `true` or `false` is an error (write the flag, or
-  `not`).
-- (b) `xor` on flags; `==`/`!=` on flags forbidden.
-- (c) As now: `xor` on flags fails at run time; `==` on flags is an
-  invisible operator to coverage.
-
-Recommendation: **(a)**. It matches the notes, keeps every Boolean
-operator visible to Taster, and removes a run-time type error.
+Decided 2026-11-25: `xor` works on flags, both sides evaluated. `==`
+and `!=` between flags, and a comparison with `true` or `false`, are
+errors: write the flag, `not`, or `xor` (`not (a xor b)` for equal).
+Every Boolean operator stays visible to Taster, and a run-time type
+error goes away. Not yet built (1.1 and 3.6 list what the compiler does
+today).
 
 **D3. Must every compiler-inserted check be removable by proof (R100)?** (LN-145)
-- (a) Yes: a certified build emits no run-time checks. Each check is a
-  proof obligation; one the prover can't discharge is a compile error.
-  The VM keeps its checks as a development cross-check.
-- (b) Checks stay in flight code, each routed to a safe-state handler,
-  verified as Level A inserted code with branches no test can take.
-- (c) Proven checks are dropped, unproven ones kept: the generated code
-  then depends on the prover's result (open question 15).
+Yes (R115): a certified build emits no run-time checks. Each check is a
+proof obligation, and one the prover can't discharge is a compile error.
+Development builds keep the checks not yet proven, as a cross-check.
+Built: `lane build --proven` refuses to build while one remains and
+lists each (4.7). This removes class C from every certified build and
+keeps the prover a gate. Outside-world failures handled through
+outcomes don't count against it (LN-223).
 
-Recommendation: **(a)**. It follows from R100 and notes 12.1 level 0,
-removes class C from every certified build, and keeps the prover a gate.
-Needed for it: the prover (F12); `add` on a full collection either
-provably impossible or an outcome; validation of outside values at
-their entry (open question 18, LN-223).
-
-Decided (owner, 2026-11-20, R115): (a), with development builds keeping
-the checks not yet proven. Stage 0 builds `--proven`, which refuses
-to build while one remains and lists each (4.7).
-
-**D4. What is the source for traceability once modules are merged?** (LN-146)
-- (a) The files as written (`.lane`, `.liner`, `.recipe`), through the
-  spans stage 0 already records; the merged program is internal.
-- (b) Write the merged program out as a source artifact and trace to
-  that.
-
-Recommendation: **(a)**. Reviewers and requirements refer to the files;
-(b) would add an unreviewed generated file to the chain. Recipe lines
-are traced as the source of conversion factors, layouts and generated
-routines.
+**D4. The source for traceability once packages are merged.** (LN-146)
+Requirements trace to both the files as written (`.lane`, `.liner`,
+`.recipe`), through the spans stage 0 records, and the merged program.
+Recipe lines are traced as the source of conversion factors, layouts and
+generated routines.
 
 **D5. Coverage of shared `on` branches, `compare` outcomes and
 choice-indexed tables at Level A.** (LN-147)
-- (a) The minimum: each branch once; tables need only statement
-  coverage.
-- (b) Each member once: in a shared branch, in a `compare` outcome list,
-  and among a choice-indexed table's elements.
-
-Recommendation: **(b)**, in the Lane code standard for Level A and as
-Taster's report. Otherwise moving logic from an operator expression
-into a shared branch or a table lowers what testing must show.
+Every member listed on a shared branch, or in a `compare` outcome list,
+must be exercised. A project may opt into per-entry coverage of a
+choice-indexed table in the bakery. Otherwise moving logic from an
+operator expression into a shared branch or a table would lower what
+testing must show.
 
 **D6. A flag computed with operators and used later.** (LN-148)
-- (a) Counted where it is written (DO-178C's definition of decision),
-  and again, as one condition, where it steers control flow.
-- (b) Traced through the flag to the branch that uses it.
-
-Recommendation: **(a)**, with Taster showing a flag's later uses beside
-its decision so a reviewer sees the whole logic.
+A stored condition counts where it is computed and again, as one
+condition, where it steers control flow. Taster shows a flag's later
+uses beside its decision so a reviewer sees the whole logic.
 
 **D7. Restart counters.** (LN-149)
-- (a) Keep a counter in every context (today).
-- (b) Emit one only where `.restarts()` is used; in a never-ending
-  context, `.restarts()` needs a declared bound (R77, open question 20).
-
-Recommendation: **(b)**. It removes inserted code with no source
-statement and the counter overflow in never-ending contexts. Stage 0
-native code follows it for the counters (4.6); the declared bound is
-not built.
+Emit one only where `.restarts()` is read. Stage 0 native code follows
+it for the counters (4.6). A never-ending context's `.restarts()` needs a
+bound, written `-- decreases` (LN-012), which is built. This removes
+inserted code with no source statement and the counter overflow.
 
 **D8. Contracts in certified builds.** (LN-150)
-- (a) Proof obligations only: no code.
-- (b) Also checked at run time, as in stage 0.
-
-Recommendation: **(a)**, for the reasons of D3; stage 0 keeps checking
-them at run time.
+Proof obligations only: a proven build has no code for proof lines and
+refuses each one not proved (L0909, L0917). Stage 0 keeps checking them
+at run time in development builds.
 
 **D9. Packaging the qualified tools.** (LN-151)
-- (a) Everything in the one `lane` binary, with a protection argument.
-- (b) The qualified functions (listing check, checker rules, Taster,
-  trace, harness) as a second small executable in the same download.
-
-Recommendation: **(b)**: protection becomes a build fact, and the
-qualified code base stays small. It keeps "one download" (notes 13.8).
+The qualified functions (listing check, checker rules, Taster, trace,
+harness) ship as a second small executable in the same download, which
+also lets a project substitute other qualified tools. Protection becomes
+a build fact, and the qualified code base stays small. It keeps "one
+download" (notes 13.8).
 
 ---
 
 ## 7. Taster in stage 0 (`lane taste`)
 
 Status: **built** (2026-11-20), on the VM, measuring the shared Lane IR
-(LN-322). It follows the
-recommendations of D1 (masking MC/DC with early stopping), D2 (a) for
-`==` and `!=` between flags (`xor` on flags is still refused, L0834),
-D4 (a), D5 (b) for `on`, and D6 (a). D3, D7, D8 and D9 don't change what
+(LN-322). It follows
+D1 (masking MC/DC with early stopping), D4, D5 for `on`, and D6. It
+counts `==` and `!=` between flags as Boolean operators, as the
+compiler accepts them today (D2 decided to refuse them and to accept
+`xor` on flags, not yet built, L0834). D3, D7, D8 and D9 don't change what
 it measures: contracts and run-time checks are inserted code here (1.6),
 and Taster is part of the one `lane` binary for now.
 
@@ -1142,7 +1107,7 @@ that link; measuring the executable itself (1.9) remains the target.
 
 | Item | As built | Section 1 |
 |---|---|---|
-| statement | every statement of 1.2, each `start` line, and module-level declarations (the initialization routine). A constant whose value is written only as literals (numbers, text, flags, choice members, `null`, lists and fills of them) is data, not a statement | 1.2 |
+| statement | every statement of 1.2, each `start` line, and package-level declarations (the initialization routine). A constant whose value is written only as literals (numbers, text, flags, choice members, `null`, lists and fills of them) is data, not a statement | 1.2 |
 | entry | every function and procedure, counted when called | 1.3 |
 | exit | every `return`: used when it runs, or for a guarded one, when its guard is true | 1.3 |
 | decision | rule 1: each arm and `else if` arm, and the `if` of `leave`, `restart` and `return`, even with one condition; rule 2: every flag expression with `and`, `or`, `xor`, or `==`/`!=` between flags (D2), wherever written, except in `requires`/`ensures` (1.6) | 1.4 |
@@ -1220,10 +1185,10 @@ check that ran last when the run stopped with that check's error code.
 
 ### 7.6 Traceability and the `.taste` file
 
-Every item carries the span of the file as written (D4 (a)): the
-program's `.lane`, each module's `.lane`, and a `.liner` for the
-constants its spec declares. A module's private names are shown as
-`module:name`, the name with its module.
+Every item carries the span of the file as written (D4): the
+program's `.lane`, each package's `.lane`, and a `.liner` for the
+constants its spec declares. A package's private names are shown as
+`package:name`, the name with its package.
 
 A `.taste` file is plain text, one item per line (`taster/store.rs`
 documents the format): the program's path, a hash of each source file's

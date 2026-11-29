@@ -538,7 +538,7 @@ program brake_unit {
   gets one. A channel has a capacity, as a queue does (design notes
   10.5).
 - `step` names a procedure; `initial` its starting state, a constant
-  from the program's modules. The compiler checks that the constant has
+  from the program's packages. The compiler checks that the constant has
   the step's state type, and that it meets the step's `-- requires`
   (section 5.2).
 - A task's release is `every` (periodic) or `on` a channel (event). An
@@ -1002,7 +1002,7 @@ against it when compiling, which is the review item of DO-178C 6.3.4.b.
 
 | Property | Why it holds | Checked |
 |---|---|---|
-| No data races | No globals (R53: a program with tasks refuses module-level variables). Parameters are read-only copies (R37). Connections are used only by four built-ins with defined copying. One writer per shared value. | When compiling: the wiring check |
+| No data races | No globals (R53: a program with tasks refuses package-level variables). Parameters are read-only copies (R37). Connections are used only by four built-ins with defined copying. One writer per shared value. | When compiling: the wiring check |
 | No deadlock | No operation waits. A lock is held only for one copy inside the runtime, and never two at once. | By construction: there is nothing to check |
 | Bounded blocking | The only lock is a send on a channel with several senders; it lasts one item's copy. | Computed per task; part of the response time |
 | Bounded priority inversion | Ceilings are computed from the wiring. | Computed |
@@ -1076,7 +1076,7 @@ the Oven tables, with no change to the steps (option (c) of LN-511).
 
 - **R53** changes wording: "state that persists is a task's state,
   passed to its step and returned; tasks and interrupts share data only
-  through shared values and channels". Module-level variables become an
+  through shared values and channels". Package-level variables become an
   error in a program with tasks.
 - **R45**: an embedded program has no start procedure. Its entry points
   are the steps the bakery names.

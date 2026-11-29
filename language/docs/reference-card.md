@@ -9,7 +9,7 @@ code with the same output for every checked program. `lane explain L0301` explai
 
 `lane.bakery` marks the project root, where `use local` paths start. A `.recipe` declares
 units, records, choices, outcomes, encodings, and text types for its folder and all below
-it. A `.liner` is a module's public part: constants, signatures, and the types and units
+it. A `.liner` is a package's public part: constants, signatures, and the types and units
 they use, which importers list (LN-664). A `.lane` file holds
 `use` lines, then constants, variables, functions, and procedures.
 

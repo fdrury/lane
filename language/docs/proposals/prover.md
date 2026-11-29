@@ -341,7 +341,7 @@ Lane's own code:
   rationals, with branch-and-bound and cutting planes for integers;
   or the Omega test (Pugh), which decides Presburger arithmetic without
   quantifiers directly. Both need numbers wider than 64 bits, so a
-  small arbitrary-precision integer module comes with it;
+  small arbitrary-precision integer package comes with it;
 - **uninterpreted functions** by congruence closure: a call to a pure
   function (`sorted__flag(xs)`), whose body the procedure doesn't see,
   is equal for equal arguments. Pure functions (R37) make this sound;
@@ -650,10 +650,10 @@ A long proof line continues on the next line, which also starts with
 
 - **Derived everywhere.** The flow is computed for every function and
   procedure, written or not, and printed by the coupling report (F13).
-- **Required** only on a module's public functions and procedures, in
-  a proven build (LN-544). Inside a module the derived flow is enough.
+- **Required** only on a package's public functions and procedures, in
+  a proven build (LN-544). Inside a package the derived flow is enough.
 - **No `global`** (LN-545): parameters are the only inputs (R37, R53).
-  Stage 0 still accepts module-level variables (design notes 7.3);
+  Stage 0 still accepts package-level variables (design notes 7.3);
   they go, rather than a `-- global` line coming in.
 - **The outside world.** For now, a procedure's reads and writes of the
   outside world (files, output) are reported, not written in
@@ -669,7 +669,7 @@ Decided: `-- derives x from (a, b);` (LN-543, LN-544). Built in phase 1:
 `flow.rs` derives every routine's flow, `lane flow` prints it, a
 written line must list every input the flow finds (L0914), an input
 listed but unused is a warning (L0915), and a proven build needs the
-line on every public routine of a module (L0916).
+line on every public routine of a package (L0916).
 
 ### 4.7 Predicates: `-- invariant` on a declaration
 
@@ -1083,7 +1083,7 @@ tokens.
   (LN-065); built (design notes 6.1b).
 - **R27**: unchanged: `derives ... from` takes a new word, `from`, so
   `on` keeps its one meaning (LN-543).
-- **R53**: module-level variables go, so `global` is never needed
+- **R53**: package-level variables go, so `global` is never needed
   (LN-545).
 - **R93**: new reserved words (4.11).
 - **R110**: stays. The relational domains join the fixed rules; the
@@ -1130,15 +1130,15 @@ owner decided; the options are kept as the record of what was weighed.
 | LN-541 | Certificates and the checker | (a) a certificate per obligation, re-checked by a separate checker that rebuilds the conditions from the IR; (b) the checker takes the prover's conditions and checks only the arithmetic; (c) no checker; qualify the prover | (c), with a checker as an interim aid |
 | LN-542 | What the prover may change | (a) relational domains join the fixed rules, the decision procedure only gates, a proven build has no checks; (b) only today's intervals are fixed rules; (c) a development build drops whatever the prover proves | (a) |
 | LN-543 | The form of the flow contract | (a) `-- depends x on (a, b);`; (b) `-- depends x from (a, b);`; (c) `-- derives x from (a, b);` | (c), `(void)` for no inputs |
-| LN-544 | Where `derives` is required | (a) nowhere, always derived and reported; (b) on a module's public functions and procedures, in proven builds; (c) everywhere, in proven builds | (b) |
-| LN-545 | `global` | (a) none: module-level variables go; (b) a `-- global` line for them | (a) |
+| LN-544 | Where `derives` is required | (a) nowhere, always derived and reported; (b) on a package's public functions and procedures, in proven builds; (c) everywhere, in proven builds | (b) |
+| LN-545 | `global` | (a) none: package-level variables go; (b) a `-- global` line for them | (a) |
 | LN-546 | Where predicates go, and their word | (a) on declarations only; (b) on declarations and on records; (c) (b) and on units; word `invariant` for values and loops, or `always` for values | (b), with `invariant` |
 | LN-547 | The form of checked narrowing | (a) `on narrow(x into y)`, the target is `y`'s declaration; (b) `on narrow(x, 0 .. 120)`, the value in the branch's payload; (c) a stored outcome, then `on` | (a) |
 | LN-548 | Which loops need `-- decreases` | (a) every loop; (b) only loops not bounded by construction | (b) |
 | LN-549 | Loop invariants | (a) inferred, and written only where the prover asks; (b) always written; (c) never written | (a) |
 | LN-550 | The recursion line (LN-065) | (a) `-- recursion <= N;` with `-- decreases`; (b) `-- recursion at most N;`; (c) no line, the measure alone | (a) |
 | LN-551 | Quantifiers in proof lines | (a) `for all k in a .. b:` in proof lines only, decidable fragment; (b) none | (a), in phase 4 |
-| LN-552 | What a proven build proves | (a) every check and every written proof line; writing a contract is the opt-in; (b) levels per module in the bakery | (a) |
+| LN-552 | What a proven build proves | (a) every check and every written proof line; writing a contract is the opt-in; (b) levels per package in the bakery | (a) |
 | LN-553 | Order of work | (a) phases 1 to 4 as in section 6; (b) contracts first, relations later; (c) relations first, certificates later | no preference; all phases approved |
 
 ### LN-540. Which engine?
@@ -1205,18 +1205,18 @@ An empty list is `(void)`, and a record result may be split by field.
 Decided: (b). Built: L0916.
 
 (a) Nowhere: always derived and reported.
-(b) **On a module's public functions and procedures, in proven
+(b) **On a package's public functions and procedures, in proven
 builds**; a warning in development builds.
 (c) On every function and procedure, in proven builds.
 
-Recommended: (b). The public signature is what other modules and
-reviewers rely on. Inside a module, the derived flow is printed anyway.
+Recommended: (b). The public signature is what other packages and
+reviewers rely on. Inside a package, the derived flow is printed anyway.
 
 ### LN-545. Is a `global` contract needed?
 
-(a) **No**: module-level variables go (R53 already says so), so a call
+(a) **No**: package-level variables go (R53 already says so), so a call
 can read and change only its parameters and result.
-(b) A `-- global` line naming the module-level variables a function
+(b) A `-- global` line naming the package-level variables a function
 reads or changes.
 
 Recommended: (a). Nothing would be left for `global` to name.
@@ -1293,7 +1293,7 @@ an array; a set covers the case without duplicates (R88).
 
 (a) **Every run-time check, and every proof line written**. Writing a
 contract is the opt-in; a written one must be proved.
-(b) Levels per module set in the bakery, as SPARK's stone to platinum.
+(b) Levels per package set in the bakery, as SPARK's stone to platinum.
 
 Recommended: (a). One rule, nothing to configure, and no written
 contract left unproven.

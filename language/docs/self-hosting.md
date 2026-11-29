@@ -64,7 +64,7 @@ Line counts are of stage 0's files today and include their tests where a
 file has them (about 30,000 of the 113,700 lines are tests and test
 tools).
 
-| Job | Stage 0 files (lines) | Stage 1 module | First version |
+| Job | Stage 0 files (lines) | Stage 1 package | First version |
 |-----|-----------------------|----------------|---------------|
 | Lex | `lexer.rs` 1,405 | `lexer` (built: about 670 lines) | done; diagnostics next |
 | Parse | `parser.rs` 3,958, `ast.rs` 1,435, `literals.rs` 310, `limits.rs` 122 | `syntax`, `parser` | the subset's grammar |
@@ -113,7 +113,7 @@ Lane takes the same two ideas:
   - records (nested), choices, the built-in outcomes (`Open_Result`,
     `Read_Result`), nullable whole numbers (`_ni`);
   - contexts, `for` over arrays, `on`, guards, `-- decreases` lines;
-  - functions, procedures, `.liner` modules, one recipe;
+  - functions, procedures, `.liner` packages, one recipe;
   - `write_output`, `write_error` with holes, `open_file`,
     `read_chunk`, `create_file`, `write_file`, `close_file`,
     `argument`.

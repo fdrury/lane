@@ -547,7 +547,7 @@ Three lessons:
   **words**, which a reviewer reads without a table.
 - **Global settings** (C's `setlocale`, .NET's current culture, Ada's
   `Default_Width` variables) change output far from where it is written.
-  A library that sets the locale makes another module print `3,14`
+  A library that sets the locale makes another package print `3,14`
   instead of `3.14`.
 
 ### 2.2 Holes
@@ -1714,7 +1714,7 @@ procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
 }
 ```
 
-(`TAB__BITS8` and `NEWLINE__BITS8` are module constants, as in `head`.)
+(`TAB__BITS8` and `NEWLINE__BITS8` are package constants, as in `head`.)
 `parsed__cut_list`, `write_failure`, `cut_bytes`, and `cut_fields` keep
 their bodies; their `name__bits8[]` parameters take a `file_name`, which
 passes its used part. `run` becomes `run_status__count_i`, which takes
@@ -1730,7 +1730,7 @@ the program then returns its status.
 `main` is 240 lines (lines 575 to 815): the option loop, short and long
 names, prefixes, `=VALUE`, values in the next word, each GNU message,
 and `set_exit_status` before each `return`. Proposed: about 80 lines in
-the start and 75 in the recipe. The `common.options` module (130 lines,
+the start and 75 in the recipe. The `common.options` package (130 lines,
 used by `cut` and `tail`) goes once `tail` moves to a command too. An
 excerpt of what goes away:
 
@@ -1831,7 +1831,7 @@ Go with `fmt.Print` and `os.Stderr.Write`.
   As today, a closed pipe ends the program (`SIGPIPE` on Linux, L1022 in
   `lane run`). Writing to a file gives an outcome (5.2), because a
   program can report a full disk.
-- Under R72 these come from a standard-library module that a program
+- Under R72 these come from a standard-library package that a program
   imports, so an embedded program without a console has none.
 
 ### 5.2 Files and outcomes

@@ -41,8 +41,8 @@ or **MANY**.
 | `gives` | An outcome member's payload: `WIRE__X gives (...)`. |
 | `encoding` | Declares a choice's outside values, or a record's bit layout, at a boundary. |
 | `unused` | Bits of a bit layout that are no field's: written 0, ignored when read (LN-278; the word is K1). |
-| `use` | Imports items from another module. |
-| `local` | Names a module of this project in `use`. |
+| `use` | Imports items from another package. |
+| `local` | Names a package of this project in `use`. |
 | `lib` | Names a pinned library in `use` (not implemented yet). |
 | `range` | A whole number's range: `range 0 to 9`, `range ?`. |
 | `order` | A set's sort order. |
@@ -156,7 +156,7 @@ this review.
 ### Bakery redesign (LN-473, proposal section 5)
 
 - `package` (decided: one word for a `.liner` spec plus a `.lane` body;
-  "library" and "module" are dropped). Needs the `use` word: K12.
+  "library" and "package" are dropped). Needs the `use` word: K12.
 - Block kinds the redesign proposes: `project`, `dependency`, `format`,
   `target`, `program`, `lints`, `limits`, `profile`. Bakery only, with
   `start` allowed as a key.
@@ -519,7 +519,7 @@ Options:
 
 - (a) reserved names, not keywords. A function may not use them.
   `grid__count_i.sum()`
-- (b) ordinary names that a module may shadow.
+- (b) ordinary names that a package may shadow.
 - (c) real keywords.
 
 Others: Rust and Python have these as methods (`.sum()`, `sum(...)`,

@@ -290,7 +290,7 @@ value_name = description "__" unit_part .
 
 (* A name with no unit: a procedure that gives nothing, a context
    (`context_` and at least one more word, R39, L0401, L0402), a type, a
-   unit, a dimension (R56, L0634), a module. *)
+   unit, a dimension (R56, L0634), a package. *)
 plain_name = letter { letter | digit } { "_" name_word } .
 
 (* The words before `__`, starting with a letter. *)
@@ -325,16 +325,16 @@ Program = { UseLine } { Item } .
 (* An import: `use local common.parsing { line_length__count_i };`, or
    from a dependency, `use lib geodesy.distance {
    great_circle__nautical_miles_q, nautical_miles };`. Every imported
-   item, a function, constant, type, or unit from the module's `.liner`,
+   item, a function, constant, type, or unit from the package's `.liner`,
    is listed, with no wildcard and no trailing comma (R26, L0840).
-   Checked: a `lib` module's dependency is pinned in the bakery (L0842);
+   Checked: a `lib` package's dependency is pinned in the bakery (L0842);
    every item is public, used, and doesn't clash, a type with one the
    file's recipes declare too (L0843, L0845, L0846); every type or unit
    an imported item names is listed or read from a recipe (L0849); no
    cycles (L0844). *)
 UseLine = "use" ( "local" | "lib" ) ModulePath "{" name { "," name } "}" ";" .
 
-(* A module's path from the project root, `common.parsing` for
+(* A package's path from the project root, `common.parsing` for
    `common/parsing.lane` (R26). *)
 ModulePath = name { "." name } .
 
@@ -858,7 +858,7 @@ UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression
    as a factor `2 - metres` (LN-390). *)
 Factor = Operand [ "/" Operand ] .
 
-(* A module's spec (R43): its public constants, with their values, the
+(* A package's spec (R43): its public constants, with their values, the
    signatures of its public functions and procedures, and the records,
    choices, outcomes, text types, and units they use, which importers
    list in their `use` lines (LN-664). Encodings go in recipes and

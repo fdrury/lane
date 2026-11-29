@@ -347,7 +347,7 @@ and the other has `x`.
 ### 6.1 Renaming a dimension: `x is row`
 
 Two arrays often have the same structure but different dimension names:
-a `[row:, col:]` array from one module and a `[x:, y:]` array from
+a `[row:, col:]` array from one package and a `[x:, y:]` array from
 another. Rather than a loop, a view may rename the dimensions it keeps:
 
 ```

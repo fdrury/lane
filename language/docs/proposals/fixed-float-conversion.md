@@ -86,8 +86,8 @@ is refused there with the same error as any float, naming the target. It
 is not an exception to the ban: it is a float. On that target the program
 is fixed point only, which is the point of fixed point. The conversions
 belong in host code: the test harness that runs the float model and the
-fixed-point version side by side, and logging. A module meant for both
-targets keeps its conversions in a host-only part (a separate module the
+fixed-point version side by side, and logging. A package meant for both
+targets keeps its conversions in a host-only part (a separate package the
 FPGA program does not import).
 
 ---
