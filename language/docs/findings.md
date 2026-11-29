@@ -3902,7 +3902,7 @@ not say so.
 Card: section 3 should say a byte is written in hex as a constant's value (`constant DASH__BYTE := 0x2D;`) or a constant array's item, never in decimal.
 
 #### LN-960: What a float hole with no format shows
-- Status: decision needed (stage 0 builds (a), the exact value); 2026-11-28: the owner leans against (b) and asked for a plainer explanation
+- Status: decided 2026-11-28, option (c): a float in a hole must name a format, as `_q` does (L0860); stage 0 still builds (a); to build
 - Source: named formats build (LN-660), 2026-11-28; LN-903; supersedes LN-626
 - Rules: R25, R59; related LN-253, LN-484
 
