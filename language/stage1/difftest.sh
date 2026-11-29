@@ -90,9 +90,10 @@ for file in $files; do
     else
         differ=$((differ + 1))
         echo "DIFFERS ($bad ): $file"
-        engine=${bad%% *}
-        [ -z "$engine" ] && engine=${bad# }
-        engine=${engine# }
+        # The first engine that differs: `bad` is " vm", " native" or
+        # " vm native".
+        engine=${bad# }
+        engine=${engine%% *}
         diff "$work/stage0.txt" "$work/$engine.txt" | head -8 | sed 's/^/    /'
     fi
 done
