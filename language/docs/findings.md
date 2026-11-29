@@ -343,7 +343,7 @@ storage class, never folded, proved over its whole declared range, with
 A2L generated from recipes.
 
 #### LN-025: Floating-point rules
-- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1); binary32 fixed by LN-620 (7f12041), exponents by LN-621 (939d0e7), inexact literals listed by LN-624 (dc3807e), 4-byte binary32 storage natively by LN-988 (13c165f). Open parts: LN-622 to LN-623, LN-625 to LN-627, LN-987
+- Status: fixed for binary64 (7274102, 86689ad): `_f` names, `0.5f` literals, `+ - * /` rounded to nearest even with no FMA and no flush to zero, a zero divisor L1002 and an infinite result L1009, `compare` only (L0881), `to_float` and the five rounding methods, the exact decimal in holes; on the VM and natively with SSE2 scalar instructions, bit for bit (design notes 5.1); binary32 fixed by LN-620 (7f12041), exponents by LN-621 (939d0e7), inexact literals listed by LN-624 (dc3807e), 4-byte binary32 storage natively by LN-988 (7cf72f3). Open parts: LN-622 to LN-623, LN-625 to LN-627, LN-987
 - Source: review 11-18 #10; safety scorecard 10, risk 5; notes OQ 9, R59 and R60 status
 - Rules: R59, R60
 
@@ -2743,7 +2743,7 @@ expression's address. Fix: lower after resolving, or resolve the written
 program first and keep node numbers through the lowerings (with LN-373).
 
 #### LN-382: Native code still carries machine types while it emits, and refuses some checked programs
-- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, and reads its shapes, array elements and sizes from those types (LN-443); it still carries machine types while it emits, and refuses the programs listed below. Narrowed on 2026-11-29: nullable bit patterns (3b683c3), returns of different lengths (2a320d9), `ensures` on array, record and collection results (1d0cebe), `read_file` into a view (709982d), fractions (1658610)
+- Status: open; native code now compiles the shared IR (3c228ca), which gives every instruction its static type and every slot its name and type, and reads its shapes, array elements and sizes from those types (LN-443); it still carries machine types while it emits, and refuses the programs listed below. Narrowed on 2026-11-29: nullable bit patterns (94274f9), returns of different lengths (0bfe907), `ensures` on array, record and collection results (79ba816), `read_file` into a view (1b7a139), fractions (2f45be0)
 - Source: LN-357 build
 - Rules: related LN-322, LN-357
 
@@ -2764,13 +2764,13 @@ program. Fix: the shared IR (LN-322).
 
 No longer refused: `_q` numbers and decimal literals (LN-108); `_r`
 fractions, held as whole numbers on every engine until bounded
-fractions are built (LN-066, 1658610); nullable bit
-patterns (LN-118, 3b683c3); collections of every item type the
+fractions are built (LN-066, 2f45be0); nullable bit
+patterns (LN-118, 94274f9); collections of every item type the
 checker allows (it refuses nullable items and plain text, L0821);
 `ensures` on a function with an array, record or collection result
-(1d0cebe); `return`s of different lengths (LN-452,
-2a320d9); `read_file` into a view laid out as one row
-(709982d). `write_output` of an array of numbers (L0834), a
+(79ba816); `return`s of different lengths (LN-452,
+0bfe907); `read_file` into a view laid out as one row
+(1b7a139). `write_output` of an array of numbers (L0834), a
 module-level value read by a function before it is declared (L0626)
 and the start's own errors (L0623) are refused by `lane check` and on
 every engine.
@@ -3600,7 +3600,7 @@ probabilities are out of its scope. Gates run backwards would want an
 inverse form (Q#'s `Adjoint`).
 
 #### LN-620: binary32 has no spelling
-- Status: fixed (7f12041), decided 2026-11-28, option (a): `unit volts float 32;` makes every float in volts binary32 and names stay `_f`; each operation rounds once at binary32 (Rust's `f32` on the VM, SSE single-precision instructions natively); a literal and `to_float(n)` round once, straight to the width they meet or are stored at; the widths never meet in one operation (L0899); stored as binary64 a binary32 value widens exactly, but not straight from arithmetic (L0899); stored as binary32 a binary64 value names `.round_nearest_even()` (L0898); a conversion changes width first and applies the factor at the new width; overflow at binary32's limits is L1009 and `square_root` works at 32 bits. Open: no dimensionless binary32 float (LN-987); binary32 takes 4 bytes in memory natively since LN-988 (13c165f)
+- Status: fixed (7f12041), decided 2026-11-28, option (a): `unit volts float 32;` makes every float in volts binary32 and names stay `_f`; each operation rounds once at binary32 (Rust's `f32` on the VM, SSE single-precision instructions natively); a literal and `to_float(n)` round once, straight to the width they meet or are stored at; the widths never meet in one operation (L0899); stored as binary64 a binary32 value widens exactly, but not straight from arithmetic (L0899); stored as binary32 a binary64 value names `.round_nearest_even()` (L0898); a conversion changes width first and applies the factor at the new width; overflow at binary32's limits is L1009 and `square_root` works at 32 bits. Open: no dimensionless binary32 float (LN-987); binary32 takes 4 bytes in memory natively since LN-988 (7cf72f3)
 - Source: float profile build (track B), 2026-11-27; related LN-025
 - Rules: R59, R70
 
@@ -5326,7 +5326,7 @@ so validation where the value enters can't help. Proposed: null for
 digits that don't fit 64 bits, on every engine.
 
 #### LN-118: Nullable text and bit patterns don't build natively
-- Status: open; nullable bit patterns build natively (3b683c3): a bit pattern and a presence byte, as a nullable number; nullable plain text (`name__text_n[20]`) still doesn't
+- Status: open; nullable bit patterns build natively (94274f9): a bit pattern and a presence byte, as a nullable number; nullable plain text (`name__text_n[20]`) still doesn't
 - Source: AoC 2016 note after finding 43, pain point 4; notes 13.7
 - Rules: R82; L0701
 
@@ -5479,7 +5479,7 @@ name, not by position. Fix: print the IR in the order native code
 compiles it, or record that order in the listing.
 
 #### LN-988: A binary32 float takes 8 bytes natively
-- Status: fixed (13c165f): in memory (an element, a field, a nullable value, a collection's item) a binary32 float is its 4 bytes, narrowed when stored and widened when loaded (`cvtsd2ss`, `cvtss2sd`, both exact), so an array is laid out as a C `float[]`; in a register it is still the binary64 value equal to it
+- Status: fixed (7cf72f3): in memory (an element, a field, a nullable value, a collection's item) a binary32 float is its 4 bytes, narrowed when stored and widened when loaded (`cvtsd2ss`, `cvtss2sd`, both exact), so an array is laid out as a C `float[]`; in a register it is still the binary64 value equal to it
 - Source: building LN-620, 2026-11-28
 - Rules: R59, R86; related LN-620, LN-106
 
@@ -5494,7 +5494,7 @@ widening it where it is shown, compared or rounded, as the stored width
 of a whole number will follow its range (R86, LN-106).
 
 #### LN-1180: The VM didn't size a bit-pattern literal passed, assigned or returned
-- Status: fixed (f00d5fa): the lowering gives such a literal the width of the parameter, the name or the result it goes to, as a declaration does
+- Status: fixed (24392cc): the lowering gives such a literal the width of the parameter, the name or the result it goes to, as a declaration does
 - Source: building LN-118, 2026-11-29
 - Rules: R100, R21; related LN-119
 
@@ -5520,7 +5520,7 @@ refuse text where bytes are held in `lane check`, except a literal
 (LN-405), or convert it on every engine.
 
 #### LN-1182: Arrays of floats compared with `==` pass `lane check`
-- Status: open; natively narrowed (13c165f): the build stops with the VM's L1010
+- Status: open; natively narrowed (7cf72f3): the build stops with the VM's L1010
 - Source: building LN-988, 2026-11-29
 - Rules: R17, R20, R100; L0834; related LN-025
 
@@ -6234,7 +6234,7 @@ scope payload names to their member, or say in L0829's help why they
 must differ.
 
 #### LN-405: Natively, a text literal can't be passed where bytes are expected
-- Status: fixed (f155e67): a text literal passed to a `name__byte[]` parameter is lowered as its bytes, so every engine holds bytes, and `""` is the empty byte array; `split` passes `""`. A text name passed there is LN-1181
+- Status: fixed (a09a2c0): a text literal passed to a `name__byte[]` parameter is lowered as its bytes, so every engine holds bytes, and `""` is the empty byte array; `split` passes `""`. A text name passed there is LN-1181
 - Source: coreutils third chunk (`split`)
 - Rules: R21, notes 13.10 (bytes); related LN-119
 
@@ -6353,7 +6353,7 @@ opens a context only to declare what follows its zero-increment check
 its block, or `constant X;` assigned once later (R112 for constants).
 
 #### LN-452: Natively, a function's returns must have one form
-- Status: fixed (2a320d9): a one-dimensional array result whose `return`s differ in length is held natively in room for the longest, and the function gives the length it returned; a bit-pattern literal returned takes the result's width on every engine (LN-1180)
+- Status: fixed (0bfe907): a one-dimensional array result whose `return`s differ in length is held natively in room for the longest, and the function gives the length it returned; a bit-pattern literal returned takes the result's width on every engine (LN-1180)
 - Source: coreutils fourth chunk (`b2sum`, `numfmt`)
 - Rules: R61, R109; related LN-119, LN-405
 
@@ -6481,7 +6481,7 @@ or a conditional view expression.
 ---
 
 #### LN-1170: `tail` with no arguments stops instead of reading standard input
-- Status: fixed (f08cd98): the length is read once an argument is known to exist; `compare.sh` has `tail_no_arguments`
+- Status: fixed (7018882): the length is read once an argument is known to exist; `compare.sh` has `tail_no_arguments`
 - Source: building LN-015, 2026-11-29
 - Rules: R100; L1001
 
