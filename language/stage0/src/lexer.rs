@@ -69,8 +69,8 @@ pub enum Kw {
     Order,
     Ascending,
     Descending,
-    // An outside encoding of a choice (R80, R122, provisional):
-    // `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
+    // An outside encoding of a choice (R80, R122), the type first (K5):
+    // `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
     Encoding,
     // Bits a record's bit encoding leaves unused (LN-278): `unused :=
     // bits[first + 15 for all],`, written 0 and ignored when read.
@@ -263,8 +263,8 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     current("order", KeywordKind::Declaration, Kw::Order),
     current("ascending", KeywordKind::Declaration, Kw::Ascending),
     current("descending", KeywordKind::Declaration, Kw::Descending),
-    // An outside encoding of a choice, declared in a recipe (R80, R122;
-    // provisional): `encoding exit_code of Head_Status {
+    // An outside encoding of a choice, declared in a recipe (R80, R122),
+    // the type first (K5): `encoding Head_Status exit_code {
     // SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`.
     current("encoding", KeywordKind::Declaration, Kw::Encoding),
     // Unused bits in a record's bit encoding (LN-278): `unused :=

@@ -1194,13 +1194,13 @@ pub struct ChoiceDecl {
 ///
 /// Of a choice: each member's outside value, and in a bit encoding the
 /// codes that mean `null`:
-/// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, }`.
+/// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, }`.
 /// The boundary `exit_code` is the process's exit status, read when the
 /// start gives a member of the choice.
 ///
 /// Of a record: a bit layout (LN-207, LN-273 to LN-279). The frame's shape,
 /// byte order, and bit numbering, then where each field's bits are:
-/// `encoding chassis_can of Wheel_Speed { byte[8],
+/// `encoding Wheel_Speed chassis_can { byte[8],
 /// LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
 /// ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
 /// speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],

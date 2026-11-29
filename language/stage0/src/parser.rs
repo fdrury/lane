@@ -773,22 +773,37 @@ impl<'a> Parser<'a> {
     }
 
     /// An encoding (R80, R122, LN-301), one line each, every line ending
-    /// with `,`. Of a choice: `encoding exit_code of Head_Status {
-    /// SUCCESS__HEAD_STATUS := 0, ... }`, and `null := 3,` for a code that
-    /// decodes to `null`. Of a record, a bit layout (LN-207): `byte[8],`,
-    /// the byte order and bit numbering as bare names, then
-    /// `speed__count_i := bits[first + 3 for 12],` per field (with an
-    /// optional signedness and `offset`), and `unused := bits[...],`.
-    /// The checker decides what each line may say (`check.rs`,
-    /// `bitpack.rs`); the parser only reads them.
+    /// with `,`: the type first, then the boundary (K5). Of a choice:
+    /// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
+    /// and `null := 3,` for a code that decodes to `null`. Of a record, a
+    /// bit layout (LN-207): `byte[8],`, the byte order and bit numbering
+    /// as bare names, then `speed__count_i := bits[first + 3 .. first +
+    /// 14],` per field (with an optional signedness and `offset`), and
+    /// `unused := bits[...],`. The checker decides what each line may say
+    /// (`check.rs`, `bitpack.rs`); the parser only reads them.
     fn encoding_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `encoding`
-        let target = self.name("what the encoding is for, such as `exit_code`")?;
-        self.expect_kw(
-            Kw::Of,
-            "`of` (an encoding is `encoding exit_code of Choice_Name { ... }`)",
-        )?;
-        let of = self.name("the choice or record it encodes, such as `Head_Status`")?;
+        let first = self.name("the choice or record it encodes, such as `Head_Status`")?;
+        let (target, of) = if self.at_kw(Kw::Of) {
+            // The order before K5: `encoding Head_Status exit_code`.
+            self.bump();
+            let of = self.name("the choice or record it encodes, such as `Head_Status`")?;
+            self.diags.push(
+                Diagnostic::error(
+                    "L0235",
+                    first.span.to(of.span),
+                    "an encoding names its type first, with no `of`",
+                )
+                .with_help(format!(
+                    "write `encoding {} {} {{ ... }}` (K5); `of` belongs to a reading scale only",
+                    of.text, first.text
+                )),
+            );
+            (first, of)
+        } else {
+            let target = self.name("what the encoding is for, such as `exit_code`")?;
+            (target, first)
+        };
         let open = self.expect(Tok::LBrace, "`{`")?;
         let mut prev_line = open.line;
         let mut enc = EncodingDecl {

@@ -3563,7 +3563,7 @@ const STATUS_RECIPE: &str = "choice Main_Status {
     ALSO_DONE__MAIN_STATUS,
 }
 
-encoding exit_code of Main_Status {
+encoding Main_Status exit_code {
     SUCCESS__MAIN_STATUS := 0,
     EMPTY__MAIN_STATUS := 1,
     DONE_EMPTY__MAIN_STATUS := 2,

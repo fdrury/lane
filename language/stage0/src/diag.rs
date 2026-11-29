@@ -425,6 +425,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       knows what a line is about from where it stands.",
     ),
     (
+        "L0235",
+        "An encoding names its type first",
+        "An encoding gives a choice's or a record's values at a boundary, in a recipe, the \
+      type first and then the boundary (K5): `encoding Head_Status exit_code { \
+      SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }`, and a record's bit layout \
+      `encoding Wheel_Speed chassis_can { ... }`. The order before K5, `encoding \
+      exit_code of Head_Status`, gave `of` a second meaning beside `reading of`, and each \
+      keyword has one meaning (R27). Ada names the type first too, `for Head_Status use \
+      (...)`; C and Rust number the enum itself. Fix: swap the two names and leave out \
+      `of`.",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
@@ -1839,7 +1851,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       status means, and, separately, an encoding that gives each member its exit code at \
       the boundary (R80), both in a recipe:\n\n\
       choice Head_Status {\n    SUCCESS__HEAD_STATUS,\n    FAILED__HEAD_STATUS,\n}\n\n\
-      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      encoding Head_Status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
       The main procedure, `procedure head__head_status(void)`, ends with `return \
       FAILED__HEAD_STATUS;` to fail, and helpers give their status back to it as members of \
@@ -1973,7 +1985,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       line each, written `:=` as in a keyed list (LN-301). The boundary `exit_code` is the \
       status a process exits with, read when the main procedure gives a member of the choice (R122, \
       L0631):\n\n\
-      encoding exit_code of Head_Status {\n    SUCCESS__HEAD_STATUS := 0,\n    \
+      encoding Head_Status exit_code {\n    SUCCESS__HEAD_STATUS := 0,\n    \
       FAILED__HEAD_STATUS := 1,\n}\n\n\
       The choice (or record, L0890) must be declared; every member is listed exactly once, \
       one per line, each with its code written out (recipes have no constants), in any \
@@ -1982,7 +1994,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       boundary is a bit encoding's (a bus, a register): a code is the raw bits of a choice \
       field, written in binary or hex (L0837), so each code is written once, and `null := \
       0b11,` names a code that decodes to `null` in a nullable field (LN-276):\n\n\
-      encoding chassis_can of Wheel_Direction {\n    STANDSTILL__WHEEL_DIRECTION := 0b00,\n    \
+      encoding Wheel_Direction chassis_can {\n    STANDSTILL__WHEEL_DIRECTION := 0b00,\n    \
       FORWARD__WHEEL_DIRECTION := 0b01,\n    REVERSE__WHEEL_DIRECTION := 0b10,\n    null := \
       0b11,\n}\n\n\
       `is` for `:=` is refused with the fix. Ada's representation clause, `for Head_Status \
@@ -2028,7 +2040,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING` (words of the encoding, spelled as \
       members of `Byte_Order` and `Bit_Numbering` are). Lane never assumes either, and never takes the \
       target's (LN-274):\n\n\
-      encoding chassis_can of Wheel_Speed {\n    byte[8],\n    \
+      encoding Wheel_Speed chassis_can {\n    byte[8],\n    \
       LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,\n    ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,\n    \
       braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    \
       speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    \

@@ -3813,7 +3813,7 @@ impl Gen {
         }
         let _ = writeln!(
             out,
-            "}}\n\nencoding wire of Frame_Data {{\n    byte[{bytes}],\n    {order},\n    {numbering},"
+            "}}\n\nencoding Frame_Data wire {{\n    byte[{bytes}],\n    {order},\n    {numbering},"
         );
         for l in &lines {
             let _ = writeln!(out, "{l}");

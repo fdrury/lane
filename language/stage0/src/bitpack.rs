@@ -987,9 +987,9 @@ impl Context<'_> {
                     choice.name.text, e.target.text, r.name.text
                 ),
                 format!(
-                    "declare one in a recipe: `encoding {} of {} {{ {} }}`",
-                    e.target.text,
+                    "declare one in a recipe: `encoding {} {} {{ {} }}`",
                     choice.name.text,
+                    e.target.text,
                     choice
                         .members
                         .iter()
@@ -1343,7 +1343,7 @@ impl Rewriter<'_> {
                 .collect();
             known.truncate(8);
             let help = if known.is_empty() {
-                "declare a record's bit encoding in a recipe: `encoding chassis_can of Wheel_Speed { byte[8], ... }`".to_string()
+                "declare a record's bit encoding in a recipe: `encoding Wheel_Speed chassis_can { byte[8], ... }`".to_string()
             } else {
                 format!(
                     "the boundaries with record encodings are {}",

@@ -56,7 +56,7 @@ choice Flights_Status {
     BAD_LINE__FLIGHTS_STATUS,
 }
 
-encoding exit_code of Flights_Status {
+encoding Flights_Status exit_code {
     OK__FLIGHTS_STATUS := 0,
     BAD_LINE__FLIGHTS_STATUS := 1,
 }
@@ -91,7 +91,7 @@ function parsed__parsed_leg(line__log_line);
 - The main procedure (bakery `main:`, or `--main`; K10) is a `procedure` with `(void)`, in the file named for its program
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
   `report(void)` with `main: report,`; `cruise__report` reads as a result, L0409) or a
-  status choice its name ends in (`flights__flights_status`). `encoding exit_code` gives
+  status choice its name ends in (`flights__flights_status`). `encoding Flights_Status exit_code` gives
   each member its code; a failed run-time check exits 70. One program per file (LN-665):
   a second program that shares code is its own file, importing what it shares.
 
@@ -475,14 +475,14 @@ record Engine_Frame {
     oil__kilopascals_i range 0 to 4095;
 }
 
-encoding engine_can of Gear_State {
+encoding Gear_State engine_can {
     PARK__GEAR_STATE := 0b00,
     DRIVE__GEAR_STATE := 0b01,
     REVERSE__GEAR_STATE := 0b10,
     null := 0b11,
 }
 
-encoding engine_can of Engine_Frame {
+encoding Engine_Frame engine_can {
     byte[6],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,

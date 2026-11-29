@@ -45,7 +45,7 @@ COMMANDS
       result, it is a status the program declares, a choice, and its
       recipe gives each member an exit code (R122):
         choice Head_Status { SUCCESS__HEAD_STATUS, FAILED__HEAD_STATUS, }
-        encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0,
+        encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0,
             FAILED__HEAD_STATUS := 1, }
       (one member per line), and `procedure head__head_status(void)`
       ends with `return FAILED__HEAD_STATUS;` to fail. A main procedure
@@ -105,7 +105,7 @@ COMMANDS
       below it. A recipe declares the records (grouped values), choices
       (named alternatives), outcomes (results that may have failed),
       encodings (the value each member of a choice has outside the
-      program, provisional: `encoding exit_code of Head_Status { ... }`
+      program, the type first: `encoding Head_Status exit_code { ... }`
       gives the main procedure's status its exit codes), and units that the
       programs below it share. Lane ships no units: `unit metres;` declares one,
       `unit metres_per_second is metres / seconds;` one made of others,

@@ -125,7 +125,7 @@ a real name carries its unit (L0406).
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117); Text as its own type, compared by its used characters, is decided, not yet built (LN-230 to LN-233) |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); Ranges written `a .. b` are decided, not yet built (LN-010); package-level variables are removed by decision, not yet built (LN-545) |
-| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding chassis_can of Wheel_Speed { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); Ranges written `a .. b` are decided, not yet built (LN-010); the encoding's word order is decided, not yet built (3.1) |
+| R23 | Bit packing is an encoding of an ordinary record at a boundary (LN-207, LN-273): `encoding Wheel_Speed chassis_can { byte[8], LEAST_SIGNIFICANT_FIRST__BYTE_ORDER, ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING, speed__count_i := bits[first + 3 for 12], unused := bits[first + 15 for all], }` in a recipe, with the byte order and bit numbering written on every layout, every bit a field's or `unused`, and every raw value decoding; `encoded(value, boundary)` and `decoded(frame, boundary)` convert (5.9). | Decided; implemented in stage 0, on every engine and natively (5.9; L0890-L0894); Ranges written `a .. b` are decided, not yet built (LN-010); the type comes first (K5) |
 | R24 | The compiler reorders fields of internal records to remove padding, by a documented rule shown in the layout report. Interface records keep their declared layout. | Decided |
 | R25 | Unit conversions are declared in `.recipe` files (`unit feet equals 381/1250 * metres;`) and happen only at a destination (assignment, initializer, argument, `return`, field, queue item), never into a set item or map key. A conversion the compiler proves exact is implicit. One that can round is an error unless the source is followed by its rounding direction, written as an afterthought on the converted value: `distance__feet_i.round_toward_negative()`, `.round_toward_positive()`, `.round_toward_zero()`, `.round_away_from_zero()`, or `.round_nearest_even()` (to the nearest whole number, ties to the even one). Rounding is written nowhere else, except after a division (R104) and as a bakery format's `rounding` (LN-484, 13.2). A float converts implicitly: times the binary64 nearest the factor, rounded to nearest even, its one rounding (LN-900). Every conversion is listed by `lane units`. | Decided; implemented in stage 0 (4.5): the five methods on every engine and natively; the names before them (`round_down`, `round_up`, `round_nearest`) are L0718, which names the replacement (LN-095) |
 | R26 | Imports combine a project manifest (pinned libraries), `lib`/`local` keywords with root-relative paths, and explicit item lists: `use local common.parsing { line_length__count_i, digit_value__count_i };`, first in a file. No wildcards, no cycles, no conditional imports; unused imports and imported names that clash with local ones (in any case) are errors (13.3). | Decided; implemented in stage 0, on every engine and natively (L0840-L0849): `local` packages, and `lib` packages of the dependencies the bakery pins (13.2, 13.3); `::` between package names is decided, not yet built (LN-006) |
@@ -182,7 +182,7 @@ a real name carries its unit (L0406).
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
-| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too; The encoding's word order is decided, not yet built (3.1) |
+| R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too; the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
 | R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
@@ -224,7 +224,7 @@ a real name carries its unit (L0406).
 | R119 | The bakery names every dependency with its full, exact version; there is no "latest" and no version range. An imported item may be renamed with `as`. | Decided; implemented in stage 0 (13.2, L0884): a version is three whole numbers, pinned with its SHA-256 hash; renaming with `as` not yet (LN-668) |
 | R120 | There is no `print`. Output goes through `write_output`, which writes exactly what it is given; a line break is written as `"\n"`, and a value in a hole: `write_output("{x}\n");` (10.3). | Decided; implemented in stage 0 (L0862 names the replacement), on every engine and natively; about 1_120 calls were rewritten (210 in the Advent of Code, example, and native test programs, about 910 in the Rust test programs) with byte-identical output; LN-292 to LN-294 are what remains |
 | R121 | A collection is emptied with `q := {}`, the one form in braces it takes after its declaration (a fill or a list is L0616); it keeps its capacity. | Decided; implemented in stage 0, on every engine and natively (10.5) |
-| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); The encoding's word order is decided, not yet built (3.1) |
+| R122 | The main procedure's result, if any, is a choice the program declares to say what each status means, with an explicit encoding to process exit codes at the boundary (R80): `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, FAILED__HEAD_STATUS := 1, }` in a recipe, covering every member, each in 0 to 255 (L0836). There is no built-in exit-status unit. A start with no result exits 0. | Decided; implemented in stage 0, on every engine and natively (13.10; L0631, L0836); the type comes first, `encoding Head_Status exit_code` (K5; the older order is L0235) |
 
 ### 3.1 Decided, not yet built
 
@@ -241,7 +241,6 @@ points at its entry in the register.
 | One return point, after the guards | LN-483 |
 | No package-level variables, and no `global` | LN-545 |
 | Only `0` is unitless in an expression; every other literal carries its name, such as `1__count_i` | LN-317 |
-| An encoding is written `encoding Head_Status exit_code { ... }`, the type first and no `of` | K5 |
 | A word is reserved only in its own kind of file | K11, LN-512 |
 | Tasks are steps, with shared values and channels, no protected objects, and no `within` in source | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
@@ -332,9 +331,9 @@ A recipe declares:
 - **Records and choices** (section 8).
 - **Encodings** (R80, R122, LN-301): what a choice or a record is at a
   boundary, apart from the type. A choice's gives each member its value
-  (`encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }`,
-  13.10); a record's is a bit layout (`encoding chassis_can of
-  Wheel_Speed { byte[8], ... }`, 5.9). One line each, written `:=` as a
+  (`encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`,
+  13.10); a record's is a bit layout (`encoding Wheel_Speed chassis_can {
+  byte[8], ... }`, 5.9). One line each, written `:=` as a
   keyed list is, and one encoding of a type at each boundary.
 
 Sketch (the `unit ...;`, `unit ... is ...;`, `unit ... equals ...;`, and
@@ -1801,7 +1800,7 @@ record Wheel_Speed {
     speed__sixteenth_kilometres_per_hour_i range 0 to 4095;
 }
 
-encoding chassis_can of Wheel_Speed {
+encoding Wheel_Speed chassis_can {
     byte[8],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -1811,7 +1810,7 @@ encoding chassis_can of Wheel_Speed {
     unused := bits[first + 15 for all],
 }
 
-encoding chassis_can of Wheel_Direction {
+encoding Wheel_Direction chassis_can {
     STANDSTILL__WHEEL_DIRECTION := 0b00,
     FORWARD__WHEEL_DIRECTION := 0b01,
     REVERSE__WHEEL_DIRECTION := 0b10,
@@ -4465,7 +4464,7 @@ covers them).
       FAILED__HEAD_STATUS,
   }
 
-  encoding exit_code of Head_Status {
+  encoding Head_Status exit_code {
       SUCCESS__HEAD_STATUS := 0,
       FAILED__HEAD_STATUS := 1,
   }

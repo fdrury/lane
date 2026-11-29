@@ -2014,7 +2014,7 @@ impl UnitChecker {
             self.reported.insert(word.to_string());
             let help = match suggest_compound(word) {
                 // R122: the main procedure gives a status the program declares.
-                _ if word == "exit_status" => "there is no built-in exit-status unit (R122): the main procedure gives a status choice the program declares, with an `encoding exit_code of ...` in a recipe, `procedure head__head_status(void)` (L0631)".to_string(),
+                _ if word == "exit_status" => "there is no built-in exit-status unit (R122): the main procedure gives a status choice the program declares, with an `encoding ... exit_code` in a recipe, `procedure head__head_status(void)` (L0631)".to_string(),
                 Some(def) => format!(
                     "declare it in a recipe: `unit {word} is {def};` (with the units it is made of), or `unit {word};` as a unit of its own"
                 ),

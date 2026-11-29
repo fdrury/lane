@@ -409,7 +409,7 @@ record Timer_Setting {
     clear_pending__flag;
 }
 
-encoding timer_control of Timer_Control {
+encoding Timer_Control timer_control {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -421,7 +421,7 @@ encoding timer_control of Timer_Control {
     pending__flag := bits[last],
 }
 
-encoding timer_control of Timer_Setting {
+encoding Timer_Setting timer_control {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -433,7 +433,7 @@ encoding timer_control of Timer_Setting {
     clear_pending__flag := bits[last],
 }
 
-encoding timer_control of Timer_Mode {
+encoding Timer_Mode timer_control {
     ONE_SHOT__TIMER_MODE := 0b00,
     PERIODIC__TIMER_MODE := 0b01,
     CAPTURE__TIMER_MODE := 0b10,

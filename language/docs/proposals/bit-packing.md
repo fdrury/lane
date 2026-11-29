@@ -92,7 +92,7 @@ For the whole frame or register:
   value needs.
 - Units with exact scale factors and reading offsets (R25, R101).
 - Choices with an encoding declared apart from the choice:
-  `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS is 0, ... }`
+  `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS is 0, ... }`
   (R80, R122). LN-301 records the owner's wish to generalise it to other
   boundaries, each with its own declared range.
 - Views with anchored starts and counted lengths, `[all]`, and a view of
@@ -409,7 +409,7 @@ record Wheel_Speed_Frame {
 The direction's raw values come from an encoding of the choice, as
 exit codes do (R80); its boundary is the record's name:
 ```
-encoding wheel_speed_frame of Wheel_Direction {
+encoding Wheel_Direction wheel_speed_frame {
     STANDSTILL__WHEEL_DIRECTION is 0,
     FORWARD__WHEEL_DIRECTION is 1,
     REVERSE__WHEEL_DIRECTION is 2,
@@ -518,7 +518,7 @@ field must have a place (otherwise some bits are guessed).
 ### 3.4 Option C: a bit encoding of a record
 
 The record stays exactly as it is today. A separate encoding, the same
-form as R122's `encoding exit_code of Head_Status`, maps it to a frame.
+form as R122's `encoding Head_Status exit_code`, maps it to a frame.
 Its first lines say the frame's shape, byte order, and numbering; then
 one line per field or fixed value, with `is bits[...]`. A record may
 have one encoding per boundary, as a choice may (L0836).
@@ -534,7 +534,7 @@ record Wheel_Speed {
 
 **(a) Intel**, on the chassis bus:
 ```
-encoding chassis_can of Wheel_Speed {
+encoding Wheel_Speed chassis_can {
     byte[8],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -544,7 +544,7 @@ encoding chassis_can of Wheel_Speed {
     0 is bits[first + 15 for all],
 }
 
-encoding chassis_can of Wheel_Direction {
+encoding Wheel_Direction chassis_can {
     STANDSTILL__WHEEL_DIRECTION is 0,
     FORWARD__WHEEL_DIRECTION is 1,
     REVERSE__WHEEL_DIRECTION is 2,
@@ -560,7 +560,7 @@ choice's encoding at the same boundary.
 lines differ, and the positions are the same, since each counts in its
 own numbering (section 4):
 ```
-encoding body_can of Wheel_Speed {
+encoding Wheel_Speed body_can {
     byte[8],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -570,7 +570,7 @@ encoding body_can of Wheel_Speed {
     0 is bits[first + 15 for all],
 }
 ```
-(plus `encoding body_can of Wheel_Direction`, the same codes.)
+(plus `encoding Wheel_Direction body_can`, the same codes.)
 
 A gateway that forwards the signal from one bus to the other decodes
 with one encoding and encodes with the other. The record in between is
@@ -612,7 +612,7 @@ record Timer_Control {
     pending__flag;
 }
 
-encoding timer_register of Timer_Control {
+encoding Timer_Control timer_register {
     bits32,
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -624,7 +624,7 @@ encoding timer_register of Timer_Control {
     pending__flag is bits[last],
 }
 
-encoding timer_register of Timer_Mode {
+encoding Timer_Mode timer_register {
     ONE_SHOT__TIMER_MODE is 0,
     PERIODIC__TIMER_MODE is 1,
     CAPTURE__TIMER_MODE is 2,
@@ -775,7 +775,7 @@ documents:
   RFC 791 draws it (the record `Ipv4_Start` gives each field a range
   that its bits cover, such as `version__count_i range 0 to 15`):
   ```
-  encoding ipv4 of Ipv4_Start {
+  encoding Ipv4_Start ipv4 {
       bits32,
       MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
       ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,

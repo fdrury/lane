@@ -148,7 +148,7 @@ choice Tokens_Status {
     TOO_LARGE__TOKENS_STATUS,
 }
 
-encoding exit_code of Tokens_Status {
+encoding Tokens_Status exit_code {
     LISTED__TOKENS_STATUS := 0,
     USAGE__TOKENS_STATUS := 64,
     UNREADABLE__TOKENS_STATUS := 66,

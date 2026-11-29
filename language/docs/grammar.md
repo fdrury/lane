@@ -813,17 +813,19 @@ Payloads = Payload | "(" Payload { "," Payload } ")" .
 (* A payload: a name, its sizes, its range, and its delta. *)
 Payload = name [ Sizes ] [ Range ] [ Delta ] .
 
-(* What a choice or a record is at one boundary (R80, R122, LN-301), one
-   line each, every line ending with `,`: `encoding exit_code of
-   Head_Status { SUCCESS__HEAD_STATUS := 0, }` gives a choice's members
-   their values; `encoding chassis_can of Wheel_Speed { byte[8], ... }` is
-   a record's bit layout (LN-207). Numbers are literals: recipes have no
+(* What a choice or a record is at one boundary (R80, R122, LN-301): the
+   type first, then the boundary (K5), and one line each, every line
+   ending with `,`. `encoding Head_Status exit_code {
+   SUCCESS__HEAD_STATUS := 0, }` gives a choice's members their values;
+   `encoding Wheel_Speed chassis_can { byte[8], ... }` is a record's bit
+   layout (LN-207). The order before K5, `encoding exit_code of
+   Head_Status`, is L0235. Numbers are literals: recipes have no
    constants. Checked: a choice's encoding lists every member once, each
    value in 0 to 255 for `exit_code`, and at any other boundary each code
    once, with `null` lines for codes that mean `null` (L0836); a raw code
    is written in binary or hex and an exit code in decimal (L0837,
    LN-985); a record's is checked by L0890 to L0893. *)
-EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
+EncodingDeclaration = "encoding" name name "{" { EncodingLine } "}" .
 
 (* One line of an encoding: a member's value, `PARK__GEAR_STATE :=
    0b00,` at a bit boundary or `SUCCESS__HEAD_STATUS := 0,` for

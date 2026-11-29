@@ -36,7 +36,7 @@ record Wheel_Speed {
 }
 
 // Intel order, as the chassis bus sends it (DBC `3|12@1+`).
-encoding chassis_can of Wheel_Speed {
+encoding Wheel_Speed chassis_can {
     byte[8],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -46,7 +46,7 @@ encoding chassis_can of Wheel_Speed {
     unused := bits[first + 15 for all],
 }
 
-encoding chassis_can of Wheel_Direction {
+encoding Wheel_Direction chassis_can {
     STANDSTILL__WHEEL_DIRECTION := 0b00,
     FORWARD__WHEEL_DIRECTION := 0b01,
     REVERSE__WHEEL_DIRECTION := 0b10,
@@ -54,7 +54,7 @@ encoding chassis_can of Wheel_Direction {
 }
 
 // Motorola order, as the body bus sends it (DBC `4|12@0+`).
-encoding body_can of Wheel_Speed {
+encoding Wheel_Speed body_can {
     byte[8],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -64,7 +64,7 @@ encoding body_can of Wheel_Speed {
     unused := bits[first + 15 for all],
 }
 
-encoding body_can of Wheel_Direction {
+encoding Wheel_Direction body_can {
     STANDSTILL__WHEEL_DIRECTION := 0b00,
     FORWARD__WHEEL_DIRECTION := 0b01,
     REVERSE__WHEEL_DIRECTION := 0b10,
@@ -79,7 +79,7 @@ record Steering {
     checksum__byte;
 }
 
-encoding body_can of Steering {
+encoding Steering body_can {
     byte[6],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -98,7 +98,7 @@ record Timer_Control {
     pending__flag;
 }
 
-encoding timer_register of Timer_Control {
+encoding Timer_Control timer_register {
     byte[4],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -110,7 +110,7 @@ encoding timer_register of Timer_Control {
     pending__flag := bits[last],
 }
 
-encoding timer_register of Timer_Mode {
+encoding Timer_Mode timer_register {
     ONE_SHOT__TIMER_MODE := 0b00,
     PERIODIC__TIMER_MODE := 0b01,
     CAPTURE__TIMER_MODE := 0x2,
@@ -123,7 +123,7 @@ record Mixed {
     tag__bits8;
 }
 
-encoding lsb_stream of Mixed {
+encoding Mixed lsb_stream {
     byte[3],
     LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -133,7 +133,7 @@ encoding lsb_stream of Mixed {
     unused := bits[first for 3],
 }
 
-encoding msb_stream of Mixed {
+encoding Mixed msb_stream {
     byte[3],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -455,8 +455,8 @@ fn a_mixed_byte_order_and_bit_numbering_warns() {
             .map(|k| k as u32 + 1)
             .unwrap()
     };
-    let lsb = line("encoding lsb_stream") + 3;
-    let msb = line("encoding msb_stream") + 3;
+    let lsb = line("encoding Mixed lsb_stream") + 3;
+    let msb = line("encoding Mixed msb_stream") + 3;
     assert_eq!(warned.len(), 2, "{warned:#?}");
     assert_eq!(warned[0].0, lsb);
     assert!(
@@ -477,7 +477,7 @@ fn a_mixed_byte_order_and_bit_numbering_warns() {
     left__flag;
     right__flag;
 }
-encoding wire of Lights {
+encoding Lights wire {
     byte[1],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_LEAST_SIGNIFICANT__BIT_NUMBERING,
@@ -556,20 +556,20 @@ fn changed(from: &str, to: &str) -> String {
 
 #[test]
 fn a_layout_is_checked_whole() {
-    let speed = "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding chassis_can of Wheel_Direction";
+    let speed = "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding Wheel_Direction chassis_can";
     let cases: Vec<(String, &str, &str)> = vec![
         (
-            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 14 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 14 for all],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0891",
             "`unused` and `speed__sixteenth_kilometres_per_hour_i` (line 33) both claim position 14",
         ),
         (
-            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 16 for all],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 16 for all],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0891",
             "the `chassis_can` encoding of `Wheel_Speed` leaves 1 of its 64 bits to no field",
         ),
         (
-            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 60 for 12],\n    unused := bits[first + 3 for 57],\n}\n\nencoding chassis_can of Wheel_Direction"),
+            changed(speed, "    speed__sixteenth_kilometres_per_hour_i := bits[first + 60 for 12],\n    unused := bits[first + 3 for 57],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0891",
             "`speed__sixteenth_kilometres_per_hour_i` reaches past the frame: positions 60 to 71, and a frame of 8 bytes has positions 0 to 63",
         ),
@@ -594,7 +594,7 @@ fn a_layout_is_checked_whole() {
             "`UNSIGNED__SIGNEDNESS` is what a line without a signedness means",
         ),
         (
-            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first for 2],\n    direction__wheel_direction_n := bits[first + 2 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 4 for 12],\n    unused := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding Wheel_Direction chassis_can", "    braking__flag := bits[first for 2],\n    direction__wheel_direction_n := bits[first + 2 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 4 for 12],\n    unused := bits[first + 16 for all],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0892",
             "`braking__flag` is a flag, which takes 1 bit, and its run holds 2",
         ),
@@ -629,17 +629,17 @@ fn a_layout_is_checked_whole() {
             "a frame that is one bit pattern (`bits32`) isn't built yet (LN-645)",
         ),
         (
-            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    unused := bits[first + 3 for all],\n}\n\nencoding chassis_can"),
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding Wheel_Direction chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    unused := bits[first + 3 for all],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0893",
             "the `chassis_can` encoding of `Wheel_Speed` must place every field: missing `speed__sixteenth_kilometres_per_hour_i`",
         ),
         (
-            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    gear__count_i := bits[first + 15],\n    unused := bits[first + 16 for all],\n}\n\nencoding chassis_can"),
+            changed("    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    unused := bits[first + 15 for all],\n}\n\nencoding Wheel_Direction chassis_can", "    braking__flag := bits[first],\n    direction__wheel_direction_n := bits[first + 1 for 2],\n    speed__sixteenth_kilometres_per_hour_i := bits[first + 3 for 12],\n    gear__count_i := bits[first + 15],\n    unused := bits[first + 16 for all],\n}\n\nencoding Wheel_Direction chassis_can"),
             "L0893",
             "`gear__count_i` is not a field of `Wheel_Speed`",
         ),
         (
-            changed("encoding timer_register of Timer_Mode {", "encoding other_register of Timer_Mode {"),
+            changed("encoding Timer_Mode timer_register {", "encoding Timer_Mode other_register {"),
             "L0893",
             "`Timer_Mode` has no `timer_register` encoding, which gives each member of the field `mode__timer_mode_n` its code",
         ),
@@ -654,7 +654,7 @@ fn a_layout_is_checked_whole() {
     }
     // A record's encoding is never an exit code.
     let found = problems(
-        &format!("{TYPES}\nencoding exit_code of Mixed {{\n    byte[1],\n}}\n"),
+        &format!("{TYPES}\nencoding Mixed exit_code {{\n    byte[1],\n}}\n"),
         NOTHING,
     );
     assert_eq!(
@@ -744,7 +744,7 @@ record Oil_Frame {
     oil__kilopascals_i_n range 0 to 4094;
 }
 
-encoding engine_can of Oil_Frame {
+encoding Oil_Frame engine_can {
     byte[2],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
@@ -764,6 +764,29 @@ encoding engine_can of Oil_Frame {
         Some(
             "declare `oil__kilopascals_i range 0 to 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;` and `return null if to_count(frame__oil_frame.oil__kilopascals_i) == to_count(OIL_NOT_AVAILABLE__BITS16);`"
         )
+    );
+}
+
+#[test]
+fn the_order_before_k5_gives_the_type_first_in_its_help() {
+    // K5: the type first, no `of`.
+    let recipe = changed(
+        "encoding Wheel_Direction chassis_can",
+        "encoding chassis_can of Wheel_Direction",
+    );
+    let (_, diags) = crate::front_end_with(NOTHING, &types_with(&recipe));
+    let found: Vec<(&str, String, Option<String>)> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, d.message.clone(), d.help.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![(
+            "L0235",
+            "an encoding names its type first, with no `of`".to_string(),
+            Some("write `encoding Wheel_Direction chassis_can { ... }` (K5); `of` belongs to a reading scale only".to_string()),
+        )]
     );
 }
 
@@ -798,7 +821,7 @@ fn a_raw_code_is_binary_or_hex_and_an_exit_code_decimal() {
     );
     // An exit code in binary is refused; in decimal it is the rule.
     let status = format!(
-        "{TYPES}\nchoice Run_Status {{\n    OK__RUN_STATUS,\n    BAD__RUN_STATUS,\n}}\n\nencoding exit_code of Run_Status {{\n    OK__RUN_STATUS := 0,\n    BAD__RUN_STATUS := 0b1,\n}}\n"
+        "{TYPES}\nchoice Run_Status {{\n    OK__RUN_STATUS,\n    BAD__RUN_STATUS,\n}}\n\nencoding Run_Status exit_code {{\n    OK__RUN_STATUS := 0,\n    BAD__RUN_STATUS := 0b1,\n}}\n"
     );
     assert_eq!(
         problems(&status, NOTHING),

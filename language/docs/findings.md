@@ -4862,6 +4862,18 @@ as `--main`, so that the flag and the bakery key are one word, and the
 old flag is refused rather than kept as a second spelling (R27). The
 owner may prefer another flag.
 
+#### LN-1141: An encoding names its type first (K5)
+- Status: fixed: `encoding Head_Status exit_code { ... }` and `encoding Wheel_Speed chassis_can { ... }`, the type first and no `of`; the order before, `encoding exit_code of Head_Status`, is L0235, whose help gives the new order; every recipe, test program, `lane help`, R23, R80, R122, the grammar, the card and the lexer's comments are migrated; LN-301 is superseded
+- Source: keyword review K5 (owner, 2026-11-27); consistency audit (LN-1010)
+- Rules: R23, R27, R80, R122; LN-301, LN-207
+
+LN-301 built the encoding as `encoding exit_code of Head_Status`, and left
+the word order open. K5 chose the type first, with no `of`, so `of` keeps
+one meaning (`reading of`, R27). The use site, `encoded(value,
+exit_code)`, still names the boundary last. Ada names the type first too
+(`for Head_Status use (Success => 0);`); C and Rust number the enum
+itself.
+
 #### LN-1142: `out` is retired (K6)
 - Status: fixed: `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow
 - Source: keyword review K6 (owner, 2026-11-27); consistency audit (LN-1010)
@@ -4893,7 +4905,7 @@ switch-only enums don't, and keep the helpers; (c) a standard library
 function per status. Recommended: (a), declaring the order on purpose.
 
 #### LN-301: The encoding syntax for a choice's outside values
-- Status: fixed (3bedb54): `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's
+- Status: superseded by K5 (LN-1141): built (3bedb54) as `encoding <boundary> of <Type>`, lines written `:=` (`is` is L0836 with the fix); `status.recipe` migrated; any boundary other than `exit_code` is a bit encoding's. K5 put the type first, `encoding Head_Status exit_code`, and the order below is L0235
 - Source: LN-255 build
 - Rules: R80, R96, R122
 
