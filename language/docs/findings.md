@@ -4133,6 +4133,608 @@ the compare is plain; (b) keep the `to_count` form, which says that the
 code is bits. Recommended: (a), the owner's wording of LN-647, and the
 literal still says it is a raw pattern.
 
+## Consistency audit, 2026-11-29
+
+A check of every doc, the compiler's texts, and the programs against
+each other and against the R-table. The programs are clean: `lane
+check` passes on all 147 `.lane` files under `projects/` and
+`language/examples/` with no naming diagnostic (only `mistakes.lane`,
+meant to fail, fails). The problems are in the docs and in the
+compiler's own texts. Line numbers are as of commit 9586b6b.
+
+#### LN-1000: The docs give `_ni` as the nullable marker after LN-005 chose one marker last
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R82, R70; LN-005, LN-193
+
+LN-005 (decided 2026-11-25) puts one nullable marker last, after the
+representation letter (`count_i_n`, `knots_q_n`, `found__flag_n`). It is
+not built, and the docs state the old form as the rule without saying
+the decision is pending: R82 (design-notes.md:185), 4.1
+(design-notes.md:236-238), grammar.md:292 (`unit_part`), and
+reference-card.md:99-100, with `_ni` in the card's code at 136, 436-437,
+531-538 and 596. `lane help` ("VALUES THAT MAY BE MISSING",
+help.rs:384-386) teaches `_ni` too. L0409 rejects the new form, and its
+fix-it garbles it: for `n__count_i_n` it suggests `__count_i_ni`. Two
+older texts already use the new form, which the compiler rejects:
+decision-sheet.md:120 (`speed__metres_i_n`) and
+review-2026-11-19-learnability.md:78 (`best__count_i_n`).
+
+#### LN-1001: `.length`, `.size()` and padded text are stated as current after LN-006 and LN-230 to LN-233
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R21, R26, R43, R58, R75, R99; LN-006, LN-189, LN-195, LN-230 to LN-233
+
+LN-006 (2026-11-25) chose `.capacity()` and `.used()`, and `::` for
+module names. LN-230 to LN-233 made text its own type with a stored
+length, compared by its used characters. None of it is built, and the
+spec states the old design as the rule:
+- R21 (design-notes.md:124): padded, "compares only at equal lengths".
+- R58 (:161) and R75 (:178): `.length` and `.size()`.
+- R99 (:202): `x.size()` is an anchor.
+- 10.3 (:2722-2749).
+- reference-card.md:161.
+- R26 (:129), R43 (:146) and grammar.md `ModulePath` (:330) use `.`
+  between module names, not `::`. LN-006's status doesn't say whether
+  `::` replaces `.` in `use local common.parsing`, which the bakery
+  already writes as `tools::compare_routes` (L0889).
+
+#### LN-1002: Ranges and views are written with `to` and `for` after LN-010 chose `a .. b`
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R22, R23, R84; LN-010, K9
+
+LN-010 (2026-11-26) writes ranges `a .. b` everywhere, "in views and in
+declared ranges". K9 (keyword-review.md:355) then reused `to` for
+`narrow(raw to dest)` because `..` frees it. In the compiler, `..` is
+L0201. The docs give `to` and `for` as the rule:
+- R22 (design-notes.md:125), R23 (:126) and R84 (:187).
+- grammar.md:371, 726-730 and 817.
+- reference-card.md:155, and every range in the card's code.
+- `lane help` "RANGES OF WHOLE NUMBERS" (help.rs).
+- The lexer's comment on `to` (lexer.rs:220-221) calls it "the word
+  ranges no longer need".
+
+#### LN-1003: Fills are written `{ all v }` after LN-482 chose `{ all := v }`
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R42, R56, R113; LN-482, LN-204
+
+LN-482 (2026-11-26) chose keyed fills, `{ all := value }`. The compiler
+rejects that form (L0201), and the docs give the old one:
+- R42 (design-notes.md:145), R56 (:159) and R113 (:216).
+- design-notes.md:1060 and :2305.
+- grammar.md:406-409 (`ListBody`).
+- reference-card.md:160 and its code.
+- keyword-review.md section 1 (`all` row) and K13 already write
+  `{ all := 0 }`.
+
+LN-204 is still "fixed" with `{ all 0 }` and doesn't point at LN-482.
+
+#### LN-1004: The grammar and the card give `not` a binding order that LN-007 removed
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R14; LN-007
+
+LN-007 (2026-11-25): "no binding order for `not` either: parentheses
+whenever `not` is combined with `and` or `or`". The compiler still
+accepts `not p and q`. The docs describe a tight-binding `not`:
+grammar.md:625-627 (`Unary`) and reference-card.md:214 ("`not x` and
+`-x` apply to the one operand after them").
+
+#### LN-1005: Returns inside nested contexts are shown as normal after LN-483
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R7, R9, R47; LN-483
+
+LN-483 (2026-11-26) chose one return point, after the guards. It is not
+built, and nothing in the spec mentions it:
+- R7 (design-notes.md:110), R9 (:112) and R47 (:150) list `return` as
+  an ordinary way to end an arm.
+- reference-card.md:186-195: `clamped__metres_f` returns from inside
+  the arms of an `on compare`.
+- reference-card.md:332: "or `return`".
+
+#### LN-1006: Package-level variables are presented as part of the language after LN-545 removed them
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R22, R53; LN-545
+
+LN-545 (2026-11-26): "no `global`; package-level variables are
+removed". The compiler accepts them; its L0911 explanation and `lane flow` say
+they are "being removed" (diag.rs:1486, flow.rs:849). The docs teach them as current:
+- R22 (design-notes.md:125): "module-level variables declare it
+  explicitly".
+- design-notes.md:636-637 (4.7), :1070 and 7.3 (:2166).
+- grammar.md:333 and :340-341 (`ModuleVariable`).
+- reference-card.md:126-127 and :156-158: "A file-level `variable` ...
+  any procedure may assign it".
+- `lane explain L0607`: "including global names".
+
+#### LN-1007: The rule for literals in expressions is stated as it was before LN-317
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R108; LN-317, LN-188
+
+LN-317 (2026-11-25): "only `0` is unitless; every other literal in an
+expression carries its name, e.g. `1__count_i`". R108
+(design-notes.md:211), reference-card.md:109 and `lane help` ("NUMBERS
+HAVE NAMES") still allow bare `1`, `-1` and `1.0f`. design-notes.md:2042-2044
+calls LN-317 open. `proposals/array-operations.md`:38-39 follows LN-317.
+
+#### LN-1008: The case rules contradict each other across R31, R79, R93, LN-003, the card and the compiler
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R31, R79, R80, R93; LN-003, K2; L0819, L0901, L0902, L0906
+
+**Record variables.**
+- R31 (design-notes.md:134): constants UPPER, "everything else lower
+  snake_case".
+- R93 (:196): "Capitals are reserved for fixed values".
+- R79 (:182), 4.1 (:243) and section 8 (:2407-2421): a record variable
+  is written with capitals, `Front__Wheel_State`.
+- LN-003 (decided 2026-11-25) and K2: every constant UPPER; variables,
+  record variables included, lower case.
+- reference-card.md:103: "a record value *may* be `Here__Point`".
+- The compiler accepts both, warns on neither, and its own L0409 help
+  shows `front__wheel_state`.
+- The programs split about 1,994 lower against 1,602 capitalized, and
+  the docs mix both in one example (design-notes.md:2399-2405,
+  grammar.md:467-468, reference-card.md:504-506).
+- A capitalized nullable record has no documented spelling:
+  `Q__Point_n` warns L0902, while `Gift__Compound_Reading_N` passes
+  (2015 day16.lane:68).
+
+**Type names.**
+- reference-card.md:104 and LN-003: types are `Capitalized_Words`.
+- The compiler requires named text types in lower case (L0819), as
+  R95's `type wire_name` and every recipe write them.
+- keyword-review.md:35 shows `type Name is text[40];`, which L0819
+  rejects.
+
+**Rules and codes the docs leave out.** L0906 (records, choices and
+outcomes Capitalized) is in no R-rule, and grammar.md:271-273 cites
+only L0901 and L0902.
+
+decision-sheet.md:81-97 records LN-003's answer as "A", which is UPPER
+only for compile-time constants. LN-003's status and K2 say every
+constant is UPPER. K2 (2026-11-27) is the latest.
+
+#### LN-1009: The concurrency text predates the decisions LN-500 to LN-511
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R53; LN-500 to LN-511, LN-072
+
+- R53 (design-notes.md:156) and 7.3 (:2158-2162) keep state "in locals
+  of a task's never-ending top-level context" and share it through
+  "channels or protected objects". LN-500 made a task a step procedure,
+  and LN-502 refused protected objects.
+- 11.1 (:3243-3268) is headed "Tasks, channels, and protected objects
+  (proposed)". It describes fixed priorities and leaves logical time to
+  the owner, which LN-503, LN-505 and LN-506 decided.
+- 11.4 (:3336) and 12.3 (:3475) use `within`, which LN-510 refused.
+- `proposals/concurrency-and-timing.md`:3 says "Nothing here is decided
+  or built".
+
+#### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R23, R45, R80, R93, R122; K5, K6, K10, K11; LN-301, LN-527
+
+The owner answered these on 2026-11-27 (keyword-review.md:272-394).
+None has a findings entry or a build, and the docs give the old forms:
+- **K5**: `encoding Head_Status exit_code { ... }`, type first, no
+  `of`. Still `encoding exit_code of Head_Status` in R23
+  (design-notes.md:126), R80 (:183) and R122 (:225), grammar.md:781,
+  reference-card.md:54 and 460-467, `lane help`, and the lexer's comment
+  on `encoding`. LN-301 is "fixed" with the old order.
+- **K6**: retire `out`. It is still in `KEYWORDS` (lexer.rs:181) and in
+  grammar.md:154-157 (`reserved_word`).
+- **K10**: the entry point is `main`, with the bakery key `main:`. R45
+  (:148), reference-card.md:23, 88 and 592, the bakery (`start:`,
+  LN-527, built a few hours before K10) and `lane help` say `start`.
+- **K11**: words are reserved only in their own kind of file. R93 (:196)
+  and grammar.md:141 say every keyword is reserved everywhere. The
+  proof-line words are reserved everywhere in `KEYWORDS`. LN-512
+  (2026-11-28) applies K11 to the concurrency words.
+
+keyword-review.md section 1 also still reads as the current word list,
+and is out of date:
+- it counts 61 words, and the lexer has 62;
+- it says `compare` is "Not built", and `lib` "not implemented yet";
+- it shows an encoding member as `NAME is 0` and a bit field as `0 is
+  bits[...]`, where both are written `:=` now (L0836).
+
+#### LN-1011: Whether `as` exists: R119 renames imports with it, LN-248 refused the word
+- Status: decision needed
+- Source: consistency audit, 2026-11-29
+- Rules: R27, R119; LN-200, LN-248, LN-668, K15
+
+Two readings:
+- **(a) `as` renames imports.** LN-200 (2026-11-20) says "`use … { X
+  as Y }` renames freely". R119 (design-notes.md:222) says so too, and
+  LN-668 (open) is to build it.
+- **(b) There is no `as`.** LN-248 (2026-11-25): "no `as` and no format
+  keywords". keyword-review.md section 4 lists "`as` and the format
+  words: refused (LN-248)". K15(b) dismisses `x as row` because "`as`
+  was rejected".
+
+LN-248 was asked about formats, so (b) may mean only "no `as` in
+holes". The register should say which.
+
+#### LN-1012: Whether loops are named `loop_`: R39 requires `context_`, the prover proposal writes `loop_`
+- Status: decision needed
+- Source: consistency audit, 2026-11-29
+- Rules: R7, R39; LN-311
+
+Two readings:
+- **(a) Loops are named `loop_`.** LN-311 is "decided in principle
+  (2026-11-20): loops are marked at the head (`loop_` names) ...
+  revisit later". `proposals/prover.md` is marked decided and built,
+  yet :49 lists "looping contexts named `loop_` (LN-311)" and its code
+  uses `loop_add` (:504-508), `loop_euclid` (:537-543) and `loop_x`
+  (:554, :1258). L0401 rejects these.
+- **(b) Every context is named `context_`.** R39 (design-notes.md:142),
+  decided and implemented, says so, and so does the compiler.
+  `proposals/array-operations.md`:46 keeps `context_` "if LN-311's
+  `loop_` names are built".
+
+`loop_` also appears in code in:
+- `proposals/concurrency-and-timing.md`:36, 360, 447 and 819;
+- `proposals/hardware-and-calibration.md`:956, 1144 and 1225;
+- decision-sheet.md:266, as `loop_find` with the old `-- variant`.
+
+#### LN-1013: An `index` unit (LN-011) against `count` as the one built-in unitless unit (LN-471)
+- Status: decision needed
+- Source: consistency audit, 2026-11-29
+- Rules: R44, R96, R99; LN-011, LN-471
+
+Two readings:
+- **(a) `count` is the only built-in unitless unit.** LN-471
+  (2026-11-21) ships `count` as "the language's one built-in unitless
+  unit, so built-ins like `.size()` and `find` have a unit". R96
+  (design-notes.md:199) lists the built-in units with no `index`.
+- **(b) There is also an `index` unit.** LN-011 (2026-11-25, sheet
+  answer B) adds an `index` unit for positions, so `find` and
+  `index_of` would give it, and it would have to be built in.
+
+R44 (:147) and R99 (:202) still give positions in `count`. `index`
+is L0710 today.
+
+#### LN-1014: R4 requires declared operations, but its tracking entry LN-070 is wontfix
+- Status: decision needed
+- Source: consistency audit, 2026-11-29
+- Rules: R4; LN-070
+
+Two readings:
+- **(a) Declared operations are still to come.** R4
+  (design-notes.md:107) is "Decided": arithmetic between types must be
+  declared (`distance / duration gives speed`), and an undeclared
+  operation is a compile error. Its status says "declared operations
+  and quantity kinds not yet (LN-070)".
+- **(b) Declared operations are dropped.** LN-070 is "wontfix
+  (2026-11-26): telling apart quantities that share a unit is the
+  developer's job, through naming". That would retire declared
+  operations, and with them R4's first half.
+
+Section 15 item 13b (:4678-4682) still lists LN-070 as open.
+
+#### LN-1015: R-table statuses cite settled entries as still open
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R1, R20, R41, R47, R70, R77; LN-002, LN-008, LN-009, LN-012, LN-066, LN-075
+
+- R1 (design-notes.md:104) says "exact name grammar open (LN-002)", and
+  4.1 (:257-261) has an "Open:" paragraph. LN-002 was decided
+  2026-11-20. The module doc in names.rs:3-6 gives a third version:
+  "the last word before `__` is the recipe type", with a singular unit
+  `metre_per_second`, against 4.1, R44 and R74.
+- R41 (:144) says "Proposed (LN-075)". LN-075 and LN-528 are decided,
+  and the `lints` block is read.
+- R47 (:150) says "The dispatch-header alternative is open (LN-009)",
+  and so does 6.1 (design-notes.md:1927-1929). LN-009 is wontfix (retired).
+- R77 (:180) says "the bound for never-ending contexts is open
+  (question 20) (LN-012)". 6.1 (:1922-1926) says "Variant syntax is
+  open". LN-012 is decided and built (`-- decreases`, L0955).
+- R70 (:173) says "Decided; implemented" for all four letters, but
+  `_r` is not built (reference-card.md:99, design-notes.md:693; LN-066
+  is decided "build"). The compiler accepts `_r` names and arithmetic
+  with no error: `variable g__count_r := 0; g__count_r := g__count_r +
+  1;` checks and runs, with no rational semantics. Only a hole refuses
+  it (L0860).
+- R20 (:123) is implemented, but the lexer's comment on `compare`
+  (lexer.rs:275) says "the construct is not implemented in stage 0
+  yet".
+
+#### LN-1016: Section 15 and 6.1 of the design notes list settled questions as open
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R12, R59; related LN-186
+
+Section 15 (design-notes.md:4604-4724) lists as open what the register
+has settled:
+- **Opening list.**
+  - `return … if` (LN-042, fixed).
+  - "the stage 0 VM copies each argument" (LN-112), where 13.7 says it
+    shares them.
+  - Case-insensitive collisions (LN-004, decided).
+  - `read_file` treated as pure (LN-015, decided).
+- **Numbered items.**
+  - Item 1: LN-066, decided "build".
+  - Item 3: LN-002, decided.
+  - Item 4: LN-067, decided.
+  - Item 7: LN-009, wontfix.
+  - Item 8: LN-039, decided.
+  - Item 9: "the default shown form (LN-626)", now a duplicate of the
+    fixed LN-960.
+  - Item 11: LN-190, decided as R111.
+  - Item 12: LN-028, decided.
+  - Item 13a: LN-058, decided.
+  - Item 13b: LN-070, wontfix; see LN-1014.
+  - Items 15-19: LN-019, LN-017, LN-018, LN-015 and LN-016, all decided.
+  - Item 20: "Mandatory `variant`" (LN-012), decided and built as
+    `-- decreases`; `variant` is the superseded word.
+  - Item 26: LN-073, decided.
+- **Elsewhere in the design notes.**
+  - 6.1 (:1922-1929) has the variant and the dispatch header, as in
+    LN-1015.
+  - 12.1 (:3402) leaves LN-546 and LN-551 open, but both are decided.
+  - :4387 says "LN-198 proposes", but LN-198 is decided.
+
+LN-186 ("stale text in the design notes", open) names some of these.
+
+#### LN-1017: Certification section 6 lists decided questions as open decisions
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R106; LN-143, LN-144, LN-146 to LN-151, LN-012
+
+certification.md:974-1072 ("Open decisions for the owner") still lists
+D2 and D4 to D9 as open:
+- D2 to D9 are decided (LN-144, LN-146 to LN-149, LN-151), and D8
+  (LN-150) is fixed.
+- D2's text recommends (a), but LN-144 decided otherwise.
+- D4's text recommends (a), but LN-146 chose "both".
+- D7 (:1050-1058) says the bound is "not built", but LN-012 is built.
+
+certification.md:452 also describes R51 as "changes only as
+statements". R51 is retired: the shortcuts are gone, not confined to
+statements. :453 and :546 cite L0114, which is retired, as a live
+control.
+
+#### LN-1018: The card and the design notes say what the compiler doesn't do, on effects and on flags
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R37, R63, R17; LN-015, LN-201, LN-144
+
+**Effects.** LN-015 and LN-201 (2026-11-26) decided that every
+outside-world built-in, reads included, is procedure-only. The docs
+disagree with each other and with the compiler:
+- reference-card.md:432 says "Only procedures read input". The compiler
+  accepts `read_file`, `file_length` and `argument_count` in a function.
+- design-notes.md:4395-4396 says functions may call `argument`.
+
+**Flags.** LN-144 (2026-11-25) decided that `xor` works on flags, and
+that `==` and `!=` between flags, or against `true` or `false`, are
+errors.
+- design-notes.md:1651 says `xor` acts logically on flags.
+- reference-card.md:225 says "not `xor` of flags, L0834", which is what
+  the compiler does.
+- The compiler accepts `p__flag == true`.
+
+**Set keys.** design-notes.md:3014-3016 says set items and map keys
+can't be `_q` (L0821). The compiler and L0821's own message refuse only
+`_r` and `_f`, as LN-033 ("exact keys only") implies: `_q` is exact,
+and a `_q` collection gets L0310, "not yet".
+
+#### LN-1019: R42 says every array declaration has an initializer; R112, 4.7 and the compiler allow none
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R42, R112
+
+R42 (design-notes.md:145) says an array declaration gives "an explicit
+size and a complete initializer", and 10.1 (:2476) says the same. R112
+(:215) and 4.7 (:638-641) allow a local "with sizes" and no value, and
+`variable a__count_i[3] range 0 to 9;` checks clean.
+
+#### LN-1020: Design-note examples the compiler rejects: `_q` values with no delta, and others
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R22, R85, R108; L0303, L0720, L0809, L0851, L0406, L0819, L0821
+
+- 4.7 (design-notes.md:631-632): `constant VNE_AIRSPEED__KNOTS_Q :=
+  250;` and `variable indicated_airspeed__knots_q := 0;` have no delta
+  (L0303), and the variable has no range (L0720).
+- 10.1 (:2473): `variable history__volts_q[64] := { all 0 };` has no
+  delta.
+- Section 8 (:2391-2405):
+  - `record Wheel_State` has `_q` fields with no delta and
+    `history__count_i[8]` with no range;
+  - `:= 3` breaks R108 (L0851);
+  - `Front_Left__Wheel_State.braked__wheel_state(2000);` is the method
+    statement R85 forbids (L0809).
+- decision-sheet.md:518-519 and keyword-review.md:260, 263 and 341-343:
+  collections of plain `text` (`names__text_queue`,
+  `files__text_queue`, `commands__text_channel`) are L0821, "text needs
+  a length".
+- keyword-review.md:35: `type Name is text[40];` is L0819.
+- editors/README.md:33: `INPUT_CAPACITY` has no unit (L0406). Line 21
+  of the same file has `INPUT_CAPACITY__COUNT_I`.
+
+#### LN-1021: Diagnostic codes the docs and `lane explain` describe that no check emits, and one emitted with no explanation
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R47, R67; L0503, L0955, L1005, L1007
+
+- **L0955** is emitted (ranges.rs:6307, native/certify.rs:410), and
+  reference-card.md:368, design-notes.md:1301 and :3385 cite it. It has
+  no entry in `EXPLANATIONS`, so `lane explain L0955` answers "unknown
+  error code" and exits 64.
+- **L0503** ("Branch can fall off its end") is cited by
+  reference-card.md:332. No check emits it: an arm of `if` or `on` that
+  falls off its end gives L0502.
+- **L1005** ("No guard true (run time)") is never emitted. Its
+  explanation calls a context where no arm is true an error, but R47
+  says such a context is skipped.
+- **L1007** ("Input too large (run time)") is never emitted.
+
+#### LN-1022: Stale or wrong compiler texts: `lane help`, `lane explain`, messages and comments
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R26, R74, R75, R86, R13; L0101, L0413, L0720, L1012
+
+- **`lane help`**, help.rs:69: "Whole numbers are 64-bit in a native
+  program (the VM uses 128 bits)". R86 says every engine holds 64 bits,
+  and the VM stops a 64-bit overflow with L1009.
+- **`lane explain` texts.**
+  - L0413 (diag.rs:516) suggests `requires name.length == 16;` without
+    `-- `, a form the compiler rejects (L0217). R75 writes `-- requires`.
+  - L1012 (diag.rs:1376-1378) says "the stage 0 interpreter handles
+    whole numbers only. Fixed-point support comes with recipe files",
+    but fixed point is built.
+  - L0101 (diag.rs:222) writes the unit `__microsecond` in the
+    singular, against R74.
+  - L0413, L0905, L1005 and L1090 have runs of spaces in mid-sentence,
+    where a line was continued without a trailing `\`.
+  - L0409 lists flags, characters, text and bit patterns as taking no
+    letter. R70 adds records and choices, and the compiler also treats
+    `byte` so; R70 leaves `byte` out.
+- **Messages.** L0720 calls a fixed-point value "a whole number"
+  (ranges.rs:5746): "`indicated_airspeed__knots_q` is a whole number, so
+  a module-level variable declares its range".
+- **A comment on `lib`.** lexer.rs:246 says `lib` is "not supported
+  yet", and R26 says `lib` imports are built. The comment on `compare`
+  is in LN-1015.
+
+#### LN-1023: Superseded text in the Advent of Code README and the proposals' status lines
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R101, R122; LN-096, LN-230 to LN-248, LN-500 to LN-511, LN-573
+
+**Advent of Code 2016.** projects/advent-of-code/2016/README.md:53 and
+:62 describe the units as `floor_numbers is point of floors` and
+`ip_addresses is point of addresses`. The recipes say `is reading of`,
+and `is point of` is L0850.
+
+**Proposals' status lines.**
+- `proposals/text-formatting-and-programs.md`:3 says "Nothing here is
+  decided or built". LN-230 to LN-248 are decided, and holes and formats
+  are built.
+- `proposals/concurrency-and-timing.md`:3 says the same, and LN-500 to
+  LN-511 are decided (see LN-1009).
+- `proposals/array-operations.md`:6 pointed at "LN-680 to LN-692",
+  but there is no LN-692 (corrected to LN-691 in the audit's commit). It
+  also says "The decisions it asks for are at the end", although they
+  are decided.
+
+**Superseded names in the proposals.**
+- `proposals/hardware-and-calibration.md`:509, 534, 569-592, 628 and
+  1452 name devices `control__timer_control_register`. LN-573 chose the
+  ending `_device`.
+- `proposals/text-formatting-and-programs.md`:926, 976, 995, 1008,
+  1023-1039, 1199 and 1368 give start procedures a `__count_i` status
+  (`head_status__count_i`). R122 makes a status a choice.
+
+#### LN-1024: The findings register's summary is out of date
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: none
+
+**The summary table.** findings.md:51-73 says "the total row is
+current": 537 entries, 215 open, 61 decision needed, 88 decided, 166
+fixed, 7 wontfix. The register holds 606 entries before this section:
+- 231 open;
+- 16 decision needed;
+- 128 decided;
+- 221 fixed;
+- 8 wontfix;
+- 1 deferred;
+- 1 duplicate.
+
+"No entry is a duplicate yet" (:75) is false: LN-626 is a duplicate of
+LN-960.
+
+**"Decisions needed, by impact"** (:77-140) lists 60 entries, and none
+of them is still `decision needed`: 40 are decided, 13 fixed, 3
+wontfix, and 4 open.
+
+**Duplicates not marked.**
+- LN-180 (open, "Regular expressions", a coreutils blocker) is the
+  point LN-476 decided.
+- LN-015 and LN-201 have the same title, point and decision.
+- LN-195 and LN-230 have the same decision text.
+
+#### LN-1025: Two bit encodings in the docs still write raw codes in decimal after LN-985
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R23, R61, R80; LN-985
+
+LN-985 (fixed, fc3f0e6) writes a bit encoding's raw codes in binary or
+hex, and the design notes, the card and the grammar follow it. Two
+choice encodings at a bit boundary still write decimal codes, which the
+compiler now rejects: certification.md:345-347 (`UP__GEAR_STATE := 0,`)
+and `proposals/hardware-and-calibration.md`:437-440 (`ONE_SHOT__TIMER_MODE
+:= 0,` and `null := 3,`).
+
+#### LN-1026: "module" and "library" wording remains after LN-473 chose "package"
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R26, R43; LN-473
+
+LN-473 (2026-11-26) chose one word, "package", and dropped "library"
+and "module". The old words remain:
+- R26 (design-notes.md:129) and R43 (:146);
+- the 13.3 heading, "Modules and imports" (:3843);
+- about 56 more uses in the design notes and 7 in grammar.md;
+- `lane help`'s "MODULES" section.
+
+#### LN-1027: The bakery's built-in keys are names that break R70 and R96
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R70, R96; 4.1
+
+`memory__mebibytes` and `stack__kibibytes` are numbers with no
+representation letter, in units no recipe declares, though R96 says Lane
+ships none. The compiler hard-codes them (bakery.rs:714, :718), beside
+plain keys such as `places`, `width` and `nesting`. They appear at:
+- design-notes.md:108, :2007, :3680-3681 and :3785-3786;
+- grammar.md:925;
+- `proposals/bakery.md`:236, 545-553, 634 and 682.
+
+`proposals/hardware-and-calibration.md` adds `size__kibibytes`,
+`size__bytes`, `offset__bytes` and `width__bits` in the same style.
+
+#### LN-1028: Rule text and the card use placeholder names and prose formulas that break the rules
+- Status: open
+- Source: consistency audit, 2026-11-29
+- Rules: R1, R14, R74, R80; LN-480
+
+**Placeholder names.** The R-table and the card write sketches with
+bare names that L0406 would reject, and never say that these are
+placeholders:
+- in the R-table, 35 instances, for example `q := q.add(x);` (R92),
+  `grid := step(grid);` (R37) and `(x > LIMIT)` (R106);
+- in the card, 64 instances, for example `m[key] := v;`,
+  `grid := grid + 1;` and `x.f(a);`.
+
+A card-only writer took the card's `x__x` pattern for a name, and got L0409
+(`projects/examples/pid-controller/WRITING-LOG-2.md`:20).
+
+**Shortened members.** reference-card.md:480-482 and
+design-notes.md:1711-1729 shorten choice members to
+`LEAST_SIGNIFICANT_FIRST` and `ZERO_IS_LEAST_SIGNIFICANT`.
+
+**A formula that breaks R14.** reference-card.md:483 and
+`lane explain L0321` write the DBC position as
+`8 * (s / 8) + 7 - s mod 8`, which mixes operators without
+parentheses.
+
+**Units.** R74's one plural spelling per unit isn't checked:
+- the recipes declare singular units, `unit id;`
+  (advent-of-code/2016/aoc2016.recipe:6) and `unit code;`
+  (2015/aoc2015.recipe:29);
+- the PID recipes spell "per metre(s)" two ways, `newtons_per_metre`
+  and `newtons_per_metres_per_second` (pid_controller.recipe:9-11).
+
 ## Compiler and checker
 
 

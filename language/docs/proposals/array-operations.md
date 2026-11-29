@@ -3,7 +3,7 @@
 Status: **decided and built.** The owner decided LN-590 to LN-599 as
 recommended here on 2026-11-26 (LN-599 as `x.each(f, extra...)`), and
 stage 0 builds them on every engine and natively: design notes 10.7
-says what is built, and the findings LN-680 to LN-692 what differs from
+says what is built, and the findings LN-680 to LN-691 what differs from
 this text or is still to do. It answers the owner's decision of 2026-11-26 on
 LN-068: support array operations to remove loops, with a lint that
 suggests the array form when a loop does pure element-by-element work.
