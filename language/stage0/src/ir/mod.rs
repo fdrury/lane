@@ -70,7 +70,7 @@ pub struct DeclInfo {
     /// Number of array sizes on the stack below the value (0 or 1).
     pub sizes: u8,
     /// A text literal padded to the declared size (R21).
-    pub pad_text: bool,
+    pub as_text: bool,
     /// Bit width from a `__bitsN` name.
     pub bits: Option<u8>,
     /// A named text type (R95): (array depth, characters).
@@ -188,8 +188,9 @@ pub enum Op {
     /// depth, characters).
     FitText(u32, u8, u32),
     /// A single character in the parameter slot becomes a text of one
-    /// (a `name__text[]` parameter, R21).
-    CharAsText(u32),
+    /// (`true`: a `name__text[]` parameter, R21), or an array of one (a
+    /// `name__character[]` parameter).
+    CharAsText(u32, bool),
     /// Reached the end of a function without `return`.
     FallOff(u32),
     /// Pop `n` items, then the capacity; push a new collection of the
@@ -656,7 +657,7 @@ impl Program {
             // A failure stands for the value it never gives.
             Op::Fail(_) => (0, true),
             Op::FallOff(_) => (0, false),
-            Op::FitText(..) | Op::CharAsText(_) => (0, false),
+            Op::FitText(..) | Op::CharAsText(..) => (0, false),
             Op::MakeCollection(_, n) => (*n as usize + 1, true),
             Op::CopyCollection(_) => (2, true),
             Op::MapLoad(_) => (1, true),
@@ -928,7 +929,7 @@ pub fn opcode(op: &Op) -> &'static str {
         Op::CheckParamLen(..) => "check_param_length",
         Op::Fail(_) => "fail",
         Op::FitText(..) => "fit_text_param",
-        Op::CharAsText(_) => "char_as_text",
+        Op::CharAsText(..) => "char_as_text",
         Op::FallOff(_) => "fall_off",
         Op::MakeCollection(..) => "collection",
         Op::CopyCollection(_) => "copy_collection",
@@ -1004,6 +1005,7 @@ pub fn machine_type(t: &Type) -> String {
         Type::Record(_) => "record".into(),
         Type::Nullable(t) => format!("nullable.{}", machine_type(t)),
         Type::Array(e, _) => format!("array.{}", machine_type(e)),
+        Type::Text(_) => "text".into(),
         Type::Collection(c) => c.kind.word().to_string(),
         // A connection is held as its number in the running system's
         // table of connections (`tasks.rs`).

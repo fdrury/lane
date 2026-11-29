@@ -3739,7 +3739,7 @@ impl<'a> Parser<'a> {
                     crate::view_ends::EndError::Unanchored => (
                         "L0827",
                         format!("`{shown}` is a view's end, so it is written from an anchor (R99)"),
-                        "the anchors are `first`, `last`, and `x.used()`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
+                        "the anchors are `first` and `last`, plus or minus a count: `[first + i .. first + i + (n - 1)]`".to_string(),
                     ),
                     crate::view_ends::EndError::Twice => (
                         "L0826",

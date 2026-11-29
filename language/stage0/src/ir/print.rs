@@ -402,7 +402,7 @@ fn tables(ir: &Program, out: &mut String) {
     section(out, "texts with holes", ir.holes.is_empty());
     for (k, (parts, cap, dens)) in ir.holes.iter().enumerate() {
         let plans = ir.hole_plans.get(k).map_or(&[][..], Vec::as_slice);
-        let cap = cap.map_or("exact".to_string(), |n| format!("padded {n}"));
+        let cap = cap.map_or("exact".to_string(), |n| format!("capacity {n}"));
         let _ = writeln!(
             out,
             "  holes#{k} {cap} parts {} dens {} plans {}",
@@ -622,7 +622,7 @@ fn with_refs(text: String, args: &[u32]) -> String {
     format!("{text} {}", refs.join(" "))
 }
 
-/// A declaration's fit: `sized`, `padded`, `bits8`, `text5@1`.
+/// A declaration's fit: `sized`, `as_text`, `bits8`, `text5@1`.
 fn decl_info(info: &DeclInfo) -> String {
     let mut d = Vec::new();
     match info.sizes {
@@ -630,8 +630,8 @@ fn decl_info(info: &DeclInfo) -> String {
         1 => d.push("sized".to_string()),
         n => d.push(format!("sizes{n}")),
     }
-    if info.pad_text {
-        d.push("padded".into());
+    if info.as_text {
+        d.push("as_text".into());
     }
     if let Some(w) = info.bits {
         d.push(format!("bits{w}"));
@@ -661,20 +661,26 @@ pub(super) fn constant(v: &Value) -> String {
             let digits = (*width as usize) / 4;
             format!("0x{value:0digits$x}")
         }
-        Value::Array(items) => {
-            if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Char(_))) {
-                let text: String = items
-                    .iter()
-                    .map(|v| match v {
-                        Value::Char(c) => *c as char,
-                        _ => ' ',
-                    })
-                    .collect();
-                quote(&text)
-            } else {
-                let items: Vec<String> = items.iter().map(constant).collect();
-                format!("[{}]", items.join(","))
+        // Text in quotes, with its capacity when that is more than its
+        // characters: `"ab"`, `"ab"[8]`, `""[4]` (LN-195). A character
+        // array is a list, `['a','b']`.
+        Value::Array(items) if items.is_text() => {
+            let text: String = items
+                .iter()
+                .map(|v| match v {
+                    Value::Char(c) => *c as char,
+                    _ => ' ',
+                })
+                .collect();
+            let mut s = quote(&text);
+            if items.capacity() != items.len() {
+                let _ = write!(s, "[{}]", items.capacity());
             }
+            s
+        }
+        Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(constant).collect();
+            format!("[{}]", items.join(","))
         }
         Value::Null => "null".into(),
         Value::Choice { index, member } => format!("{member}#{index}"),
@@ -745,7 +751,9 @@ fn op_text(ir: &Program, op: &Op) -> String {
         Op::RecursionEnter(c, n) => format!("cycle#{c} failure#{n}"),
         Op::CheckParamLen(k, depth) => format!("L{k} depth {depth}"),
         Op::FitText(k, depth, n) => format!("L{k} text{n}@{depth}"),
-        Op::CharAsText(k) => format!("L{k}"),
+        Op::CharAsText(k, text) => {
+            format!("L{k} {}", if *text { "text" } else { "characters" })
+        }
         Op::MakeCollection(spec, n) => format!("kind#{spec} {n}"),
         Op::CopyCollection(spec) => format!("kind#{spec}"),
         Op::MethodAt(s, m, argc) | Op::MethodInPlace(s, m, argc) => {
@@ -1042,22 +1050,16 @@ pub(super) fn type_text(t: &Type) -> String {
                     Dim::Dynamic => "[]".to_string(),
                 })
                 .collect();
-            if **e == Type::Character && dims.len() == 1 {
-                format!("text{d}")
-            } else {
-                let e = match &**e {
-                    // Text keeps its look: `text[8][3]`.
-                    Type::Array(c, inner_dims)
-                        if **c == Type::Character && inner_dims.len() == 1 =>
-                    {
-                        type_text(e)
-                    }
-                    Type::Array(..) => format!("({})", type_text(e)),
-                    e => inner(e),
-                };
-                format!("{e}{d}")
-            }
+            // An array of text keeps text's look: `text[8][3]`.
+            let e = match &**e {
+                Type::Array(..) => format!("({})", type_text(e)),
+                e => inner(e),
+            };
+            format!("{e}{d}")
         }
+        // Text and its capacity (LN-195).
+        Type::Text(Dim::Fixed(n)) => format!("text[{n}]"),
+        Type::Text(Dim::Dynamic) => "text[]".into(),
         Type::Collection(c) => {
             let cap = c.capacity.map_or(String::new(), |n| n.to_string());
             let mut s = match &c.value {

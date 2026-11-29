@@ -55,6 +55,25 @@ impl Value {
         Value::Array(Arr::new(items))
     }
 
+    /// Text (LN-195): these characters in use, of capacity `cap`.
+    pub(crate) fn text(bytes: &[u8], cap: usize) -> Value {
+        Value::Array(Arr::text(
+            bytes.iter().map(|&b| Value::Char(b)).collect(),
+            cap,
+        ))
+    }
+
+    /// Text whose capacity is its length: a literal, a view, a hole's
+    /// result, what `read_file` gives.
+    pub(crate) fn text_of(bytes: &[u8]) -> Value {
+        Value::text(bytes, bytes.len())
+    }
+
+    /// Is this text (not a character array)?
+    pub(crate) fn is_text(&self) -> bool {
+        matches!(self, Value::Array(a) if a.is_text())
+    }
+
     /// The value to keep in a variable, a field, an element, or a
     /// collection: a view's window copied out of its array (R84), so a
     /// kept value never holds a large array alive or makes a later change
@@ -62,6 +81,13 @@ impl Value {
     pub(crate) fn kept(self) -> Value {
         match self {
             // An empty view keeps its rows' shape (LN-433).
+            Value::Array(a) if a.is_text() => {
+                if a.is_whole() {
+                    Value::Array(a)
+                } else {
+                    Value::Array(Arr::text(a.to_vec(), a.capacity()))
+                }
+            }
             Value::Array(a) if a.is_empty() => match a.shape_row() {
                 Some(row) if matches!(row, Value::Array(_)) => {
                     Value::Array(Arr::empty_like(row.clone().kept()))
@@ -78,11 +104,18 @@ impl Value {
 /// larger array (a view, R84: a pointer and a length). Making a view
 /// copies nothing; a view is only ever read, and changing an array that
 /// is a window copies the window first (`make_mut`).
+///
+/// Text (LN-195, LN-230) is an array of the characters in use, with its
+/// capacity beside them (`cap`): every read (an index, a view, a
+/// for-each, `==`, a hole) sees only the used part, so `last` is the last
+/// character in use, and a store checks the capacity (LN-232). A plain
+/// array (a character array among them) has no capacity of its own.
 #[derive(Clone)]
 pub struct Arr {
     data: Rc<Vec<Value>>,
     start: usize,
     len: usize,
+    cap: Option<usize>,
 }
 
 impl Arr {
@@ -92,7 +125,31 @@ impl Arr {
             data: Rc::new(items),
             start: 0,
             len,
+            cap: None,
         }
+    }
+
+    /// Text: these characters in use, of capacity `cap` (at least as many).
+    pub(crate) fn text(items: Vec<Value>, cap: usize) -> Arr {
+        let mut a = Arr::new(items);
+        a.cap = Some(cap.max(a.len));
+        a
+    }
+
+    /// Is this text?
+    pub(crate) fn is_text(&self) -> bool {
+        self.cap.is_some()
+    }
+
+    /// Text's capacity; an array's length.
+    pub(crate) fn capacity(&self) -> usize {
+        self.cap.unwrap_or(self.len)
+    }
+
+    /// The same items as text of capacity `cap`, or as a plain array.
+    pub(crate) fn with_capacity(mut self, cap: Option<usize>) -> Arr {
+        self.cap = cap.map(|c| c.max(self.len));
+        self
     }
 
     /// An empty array of rows shaped like `row`: a view of no rows keeps
@@ -103,6 +160,7 @@ impl Arr {
             data: Rc::new(vec![row]),
             start: 0,
             len: 0,
+            cap: None,
         }
     }
 
@@ -119,13 +177,14 @@ impl Arr {
     }
 
     /// The window of `len` items from `start` (checked by the caller),
-    /// sharing the items.
+    /// sharing the items. A view of text is text, as long as it is.
     pub(crate) fn window(&self, start: usize, len: usize) -> Arr {
         debug_assert!(start + len <= self.len);
         Arr {
             data: Rc::clone(&self.data),
             start: self.start + start,
             len,
+            cap: self.cap.map(|_| len),
         }
     }
 
@@ -137,7 +196,7 @@ impl Arr {
             return &mut [];
         }
         if !self.is_whole() {
-            *self = Arr::new(self.to_vec());
+            *self = Arr::new(self.to_vec()).with_capacity(self.cap);
         }
         Rc::make_mut(&mut self.data).as_mut_slice()
     }
@@ -145,7 +204,7 @@ impl Arr {
     /// Pad (or cut) to `n` items of `fill`, copying first as `make_mut`.
     pub(crate) fn resize(&mut self, n: usize, fill: Value) {
         if !self.is_whole() {
-            *self = Arr::new(self.to_vec());
+            *self = Arr::new(self.to_vec()).with_capacity(self.cap);
         }
         Rc::make_mut(&mut self.data).resize(n, fill);
         self.len = n;
@@ -176,6 +235,9 @@ impl PartialEq for Arr {
 
 impl std::fmt::Debug for Arr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(cap) = self.cap {
+            write!(f, "text{cap}")?;
+        }
         f.debug_list().entries(self.iter()).finish()
     }
 }
@@ -362,6 +424,7 @@ impl Value {
             Value::Char(_) => "character",
             Value::Bool(_) => "condition",
             Value::Bits { .. } => "bit pattern",
+            Value::Array(a) if a.is_text() => "text",
             Value::Array(_) => "array",
             Value::Null => "null",
             Value::Choice { .. } => "choice",
@@ -386,9 +449,12 @@ impl Value {
                 format!("0x{value:0digits$x}")
             }
             Value::Array(items) => {
-                if !items.is_empty() && items.iter().all(|v| matches!(v, Value::Char(_))) {
-                    // Character arrays print as text; trailing padding is not data (R21).
-                    let s: String = items
+                if items.is_text()
+                    || (!items.is_empty() && items.iter().all(|v| matches!(v, Value::Char(_))))
+                {
+                    // Text shows its characters in use, and a character
+                    // array all of its characters (LN-195).
+                    items
                         .iter()
                         .map(|v| {
                             if let Value::Char(c) = v {
@@ -397,8 +463,7 @@ impl Value {
                                 ' '
                             }
                         })
-                        .collect();
-                    s.trim_end_matches(' ').to_string()
+                        .collect()
                 } else {
                     let parts: Vec<String> = items.iter().map(Value::display).collect();
                     format!("{{{}}}", parts.join(", "))
@@ -486,25 +551,19 @@ pub(crate) fn filled_like(template: &Value, fill: &Value, span: Span) -> R<Value
 
 /// R113: a list (`{ item, item, }`, nested for more dimensions) fitted
 /// to the place that now holds `template`, as a declaration fits it:
-/// text rows are padded with spaces, other arrays have every item, and
-/// bit patterns take the place's width.
+/// text takes the characters in use (no more than its capacity), other
+/// arrays have every item, and bit patterns take the place's width.
 pub(crate) fn fitted_like(template: &Value, value: Value, span: Span) -> R<Value> {
-    let chars = |a: &[Value]| a.iter().all(|x| matches!(x, Value::Char(_)));
     match (template, value) {
-        (Value::Array(t), Value::Char(c)) if !t.is_empty() && chars(t) => {
-            let mut row = vec![Value::Char(c)];
-            row.resize(t.len(), Value::Char(b' '));
-            Ok(Value::array(row))
+        (Value::Array(t), Value::Char(c)) if t.is_text() => Ok(Value::Array(fit_into_text(
+            Arr::text(vec![Value::Char(c)], 1),
+            t.capacity(),
+            span,
+        )?)),
+        (Value::Array(t), Value::Array(v)) if t.is_text() => {
+            Ok(Value::Array(fit_into_text(v, t.capacity(), span)?))
         }
         (Value::Array(t), Value::Array(v)) => {
-            if !t.is_empty() && chars(t) && chars(&v) {
-                if v.len() > t.len() {
-                    return Err(rt("L0620", span, "text is longer than the array"));
-                }
-                let mut row = v.into_vec();
-                row.resize(t.len(), Value::Char(b' '));
-                return Ok(Value::array(row));
-            }
             if v.len() != t.len() {
                 return Err(rt(
                     "L1011",
@@ -648,11 +707,7 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
     }
     // A single character stored in text is a text of one (R21).
     let value = match (&*v, value) {
-        (Value::Array(a), Value::Char(c))
-            if !a.is_empty() && a.iter().all(|x| matches!(x, Value::Char(_))) =>
-        {
-            Value::array(vec![Value::Char(c)])
-        }
+        (Value::Array(a), Value::Char(c)) if a.is_text() => Value::text_of(&[c]),
         (_, other) => other,
     };
     if let (Value::Record(a), Value::Record(b)) = (&*v, &value) {
@@ -684,11 +739,10 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
     }
     let mut value = value;
     if let (Value::Array(a), Value::Array(b)) = (&*v, &mut value) {
-        let is_text = b.iter().all(|x| matches!(x, Value::Char(_)))
-            && a.iter().all(|x| matches!(x, Value::Char(_)));
-        if is_text && b.len() < a.len() {
-            // Shorter text is padded with spaces (R21).
-            b.resize(a.len(), Value::Char(b' '));
+        if a.is_text() {
+            // Text keeps its capacity and takes the characters in use
+            // (LN-232): a longer text never fits, and is never cut.
+            *b = fit_into_text(b.clone(), a.capacity(), span)?;
         } else if a.len() != b.len() {
             return Err(rt(
                 "L1011",
@@ -699,9 +753,33 @@ pub(crate) fn store_into(v: &mut Value, value: Value, span: Span) -> R<()> {
                     a.len()
                 ),
             )
-            .with_help("text longer than its array is never truncated silently"));
+            .with_help("an array is stored whole, from an array of its length"));
+        } else if b.is_text() {
+            // Text stored in a character array of its length (LN-234).
+            *b = b.clone().with_capacity(None);
         }
     }
     *v = value.kept();
     Ok(())
+}
+
+/// The characters of `b` as text of capacity `cap` (LN-232): a character
+/// array is not text (a hole makes it text, LN-234), and text with more
+/// characters than `cap` stops (L1011), never cut.
+pub(crate) fn fit_into_text(b: Arr, cap: usize, span: Span) -> R<Arr> {
+    if !b.is_text() {
+        return Err(crate::types::text_from_characters().at(span));
+    }
+    if b.len() > cap {
+        return Err(rt(
+            "L1011",
+            span,
+            format!(
+                "text of {} characters doesn't fit in a text of {cap}",
+                b.len()
+            ),
+        )
+        .with_help("text longer than where it is stored is never cut (LN-232)"));
+    }
+    Ok(b.with_capacity(Some(cap)))
 }

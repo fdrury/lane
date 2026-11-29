@@ -145,15 +145,13 @@ pub fn text_size(norm: &str, texts: &HashMap<String, usize>) -> Option<usize> {
     texts.get(base).copied()
 }
 
-/// Does a parameter named `norm` with `dims` dimensions take text
-/// (`name__text[]`, `name__character[]`), so that a single character passed
-/// to it is a text of one (R21)?
 /// A text literal with holes, formatted (LN-253): `texts` are its parts in
 /// order, `None` for each hole, filled from `values` in order. A whole
 /// number shows in decimal (`-` only if negative), a character as it is,
-/// and text without its padding (R21). With `cap` (used as a value) the
-/// result is text of that many characters, padded with spaces; without
-/// (written by `write_output`) it is exactly as long as it is. `dens` has
+/// text as its characters in use, and a character array as all of its
+/// characters (LN-234). With `cap` (used as a value) the result is text
+/// of that capacity; without (written by `write_output`) its capacity is
+/// its length. `dens` has
 /// each hole's fixed-point delta 1/N (0: not fixed point): a fixed-point
 /// value shows its exact decimal (`fixed::show`, LN-108).
 pub fn holes_text(
@@ -189,12 +187,8 @@ pub fn holes_text(
             },
         }
     }
-    if let Some(n) = cap {
-        if out.len() < n {
-            out.resize(n, b' ');
-        }
-    }
-    Value::array(out.into_iter().map(Value::Char).collect())
+    let cap = cap.unwrap_or(out.len());
+    Value::text(&out, cap)
 }
 
 /// One hole's value that isn't fixed point, appended to `out`.
@@ -208,27 +202,28 @@ fn holes_value(out: &mut Vec<u8>, value: Option<Value>) {
         }
         Some(Value::Char(c)) => out.push(c),
         Some(Value::Array(items)) => {
-            let start = out.len();
             out.extend(items.iter().map(|v| match v {
                 Value::Char(c) => *c,
                 _ => b' ',
             }));
-            while out.len() > start && out.last() == Some(&b' ') {
-                out.pop();
-            }
         }
         Some(other) => out.extend_from_slice(other.display().as_bytes()),
         None => {}
     }
 }
 
+/// Does a parameter named `norm` with `dims` dimensions take text or
+/// characters (`name__text[]`, `name__character[]`), so that a single
+/// character passed to it is a text, or an array, of one (R21)?
 pub fn is_text_param(norm: &str, dims: usize) -> bool {
     dims == 1 && matches!(names::unit(norm), Some("text" | "character"))
 }
 
-/// A single character passed where text is expected becomes a text of one.
-pub fn char_as_text(v: Value) -> Value {
+/// A single character passed where text is expected becomes a text of
+/// one; where characters are expected, an array of one.
+pub fn char_as_text(v: Value, text: bool) -> Value {
     match v {
+        Value::Char(c) if text => Value::text_of(&[c]),
         Value::Char(c) => Value::array(vec![Value::Char(c)]),
         other => other,
     }
@@ -242,33 +237,19 @@ pub fn fit(f: Fit, v: Value, span: Span) -> R<Value> {
     }
 }
 
-/// Fit a value into a text of exactly `n` characters: pad shorter text
-/// with spaces (R21). Longer text is an error, never truncated.
+/// Fit a value into a text of capacity `n` (a named text type, R95): a
+/// single character is a text of one, and text with more than `n`
+/// characters stops (L1011), never cut (LN-232).
 pub fn fit_text(v: Value, n: usize, span: Span) -> R<Value> {
     match v {
         Value::Null => Ok(Value::Null),
-        Value::Char(c) => fit_text(Value::array(vec![Value::Char(c)]), n, span),
-        Value::Array(mut items) if items.iter().all(|x| matches!(x, Value::Char(_))) => {
-            if items.len() == n {
-                // Already fitted: keep sharing it (a view's window is
-                // copied, so a kept text never holds its array alive).
-                return Ok(Value::Array(items).kept());
-            }
-
-            if items.len() > n {
-                return Err(rt(
-                    "L1011",
-                    span,
-                    format!(
-                        "text of {} characters doesn't fit in a text of {n}",
-                        items.len()
-                    ),
-                )
-                .with_help("text longer than its type is never truncated silently"));
-            }
-            items.resize(n, Value::Char(b' '));
-            Ok(Value::Array(items))
+        Value::Char(c) => fit_text(Value::text_of(&[c]), n, span),
+        Value::Array(items) if items.is_text() && items.capacity() == n => {
+            // Already fitted: keep sharing it (a view's window is
+            // copied, so a kept text never holds its array alive).
+            Ok(Value::Array(items).kept())
         }
+        Value::Array(items) => Ok(Value::Array(value::fit_into_text(items, n, span)?).kept()),
         other => Err(rt(
             "L1010",
             span,
@@ -302,9 +283,7 @@ pub fn fit_text_at(v: Value, depth: usize, n: usize, span: Span) -> R<Value> {
 /// Is `v` already texts of exactly `n` characters, `depth` arrays down?
 fn fitted(v: &Value, depth: usize, n: usize) -> bool {
     match v {
-        Value::Array(items) if depth == 0 => {
-            items.len() == n && items.iter().all(|x| matches!(x, Value::Char(_)))
-        }
+        Value::Array(items) if depth == 0 => items.is_text() && items.capacity() == n,
         Value::Array(items) => items.iter().all(|i| fitted(i, depth - 1, n)),
         _ => false,
     }
@@ -807,8 +786,8 @@ pub fn view_write(place: &mut Value, sels: &[Sel], value: Value, span: Span) -> 
     }
 }
 
-/// The characters of a text that are data. Trailing spaces are padding
-/// (R21), so they never match; a single character is itself, even a space.
+/// The characters of a text (LN-195): every character in use is data,
+/// trailing spaces too; a single character is itself.
 fn text_bytes(v: &Value, span: Span) -> R<Vec<u8>> {
     match v {
         Value::Char(c) => Ok(vec![*c]),
@@ -825,9 +804,6 @@ fn text_bytes(v: &Value, span: Span) -> R<Vec<u8>> {
                         ))
                     }
                 }
-            }
-            while bytes.last() == Some(&b' ') {
-                bytes.pop();
             }
             Ok(bytes)
         }
@@ -894,40 +870,12 @@ impl<'v> TextRef<'v> {
         }
         Ok(true)
     }
-
-    /// Is position `i` data, before the trailing spaces (R21)? Only the
-    /// characters from `i` on are read, so a check near the start of a
-    /// long text is quick.
-    fn is_data(&self, i: usize, span: Span) -> R<bool> {
-        if self.items.is_none() {
-            return Ok(i == 0);
-        }
-        for k in i..self.len() {
-            if self.at(k, span)? != b' ' {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// The used length: up to the last character that isn't a space.
-    fn used(&self, span: Span) -> R<usize> {
-        if self.items.is_none() {
-            return Ok(1);
-        }
-        let mut n = self.len();
-        while n > 0 && self.at(n - 1, span)? == b' ' {
-            n -= 1;
-        }
-        Ok(n)
-    }
 }
 
 /// `t.find(other)`: the first position of `other` in `t`. The text is
 /// read in place from its start, so finding a line break near the start
-/// of a long text costs only the characters up to it: a match counts if
-/// its last character is data (trailing spaces are padding, R21), which
-/// is only in doubt for a pattern ending in a space.
+/// of a long text costs only the characters up to it. A pattern's
+/// trailing spaces are part of it (LN-128).
 pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
     let p = text_bytes(other, span)?;
     let t = TextRef::of(t, span)?;
@@ -939,9 +887,7 @@ pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
     }
     for i in 0..=t.len() - p.len() {
         if t.matches(i, &p, span)? {
-            // A later match ends later, so if this one runs into the
-            // padding, so does every later one.
-            return Ok(t.is_data(i + p.len() - 1, span)?.then_some(i));
+            return Ok(Some(i));
         }
     }
     Ok(None)
@@ -951,7 +897,7 @@ pub fn find(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
 pub fn find_last(t: &Value, other: &Value, span: Span) -> R<Option<usize>> {
     let p = text_bytes(other, span)?;
     let t = TextRef::of(t, span)?;
-    let used = t.used(span)?;
+    let used = t.len();
     if p.len() > used {
         return Ok(None);
     }
@@ -970,7 +916,7 @@ pub fn starts_with(t: &Value, other: &Value, span: Span) -> R<bool> {
     if p.is_empty() {
         return Ok(true);
     }
-    Ok(p.len() <= t.len() && t.matches(0, &p, span)? && t.is_data(p.len() - 1, span)?)
+    Ok(p.len() <= t.len() && t.matches(0, &p, span)?)
 }
 
 /// `t.parse_integer()`: an optional sign (`-` or `+`) and digits at the
@@ -1110,25 +1056,28 @@ mod tests {
     use super::*;
 
     fn text(s: &str) -> Value {
-        Value::array(s.bytes().map(Value::Char).collect())
+        Value::text_of(s.as_bytes())
     }
 
     #[test]
-    fn text_helpers_ignore_trailing_padding() {
+    fn text_helpers_read_every_character_in_use() {
+        // Trailing spaces are data (LN-128, LN-195).
         let s = Span::default();
         let t = text("ab cd   ");
         assert_eq!(find(&t, &text("cd"), s).unwrap(), Some(3));
         assert_eq!(find(&t, &Value::Char(b' '), s).unwrap(), Some(2));
-        assert_eq!(find(&text("ab  "), &Value::Char(b' '), s).unwrap(), None);
+        assert_eq!(find(&text("ab  "), &Value::Char(b' '), s).unwrap(), Some(2));
+        assert_eq!(find(&text(" and"), &text(" a "), s).unwrap(), None);
         assert_eq!(
             find_last(&text("a-b-c  "), &Value::Char(b'-'), s).unwrap(),
             Some(3)
         );
-        assert_eq!(find_last(&text("abab"), &text("ab  "), s).unwrap(), Some(2));
+        assert_eq!(find_last(&text("abab"), &text("ab  "), s).unwrap(), None);
         assert_eq!(
             find_last(&text("ab  "), &Value::Char(b' '), s).unwrap(),
-            None
+            Some(3)
         );
+        assert!(!starts_with(&text("ab"), &text("ab "), s).unwrap());
         assert_eq!(find_last(&text("a"), &text("ab"), s).unwrap(), None);
         assert_eq!(parse_integer(&text("-42,7"), s).unwrap(), Some(-42));
         assert_eq!(parse_integer(&text("x1"), s).unwrap(), None);

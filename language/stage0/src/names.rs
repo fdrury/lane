@@ -101,13 +101,13 @@ pub const NON_NUMERIC_UNITS: &[&str] = &[
     "byte",
 ];
 
-/// The unit of a value name: everything after `__`.
-/// Does the name hold text (its unit is `text` or `character`)? Declared
-/// text is padded with spaces, from any text (R21).
+/// Does the name hold plain text (its unit is `text`, LN-195)? A
+/// `__character` array is a plain array.
 pub fn is_text_unit(norm: &str) -> bool {
-    matches!(unit(norm), Some("text" | "character"))
+    unit(norm) == Some("text")
 }
 
+/// The unit of a value name: everything after `__`.
 pub fn unit(norm: &str) -> Option<&str> {
     norm.split_once("__").map(|(_, u)| u)
 }

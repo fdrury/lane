@@ -840,12 +840,7 @@ impl<'p> Typer<'p> {
                 }
                 let n = self.fold(&t.size).and_then(|v| u64::try_from(v).ok());
                 let dim = n.map_or(Dim::Dynamic, Dim::Fixed);
-                let id = self.add(
-                    &t.name,
-                    SymKind::TextType,
-                    Type::Character.array(vec![dim]),
-                    true,
-                );
+                let id = self.add(&t.name, SymKind::TextType, Type::Text(dim), true);
                 self.table.type_names.insert(t.name.norm.clone(), id);
                 self.expr(&t.size);
             }
@@ -971,6 +966,12 @@ impl<'p> Typer<'p> {
             // An array the name can't size (`f__count_i` giving `[n]`
             // counts, text whose length is known when it runs).
             (Some(t), Some(r)) if f.result_dims.is_none() && r.rank() > 0 && t.rank() == 0 => r,
+            // Text whose capacity only its `return`s give.
+            (Some(Type::Text(Dim::Dynamic)), Some(r @ Type::Text(_)))
+                if f.result_dims.is_none() =>
+            {
+                r
+            }
             (Some(Type::Array(e, d)), Some(r))
                 if f.result_dims.is_none() && d.iter().all(|x| *x == Dim::Dynamic) =>
             {
@@ -1093,7 +1094,7 @@ impl<'p> Typer<'p> {
         match unit {
             "flag" => Type::Flag,
             "character" => Type::Character,
-            "text" => Type::Character.array(vec![Dim::Dynamic]),
+            "text" => Type::Text(Dim::Dynamic),
             "bits8" => Type::Bits(8),
             "bits16" => Type::Bits(16),
             "bits32" => Type::Bits(32),
@@ -1135,7 +1136,19 @@ impl<'p> Typer<'p> {
         }
         let unit = names::unit(norm).unwrap_or("");
         let base_unit = names::nullable_base(unit).unwrap_or_else(|| unit.to_string());
-        let plain_text = matches!(base_unit.as_str(), "text" | "character");
+        let plain_text = base_unit == "text";
+        // Text's capacity is its last size; more sizes before it are
+        // refused (L0243), and typed as an array of texts.
+        let text = |dims: Vec<Dim>| {
+            let mut dims = dims;
+            let cap = dims.pop().unwrap_or(Dim::Dynamic);
+            let t = Type::Text(cap);
+            if dims.is_empty() {
+                t
+            } else {
+                t.array(dims)
+            }
+        };
         match t {
             Type::Collection(c) => {
                 let mut c = (*c).clone();
@@ -1145,10 +1158,8 @@ impl<'p> Typer<'p> {
                 };
                 Type::Collection(Rc::new(c))
             }
-            Type::Nullable(_) if plain_text => {
-                Type::Nullable(Box::new(Type::Character.array(dims)))
-            }
-            _ if plain_text => Type::Character.array(dims),
+            Type::Nullable(_) if plain_text => Type::Nullable(Box::new(text(dims))),
+            _ if plain_text => text(dims),
             t => t.array(dims),
         }
     }
@@ -1272,6 +1283,11 @@ impl<'p> Typer<'p> {
                         None => t,
                         // Arrays returned in sizes that differ: a size
                         // known only when it runs (LN-452).
+                        Some(Type::Text(a)) => match t {
+                            Type::Text(b) if a == b => Type::Text(a),
+                            Type::Text(_) => Type::Text(Dim::Dynamic),
+                            _ => Type::Text(a),
+                        },
                         Some(Type::Array(e, d)) => match t {
                             Type::Array(te, td) if te == e && td.len() == d.len() => Type::Array(
                                 e,
@@ -1434,12 +1450,12 @@ impl<'p> Typer<'p> {
             ExprKind::Float { single: true, .. } => Type::Float32,
             ExprKind::Float { .. } => Type::Float,
             ExprKind::Str(s) if s.len() == 1 => Type::Character,
-            ExprKind::Str(s) => Type::Character.array(vec![Dim::Fixed(s.len() as u64)]),
+            ExprKind::Str(s) => Type::Text(Dim::Fixed(s.len() as u64)),
             ExprKind::Holes { parts, cap } => {
                 for h in HolePart::values(parts) {
                     self.expr(h);
                 }
-                Type::Character.array(vec![cap.map_or(Dim::Dynamic, |n| Dim::Fixed(n as u64))])
+                Type::Text(cap.map_or(Dim::Dynamic, |n| Dim::Fixed(n as u64)))
             }
             ExprKind::Null => Type::Null,
             ExprKind::Name(n) => match self.resolve(n) {
@@ -1628,6 +1644,14 @@ impl<'p> Typer<'p> {
         length: Option<&Expr>,
         rest: &[ViewPart],
     ) -> Type {
+        // A view of text is text, as long as the view (LN-195): its end
+        // `last` is the last character in use, known when it runs.
+        if let Type::Text(_) = base {
+            return Type::Text(match length {
+                Some(l) => self.dim(l),
+                None => Dim::Dynamic,
+            });
+        }
         let Type::Array(elem, dims) = base else {
             return Type::Unknown;
         };
@@ -1695,7 +1719,7 @@ impl<'p> Typer<'p> {
             };
         }
         match norm {
-            "read_file" => Type::Character.array(vec![Dim::Dynamic]),
+            "read_file" => Type::Text(Dim::Dynamic),
             // An argument's bytes, exactly as long as it is.
             "argument" => Type::Byte.array(vec![Dim::Dynamic]),
             "file_length" | "argument_count" | "standard_input" => Type::Whole,

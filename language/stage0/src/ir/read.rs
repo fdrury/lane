@@ -498,7 +498,7 @@ impl<'a> Cur<'a> {
                     }
                     Dim::Fixed(n)
                 };
-                Type::Array(Box::new(Type::Character), vec![dim])
+                Type::Text(dim)
             }
             "queue" | "set" | "map" => {
                 let kind = match word {
@@ -1260,7 +1260,15 @@ impl<'t> Reader<'t> {
                 let (n, depth) = text_fit(c)?;
                 Op::FitText(k, depth, n)
             }
-            "char_as_text" => Op::CharAsText(c.local()?),
+            "char_as_text" => {
+                let k = c.local()?;
+                let text = match c.word()? {
+                    "text" => true,
+                    "characters" => false,
+                    w => return Err(format!("expected `text` or `characters`, found `{w}`")),
+                };
+                Op::CharAsText(k, text)
+            }
             "fall_off" => Op::FallOff(c.entry("failure")?),
             "collection" => {
                 let spec = c.entry("kind")?;
@@ -1549,7 +1557,7 @@ impl<'t> Reader<'t> {
                 let cap = if c.eat("exact") {
                     None
                 } else {
-                    c.expect("padded")?;
+                    c.expect("capacity")?;
                     Some(c.number()?)
                 };
                 c.expect("parts")?;
@@ -2041,7 +2049,7 @@ fn check_refs(ir: &Program, header: &Header, lines: &[usize]) -> Result<(), Fail
                 within("cycle", *c, ir.cycles.len())?;
                 within("failure", n + 2, ir.failures.len())
             }
-            Op::CheckParamLen(k, _) | Op::FitText(k, _, _) | Op::CharAsText(k) => local(*k),
+            Op::CheckParamLen(k, _) | Op::FitText(k, _, _) | Op::CharAsText(k, _) => local(*k),
             Op::MakeCollection(s, _) | Op::CopyCollection(s) => within("kind", *s, ir.specs.len()),
             Op::MethodAt(s, ..) | Op::MethodInPlace(s, ..) => slot(*s),
             Op::MethodTop(..) => Ok(()),
@@ -2281,7 +2289,7 @@ fn text_fit(c: &mut Cur) -> R<(u32, u8)> {
 fn decl_info(c: &mut Cur) -> R<DeclInfo> {
     let mut info = DeclInfo {
         sizes: 0,
-        pad_text: false,
+        as_text: false,
         bits: None,
         text: None,
     };
@@ -2293,8 +2301,8 @@ fn decl_info(c: &mut Cur) -> R<DeclInfo> {
             info.sizes = n
                 .parse()
                 .map_err(|_| format!("`{w}` is no number of sizes"))?;
-        } else if w == "padded" {
-            info.pad_text = true;
+        } else if w == "as_text" {
+            info.as_text = true;
         } else if let Some(n) = w.strip_prefix("bits") {
             info.bits = Some(n.parse().map_err(|_| format!("`{w}` is no width"))?);
         } else if w.starts_with("text") {
@@ -2320,15 +2328,22 @@ fn constant(c: &mut Cur) -> R<Value> {
 
 fn value(c: &mut Cur) -> R<Value> {
     if c.eat_here("\"") {
+        // Text, and its capacity when that is more (`"ab"[8]`, LN-195).
         let text = c.escaped('"')?;
-        let items = text
-            .chars()
-            .map(|ch| char_byte(ch).map(Value::Char))
-            .collect::<R<Vec<_>>>()?;
-        if items.is_empty() {
-            return Err("an empty text is `[]`".into());
+        let bytes = text.chars().map(char_byte).collect::<R<Vec<_>>>()?;
+        if c.eat_here("[") {
+            let cap: usize = c.number_here()?;
+            if !c.eat_here("]") {
+                return Err("expected `]` after a text's capacity".into());
+            }
+            if cap <= bytes.len() {
+                return Err(format!(
+                    "a capacity of {cap} is no more than the text's characters"
+                ));
+            }
+            return Ok(Value::text(&bytes, cap));
         }
-        return Ok(Value::array(items));
+        return Ok(Value::text_of(&bytes));
     }
     if c.eat_here("'") {
         let text = c.escaped('\'')?;
@@ -2776,6 +2791,12 @@ mod tests {
             Value::array(b"a \"b\"\t\\".iter().map(|&b| Value::Char(b)).collect()),
             Value::array(vec![Value::Bits { value: 1, width: 8 }]),
             Value::array(vec![Value::Int(1), Value::Int(-2)]),
+            // Text, its capacity, and text in an array (LN-195).
+            Value::text_of(b"a \"b\"[8]"),
+            Value::text_of(b""),
+            Value::text(b"ab", 8),
+            Value::text(b"", 4),
+            Value::array(vec![Value::text(b"ab", 3), Value::text_of(b"c")]),
         ];
         for v in values {
             let text = super::super::print::constant(&v);
@@ -2837,6 +2858,16 @@ mod tests {
                 Box::new(Type::Record(Rc::from("reading"))),
             ),
             Type::Array(Box::new(Type::Unknown), vec![Dim::Fixed(1)]),
+            // Text and its capacity, apart from a character array (LN-195).
+            Type::Text(Dim::Fixed(8)),
+            Type::Text(Dim::Dynamic),
+            Type::Nullable(Box::new(Type::Text(Dim::Fixed(16)))),
+            Type::Array(Box::new(Type::Text(Dim::Fixed(8))), vec![Dim::Fixed(3)]),
+            Type::Array(Box::new(Type::Text(Dim::Dynamic)), vec![Dim::Fixed(2)]),
+            Type::Array(
+                Box::new(Type::Nullable(Box::new(Type::Text(Dim::Fixed(4))))),
+                vec![Dim::Fixed(3)],
+            ),
         ];
         for t in types {
             let text = super::super::print::type_text(&t);

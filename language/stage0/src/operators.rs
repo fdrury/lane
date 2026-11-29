@@ -56,18 +56,23 @@ pub(crate) fn equal(a: &Value, b: &Value, span: Span) -> R<bool> {
             }
             Ok(true)
         }
+        // Text compares by its characters in use (LN-233): different
+        // lengths are unequal, whatever the capacities.
+        (Value::Array(x), Value::Array(y)) if x.is_text() && y.is_text() && x.len() != y.len() => {
+            Ok(false)
+        }
         (Value::Array(x), Value::Array(y)) => {
             if x.len() != y.len() {
                 return Err(rt(
                     "L1011",
                     span,
                     format!(
-                        "cannot compare text of different lengths ({} and {})",
+                        "cannot compare arrays of different lengths ({} and {})",
                         x.len(),
                         y.len()
                     ),
                 )
-                .with_help("strings must be the same length to compare"));
+                .with_help("an array compares only with one of its length; text compares with characters through a window as long as the text (LN-233)"));
             }
             for (p, q) in x.iter().zip(y.iter()) {
                 if !equal(p, q, span)? {

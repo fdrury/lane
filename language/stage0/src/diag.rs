@@ -592,6 +592,65 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       with a declaration (`function C renames A.B;`).",
     ),
     (
+        "L0242",
+        "An array has no `.used()`",
+        "`.used()` is how much is in use: a text's characters, or a collection's items \
+      (LN-006). An array is fully initialized and always full, so its length is \
+      `.capacity()`, and a character array is an array like any other (LN-195). Fix: \
+      write `.capacity()`, or declare text (`name__text[N]`) if it holds fewer characters \
+      than its capacity.",
+    ),
+    (
+        "L0243",
+        "Text has one size",
+        "Text's one size, in brackets, is its capacity: `line__text[80]` (LN-231). Two \
+      sizes would read two ways, as an array of texts or as a grid of characters, so \
+      neither is written that way. An array of texts names a text type from a recipe \
+      (`type Room_Name is text[80];`, then `rooms__room_name[100]`), so each text's \
+      capacity is declared once; a grid of characters is a character array with named \
+      dimensions (`keypad__character[row: 5, column: 5]`). Compared: Ada declares the \
+      bounded string type first and an array of it after, as Lane does; C writes `char \
+      names[100][80]`, which is either.",
+    ),
+    (
+        "L0244",
+        "A literal fills a character array only at its exact length",
+        "A character array (`row__character[5]`) is a plain array, fully initialized, and \
+      none of its characters is padding (LN-195), so a literal fills it only when it has \
+      exactly as many characters: `variable row__character[5] := \"12345\";`. A shorter \
+      literal is not padded, since a space is a character like any other. Fix: write \
+      every character, fill it with one (`{ all := \" \" }`), or declare text \
+      (`row__text[5]`), which holds up to 5 characters and knows how many it holds.",
+    ),
+    (
+        "L0245",
+        "Text isn't filled",
+        "Text holds the characters it is given, and knows how many (LN-195): it starts \
+      from text, empty (`variable line__text[80] := \"\";`) or from a literal or another \
+      text. A fill, `{ all := \" \" }`, made padded text before LN-195 and would now make \
+      80 spaces of data. Fix: start it from `\"\"`; for a row of characters that are all \
+      data, declare a character array (`row__character[80] := { all := \" \" }`).",
+    ),
+    (
+        "L0246",
+        "`.used()` is not an anchor",
+        "While text was padded, `x.size()` was a third anchor of a position (R99), the \
+      end of the used part. Positions in text are now only inside the used part, and \
+      `last` is its last character (LN-231), so the anchor is retired: `x[x.used() - 1]` \
+      is `x[last]`. The anchors are `first` and `last`, plus or minus a count.",
+    ),
+    (
+        "L0247",
+        "A character array is not text",
+        "Text and character arrays are two types (LN-195, LN-230): text has a capacity and \
+      a length, a character array only its characters. Text is built with holes \
+      (LN-234), so a character array becomes text through one: `line__text := \
+      \"{row__character}\";`. The other way needs no word: text is stored in a character \
+      array of its length, and passed to a `name__character[]` parameter, as its \
+      characters. Compared: Ada converts with `To_String` and `To_Bounded_String`, Rust \
+      with `String::from_utf8`; Lane's hole is the one way to build text.",
+    ),
+    (
         "L0216",
         "Trailing comma in parameters or arguments",
         "Parameters and arguments are separated by commas and end at `)`: `f(a, b)`, never \
@@ -1184,9 +1243,13 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0620",
-        "Text longer than the array",
-        "A text literal must fit in the character array it initializes. Shorter text is \
-      padded with spaces (R21); longer text is never truncated silently.",
+        "Text longer than where it is stored",
+        "Text is never cut (LN-232). A literal, or any text whose length is known when \
+      compiling, with more characters than the capacity it is stored in is this error: \
+      `variable code__text[2] := \"abc\";`. Text whose length is known only when the \
+      program runs is checked then (L1011) in a development build, and a proven build \
+      (`--proven`) refuses to build until it is proved to fit. Fix: declare a larger \
+      capacity, or store a shorter view.",
     ),
     (
         "L0621",
@@ -3279,21 +3342,22 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "L0861",
-        "A literal with holes doesn't fit where it is stored",
-        "Used as a value (stored, passed, or compared), a literal with holes is text of its \
-      longest length, worked out when compiling (LN-253): its characters, each whole \
-      number's longest decimal form from its declared range or its constant value (20 \
-      characters, the widest 64-bit number, with no range), 1 for a character, and each \
-      text's capacity. `constant LINE__TEXT := \"Flew {distance__kilometres_i} km\";` with \
-      `range 0 .. 40_000` is text of 13. The rest is padded with spaces (R21).\n\
-      This error is a literal whose longest text is longer than the text it is stored \
-      in (text is never cut), or one whose longest length isn't known, because a hole is \
-      text whose length comes from the caller (a parameter written `[]`), or one stored \
+        "A literal with holes has no capacity here",
+        "Used as a value (stored, passed, or compared), a literal with holes is text whose \
+      capacity is its longest length, worked out when compiling (LN-253): its \
+      characters, each whole number's longest decimal form from its declared range or its \
+      constant value (20 characters, the widest 64-bit number, with no range), 1 for a \
+      character, and each text's capacity. `constant LINE__TEXT := \"Flew \
+      {distance__kilometres_i} km\";` with `range 0 .. 40_000` is text of capacity 13, \
+      holding as many characters as the value takes. Stored in text of a smaller \
+      capacity, it is checked when the program runs (LN-232), so a line is built with \
+      `line__text := \"{line__text}{word__text} \";` (LN-234).\n\
+      This error is a literal whose longest length isn't known, because a hole is text \
+      whose capacity comes from the caller (a parameter written `[]`), or one stored \
       where a single value is held: it is text, never a character, even with one hole. \
-      Written \
-      straight to `write_output` or `write_error`, a literal with holes needs no length: \
-      each part is written as it is.\n\
-      Fix: declare narrower ranges or a longer text, or write it out directly.",
+      Written straight to `write_output` or `write_error`, a literal with holes needs no \
+      length: each part is written as it is.\n\
+      Fix: give the text a fixed capacity, or write it out directly.",
     ),
     (
         "L0862",

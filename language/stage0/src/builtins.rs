@@ -607,9 +607,8 @@ pub fn run(id: Id, args: Vec<Value>, world: World, span: Span) -> R<Option<Value
             if id == Id::FileLength {
                 return Ok(Some(Value::Int(bytes.len() as i64)));
             }
-            Ok(Some(Value::array(
-                bytes.into_iter().map(Value::Char).collect(),
-            )))
+            // Text, as long as the file (LN-195).
+            Ok(Some(Value::text_of(&bytes)))
         }
         Id::CharacterCode => match next() {
             Value::Char(c) => Ok(Some(Value::Int(i64::from(c)))),

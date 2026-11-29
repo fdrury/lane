@@ -2330,7 +2330,10 @@ function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
         let size = "procedure main(void) {\n    variable t__text[4] := \"ab\";\n    write_output(t__text.size());\n    return;\n}\n";
         let d = check_source(size);
         assert_eq!(d[0].code, "L0241");
-        assert!(d[0].help.as_deref().unwrap().contains("t__text.used()"), "{d:?}");
+        assert!(
+            d[0].help.as_deref().unwrap().contains("t__text.used()"),
+            "{d:?}"
+        );
     }
 
     #[test]

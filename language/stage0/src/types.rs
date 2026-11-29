@@ -56,9 +56,13 @@ pub enum Type {
     /// A value that may be `null` (R82).
     Nullable(Box<Type>),
     /// An array: its element and one size per dimension, outermost first.
-    /// Text is an array of characters; a named text type (R95) is text of
-    /// a fixed length.
+    /// An array of characters (`row__character[5]`) is a plain array.
     Array(Box<Type>, Vec<Dim>),
+    /// Text (LN-195, LN-230): a capacity and the characters in use. The
+    /// dimension is the capacity (`line__text[80]`, a named text type's,
+    /// R95; a literal's is its length). Indexed, it gives a character in
+    /// use; an array of texts is an array of `Text` elements.
+    Text(Dim),
     /// A queue, set, or map (R92).
     Collection(Rc<Coll>),
     /// A connection between tasks (LN-502): a shared value or a channel,
@@ -113,15 +117,7 @@ impl Type {
         if dims.is_empty() {
             return self;
         }
-        match self {
-            // An array of text: one more dimension of characters.
-            Type::Array(e, inner) => {
-                let mut all = dims;
-                all.extend(inner);
-                Type::Array(e, all)
-            }
-            e => Type::Array(Box::new(e), dims),
-        }
+        Type::Array(Box::new(self), dims)
     }
 
     /// The element after `n` indices (`Unknown` past the last dimension).
@@ -132,6 +128,9 @@ impl Type {
         match self {
             Type::Array(e, dims) if n < dims.len() => Type::Array(e.clone(), dims[n..].to_vec()),
             Type::Array(e, dims) if n == dims.len() => (**e).clone(),
+            // An array of texts indexed once more: a character.
+            Type::Array(e, dims) => e.indexed(n - dims.len()),
+            Type::Text(_) if n == 1 => Type::Character,
             _ => Type::Unknown,
         }
     }
@@ -142,6 +141,11 @@ impl Type {
             Type::Array(_, d) => d.len(),
             _ => 0,
         }
+    }
+
+    /// Text, or a nullable one.
+    pub fn is_text(&self) -> bool {
+        matches!(self.present(), Type::Text(_))
     }
 
     pub fn is_known(&self) -> bool {
@@ -173,6 +177,7 @@ impl Type {
             Type::Choice(_) => Operand::Choice,
             Type::Record(_) => Operand::Record,
             Type::Array(..) => Operand::Array,
+            Type::Text(_) => Operand::Text,
             Type::Collection(c) => Operand::Collection(c.kind),
             Type::Null => Operand::Null,
             Type::Nullable(_) | Type::Connection(..) | Type::Void | Type::Unknown => {
@@ -199,6 +204,7 @@ pub enum Operand {
     Choice,
     Record,
     Array,
+    Text,
     Collection(CollKind),
     Null,
     /// Not known (an expression with errors).
@@ -218,6 +224,7 @@ impl Operand {
             Operand::Choice => "choice",
             Operand::Record => "record",
             Operand::Array => "array",
+            Operand::Text => "text",
             Operand::Collection(k) => k.word(),
             Operand::Null => "null",
             Operand::Unknown => "value",
@@ -430,6 +437,9 @@ pub fn equal(a: Operand, b: Operand) -> Rule {
             Ok(Flag)
         }
         (Collection(_), Collection(_)) => Ok(Flag),
+        // Text against characters, through a window as long as the text
+        // (LN-233): the lengths are checked as an array's are.
+        (Text, Array) | (Array, Text) => Ok(Flag),
         _ if std::mem::discriminant(&a) == std::mem::discriminant(&b) => Ok(Flag),
         _ => Err(Fault::new(
             "L1010",
@@ -609,9 +619,15 @@ pub fn store(want: Operand, v: Operand) -> Result<(), Fault> {
             return size_bits(v, width).map(|_| ());
         }
     }
-    // A single character stored in text is a text of one (R21).
+    // A single character stored in text is a text of one (R21), and
+    // text stored in a character array of its length is its characters
+    // (LN-234).
+    if (want, v) == (Operand::Text, Operand::Array) {
+        return Err(text_from_characters());
+    }
     let v = match (want, v) {
-        (Operand::Array, Operand::Character) => Operand::Array,
+        (Operand::Text, Operand::Character) => Operand::Text,
+        (Operand::Array, Operand::Text) => Operand::Array,
         (_, v) => v,
     };
     if std::mem::discriminant(&want) != std::mem::discriminant(&v) {
@@ -625,6 +641,13 @@ pub fn store(want: Operand, v: Operand) -> Result<(), Fault> {
         ));
     }
     Ok(())
+}
+
+/// A character array stored where text is held (LN-195): a hole makes
+/// text of it (LN-234).
+pub fn text_from_characters() -> Fault {
+    Fault::new("L1010", "cannot store a array where a text is held")
+        .help("a hole makes text of a character array: `\"{row__character}\"` (LN-234)")
 }
 
 /// The bits a pattern of `width` can hold.
@@ -758,6 +781,7 @@ mod tests {
                 member: Rc::from(""),
             },
             Operand::Array => Value::array(vec![]),
+            Operand::Text => Value::text_of(b""),
             Operand::Null => Value::Null,
             Operand::Record | Operand::Collection(_) | Operand::Unknown => {
                 unreachable!("not sampled")
@@ -773,6 +797,7 @@ mod tests {
             Value::Char(_) => Operand::Character,
             Value::Bool(_) => Operand::Flag,
             Value::Bits { width, .. } => Operand::bits(*width),
+            Value::Array(a) if a.is_text() => Operand::Text,
             Value::Array(_) => Operand::Array,
             Value::Null => Operand::Null,
             Value::Choice { .. } => Operand::Choice,
@@ -789,6 +814,7 @@ mod tests {
             Operand::Flag,
             Operand::Choice,
             Operand::Array,
+            Operand::Text,
             Operand::Null,
         ];
         for width in [0, 8, 16, 32, 64] {
@@ -868,9 +894,10 @@ mod tests {
                     let engine = crate::operators::binary(op, sample(l), sample(r), span);
                     same(binary(op, l, r), engine, &what);
                 }
-                // The array a single value is stored into is text.
+                // Text and arrays hold one character.
                 let mut want = match l {
-                    Operand::Array => Value::array(vec![Value::Char(b'a')]),
+                    Operand::Array => Value::array(vec![]),
+                    Operand::Text => Value::text(b"a", 1),
                     _ => sample(l),
                 };
                 let engine = crate::value::store_into(&mut want, sample(r), span);

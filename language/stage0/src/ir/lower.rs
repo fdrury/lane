@@ -577,7 +577,7 @@ impl Compiler<'_> {
                 let dim = n.map_or(crate::types::Dim::Dynamic, |n| {
                     crate::types::Dim::Fixed(n.max(1) as u64)
                 });
-                Type::Array(Box::new(Type::Character), vec![dim])
+                Type::Text(dim)
             }
             _ => Type::Unknown,
         }
@@ -604,7 +604,10 @@ fn value_type(v: &Value) -> Type {
         Value::Char(_) => Type::Character,
         Value::Bits { width, .. } => Type::Bits(*width),
         Value::Null => Type::Null,
-        // Text, or the bytes of a text literal passed as bytes (LN-405).
+        Value::Array(items) if items.is_text() => {
+            Type::Text(crate::types::Dim::Fixed(items.len() as u64))
+        }
+        // The bytes of a text literal passed as bytes (LN-405).
         Value::Array(items) => Type::Array(
             Box::new(items.first().map_or(Type::Character, value_type)),
             vec![crate::types::Dim::Fixed(items.len() as u64)],
@@ -845,7 +848,10 @@ impl Compiler<'_> {
         // A single character passed as text is a text of one (R21).
         for (k, p) in f.params.iter().enumerate() {
             if collections::is_text_param(&p.name.norm, p.dims.len()) {
-                self.emit(Op::CharAsText(k as u32), p.name.span);
+                self.emit(
+                    Op::CharAsText(k as u32, names::unit(&p.name.norm) == Some("text")),
+                    p.name.span,
+                );
             }
         }
         // R75: exact-size array parameters are checked on entry.
@@ -1176,6 +1182,27 @@ impl Compiler<'_> {
         Some((self.ir.specs.len() - 1) as u32)
     }
 
+    /// `base.capacity()` (`used` false) or `base.used()`.
+    fn length(&mut self, base: &Expr, used: bool, span: Span) {
+        match &base.kind {
+            ExprKind::Name(n) => {
+                let slot = self.resolve(n);
+                self.emit(Op::LengthOf(slot, 0, used), span);
+            }
+            ExprKind::Index { base: arr, indices } => {
+                for i in indices {
+                    self.expr(i);
+                }
+                let slot = self.resolve(arr);
+                self.emit_indexed(Op::LengthOf(slot, indices.len() as u8, used), base, span);
+            }
+            _ => {
+                self.expr(base);
+                self.emit(Op::LengthTop(used), span);
+            }
+        }
+    }
+
     /// A named text type's fit for a value name with `depth` array sizes.
     fn text_fit(&self, norm: &str, depth: usize) -> Option<(u8, u32)> {
         collections::text_size(norm, &self.texts).map(|n| (depth as u8, n as u32))
@@ -1216,7 +1243,7 @@ impl Compiler<'_> {
             self.typed(&ty);
             let info = DeclInfo {
                 sizes: 0,
-                pad_text: false,
+                as_text: false,
                 bits: None,
                 text: None,
             };
@@ -1225,7 +1252,7 @@ impl Compiler<'_> {
         }
         let mut info = DeclInfo {
             sizes: 0,
-            pad_text: false,
+            as_text: false,
             bits: bits_width(&d.name.norm),
             text: self.text_fit(&d.name.norm, d.dims.len()),
         };
@@ -1242,11 +1269,9 @@ impl Compiler<'_> {
                 if let Some(first) = d.dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    // Declared text is padded from any text (R21, R97).
-                    info.pad_text = matches!(
-                        e.kind,
-                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
-                    ) || (d.dims.len() == 1 && names::is_text_unit(&d.name.norm));
+                    // Declared text takes its capacity from the size
+                    // (LN-195); any other array has exactly its size.
+                    info.as_text = d.dims.len() == 1 && names::is_text_unit(&d.name.norm);
                 }
                 self.expr(e);
             }
@@ -1259,7 +1284,7 @@ impl Compiler<'_> {
     fn field_value(&mut self, norm: &str, dims: &[Expr], init: &Init, span: Span) {
         let mut info = DeclInfo {
             sizes: 0,
-            pad_text: false,
+            as_text: false,
             bits: bits_width(norm),
             text: self.text_fit(norm, dims.len()),
         };
@@ -1276,10 +1301,7 @@ impl Compiler<'_> {
                 if let Some(first) = dims.first() {
                     self.expr(first);
                     info.sizes = 1;
-                    info.pad_text = matches!(
-                        e.kind,
-                        ExprKind::Str(_) | ExprKind::Holes { .. } | ExprKind::View { .. }
-                    );
+                    info.as_text = dims.len() == 1 && names::is_text_unit(norm);
                 }
                 self.expr(e);
             }
@@ -1425,7 +1447,8 @@ impl Compiler<'_> {
 
     /// Push the value of a list initializer for an array with sizes `dims`.
     /// Each item is fitted to the sizes below its level, as a declaration
-    /// does: text rows are padded with spaces, other arrays must match.
+    /// does: every row must have its length (a named text's are fitted
+    /// by the declaration, R95).
     fn init_list(&mut self, init: &Init, dims: &[Expr]) {
         match init {
             Init::List { items, open, .. } => {
@@ -1441,7 +1464,7 @@ impl Compiler<'_> {
                     self.expr(e);
                     let info = DeclInfo {
                         sizes: 1,
-                        pad_text: matches!(e.kind, ExprKind::Str(_) | ExprKind::Holes { .. }),
+                        as_text: false,
                         bits: None,
                         text: None,
                     };
@@ -2068,11 +2091,10 @@ impl Compiler<'_> {
                 self.emit(Op::Fail(id), e.span);
             }
             ExprKind::Str(s) => {
-                let bytes: Vec<Value> = s.bytes().map(Value::Char).collect();
-                let v = if bytes.len() == 1 {
-                    bytes.into_iter().next().unwrap()
+                let v = if s.len() == 1 {
+                    Value::Char(s.as_bytes()[0])
                 } else {
-                    Value::array(bytes)
+                    Value::text_of(s.as_bytes())
                 };
                 self.constant(v, e.span);
             }
@@ -2182,8 +2204,16 @@ impl Compiler<'_> {
             }
             // R99: the last position, the length of what is indexed less
             // one (a length is never negative, so this can't overflow).
+            // Text's last position is its last character in use (LN-231).
             ExprKind::Last { length } => {
-                self.expr(length);
+                match &length.kind {
+                    ExprKind::Length { base, used: false }
+                        if matches!(self.table.ty(base).present(), Type::Text(_)) =>
+                    {
+                        self.length(base, true, length.span)
+                    }
+                    _ => self.expr(length),
+                }
                 self.emit_plain(Op::Last, e.span);
             }
             ExprKind::Index { base, indices } if self.is_collection(&base.norm) => {
@@ -2199,23 +2229,7 @@ impl Compiler<'_> {
                 let slot = self.resolve(base);
                 self.emit_indexed(Op::LoadIndex(slot, indices.len() as u8), e, e.span);
             }
-            ExprKind::Length { base, used } => match &base.kind {
-                ExprKind::Name(n) => {
-                    let slot = self.resolve(n);
-                    self.emit(Op::LengthOf(slot, 0, *used), e.span);
-                }
-                ExprKind::Index { base: arr, indices } => {
-                    for i in indices {
-                        self.expr(i);
-                    }
-                    let slot = self.resolve(arr);
-                    self.emit_indexed(Op::LengthOf(slot, indices.len() as u8, *used), base, e.span);
-                }
-                _ => {
-                    self.expr(base);
-                    self.emit(Op::LengthTop(*used), e.span);
-                }
-            },
+            ExprKind::Length { base, used } => self.length(base, *used, e.span),
             // No row is indexed: an empty earlier dimension still has the
             // later ones (LN-430, LN-433).
             // An argument with its dimensions mapped (LN-475): reordered

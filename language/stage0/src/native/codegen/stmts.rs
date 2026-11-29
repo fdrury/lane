@@ -26,7 +26,7 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
     match op {
         Op::Load(s) | Op::Store(s) => local(s).map(|k| (k, true)).into_iter().collect(),
         Op::Declare(s, info) => {
-            let scalar = info.sizes == 0 && !info.pad_text && info.text.is_none();
+            let scalar = info.sizes == 0 && !info.as_text && info.text.is_none();
             local(s).map(|k| (k, scalar)).into_iter().collect()
         }
         Op::CounterReset(k, _) | Op::CounterStep(k) => vec![(*k, true)],
@@ -45,7 +45,7 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
         | Op::ViewStore(s, ..) => local(s).map(|k| (k, false)).into_iter().collect(),
         Op::CheckParamLen(k, _)
         | Op::FitText(k, ..)
-        | Op::CharAsText(k)
+        | Op::CharAsText(k, _)
         | Op::EachStart(k, _)
         | Op::OnValue(k)
         | Op::OnTest(k, ..)
@@ -1286,7 +1286,7 @@ impl<'p> Cg<'p> {
             }
             // A parameter's checks and fits are its caller's (`call_user`);
             // the stop after a body every path of which returns is left out.
-            Op::CharAsText(_) | Op::FitText(..) | Op::CheckParamLen(..) | Op::FallOff(_) => Ok(()),
+            Op::CharAsText(..) | Op::FitText(..) | Op::CheckParamLen(..) | Op::FallOff(_) => Ok(()),
             Op::Fail(id) => {
                 let f = &self.ir.failures[id as usize];
                 Err(trap(f.code, span, f.message.clone()))

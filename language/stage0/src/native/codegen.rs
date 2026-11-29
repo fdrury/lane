@@ -2237,7 +2237,7 @@ impl<'p> Cg<'p> {
                 Some(sc) => Shape::Obj(sc),
                 None => held,
             },
-            Type::Array(..) => match held {
+            Type::Array(..) | Type::Text(_) => match held {
                 Shape::Obj(s) if self.text_len(s).is_some() => held,
                 _ => Shape::Array,
             },
@@ -2580,12 +2580,12 @@ impl<'p> Cg<'p> {
             ));
         }
         let msg = format!(
-            "cannot compare text of different lengths ({} and {})",
+            "cannot compare arrays of different lengths ({} and {})",
             ph('d', 0),
             ph('d', 1)
         );
         let d = Diagnostic::error("L1011", span, msg)
-            .with_help("strings must be the same length to compare");
+            .with_help("an array compares only with one of its length; text compares with characters through a window as long as the text (LN-233)");
         for k in 0..l.dims.len() {
             match (l.dims[k], r.dims[k]) {
                 (DimV::K(a), DimV::K(b)) if a == b => {}
@@ -4911,7 +4911,7 @@ fn literal_globals(ir: &Ir) -> HashMap<u32, i64> {
     let mut out = HashMap::new();
     for at in ir.init_entry..first_call {
         if let Op::Declare(Slot::Global(g), info) = ir.code[at as usize] {
-            let plain = info.sizes == 0 && !info.pad_text && info.text.is_none();
+            let plain = info.sizes == 0 && !info.as_text && info.text.is_none();
             let operand = args[(at - ir.init_entry) as usize].first().copied();
             let value = match operand.map(|x| &ir.code[x as usize]) {
                 Some(Op::Const(k)) if plain => match &ir.consts[*k as usize] {

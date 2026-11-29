@@ -203,6 +203,9 @@ impl Resolver {
         for item in &items {
             match item {
                 Item::Record(rec) => {
+                    for f in &rec.fields {
+                        r.text_sizes(&f.name, f.dims.len());
+                    }
                     let fields = rec
                         .fields
                         .iter()
@@ -463,6 +466,7 @@ impl Resolver {
     // ------------------------------------------------------------ items
 
     fn decl(&mut self, d: &mut Decl, module_level: bool) {
+        self.text_sizes(&d.name, d.dims.len());
         for e in &mut d.dims {
             self.expr(e);
         }
@@ -490,6 +494,7 @@ impl Resolver {
     fn function(&mut self, f: &mut Function) {
         self.scopes.push(HashMap::new());
         for p in &f.params {
+            self.text_sizes(&p.name, p.dims.len());
             let shape = Shape::declared(p.dims.len(), &p.names);
             self.declare(&p.name.norm, shape);
         }
@@ -509,6 +514,29 @@ impl Resolver {
         self.block(&mut f.body);
         self.scopes.pop();
         self.result = Shape::Unknown;
+    }
+
+    /// L0243: text has one size, its capacity (LN-231). An array of texts
+    /// takes a named text type, and a grid of characters is an array of
+    /// characters.
+    fn text_sizes(&mut self, name: &Name, sizes: usize) {
+        let unit = crate::names::unit(&name.norm).unwrap_or("");
+        if sizes > 1 && matches!(unit, "text" | "text_n") {
+            let base = name.text.rsplit_once("__").map_or("name", |(b, _)| b);
+            self.diags.push(
+                Diagnostic::error(
+                    "L0243",
+                    name.span,
+                    format!(
+                        "`{}` has {sizes} sizes, and text has one, its capacity",
+                        name.text
+                    ),
+                    )
+                .with_help(format!(
+                    "an array of texts names a text type in a recipe (`type Line is text[80];`, then `{base}__line[100]`); a grid of characters is a character array (`{base}__character[row: 5, column: 5]`) (LN-231)"
+                )),
+            );
+        }
     }
 
     fn block(&mut self, b: &mut Block) {

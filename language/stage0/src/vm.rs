@@ -182,6 +182,21 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// The capacity a slot's static type gives text held in it.
+    fn text_capacity(&self, slot: Slot) -> Option<usize> {
+        let info = match slot {
+            Slot::Local(i) => {
+                let f = self.frames.last()?.func;
+                self.ir.funcs.get(f as usize)?.locals.get(i as usize)?
+            }
+            Slot::Global(i) => self.ir.global_names.get(i as usize)?,
+        };
+        match info.ty.present() {
+            crate::types::Type::Text(crate::types::Dim::Fixed(n)) => Some(*n as usize),
+            _ => None,
+        }
+    }
+
     fn slot_ref(&self, slot: Slot) -> &Value {
         match slot {
             Slot::Local(i) => {
@@ -269,7 +284,14 @@ impl<'a> Vm<'a> {
                     self.stack.push(v);
                 }
                 Op::Store(slot) => {
-                    let v = self.pop();
+                    let mut v = self.pop();
+                    if let (Value::Null, Value::Array(a)) = (self.slot_ref(*slot), &v) {
+                        // A nullable text that holds null keeps its
+                        // capacity in its type (LN-205).
+                        if let Some(cap) = self.text_capacity(*slot) {
+                            v = Value::Array(value::fit_into_text(a.clone(), cap, span)?);
+                        }
+                    }
                     let target = self.slot_mut(*slot);
                     match (&*target, &v) {
                         // Fast paths: same kind of scalar, nothing to check.
@@ -607,11 +629,11 @@ impl<'a> Vm<'a> {
                     }
                 }
                 Op::Fail(id) | Op::FallOff(id) => return Err(self.failure(*id, span)),
-                Op::CharAsText(slot) => {
+                Op::CharAsText(slot, text) => {
                     let slot = self.slot_mut(Slot::Local(*slot));
                     if matches!(slot, Value::Char(_)) {
                         let v = std::mem::replace(slot, Value::Null);
-                        *slot = collections::char_as_text(v);
+                        *slot = collections::char_as_text(v, *text);
                     }
                 }
                 Op::FitText(slot, depth, n) => {
@@ -828,7 +850,8 @@ impl<'a> Vm<'a> {
     }
 
     /// Pop a declaration's starting value (and its size, if `info` says
-    /// so) and fit it: pad text, check the size, size bit patterns.
+    /// so) and fit it: give text its capacity, check the size, size bit
+    /// patterns.
     fn fit(&mut self, info: DeclInfo, span: Span) -> R<Value> {
         let mut v = self.pop();
         if info.sizes == 1 {
@@ -842,25 +865,34 @@ impl<'a> Vm<'a> {
                     ))
                 }
             };
-            if let Value::Array(items) = &mut v {
-                // A text literal or a view of text is padded (R21, R84).
-                if info.pad_text && items.iter().all(|x| matches!(x, Value::Char(_))) {
-                    if items.len() > size {
-                        return Err(rt("L0620", span, "text is longer than the array"));
+            if info.as_text {
+                // Text of capacity `size` (LN-195): any text no longer
+                // than it, or a character, which is a text of one.
+                let text = match v {
+                    Value::Char(c) => value::Arr::text(vec![Value::Char(c)], 1),
+                    Value::Array(a) => a,
+                    Value::Null => return Ok(Value::Null),
+                    other => {
+                        return Err(rt(
+                            "L1010",
+                            span,
+                            format!("cannot store a {} where a text is held", other.kind()),
+                        ))
                     }
-                    items.resize(size, Value::Char(b' '));
-                } else if items.len() != size {
+                };
+                v = Value::Array(value::fit_into_text(text, size, span)?);
+            } else if let Value::Array(items) = &mut v {
+                if items.len() != size {
                     return Err(rt(
                         "L1011",
                         span,
                         format!("{} items can't initialize an array of {size}", items.len()),
                     ));
                 }
-            } else if info.pad_text {
-                // A one-character literal declared as text.
-                let mut items = vec![v];
-                items.resize(size, Value::Char(b' '));
-                v = Value::array(items);
+                if items.is_text() {
+                    // Text into a character array of its length (LN-234).
+                    *items = items.clone().with_capacity(None);
+                }
             }
         }
         if let Some(w) = info.bits {
@@ -1029,7 +1061,10 @@ fn walk_mut<'v>(
     Ok(v)
 }
 
-/// `.capacity()` (fixed size) or `.used()` (used length of padded text).
+/// `.capacity()` or `.used()` (R58, LN-006): a collection's capacity or
+/// item count; text's capacity or characters in use; an array's length
+/// either way (the checker allows only `.capacity()` on an array, L0242;
+/// `last` reads how many elements there are, `.used()`, of anything).
 fn length(v: &Value, used: bool, span: Span) -> R<i64> {
     if let Value::Collection(c) = v {
         // R58: the capacity, or how many items are in it now.
@@ -1038,21 +1073,7 @@ fn length(v: &Value, used: bool, span: Span) -> R<i64> {
     let Value::Array(items) = v else {
         return Err(rt("L1010", span, "`.capacity()` needs an array"));
     };
-    if !used {
-        return Ok(items.len() as i64);
-    }
-    if items.iter().any(|v| !matches!(v, Value::Char(_))) {
-        return Err(rt(
-            "L1010",
-            span,
-            "`.used()` is for text and collections; an array's length is `.capacity()`",
-        ));
-    }
-    let mut n = items.len();
-    while n > 0 && items[n - 1] == Value::Char(b' ') {
-        n -= 1;
-    }
-    Ok(n as i64)
+    Ok(if used { items.len() } else { items.capacity() } as i64)
 }
 
 /// Common operations on plain values, without the general checks. Returns

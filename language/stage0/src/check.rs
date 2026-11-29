@@ -592,12 +592,12 @@ impl Checker {
             && !self.is_text(&self.ty_of(e, true))
     }
 
-    /// Text: a character array, a named text type, or a view of one. A
-    /// call's result has no static shape here, so its unit decides: a
-    /// function named `__text`, `__character`, or with a named text type
-    /// gives text (or a single character, which is a text of one).
+    /// Text (LN-195): `name__text[N]`, a named text type, or a view of
+    /// one. A character array is a plain array. A call's result has no
+    /// static shape here, so its unit decides: a function named `__text`
+    /// or with a named text type gives text.
     fn is_text(&self, ty: &Ty) -> bool {
-        let texty = |u: &str| u == "text" || u == "character" || self.texts.contains_key(u);
+        let texty = |u: &str| u == "text" || self.texts.contains_key(u);
         matches!(ty.kind, Kind::Scalar(_) | Kind::Unknown)
             && match ty.dims {
                 Some(1) => ty.unit.as_deref().is_none_or(texty),
@@ -1776,8 +1776,8 @@ impl Checker {
         self.anchored(of, i, tail);
     }
 
-    /// R99: a position is written from an anchor, `first`, `last`,
-    /// `x.used()`, or `context_x.restarts()`, then optionally `+ term` or
+    /// R99: a position is written from an anchor, `first` or `last`,
+    /// then optionally `+ term` or
     /// `- term`. L0827 otherwise, with the anchored form to write; L0907
     /// for `first + (x.capacity() - k)`, which is `last - (k - 1)`.
     fn anchored(&mut self, of: &Expr, i: &Expr, tail: Tail) {
@@ -1816,6 +1816,33 @@ impl Checker {
             },
             _ => None,
         };
+        // `x[x.used() - 1]`: `.used()` was an anchor while text was padded;
+        // positions are now inside the used part, so `last` is its end
+        // (LN-231).
+        let mut left = i;
+        while let ExprKind::Binary {
+            op: BinOp::Add | BinOp::Sub,
+            lhs,
+            ..
+        } = &left.kind
+        {
+            left = lhs;
+        }
+        if let ExprKind::Length { base, used: true } = &left.kind {
+            if !matches!(self.ty_of(base, true).kind, Kind::Collection(..)) {
+                self.err_help(
+                    "L0246",
+                    i.span,
+                    format!(
+                        "`{shown}[{written}{written_tail}]`: `.used()` is no longer an anchor (LN-231)"
+                    ),
+                    format!(
+                        "positions are inside the used part, so its last character is `{shown}[last]`, and one before it `{shown}[last - 1]`; the anchors are `first` and `last`, plus or minus a count"
+                    ),
+                );
+                return;
+            }
+        }
         if let Some(c) = restarts {
             self.err_help(
                 "L0827",
@@ -1837,7 +1864,7 @@ impl Checker {
                 "`{shown}[{written}{written_tail}]`: a position is written from an anchor (R99), so there is no 0-or-1 question"
             ),
             format!(
-                "write `{shown}[{better}{better_tail}]`; the anchors are `first`, `last`, and `x.used()`, plus or minus a count"
+                "write `{shown}[{better}{better_tail}]`; the anchors are `first` and `last`, plus or minus a count"
             ),
         );
     }
@@ -1911,14 +1938,7 @@ impl Checker {
     /// An anchor, or an anchor plus or minus a count (a chain of `+` counts
     /// too: `first + y + 1`).
     fn is_anchored(&self, e: &Expr) -> bool {
-        let is_anchor = |e: &Expr| match &e.kind {
-            ExprKind::First | ExprKind::Last { .. } => true,
-            // `x.used()` of an array or text, not of a collection.
-            ExprKind::Length { base, used: true } => {
-                !matches!(self.ty_of(base, true).kind, Kind::Collection(..))
-            }
-            _ => false,
-        };
+        let is_anchor = |e: &Expr| matches!(&e.kind, ExprKind::First | ExprKind::Last { .. });
         fn chain(e: &Expr, is_anchor: &dyn Fn(&Expr) -> bool) -> bool {
             match &e.kind {
                 ExprKind::Binary {
@@ -3345,6 +3365,72 @@ impl Checker {
         }
     }
 
+    /// `.capacity()` or `.used()` of `base`: an array, a row of one, text,
+    /// or a collection (R58).
+    fn length_of(&mut self, base: &Expr) {
+        match &base.kind {
+            // A bare array name is allowed here (it is not indexed).
+            ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
+                None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
+                // A collection's capacity and size (R58).
+                Some(sym) if matches!(sym.ty, Kind::Collection(..)) => {}
+                Some(sym) if sym.dims == 0 => self.err(
+                    "L0609",
+                    n.span,
+                    format!("`{}` is not an array, so it has no length", n.text),
+                ),
+                Some(_) => {}
+            },
+            // A partly indexed array (a row of a grid) also has a length.
+            ExprKind::Index { base: arr, indices } => {
+                self.name_indices(arr, indices);
+                match self.lookup(&arr.norm).cloned() {
+                    None => self.err("L0605", arr.span, format!("`{}` is not declared", arr.text)),
+                    Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self.err(
+                        "L0609",
+                        arr.span,
+                        format!(
+                            "`{}` has {} dimension(s); index fewer to take a length",
+                            arr.text, sym.dims
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+            _ => {
+                self.read(base);
+                let t = self.ty_of(base, true);
+                if t.dims == Some(0) && !matches!(t.kind, Kind::Collection(..)) {
+                    self.err_help(
+                        "L0609",
+                        base.span,
+                        format!("{} is not an array, so it has no length", self.show(base)),
+                        "`.capacity()` is an array's capacity",
+                    );
+                }
+            }
+        }
+    }
+
+    /// `.used()` of `base` (LN-006): text's characters in use, or a
+    /// collection's items. An array is always full, so its length is
+    /// `.capacity()` (L0242).
+    fn used_of(&mut self, base: &Expr) {
+        let t = self.ty_of(base, true);
+        let known = matches!(t.kind, Kind::Scalar(_)) && t.dims.is_some_and(|d| d > 0);
+        if known && !self.is_text(&t) {
+            self.err_help(
+                "L0242",
+                base.span,
+                format!("{} is an array, so it has no `.used()`", self.show(base)),
+                format!(
+                    "an array is always full: its length is `{}.capacity()`; text that may hold fewer characters is `name__text[N]` (LN-006, LN-195)",
+                    crate::units::show(base)
+                ),
+            );
+        }
+    }
+
     /// Check an initializer for an array of `sizes` (empty for a single
     /// value) whose elements have type `want`, for the value `what`.
     /// `choices` gives the choice that indexes each dimension, if any
@@ -3399,11 +3485,24 @@ impl Checker {
                 ),
                 Some(&n),
             ) if sizes.len() == 1 => {
-                if s.len() > n {
-                    self.err(
+                if want.unit.as_deref() == Some("character") && s.len() != n && s.len() != 1 {
+                    // A character array is full: a literal fills it only
+                    // at its exact length, never padded (LN-234).
+                    self.err_help(
+                        "L0244",
+                        e.span,
+                        format!(
+                            "a literal fills a character array only at its exact length: it has {} characters, and `{what}` holds {n}",
+                            s.len()
+                        ),
+                        format!("write all {n} characters, or fill it, `{{ all := \" \" }}`; text of up to {n} characters is `name__text[{n}]` (LN-195)"),
+                    );
+                } else if s.len() > n {
+                    self.err_help(
                         "L0620",
                         e.span,
-                        format!("the text is {} characters but the array holds {n}", s.len()),
+                        format!("the text is {} characters but `{what}` holds {n}", s.len()),
+                        "text longer than where it is stored is never cut (LN-232): declare a larger capacity",
                     );
                 }
             }
@@ -3417,8 +3516,10 @@ impl Checker {
                 ),
                 Some(&n),
             ) if sizes.len() == 1 => {
+                // Its longest text may be longer than `what` holds: the
+                // store is checked when it runs (LN-232).
+                let _ = (cap, n);
                 self.holes(e, false);
-                self.holes_fit(*cap, n, e.span, what);
             }
             // An array may be initialized from a call, another array, or a
             // view; the sizes must match (checked at run time in stage 0),
@@ -3465,6 +3566,23 @@ impl Checker {
             }
             (Init::Expr(e), Some(_)) => {
                 self.err("L0617", e.span, "an array needs a `{ ... }` initializer");
+            }
+            (Init::Fill { value, span }, Some(_))
+                if sizes.len() == 1
+                    && want
+                        .unit
+                        .as_deref()
+                        .is_some_and(|u| u == "text" || self.texts.contains_key(u)) =>
+            {
+                // Text holds the characters it is given (LN-195): it
+                // starts from text, never from a fill of its capacity.
+                self.expr(value);
+                self.err_help(
+                    "L0245",
+                    *span,
+                    format!("`{what}` is text, and text isn't filled: it holds the characters it is given"),
+                    format!("start it empty, `{what} := \"\";`, or from text; a row of characters filled with one is a character array, `name__character[N] := {{ all := \" \" }}` (LN-195)"),
+                );
             }
             (Init::Fill { value, .. }, Some(_)) => {
                 self.expr(value);
@@ -3661,6 +3779,31 @@ impl Checker {
                 return;
             }
         }
+        // A character array is not text (LN-195): a hole makes text of it
+        // (LN-234), so text never takes characters without a word.
+        let texty = |u: &Option<String>| {
+            u.as_deref()
+                .is_some_and(|u| u == "text" || self.texts.contains_key(u))
+        };
+        if texty(&want.unit)
+            && want.dims.is_none_or(|d| d <= 1)
+            && got.unit.as_deref() == Some("character")
+            && got.dims == Some(1)
+        {
+            self.err_help(
+                "L0247",
+                e.span,
+                format!(
+                    "{} is a character array, and `{what}` holds text",
+                    self.show(e)
+                ),
+                format!(
+                    "a hole makes text of it: `\"{{{}}}\"` (LN-234); a character array is a plain array, all of whose characters are data (LN-195)",
+                    crate::units::show(e)
+                ),
+            );
+            return;
+        }
         let mismatch = match (&want.kind, &got.kind) {
             (Kind::Unknown, _) | (_, Kind::Unknown) => false,
             (Kind::Scalar(_), Kind::Scalar(_)) => false,
@@ -3820,19 +3963,6 @@ impl Checker {
                 e.span,
                 format!("a literal with holes is text, and `{what}` holds a single value"),
                 "store it in text (`name__text[N]`), even when it has one hole: it is never a character",
-            );
-        }
-    }
-
-    /// A literal with holes stored in text of `n` characters: its longest
-    /// text must fit, since text is never cut (R21, LN-253).
-    fn holes_fit(&mut self, cap: Option<usize>, n: usize, span: Span, what: &str) {
-        if let Some(cap) = cap.filter(|&c| c > n) {
-            self.err_help(
-                "L0861",
-                span,
-                format!("this text can be {cap} characters long, and `{what}` holds {n}"),
-                "the longest text counts each whole number's longest form, from its range (20 characters with no range), and each text's capacity: declare narrower ranges, or a longer text",
             );
         }
     }
@@ -4542,17 +4672,6 @@ impl Checker {
                 let want = self.target_ty(target);
                 if want.dims == Some(0) {
                     self.holes_in_single(value, &target_text(target));
-                }
-                if let (ExprKind::Holes { cap, .. }, ExprKind::Name(n)) =
-                    (&value.kind, &target.kind)
-                {
-                    let size = self.lookup(&n.norm).and_then(|s| match s.sizes.as_slice() {
-                        [n] => Some(*n),
-                        _ => s.unit.as_ref().and_then(|u| self.texts.get(u).copied()),
-                    });
-                    if let Some(size) = size {
-                        self.holes_fit(*cap, size, value.span, &n.text);
-                    }
                 }
                 self.check_store(&want, value, &target_text(target), true);
                 self.view_dims(want.dims, value, &target_text(target));
@@ -6734,51 +6853,12 @@ impl Checker {
                     );
                 }
             }
-            ExprKind::Length { base, .. } => match &base.kind {
-                // A bare array name is allowed here (it is not indexed).
-                ExprKind::Name(n) => match self.lookup(&n.norm).cloned() {
-                    None => self.err("L0605", n.span, format!("`{}` is not declared", n.text)),
-                    // A collection's capacity and size (R58).
-                    Some(sym) if matches!(sym.ty, Kind::Collection(..)) => {}
-                    Some(sym) if sym.dims == 0 => self.err(
-                        "L0609",
-                        n.span,
-                        format!("`{}` is not an array, so it has no length", n.text),
-                    ),
-                    Some(_) => {}
-                },
-                // A partly indexed array (a row of a grid) also has a length.
-                ExprKind::Index { base: arr, indices } => {
-                    self.name_indices(arr, indices);
-                    match self.lookup(&arr.norm).cloned() {
-                        None => {
-                            self.err("L0605", arr.span, format!("`{}` is not declared", arr.text))
-                        }
-                        Some(sym) if sym.dims != usize::MAX && indices.len() >= sym.dims => self
-                            .err(
-                                "L0609",
-                                arr.span,
-                                format!(
-                                    "`{}` has {} dimension(s); index fewer to take a length",
-                                    arr.text, sym.dims
-                                ),
-                            ),
-                        Some(_) => {}
-                    }
+            ExprKind::Length { base, used } => {
+                if *used {
+                    self.used_of(base);
                 }
-                _ => {
-                    self.read(base);
-                    let t = self.ty_of(base, true);
-                    if t.dims == Some(0) && !matches!(t.kind, Kind::Collection(..)) {
-                        self.err_help(
-                            "L0609",
-                            base.span,
-                            format!("{} is not an array, so it has no length", self.show(base)),
-                            "`.capacity()` is an array's capacity",
-                        );
-                    }
-                }
-            },
+                self.length_of(base);
+            }
             // `grid.y.capacity()`, or `last` in a later dimension: the names
             // were checked by `dims.rs`.
             ExprKind::DimLength { base, dim, .. } => match &base.kind {
