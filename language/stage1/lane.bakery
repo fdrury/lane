@@ -1,0 +1,16 @@
+// The stage 1 compiler: Lane written in Lane, compiled by stage 0. The
+// plan is language/docs/self-hosting.md; milestone 1 is the lexer.
+
+project stage1 {
+    lane: "0.0.1",
+}
+
+program tokens {
+    start: tokens__tokens_status,
+}
+
+// A byte the token listing writes as `\xHH`.
+format hex2 {
+    base: 16,
+    digits: 2,
+}

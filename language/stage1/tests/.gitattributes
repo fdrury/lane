@@ -1,0 +1,2 @@
+# Byte-exact inputs for the lexer test: no line-ending conversion.
+*.lane -text

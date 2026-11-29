@@ -1,0 +1,17 @@
+[package]
+name = "stage0-tokens"
+version = "0.0.1"
+edition = "2021"
+description = "Prints stage 0's token stream for a .lane file, to compare with the stage 1 lexer"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: this crate is not part of stage 0's build.
+[workspace]
+
+# Like stage 0 (Cargo.toml there): no dependencies, and overflow checks in
+# every build.
+[dependencies]
+
+[profile.release]
+overflow-checks = true

@@ -1,0 +1,37 @@
+// Lexer edge cases for the stage 1 differential test (difftest.sh). This
+// file is not a valid program: it holds what stage 0's lexer reports
+// errors for, to see that stage 1 makes the same tokens of it.
+CONSTANT If eNd Descending descendingx _x x_ a1_b2
+0 1 -1 1000 20_000 1_0 1__0 10_ 1. 1.5 1.5f 1f 1.5fx 12ab 3_x 0.000_001 1.0e
+0x 0b 0x1F 0xff_ff 0b1011 0b102 0x_1 0x1_ 0x1__2 0xg 0B1 0X1
+0xFFFF_FFFF_FFFF_FFFF 0x1_0000_0000_0000_0000 0x0000_0000_0000_0000_0001
+0b1111111111111111111111111111111111111111111111111111111111111111
+0b11111111111111111111111111111111111111111111111111111111111111111
+0b0000000000000000000000000000000000000000000000000000000000000000001
+:= : == != < <= > >= + - ++ -- += -= . * / ( ) { } [ ] , ; ? % << >> <<% >>% +% -% *%
+= ! /= *= ! = %% <<<% >>>% +++ ---x
+# @ $ ` ~ ^ & | \ '
+a /* block comment ; ignored
+b // line comment
+"plain" "" "esc \\ \" \n \t \r \a \b \e \f \v" "bad \q \x \0 end"
+"{a}" "{a.b.c}" "{a:fmt}" "{a.b:fmt}" "x{a}y{b}z" "{{}}" "}" "{{a}}"
+"{}" "{ a}" "{a b}" "{1a}" "{a.}" "{.a}" "{a:}" "{:f}" "{a:b:c}" "{a:b.c}" "{a+b}"
+"{a" "{a\"}" "x{a" "{ab
+"unterminated
+"backslash newline \
+goes on {h} here"
+"text then hole {first} and {second:f} then text"
+procedure p(void) {
+    -- requires a > 0
+    -- and b > 0;
+    -- ensures c;
+    x := y -- z;
+    -- invariant d
+    e;
+    --x;
+    --  two spaces;
+    -- decreases n;-- after
+}
+ -- not first? it is first, after a space;
+x -- y;
+the end

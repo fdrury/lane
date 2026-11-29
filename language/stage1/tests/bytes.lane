@@ -1,0 +1,9 @@
+// Bytes outside printable ASCII: tabs, carriage returns, control
+// bytes, and UTF-8. Kept byte for byte (.gitattributes: -text).
+constant	A__COUNT_I := 1;
+xyzw
+café → arrow
+"café →" "" "	"
+// café in a comment
+barecarriagereturns
+"" end

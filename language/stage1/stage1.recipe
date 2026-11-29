@@ -1,0 +1,156 @@
+// Types the stage 1 compiler shares. Milestone 1 is the lexer
+// (lexer.liner); the plan is language/docs/self-hosting.md.
+//
+// Every limit below is written as a number, because a recipe can't name
+// a constant (LN-1124): 1_048_576 is lexer.liner's SOURCE_LIMIT__COUNT_I,
+// and 61 is the last position in its KEYWORDS__KEYWORD_WORD.
+
+// A keyword's spelling, padded with spaces: `descending` is the longest.
+type keyword_word is text[10];
+
+// A symbol's spelling, padded with spaces: `<<%` is the longest.
+type spelling is text[3];
+
+// What a token is: the same kinds as stage 0's `Tok` (lexer.rs), with
+// each symbol its own kind, as a parser wants them.
+choice Token_Kind {
+    KEYWORD__TOKEN_KIND,
+    NAME__TOKEN_KIND,
+    INTEGER__TOKEN_KIND,
+    DECIMAL__TOKEN_KIND,
+    FLOAT__TOKEN_KIND,
+    TEXT__TOKEN_KIND,
+    HOLES__TOKEN_KIND,
+    BITS__TOKEN_KIND,
+    ASSIGN__TOKEN_KIND,
+    COLON__TOKEN_KIND,
+    EQUAL__TOKEN_KIND,
+    NOT_EQUAL__TOKEN_KIND,
+    LESS__TOKEN_KIND,
+    LESS_EQUAL__TOKEN_KIND,
+    GREATER__TOKEN_KIND,
+    GREATER_EQUAL__TOKEN_KIND,
+    PLUS__TOKEN_KIND,
+    MINUS__TOKEN_KIND,
+    PLUS_PLUS__TOKEN_KIND,
+    MINUS_MINUS__TOKEN_KIND,
+    PLUS_ASSIGN__TOKEN_KIND,
+    MINUS_ASSIGN__TOKEN_KIND,
+    DOT__TOKEN_KIND,
+    STAR__TOKEN_KIND,
+    SLASH__TOKEN_KIND,
+    LEFT_PARENTHESIS__TOKEN_KIND,
+    RIGHT_PARENTHESIS__TOKEN_KIND,
+    LEFT_BRACE__TOKEN_KIND,
+    RIGHT_BRACE__TOKEN_KIND,
+    LEFT_BRACKET__TOKEN_KIND,
+    RIGHT_BRACKET__TOKEN_KIND,
+    COMMA__TOKEN_KIND,
+    SEMICOLON__TOKEN_KIND,
+    QUESTION__TOKEN_KIND,
+    PERCENT__TOKEN_KIND,
+    SHIFT_LEFT__TOKEN_KIND,
+    SHIFT_RIGHT__TOKEN_KIND,
+    ROTATE_LEFT__TOKEN_KIND,
+    ROTATE_RIGHT__TOKEN_KIND,
+    WRAP_ADD__TOKEN_KIND,
+    WRAP_SUBTRACT__TOKEN_KIND,
+    WRAP_MULTIPLY__TOKEN_KIND,
+    PROOF_MARK__TOKEN_KIND,
+    ERROR__TOKEN_KIND,
+    END_OF_FILE__TOKEN_KIND,
+}
+
+// A place in the source: the offset of a byte from the start, and its
+// line and column, both from 1. A column counts bytes, as stage 0's do.
+record Cursor {
+    at__count_i range 0 to 1_048_576;
+    line__count_i range 1 to 1_048_577;
+    column__count_i range 1 to 1_048_577;
+}
+
+// One token: its kind, where it starts, and where it ends (the place just
+// after it). A token holds no text: its text is the source between its
+// two cursors, read again when it is needed (the printer, later the
+// parser), so the lexer needs no text pool for names (LN-1123).
+// `keyword__count_i` is the keyword's position in KEYWORDS__KEYWORD_WORD
+// (0 for any other kind), and `value__bits64` a bit pattern's value (0
+// for any other kind, and for a bit pattern stage 0 refuses, L0106).
+record Token {
+    kind__token_kind;
+    keyword__count_i range 0 to 61;
+    value__bits64;
+    start__cursor;
+    end__cursor;
+}
+
+// What the lexer carries from one token to the next: where it is;
+// whether a proof line (`-- `) is open, waiting for its `;`, and the line
+// of its last `-- `; and the line of the last token, to see where a line
+// starts. These are the locals of stage 0's `lex` loop.
+record Lexer_State {
+    cursor__cursor;
+    proof_open__flag;
+    proof_line__count_i range 0 to 1_048_577;
+    last_line__count_i range 0 to 1_048_577;
+}
+
+// What one step of the lexer found: a token; a `//` comment, whose line
+// is its token's start line (stage 0 keeps the lines, for L0210); or
+// nothing (a `/*`, skipped to the end of its line after L0108, or the
+// second or later byte of a UTF-8 character, which stage 0 skips).
+choice Scan_Kind {
+    TOKEN__SCAN_KIND,
+    COMMENT__SCAN_KIND,
+    NOTHING__SCAN_KIND,
+}
+
+record Scan {
+    kind__scan_kind;
+    token__token;
+    state__lexer_state;
+}
+
+// One step through a text literal, from just after its opening quote. A
+// piece is a character of the value (`code__count_i`, a byte: an escape
+// gives the character it names, `{{` gives `{`); a hole (`{name}`, or
+// `{name:format}`), whose inside starts at `inner__cursor` and ends at
+// the offset `inner_end__count_i`; a hole stage 0 refuses (L0115), which
+// adds nothing; a hole with no `}`, whose `{` and inside are characters
+// of the value; an escape stage 0 refuses (L0103), which adds nothing;
+// the closing quote; or the end of the line or the file, unclosed
+// (L0102).
+choice Text_Piece {
+    CHARACTER__TEXT_PIECE,
+    HOLE__TEXT_PIECE,
+    REFUSED_HOLE__TEXT_PIECE,
+    OPEN_HOLE__TEXT_PIECE,
+    REFUSED_ESCAPE__TEXT_PIECE,
+    CLOSED__TEXT_PIECE,
+    UNCLOSED__TEXT_PIECE,
+}
+
+record Text_Step {
+    piece__text_piece;
+    code__count_i range 0 to 255;
+    inner__cursor;
+    inner_end__count_i range 0 to 1_048_576;
+    after__cursor;
+}
+
+// How the token listing ends (tokens.lane): it is complete; the
+// command line names no single file; the file can't be opened or read;
+// or it holds more than the lexer's limits (LN-1125).
+choice Tokens_Status {
+    LISTED__TOKENS_STATUS,
+    USAGE__TOKENS_STATUS,
+    UNREADABLE__TOKENS_STATUS,
+    TOO_LARGE__TOKENS_STATUS,
+}
+
+encoding exit_code of Tokens_Status {
+    LISTED__TOKENS_STATUS := 0,
+    USAGE__TOKENS_STATUS := 64,
+    UNREADABLE__TOKENS_STATUS := 66,
+    TOO_LARGE__TOKENS_STATUS := 65,
+}

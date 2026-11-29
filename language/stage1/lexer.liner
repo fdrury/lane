@@ -1,0 +1,101 @@
+// The stage 1 lexer: Lane source bytes to tokens, the same tokens, at the
+// same places, as stage 0's lexer.rs. It is pure: each call takes the
+// source and the state the last one left, and gives one step's result,
+// so the caller keeps the tokens wherever it likes (tokens.lane keeps
+// them in a fixed array). Imported by name, e.g.
+// `use local lexer { scanned__scan, START__LEXER_STATE };`.
+
+// The most source bytes one file may hold: 1 MiB. The largest file in
+// the repository, coreutils' numfmt.lane, is 135_232 bytes.
+constant SOURCE_LIMIT__COUNT_I := 1_048_576;
+
+// The state before the first token: line 1, column 1, no proof line.
+constant START__LEXER_STATE := Lexer_State {
+    cursor__cursor := Cursor {
+        at__count_i := 0,
+        line__count_i := 1,
+        column__count_i := 1,
+    },
+    proof_open__flag := false,
+    proof_line__count_i := 0,
+    last_line__count_i := 0,
+};
+
+// Lane's keywords, in the order of stage 0's KEYWORDS (lexer.rs), which
+// is what a token's `keyword__count_i` counts from. Every keyword is
+// reserved everywhere, in any case (`If` is `if`, R93).
+constant KEYWORDS__KEYWORD_WORD[62] := {
+    "constant",
+    "variable",
+    "function",
+    "procedure",
+    "void",
+    "in",
+    "out",
+    "return",
+    "start",
+    "end",
+    "leave",
+    "restart",
+    "if",
+    "else",
+    "and",
+    "or",
+    "not",
+    "requires",
+    "ensures",
+    "decreases",
+    "invariant",
+    "recursion",
+    "derives",
+    "from",
+    "all",
+    "first",
+    "last",
+    "for",
+    "xor",
+    "rem",
+    "mod",
+    "true",
+    "false",
+    "on",
+    "narrow",
+    "null",
+    "is",
+    "record",
+    "choice",
+    "type",
+    "unit",
+    "equals",
+    "reading",
+    "of",
+    "offset",
+    "queue",
+    "set",
+    "map",
+    "use",
+    "local",
+    "lib",
+    "outcome",
+    "gives",
+    "range",
+    "to",
+    "delta",
+    "order",
+    "ascending",
+    "descending",
+    "encoding",
+    "unused",
+    "compare",
+};
+
+// One step of the lexer over `source__byte` (the file's bytes, exactly
+// as many as it holds) from `state__lexer_state`: white space and proof
+// line marks that go on are skipped, then it gives the next token, a
+// `//` comment, or nothing, with the state after it. At the end of the
+// source it gives the end-of-file token, again at every call.
+function scanned__scan(source__byte[], state__lexer_state);
+
+// One step through a text literal, from `cursor__cursor`, which is just
+// after its opening quote or after the step before.
+function text_step__text_step(source__byte[], cursor__cursor);
