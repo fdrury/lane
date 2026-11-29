@@ -2513,7 +2513,7 @@ order of its named dimensions (four wheel speeds of 12 bits in 48).
 Not built: an array field is L0892.
 
 #### LN-647: A number's "not available" code, fixed-point numbers, and readings in bits
-- Status: decided 2026-11-28: no `null` on a number field. A field is a plain whole number whose range is exactly what its bits hold (0 to 4_095 for 12 bits, as built); the program checks the reserved code itself and sets its own nullable explicitly. Fixed-point and offset readings stay refused until their raw form is designed. Raw codes are binary or hex (LN-985). Whether a choice keeps `null := …` is LN-986
+- Status: fixed (738fd19), as decided 2026-11-28: no `null` on a number field. A field is a plain whole number whose range is exactly what its bits hold (0 to 4_095 for 12 bits); the program checks the reserved code itself and sets its own nullable explicitly, and a `_ni` field's L0892 help writes that pattern out (on the reference card's bit encodings too). Fixed-point and offset readings stay refused until their raw form is designed. Raw codes are binary or hex (LN-985). Whether a choice keeps `null := …` is LN-986; a whole-number constant written in binary is LN-994. The CAN showcase has no such field
 - Source: track C build; LN-276 left the spelling open
 - Rules: R23, R82, R101
 
@@ -4113,6 +4113,25 @@ the field read as a raw whole number and turned into the choice by the
 program. Options: (a) keep `null :=` on choices; (b) drop it: a code
 with no member makes decoding the frame fail, as an outcome; (c) drop
 it: read such a field as a whole number and convert it by hand.
+
+#### LN-994: A reserved raw code can't be a whole number written in binary
+- Status: decision needed
+- Source: building LN-647, 2026-11-28
+- Rules: R61, R105; related LN-647, LN-985
+
+LN-647's pattern compares a whole-number field with the code its sender
+reserves for "not available", written in binary (`0b1111_1111_1111`).
+A `0b` or `0x` literal is always a bit pattern, so a whole-number
+constant can't take one (`constant OIL_NOT_AVAILABLE__KILOPASCALS_I :=
+0b1111_1111_1111;` is L0834), and the compare goes through `to_count`
+on both sides: `to_count(frame__engine_frame.oil__kilopascals_i) ==
+to_count(OIL_NOT_AVAILABLE__BITS16)`. It works on every engine, but
+reads as a conversion where it is a compare. Options: (a) a whole-number
+constant may take a binary or hex value when it stands for a raw code
+(`constant OIL_NOT_AVAILABLE__KILOPASCALS_I := 0b1111_1111_1111;`), and
+the compare is plain; (b) keep the `to_count` form, which says that the
+code is bits. Recommended: (a), the owner's wording of LN-647, and the
+literal still says it is a raw pattern.
 
 ## Compiler and checker
 
