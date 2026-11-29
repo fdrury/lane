@@ -4668,7 +4668,7 @@ text-formatting proposal's examples still give start procedures a
 `__count_i` status (a note at its top says R122 replaces it).
 
 #### LN-1024: The findings register's summary is out of date
-- Status: fixed (see the commit that adds this line)
+- Status: fixed (ea81536)
 - Source: consistency audit, 2026-11-29
 - Rules: none
 
@@ -4695,6 +4695,8 @@ wontfix, and 4 open.
   point LN-476 decided.
 - LN-015 and LN-201 have the same title, point and decision.
 - LN-195 and LN-230 have the same decision text.
+
+Fixed (ea81536): the summary is recounted from the entries, as a table by area and status, and the stale "by impact" list is gone (decision-sheet.md is the list). The three duplicate pairs named above (LN-180 and LN-476, LN-015 and LN-201, LN-195 and LN-230) are noted here and are still marked as they were: LN-180 stays open until regular expressions are built, and the other pairs carry the same decision.
 
 #### LN-1025: The hardware proposal's bit encoding still writes raw codes in decimal after LN-985
 - Status: fixed (f9a9625)
