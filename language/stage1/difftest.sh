@@ -19,10 +19,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 
 # Inputs where stage 0 and stage 1 are known to differ, each with the
-# finding that explains it.
-declare -A KNOWN=(
-    ["language/stage1/tests/open-hole-utf8.lane"]="LN-1128"
-)
+# finding that explains it: `["path/file.lane"]="LN-..."`. None today.
+declare -A KNOWN=()
 
 run_vm=0
 run_native=0

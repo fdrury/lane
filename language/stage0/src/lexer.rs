@@ -972,7 +972,8 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
                             ),
                         );
                         value.push('{');
-                        value.push_str(inner);
+                        // Byte by byte, as the rest of the text (LN-1128).
+                        value.extend(inner.bytes().map(char::from));
                         continue;
                     }
                     c.bump();
@@ -1468,5 +1469,16 @@ mod tests {
             );
             assert!(json.contains(&item), "missing {item}");
         }
+    }
+
+    #[test]
+    fn an_unclosed_hole_keeps_its_bytes_as_the_rest_of_the_text() {
+        // LN-1128: each source byte is one character of the value, in a
+        // hole with no `}` as everywhere else in the literal.
+        let mut diags = Vec::new();
+        let tokens = lex("\"caf\u{e9} {caf\u{e9}\"", &mut diags, &mut Vec::new());
+        let bytes = "caf\u{c3}\u{a9} {caf\u{c3}\u{a9}".to_string();
+        assert_eq!(tokens[0].tok, Tok::Str(bytes));
+        assert!(diags.iter().any(|d| d.code == "L0115"), "{diags:?}");
     }
 }
