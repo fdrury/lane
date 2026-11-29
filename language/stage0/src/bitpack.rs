@@ -850,8 +850,18 @@ impl Context<'_> {
             return self.choice_kind(e, r, line, width, choice_norm, nullable, diags);
         }
         let Some(base) = whole else {
-            let what = if unit.ends_with("_ni") || unit.ends_with("_n") {
-                "a nullable number or flag can't be placed in bits yet: its \"not available\" code has no syntax (LN-647)"
+            if unit.ends_with("_ni") && width <= MAX_WHOLE_BITS {
+                return fail(
+                    diags,
+                    format!(
+                        "`{}` can't be placed in bits: a number field has no `null` code (LN-647)",
+                        name.text
+                    ),
+                    reserved_code_help(&name.text, &e.of.norm, width),
+                );
+            }
+            let what = if unit.ends_with("_n") || unit.ends_with("_ni") {
+                "a nullable field can't be placed in bits: a number or flag field has no `null` code (LN-647); place a plain one, and give the program's own nullable its value where the frame is read"
             } else if names::number_unit(unit).is_some() {
                 "only a whole number (`_i`) can be placed in bits yet; fixed-point and other numbers wait for their raw form (LN-647)"
             } else {
@@ -1542,6 +1552,29 @@ fn parse_written(text: &str, span: Span) -> Result<Vec<Item>, String> {
 
 /// A whole number as a recipe or constant writes it (R105): five digits
 /// or more grouped by threes.
+/// L0892's help for a nullable whole number placed in `width` bits
+/// (LN-647): the field is a plain whole number whose range is exactly what
+/// its bits hold, and the program compares it with the reserved code
+/// (written in binary, LN-985) and gives its own nullable its value.
+fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
+    let plain = format!("{}i", &field[..field.len() - 2]);
+    let ones = crate::lexer::grouped(&"1".repeat(width as usize), 4);
+    let description = plain
+        .split("__")
+        .next()
+        .unwrap_or("value")
+        .to_ascii_uppercase();
+    let bits = [8, 16, 32, 64]
+        .into_iter()
+        .find(|&b| b >= width)
+        .unwrap_or(64);
+    let reserved = format!("{description}_NOT_AVAILABLE__BITS{bits}");
+    format!(
+        "declare `{plain} range 0 to {}` in the record, exactly what its {width} bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant {reserved} := 0b{ones};` and `return null if to_count(frame__{record}.{plain}) == to_count({reserved});`",
+        literal(pow2(width) - 1)
+    )
+}
+
 fn literal(v: i128) -> String {
     let digits = v.unsigned_abs().to_string();
     let grouped = if digits.len() <= 4 {

@@ -442,6 +442,7 @@ procedure io__flights_status(void) {
 unit revolutions_per_minute;
 unit quarter_revolutions_per_minute equals 1/4 * revolutions_per_minute;
 unit celsius_difference;
+unit kilopascals;
 
 choice Gear_State {
     PARK__GEAR_STATE,
@@ -453,6 +454,7 @@ record Engine_Frame {
     speed__quarter_revolutions_per_minute_i range 0 to 65_535;
     coolant__celsius_difference_i range -88 to 167;
     gear__gear_state_n;
+    oil__kilopascals_i range 0 to 4095;
 }
 
 encoding engine_can of Gear_State {
@@ -463,13 +465,14 @@ encoding engine_can of Gear_State {
 }
 
 encoding engine_can of Engine_Frame {
-    byte[4],
+    byte[6],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
     speed__quarter_revolutions_per_minute_i := bits[first for 16],
     coolant__celsius_difference_i := bits[first + 16 for 8] TWOS_COMPLEMENT__SIGNEDNESS offset 40,
     gear__gear_state_n := bits[first + 24 for 2],
-    unused := bits[first + 26 for all],
+    oil__kilopascals_i := bits[first + 26 for 12],
+    unused := bits[first + 38 for all],
 }
 ```
 
@@ -486,6 +489,10 @@ encoding engine_can of Engine_Frame {
   holds `-88 to 167`). The scale is the field's unit (`quarter_...`), converted when stored.
 - A choice field uses an `encoding` of the choice with the frame's name, one code per
   member. A raw value with no member needs a nullable field (`_n`) and a `null := 3,` line.
+- A number field has no `null` code (LN-647; a `_ni` field is L0892). A code the sender
+  reserves for "not available" (DBC's top code, 0xFFF in 12 bits) is a value of a plain
+  field whose range is all its bits hold (`0 to 4095`); the program compares it with the
+  code and gives its own nullable its value (`oil__kilopascals_ni`, below).
 - `constant FRAME__ENGINE_FRAME := decoded(frame__byte, engine_can);` takes its record type
   from its name; `encoded(FRAME__ENGINE_FRAME, engine_can)` gives the `byte` frame, with
   every `unused` bit 0. A `_n` choice field, known present, is acted on by its members:
@@ -501,6 +508,15 @@ function reversing__flag(frame__engine_frame) {
             return true;
         }
     } end context_gear
+}
+
+// The sender's code for "not available".
+constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
+
+function oil__kilopascals_ni(frame__engine_frame) range 0 to 4094 {
+    return null if to_count(frame__engine_frame.oil__kilopascals_i)
+            == to_count(OIL_NOT_AVAILABLE__BITS16);
+    return frame__engine_frame.oil__kilopascals_i;
 }
 ```
 

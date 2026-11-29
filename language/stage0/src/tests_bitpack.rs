@@ -732,3 +732,37 @@ procedure main(void) {
         );
     }
 }
+
+#[test]
+fn a_number_field_has_no_null_code_and_the_help_shows_the_pattern() {
+    // LN-647: a nullable number can't be placed; the help shows the
+    // plain field, its full range, and the program's own compare with
+    // the reserved code, in binary (LN-985).
+    let recipe = "unit kilopascals;
+
+record Oil_Frame {
+    oil__kilopascals_ni range 0 to 4094;
+}
+
+encoding engine_can of Oil_Frame {
+    byte[2],
+    MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
+    ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
+    oil__kilopascals_ni := bits[first for 12],
+    unused := bits[first + 12 for all],
+}
+";
+    let (_, diags) = crate::front_end_with(NOTHING, &types_with(recipe));
+    let d: Vec<_> = diags.iter().filter(|d| d.code == "L0892").collect();
+    assert_eq!(d.len(), 1, "{diags:#?}");
+    assert_eq!(
+        d[0].message,
+        "`oil__kilopascals_ni` can't be placed in bits: a number field has no `null` code (LN-647)"
+    );
+    assert_eq!(
+        d[0].help.as_deref(),
+        Some(
+            "declare `oil__kilopascals_i range 0 to 4095` in the record, exactly what its 12 bits hold, and place that; where the frame is read, compare it with the reserved code and give your own nullable its value: `constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;` and `return null if to_count(frame__oil_frame.oil__kilopascals_i) == to_count(OIL_NOT_AVAILABLE__BITS16);`"
+        )
+    );
+}

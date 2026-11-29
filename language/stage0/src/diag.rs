@@ -1993,10 +1993,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       kilometres_per_hour;`) holds the raw count, and converts where it is stored (R25);\n\
       - a choice uses the choice's encoding at the same boundary (L0836): each code fits \
       the bits, and every raw value is a member's code or a `null` code, which needs a \
-      nullable field (`_n`).\n\
-      Nullable numbers, fixed-point and other numbers, records, text, arrays, and `bits64` \
-      can't be placed yet. Ada and SVD check that a field fits its bits; DBC and C don't \
-      check that every raw value means something.",
+      nullable field (`_n`);\n\
+      - a number has no `null` code (LN-647): a code the sender reserves for \"not \
+      available\" (DBC's 0xFFF in 12 bits) is a value of a plain whole-number field whose \
+      range is all its bits hold, and the program compares it with the code where the frame \
+      is read and gives its own nullable its value. A nullable number field (`_ni`) is \
+      refused, and the help writes the pattern out for it:\n\n\
+      constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;\n\
+      return null if to_count(frame__engine_frame.oil__kilopascals_i) == \
+      to_count(OIL_NOT_AVAILABLE__BITS16);\n\n\
+      Fixed-point and other numbers, readings, records, text, arrays, and `bits64` can't be \
+      placed yet. Ada and SVD check that a field fits its bits; DBC and C don't check that \
+      every raw value means something.",
     ),
     (
         "L0893",

@@ -780,7 +780,8 @@ Payload = name [ Sizes ] [ Range ] [ Delta ] .
 EncodingDeclaration = "encoding" name "of" name "{" { EncodingLine } "}" .
 
 (* One line of an encoding: a member's value `SUCCESS__HEAD_STATUS :=
-   0,`; a code that means `null`, `null := 3,`; a word about the whole
+   0,`; a code that means `null`, `null := 3,`, in a choice's encoding
+   only (a number field has no `null` code, LN-647); a word about the whole
    frame, `byte[8],` or `LEAST_SIGNIFICANT_FIRST__BYTE_ORDER,`; a field's
    place, `speed__count_i := bits[first + 3 for 12],`; or bits no field
    uses, `unused := bits[first + 15 for all],` (LN-278). Checked: a

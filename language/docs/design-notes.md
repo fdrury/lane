@@ -1775,9 +1775,34 @@ can't fail:
 - a choice's codes fit the bits, and every raw value is a member's code
   or a `null` code, which needs a nullable field.
 
+**No `null` code on a number (LN-647, decided).** DBC signals often
+reserve their top code for "not available" (0xFFF in 12 bits). A number
+field has no `null` code: it is a plain whole number whose range is
+exactly what its bits hold, and the program compares it with the
+reserved code where the frame is read and gives its own nullable its
+value. A nullable number field (`_ni`) is L0892, whose help writes the
+pattern out for the field:
+```
+// The record: oil__kilopascals_i range 0 to 4095;
+constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
+
+function oil__kilopascals_ni(frame__engine_frame) range 0 to 4094 {
+    return null if to_count(frame__engine_frame.oil__kilopascals_i)
+            == to_count(OIL_NOT_AVAILABLE__BITS16);
+    return frame__engine_frame.oil__kilopascals_i;
+}
+```
+So `decoded` never hides a decision about what a code means, and the
+reserved code is written once, in binary, where the program reads it.
+The compare goes through `to_count` because a `0b` literal is a bit
+pattern, never a whole number (LN-994). Compared: DBC files record the
+reserved code only in a comment or a value table, and C code compares
+the raw value by hand, as Lane now does. Whether a choice keeps its
+`null :=` line is LN-986.
+
 Not built yet: a frame that is one bit pattern (`bits32` for a register,
-LN-645), array fields (LN-646), nullable numbers with a "not available"
-code, fixed-point numbers, and readings (LN-647), and `lane layout`,
+LN-645), array fields (LN-646), fixed-point numbers and readings, which
+wait for their raw form (LN-647), and `lane layout`,
 which would draw a frame with both numberings and DBC's start bits
 (LN-641). Register access (volatile, width, read-modify-write, fields
 that clear) stays with LN-035 (11.3).
