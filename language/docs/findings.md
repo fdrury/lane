@@ -3703,7 +3703,7 @@ arithmetic with outward rounding in the ranges (as SPARK's float proofs
 and Frama-C's do), and the prover's float phase (LN-553 phase 4).
 
 #### LN-624: A float literal that isn't exact in binary
-- Status: decided 2026-11-28, option (c): inexact literals are accepted and listed for review, as `lane units` lists conversions; to build
+- Status: fixed (dc3807e), decided 2026-11-28, option (c): `lane floats <file>` lists each float literal of the file that isn't exact in binary, in source order, with its width and the float it names, its exact decimal (`0.1f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625), then how many round; nothing is refused; a separate command beside `lane units`, since a literal's rounding isn't a unit's
 - Source: float profile build (track B), 2026-11-27; related R25, R60
 - Rules: R25, R60
 
