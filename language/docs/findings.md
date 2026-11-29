@@ -4084,7 +4084,7 @@ The card does not state: the no-result start procedure name; L0508 (code after a
 stopped on both engines. It is a check error now (L0834).
 
 #### LN-985: Raw codes in an encoding are written in binary or hex
-- Status: decided 2026-11-28 (owner): to build
+- Status: fixed (fc3f0e6, f041d50): a decimal code at a bit boundary is L0837, whose help gives the binary form as wide as the encoding's widest code, then hex; an `exit_code` encoding stays decimal (binary or hex there is L0837 too); positions, lengths, `byte[N]`, and `offset` stay decimal. Migrated: the CAN showcase, the reference card, the design notes, and the compiler's tests; no coreutils or Advent of Code program had a raw code
 - Source: owner, discussing LN-647, 2026-11-28
 - Rules: R61, R23; related LN-919, LN-647
 
