@@ -63,6 +63,20 @@ fn scalar_of_unit(unit: &str) -> Type {
 /// recursion check, since nothing calls it.
 const MODULE_INIT: &str = "(module initializers)";
 
+/// Why a float has no plain form (LN-960, L0860), and the fix: a format
+/// that names its places and rounding. A float's exact value has up to
+/// 1074 digits after the point (`0.1f` is 0.1000000000000000055...), and
+/// any shorter text rounds, so the program says how.
+const FLOAT_WHY: &str =
+    "a float has no plain form (its exact value can run to hundreds of digits, and any shorter text is rounded), so it names a format that says how";
+fn float_help(e: &Expr) -> String {
+    let name = match &e.kind {
+        ExprKind::Name(_) | ExprKind::Field { .. } => expr_text(e),
+        _ => "x__metres_f".to_string(),
+    };
+    format!("declare a format in the project's bakery, `lane.bakery`: `format two_places {{` on a line, then `places: 2,` and `rounding: nearest_even,` on lines of their own, then `}}`; then name it in a hole, `\"{{{name}:two_places}}\"` (LN-960)")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SymKind {
     Constant,
@@ -3515,9 +3529,10 @@ impl Checker {
     }
 
     /// A text literal with holes (LN-253). Each hole names a value that is
-    /// known present (R82), with a plain form (a whole number, a float, a
-    /// character, or text), or with a bakery format that suits its kind
-    /// (LN-484, `format_suits`). Used as a value (`written` is false: not
+    /// known present (R82), with a plain form (a whole number, a
+    /// fixed-point value, a character, or text), or with a bakery format
+    /// that suits its kind (LN-484, `format_suits`); a float always names
+    /// a format (LN-960). Used as a value (`written` is false: not
     /// the argument of `write_output` or `write_error`), its longest text
     /// must be known when compiling, since that is its length.
     fn holes(&mut self, e: &Expr, written: bool) {
@@ -3543,7 +3558,7 @@ impl Checker {
                 }
                 continue;
             }
-            if let Err((why, help)) = self.plain_form(&t) {
+            if let Err((why, help)) = self.plain_form(h, &t) {
                 self.err_help(
                     "L0860",
                     h.span,
@@ -3614,7 +3629,7 @@ impl Checker {
             )
         };
         let Some(kind) = kind else {
-            let why = match self.plain_form(t) {
+            let why = match self.plain_form(h, t) {
                 Err((why, _)) => why,
                 Ok(()) => "it is not a whole number, a float, a character, or text".into(),
             };
@@ -3682,8 +3697,10 @@ impl Checker {
     }
 
     /// Whether a value of type `t` has a plain form in a hole (LN-253):
-    /// decimal for a whole number, as it is for a character or text.
-    fn plain_form(&self, t: &Ty) -> Result<(), (String, String)> {
+    /// decimal for a whole number, its exact decimal for fixed point, as
+    /// it is for a character or text. A float has none (LN-960). `h` is
+    /// the hole, for the help.
+    fn plain_form(&self, h: &Expr, t: &Ty) -> Result<(), (String, String)> {
         const LATER: &str = "bakery formats (`{x:money}`, LN-484) show whole numbers, floats, characters, and text so far, and the other kinds wait (LN-962); write what it means with literals (`on` for a choice, a context for a flag)";
         let later = |why: String| Err((why, LATER.to_string()));
         let unit = t.unit.as_deref().unwrap_or("");
@@ -3715,10 +3732,12 @@ impl Checker {
             0 if unit == "character" => Ok(()),
             1 if text => Ok(()),
             0 if names::number_unit(unit).is_some() => {
-                // A float shows its exact value (`floats::show`).
                 // A fixed-point value shows its exact decimal (`fixed::show`).
-                if unit.ends_with("_i") || unit.ends_with("_f") || unit.ends_with("_q") {
+                if unit.ends_with("_i") || unit.ends_with("_q") {
                     Ok(())
+                } else if unit.ends_with("_f") {
+                    // LN-960: a float names its places and rounding.
+                    Err((FLOAT_WHY.into(), float_help(h)))
                 } else {
                     later(format!(
                         "a `_{}` number has no plain form, and no format shows one yet: it will need its places and rounding",
@@ -5832,6 +5851,19 @@ impl Checker {
                     t.kind,
                     Kind::Scalar(Type::Whole | Type::Float | Type::Flag | Type::Bits(16 | 32 | 64))
                 );
+                // LN-960: a float written whole has no plain form either.
+                if matches!(b.name, "write_output" | "write_error")
+                    && !t.dims.is_some_and(|d| d > 0)
+                    && matches!(t.kind, Kind::Scalar(Type::Float))
+                {
+                    self.err_help(
+                        "L0860",
+                        a.span,
+                        format!("{} can't be written whole: {FLOAT_WHY}", self.show(a)),
+                        float_help(a),
+                    );
+                    continue;
+                }
                 if matches!(b.name, "write_output" | "write_error")
                     && t.dims.is_some_and(|d| d > 0)
                     && no_bytes

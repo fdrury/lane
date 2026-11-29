@@ -168,6 +168,7 @@ fn reduce_and_save(case: &Case, time: Duration) -> String {
     let src = case.prog.render();
     let _ = std::fs::write(dir.join("program.lane"), &src);
     let _ = std::fs::write(dir.join(oracle::RECIPE_FILE), &case.prog.recipe);
+    let _ = std::fs::write(dir.join(oracle::BAKERY_FILE), oracle::BAKERY);
     let o = &case.outcome;
     let rejected_codes: Vec<String> = o.rejected.iter().map(|(c, _)| c.clone()).collect();
     let mut sig = signature(o);
@@ -313,6 +314,7 @@ fn run(start: u64, count: u64, engines: Engines, reduce_time: Duration) -> Summa
             let _ = std::fs::create_dir_all(&dir);
             let _ = std::fs::write(dir.join("unsupported.lane"), c.prog.render());
             let _ = std::fs::write(dir.join(oracle::RECIPE_FILE), &c.prog.recipe);
+            let _ = std::fs::write(dir.join(oracle::BAKERY_FILE), oracle::BAKERY);
         }
         sum.windows_runs += u64::from(o.windows.is_some());
         sum.linux_runs += u64::from(o.linux.is_some());

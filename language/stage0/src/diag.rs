@@ -2525,14 +2525,23 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "No plain form for a hole",
         "A hole with no format shows its value only for the kinds whose plain form can't \
       mislead (LN-253): a whole number (`_i`) in decimal, with `-` only if it is negative \
-      and no grouping; a float (`_f`) as its exact value in decimal (`0.5`, `3.0`, \
-      `0.1000000000000000055511151231257827021181583404541015625`, since nothing is \
-      rounded); a character as it is; and text as it is, without its padding (R21). \
-      Every other kind has no plain form:\n\
+      and no grouping; a fixed-point value (`_q`) as its exact decimal at its delta \
+      (`12.50` at delta 0.01); a character as it is; and text as it is, without its \
+      padding (R21). Every other kind has no plain form:\n\
+      - a float (`_f`) names a format, in a hole or written whole (LN-960): its exact \
+      value can run to hundreds of digits (`0.1f` is \
+      `0.1000000000000000055511151231257827021181583404541015625`), and any shorter \
+      text is rounded, so the format says how. Declare one in the project's bakery, \
+      `lane.bakery`: `format two_places {` on a line, then `places: 2,` and \
+      `rounding: nearest_even,` on lines of their own, then `}`. Name it in the hole: \
+      `write_output(\"{x__metres_f:two_places}\\n\");` shows `0.10` for `0.1f`, and \
+      `2.67` for `2.675f`, whose exact value is just below the half. A format \
+      with no `places` shows every digit of the exact value, when that is what is \
+      wanted;\n\
       - a byte is raw data, neither a number nor a character: `write_output(b)` writes \
       the byte itself, and its value, 0 to 255, is `to_count(b)`, a whole number that a \
       hole shows, in hex with a format of `base: 16` (LN-917);\n\
-      - a `_q` or `_r` number needs its places and rounding;\n\
+      - an `_r` number needs its places and rounding;\n\
       - a bit pattern needs its base (hex, binary, or octal);\n\
       - a flag, a choice, and a record have no default form;\n\
       - an array or a collection is written item by item, and an outcome is read only \

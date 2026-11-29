@@ -4,8 +4,8 @@
 //! the exit status must agree, and the audit must never report a
 //! soundness failure (L1090).
 //!
-//! Everything goes through the compiler's entry points: `front_end_with`
-//! (check and lower), `run_process` (the VM, as `lane run`),
+//! Everything goes through the compiler's entry points: `front_end_formats`
+//! (check and lower, with the bakery's one format, `exact`), `run_process` (the VM, as `lane run`),
 //! `ranges::set_audit_here` (`--audit-checks` for this thread), and
 //! `codegen::build_files_for` (`lane build`).
 
@@ -22,6 +22,16 @@ use crate::Recipe;
 /// The file name both engines show in an error report.
 pub const FILE: &str = "program.lane";
 pub const RECIPE_FILE: &str = "types.recipe";
+/// The bakery every program has: one format, `exact` (no keys), which
+/// shows a float's every digit, since a float in a hole names a format
+/// (LN-960).
+pub const BAKERY_FILE: &str = "lane.bakery";
+pub const BAKERY: &str = "format exact {}
+";
+
+fn formats() -> Vec<crate::bakery::Format> {
+    crate::bakery::parse(BAKERY).0.formats
+}
 
 /// What a run showed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +118,9 @@ pub fn evaluate(src: &str, recipe: &str, engines: Engines) -> Outcome {
     let render = |d: &Diagnostic| crate::render(d, FILE, src, &rs);
     let mut o = Outcome::default();
     crate::ranges::set_audit_here(false);
-    let front = catch_unwind(AssertUnwindSafe(|| crate::front_end_with(src, &rs)));
+    let front = catch_unwind(AssertUnwindSafe(|| {
+        crate::front_end_formats(src, &rs, &formats())
+    }));
     let (program, diags) = match front {
         Ok(x) => x,
         Err(p) => {
@@ -144,7 +156,9 @@ pub fn evaluate(src: &str, recipe: &str, engines: Engines) -> Outcome {
     };
     if engines.audit {
         crate::ranges::set_audit_here(true);
-        let audited = catch_unwind(AssertUnwindSafe(|| crate::front_end_with(src, &rs)));
+        let audited = catch_unwind(AssertUnwindSafe(|| {
+            crate::front_end_formats(src, &rs, &formats())
+        }));
         let r = match audited {
             Ok((p, d)) => run_vm(p, d, &render),
             Err(p) => Err(panic_text(p)),

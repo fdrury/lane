@@ -1564,7 +1564,38 @@ procedure scan(void) {
         entry: &str,
         dir: std::path::PathBuf,
     ) -> (String, Result<Vec<Diagnostic>, Vec<Diagnostic>>) {
-        let (program, diags) = super::front_end_with(src, recipes);
+        run_shown_formats(recipes, &[], src, entry, dir)
+    }
+
+    /// `run_in`, with a bakery's formats (a float in a hole names one,
+    /// LN-960).
+    pub(crate) fn run_in_formats(
+        recipes: &[super::Recipe],
+        formats: &[super::bakery::Format],
+        src: &str,
+    ) -> Result<String, Vec<&'static str>> {
+        let (out, r) = run_shown_formats(recipes, formats, src, "main", ".".into());
+        r.map(|_| out)
+            .map_err(|d| d.iter().map(|d| d.code).collect::<Vec<_>>())
+    }
+
+    /// A bakery format with no keys, `{x__count_f:exact}`: a float's
+    /// every digit, for tests of exact float arithmetic (LN-960).
+    pub(crate) fn exact_format() -> Vec<super::bakery::Format> {
+        let (b, d) = super::bakery::parse("format exact {}\n");
+        assert!(d.is_empty(), "{d:#?}");
+        b.formats
+    }
+
+    /// `run_shown`, with a bakery's formats.
+    pub(crate) fn run_shown_formats(
+        recipes: &[super::Recipe],
+        formats: &[super::bakery::Format],
+        src: &str,
+        entry: &str,
+        dir: std::path::PathBuf,
+    ) -> (String, Result<Vec<Diagnostic>, Vec<Diagnostic>>) {
+        let (program, diags) = super::front_end_formats(src, recipes, formats);
         let files = vec![("main.lane".to_string(), src.to_string())];
         let render = |d: &Diagnostic| super::render(d, "main.lane", src, recipes);
         let (out, r) =

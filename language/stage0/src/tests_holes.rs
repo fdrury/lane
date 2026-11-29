@@ -214,6 +214,49 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
     assert!(fixed.is_empty(), "{fixed:#?}");
 }
 
+/// LN-960: a float names a format, in a hole or written whole, and the
+/// help shows one that rounds to two places.
+#[test]
+fn a_float_names_a_format() {
+    const X: &str = "constant TENTH__COUNT_F := 0.1f;\nconstant NEAR_HALF__COUNT_F := 2.675f;\n";
+    for body in [
+        "    variable x__count_f := TENTH__COUNT_F;\n    write_output(\"{x__count_f}\\n\");\n",
+        "    variable x__count_f := TENTH__COUNT_F;\n    write_output(x__count_f);\n",
+    ] {
+        let d = diags(&format!("{X}{}", main_with(body)));
+        assert_eq!(d.len(), 1, "{body}: {d:#?}");
+        assert_eq!(d[0].code, "L0860", "{body}");
+        assert!(
+            d[0].message.contains("a float has no plain form"),
+            "{}",
+            d[0].message
+        );
+        assert!(
+            d[0].help
+                .as_deref()
+                .is_some_and(|h| h.contains("rounding: nearest_even,")
+                    && h.contains("{x__count_f:two_places}")),
+            "{:?}",
+            d[0].help
+        );
+    }
+    // A format shows it: with places and rounding, or every digit.
+    let (b, e) = crate::bakery::parse(
+        "format two_places {\n    places: 2,\n    rounding: nearest_even,\n}\n\nformat exact {}\n",
+    );
+    assert!(e.is_empty(), "{e:#?}");
+    let src = format!(
+        "{X}{}",
+        main_with(
+            "    variable x__count_f := TENTH__COUNT_F;\n    variable y__count_f := NEAR_HALF__COUNT_F;\n    write_output(\"{x__count_f:two_places} {y__count_f:two_places} {x__count_f:exact}\\n\");\n",
+        )
+    );
+    assert_eq!(
+        crate::tests::run_in_formats(&[], &b.formats, &src).unwrap(),
+        "0.10 2.67 0.1000000000000000055511151231257827021181583404541015625\n"
+    );
+}
+
 #[test]
 fn a_nullable_hole_is_known_present() {
     let d = diags(&main_with(

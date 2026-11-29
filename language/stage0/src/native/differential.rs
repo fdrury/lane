@@ -51,9 +51,18 @@ fn on_vm(src: &str, entry: &str, dir: &Path) -> Outcome {
     on_vm_with(src, &[], entry, dir)
 }
 
+/// The front end every program here goes through: with a bakery whose
+/// one format, `exact` (no keys), shows a float's every digit, since a
+/// float in a hole names a format (LN-960). A format no hole names emits
+/// nothing, so other programs build as they would without it.
+fn front(src: &str, recipes: &[Recipe]) -> (crate::ast::Program, Vec<crate::diag::Diagnostic>) {
+    crate::front_end_formats(src, recipes, &crate::tests::exact_format())
+}
+
 fn on_vm_with(src: &str, recipes: &[Recipe], entry: &str, dir: &Path) -> Outcome {
     let mut out = Vec::new();
-    let result = crate::run_program(src, recipes, entry, dir.to_path_buf(), &mut out);
+    let (program, diags) = front(src, recipes);
+    let result = crate::run_checked(program, diags, entry, dir.to_path_buf(), &mut out);
     let (stderr, exit) = match result {
         Ok(_) => (String::new(), 0),
         Err(diags) => (
@@ -82,7 +91,7 @@ fn build_for(
     entry: &str,
     target: Target,
 ) -> Result<Vec<u8>, String> {
-    let (program, diags) = crate::front_end_with(src, recipes);
+    let (program, diags) = front(src, recipes);
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == crate::diag::Severity::Error)
@@ -236,7 +245,7 @@ fn error_at(o: &Outcome) -> (String, u32) {
 /// A program with a type error certain from its text: the checker reports
 /// it (L0834), so neither engine runs it and no stop is compiled (R100).
 fn check_fails(src: &str, line: u32) {
-    let (_, diags) = crate::front_end_with(src, &[]);
+    let (_, diags) = front(src, &[]);
     let errors: Vec<(&str, u32)> = diags
         .iter()
         .filter(|d| d.severity == crate::diag::Severity::Error)
@@ -3410,7 +3419,7 @@ fn process_same_with(
             Box::new(&mut err),
         );
         process.directory = Some(dir.to_path_buf());
-        let (program, diags) = crate::front_end_with(src, recipes);
+        let (program, diags) = front(src, recipes);
         let result =
             crate::run_process(program, diags, entry, dir.to_path_buf(), &mut out, process);
         let (report, exit) = match result {
@@ -4273,9 +4282,9 @@ fn a_square_root_of_a_square_needs_no_check() {
     }];
     let roots = |body: &str| -> Vec<u32> {
         let src = format!(
-            "constant D__METRES_F := 2.0f;\nconstant A__SQUARE_METRES_F := 2.0f;\nprocedure main(void) {{\n{body}    write_output(\"{{x__metres_f}}\\n\");\n    return;\n}}\n"
+            "constant D__METRES_F := 2.0f;\nconstant A__SQUARE_METRES_F := 2.0f;\nprocedure main(void) {{\n{body}    write_output(\"{{x__metres_f:exact}}\\n\");\n    return;\n}}\n"
         );
-        let (program, diags) = crate::front_end_with(&src, &recipes);
+        let (program, diags) = front(&src, &recipes);
         assert!(
             diags
                 .iter()

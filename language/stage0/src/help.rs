@@ -348,11 +348,19 @@ TWO RULES THAT SHAPE EVERY BLOCK
   Output is written exactly as given, and a hole shows a value in text:
       write_output("Flew {distance__kilometres_i} km\n");
   A hole holds one name or field path, never an expression (L0115). It
-  shows a whole number in decimal, a float's exact value, a character,
-  or text without its padding; other kinds have no plain form (L0860).
-  After a colon it names a format from the project's bakery, with its
-  places, rounding, width and so on (L0340):
+  shows a whole number in decimal, a fixed-point value's exact decimal,
+  a character, or text without its padding; other kinds have no plain
+  form (L0860). After a colon it names a format from the project's
+  bakery, with its places, rounding, width and so on (L0340):
       write_output("Total: {total__cents_i:money}\n");
+  A float always names a format, in a hole or written whole (L0860): its
+  exact value can run to hundreds of digits, so the format says how it
+  rounds. In `lane.bakery`:
+      format two_places {
+          places: 2,
+          rounding: nearest_even,
+      }
+  and a hole `{x__metres_f:two_places}` shows 0.1f as 0.10.
   `{{` and `}}` write braces. There is no `print` (L0862).
 
   No hidden changes. A line changes only what it assigns: a change is

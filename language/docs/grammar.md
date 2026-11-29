@@ -234,7 +234,8 @@ brace = "{{" | "}}" .
    the text, `{distance__kilometres_i}` or `{car.speed__count_i}`, and
    after a colon, with no spaces, the name of a format from the bakery
    (LN-484), `{total__cents_i:money}`. It holds no expression (L0115).
-   Checked: the value can be shown as text (R120, L0860); a format is one
+   Checked: the value can be shown as text (R120, L0860), and a float
+   always names a format (LN-960, `{x__metres_f:two_places}`); a format is one
    the bakery of the file's own project declares (L0340, LN-526) and
    suits the value (L0341 to L0343). *)
 hole = "{" word { "." word } [ ":" word ] "}" .

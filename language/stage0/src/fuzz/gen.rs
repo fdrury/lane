@@ -2889,7 +2889,8 @@ impl Gen {
     }
 
     /// A context of floats (R116): named float constants, a float variable
-    /// computed from them, its exact value written, rounded to a whole
+    /// computed from them, its exact value written (with the bakery's
+    /// format `exact`, LN-960), rounded to a whole
     /// number by each method in turn, and compared (`on compare`, R20).
     /// Division by zero (L1002) and overflow (L1009) stop it as they stop
     /// whole numbers, on every engine.
@@ -2948,7 +2949,7 @@ impl Gen {
                     let word = self.rng.pick(WORDS);
                     b.stmts.push(S::Write {
                         id,
-                        value: E::raw(format!("\"{word}={{{x}}}\\n\"")),
+                        value: E::raw(format!("\"{word}={{{x}:exact}}\\n\"")),
                     });
                 }
                 3 => {

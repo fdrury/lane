@@ -406,8 +406,9 @@ procedure io__flights_status(void) {
 ```
 
 - A hole `{name}` or `{record.field}` shows a whole number, a character, text (without
-  padding), a fixed-point value (exact: `12.50`), or a float (exact: `0.1f` shows 55
-  digits, so give floats a format). No expressions in holes (L0115): compute a constant
+  padding), or a fixed-point value (exact: `12.50`). A float always names a format with
+  `places` and `rounding`, in a hole or written whole (L0860): `{x__metres_f:column}`
+  (`0.1f` exactly is 55 digits). No expressions in holes (L0115): compute a constant
   first. Flags, choices, and bytes have no form yet (L0860, L0341): show a byte as
   `to_count(b)` in a constant, with a `base: 16, digits: 2` format. `{{` and `}}` write braces.
 - `{x:column}` shows `x` with a bakery format (section 1; L0340). Keys, all optional:

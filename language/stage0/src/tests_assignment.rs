@@ -257,11 +257,15 @@ procedure main(void) {
     levels__count_f[last] := measured__count_f + HALF__COUNT_F;
     maybe__count_nf := null;
     last__count_f := levels__count_f[last];
-    write_output(\"{measured__count_f} {last__count_f}\\n\");
+    write_output(\"{measured__count_f:exact} {last__count_f:exact}\\n\");
     return;
 }
 ";
-    assert_eq!(run(src).unwrap(), "0.5 1.0\n");
+    let formats = crate::tests::exact_format();
+    assert_eq!(
+        crate::tests::run_in_formats(&[], &formats, src).unwrap(),
+        "0.5 1.0\n"
+    );
 }
 
 /// A function body with `body`, declaring `x__count_i` with no value.

@@ -958,14 +958,15 @@ Every number's name ends with a letter that says which one it uses
      such values, a module constant at least zero, a square root), since
      floats have no ranges yet (LN-623); a proven build refuses any
      other.
-   - **Shown** in a hole, or written by `write_output`, as its exact
-     decimal value, which every binary64 value has: `0.5`, `3.0`,
+   - **Shown** only with a bakery format, in a hole or written by
+     `write_output` (LN-960; L0860 without one): the format gives it
+     places and names their rounding (`{x__metres_f:two_places}`, 10.3,
+     13.2), rounded exactly from its exact decimal value, which every
+     binary64 value has (`0.1f` is
      `0.1000000000000000055511151231257827021181583404541015625`, up to
-     1077 characters. Nothing is rounded, so no rounding needs naming.
-     A bakery format gives it places and names their rounding
-     (`{x__metres_f:two}`, 10.3, 13.2), rounded exactly from those
-     digits; whether the plain form should be the shortest text that
-     reads back instead is LN-960. Zero shows as `0.0` whatever its sign.
+     1077 characters). A format with no `places` shows every one of
+     those digits, so nothing is rounded. Zero shows as `0.0` whatever
+     its sign.
    - **Natively** every float operation is an SSE2 scalar instruction
      (`addsd`, `subsd`, `mulsd`, `divsd`, `ucomisd`, `cvtsi2sd`,
      `cvttsd2si`), with the control word every process starts with
@@ -2738,14 +2739,23 @@ constant LABEL__TEXT := "volts";
   - With no format, a hole shows a whole number (`_i`, any unit) in
     decimal, with `-` only if it is negative and no grouping; a
     character as it is; and text as it is, without its padding (trailing
-    spaces are not data); and a float (`_f`) as its exact decimal value
-    (5.1), since showing it exactly rounds nothing. Whether a float's
-    plain form should instead be the shortest text that reads back as
-    the same float (`0.1`, as Rust, Python, and Java show it) is LN-960.
-    A fixed-point value (`_q`) shows its exact decimal at its delta
-    (`12.50` at 0.01, 5.1). These are the only defaults (LN-253). A byte,
-    an `_r` number, a bit pattern, a flag, a choice, and a record have
-    none, and are L0860. Flags and choices could have had a default
+    spaces are not data). A fixed-point value (`_q`) shows its exact
+    decimal at its delta (`12.50` at 0.01, 5.1), which has only the
+    places the delta needs. These are the only defaults (LN-253). A
+    float (`_f`) has none (LN-960): it names a format, in a hole or
+    written whole by `write_output`, or the program is L0860. Its exact
+    value can run to 1074 places (`0.1f` is 0.1000000000000000055...,
+    55 digits), and any shorter text is rounded, so the program says how,
+    with `places` and `rounding` (`{x__metres_f:two_places}`, from
+    `format two_places {` with `places: 2,` and `rounding: nearest_even,`);
+    a format with no `places` shows every digit, when that is wanted.
+    Compared: Rust's `{}`, Python's `repr`, Java's `Double.toString` and
+    JavaScript show the shortest text that reads back as the same float
+    (`0.1`, but `0.30000000000000004` for `0.1 + 0.2`), and C's `%f` six
+    places, rounded; each is a hidden rounding rule a reader must know.
+    Lane makes the rule visible at the hole. A byte, an `_r` number, a
+    bit pattern, a flag, a choice, and a record have none either, and
+    are L0860. Flags and choices could have had a default
     (`true`, the member's name), but a flag's `true` rarely says what it
     means to a reader of the output, and a choice member's name is a source
     identifier (`NORTH__HEADING`), so both wait for a format the program
