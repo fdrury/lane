@@ -199,6 +199,115 @@ fn dependencies_are_fetched_hashed_and_imported() {
     );
 }
 
+/// A package whose `.liner` declares the unit and the record its
+/// signatures use (LN-664).
+const NAUTICAL_SPEC: &str = "unit nautical_miles;
+
+record Fix {
+    north__nautical_miles_q range 0.0 to 1000.0 delta 0.1;
+    east__nautical_miles_q range 0.0 to 1000.0 delta 0.1;
+}
+
+function north_of__nautical_miles_q(at__fix) range 0.0 to 1000.0 delta 0.1;
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 to 1000.0 delta 0.1)
+        range 0.0 to 2000.0 delta 0.1;
+";
+const NAUTICAL_BODY: &str =
+    "function north_of__nautical_miles_q(at__fix) range 0.0 to 1000.0 delta 0.1 {
+    return at__fix.north__nautical_miles_q;
+}
+
+function doubled__nautical_miles_q(d__nautical_miles_q range 0.0 to 1000.0 delta 0.1)
+        range 0.0 to 2000.0 delta 0.1 {
+    return d__nautical_miles_q + d__nautical_miles_q;
+}
+";
+const NAUTICAL_APP: &str = "use lib geodesy.distance { Fix, nautical_miles, north_of__nautical_miles_q, doubled__nautical_miles_q };
+
+constant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;
+constant EAST__NAUTICAL_MILES_Q delta 0.1 := 3.0;
+
+procedure main(void) {
+    constant HOME__FIX := Fix {
+        north__nautical_miles_q := NORTH__NAUTICAL_MILES_Q,
+        east__nautical_miles_q := EAST__NAUTICAL_MILES_Q,
+    };
+    constant LEG__NAUTICAL_MILES_Q delta 0.1 := doubled__nautical_miles_q(north_of__nautical_miles_q(HOME__FIX));
+    write_output(\"{LEG__NAUTICAL_MILES_Q}\\n\");
+    return;
+}
+";
+
+#[test]
+fn a_packages_liner_declares_the_types_it_exports() {
+    let f = Folder::new("types", &[]);
+    f.write(
+        "geodesy_source/lane.bakery",
+        "project geodesy {\n    version: \"3.0.0\",\n}\n",
+    );
+    f.write("geodesy_source/distance.liner", NAUTICAL_SPEC);
+    f.write("geodesy_source/distance.lane", NAUTICAL_BODY);
+    f.write(
+        "app/lane.bakery",
+        "project app {\n    version: \"0.1.0\",\n}\n\ndependency geodesy {\n    version: \"3.0.0\",\n    url: \"file:../geodesy_source\",\n}\n\nprogram main {\n    start: main,\n}\n",
+    );
+    f.write("app/main.lane", NAUTICAL_APP);
+    let (out, err, code) = f.lane("app", &["fetch"]);
+    assert_eq!(code, 0, "{out}{err}");
+    // The importer reads none of the package's recipes (it has none).
+    let (out, err, code) = f.lane("app", &["run", "main.lane"]);
+    assert_eq!((out.as_str(), code), ("25.0\n", 0), "{err}");
+    let name = if cfg!(windows) {
+        "main_native.exe"
+    } else {
+        "main_native"
+    };
+    let (out, err, code) = f.lane("app", &["build", "main.lane", "-o", name]);
+    assert_eq!(code, 0, "{out}{err}");
+    let native = Command::new(f.0.join("app").join(name))
+        .output()
+        .expect("run the build");
+    assert_eq!(String::from_utf8(native.stdout).unwrap(), "25.0\n");
+    // A type an imported signature names is listed (L0849).
+    f.write(
+        "app/unlisted.lane",
+        &NAUTICAL_APP.replace("Fix, nautical_miles, ", "Fix, "),
+    );
+    let (_, err, code) = f.lane("app", &["check", "unlisted.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0849]")
+            && err.contains("which `geodesy::distance` declares in its `.liner`")
+            && err.contains("use lib geodesy.distance { ..., nautical_miles }"),
+        "{err}"
+    );
+    assert!(!err.contains("[L0710]"), "reported once: {err}");
+    // A listed type the importer's recipes declare too is a clash (L0846).
+    f.write("app/units.recipe", "unit nautical_miles;\n");
+    let (_, err, code) = f.lane("app", &["check", "main.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0846]")
+            && err.contains("`nautical_miles` is imported from `geodesy::distance`, and")
+            && err.contains("units.recipe` declares its own"),
+        "{err}"
+    );
+    std::fs::remove_file(f.0.join("app/units.recipe")).unwrap();
+    // A listed type nothing uses is an unused import (L0845).
+    f.write(
+        "app/unused.lane",
+        "use lib geodesy.distance { Fix, nautical_miles, doubled__nautical_miles_q };\n\nconstant NORTH__NAUTICAL_MILES_Q delta 0.1 := 12.5;\n\nprocedure main(void) {\n    write_output(\"{doubled__nautical_miles_q(NORTH__NAUTICAL_MILES_Q)}\n\");\n    return;\n}\n",
+    );
+    let (_, err, code) = f.lane("app", &["check", "unused.lane"]);
+    assert_eq!(code, 65);
+    assert!(
+        err.contains("[L0845]")
+            && err.contains("`Fix` is imported")
+            && !err.contains("`nautical_miles` is imported"),
+        "{err}"
+    );
+}
+
 /// A dependency that shows a number with its own bakery's `wide` format.
 const SHOWN_SPEC: &str = "procedure show(x__count_i range 0 to 1000);\n";
 const SHOWN_BODY: &str = "procedure show(x__count_i range 0 to 1000) {

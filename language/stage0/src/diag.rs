@@ -2308,8 +2308,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0843",
         "Not public, or imported twice",
-        "Only what a module's `.liner` lists is public: its constants and the signatures of its \
-      functions and procedures. Everything else in the body is private to the module. Each \
+        "Only what a module's `.liner` lists is public: its constants, the signatures of its \
+      functions and procedures, and the types and units it declares (LN-664). Everything else \
+      in the body, and the types of the module's own recipes, are private to the module. Each \
       item is imported once.",
     ),
     (
@@ -2321,8 +2322,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0845",
         "Unused import",
-        "Every imported item must be used in the file that imports it (R26). Remove the ones it \
-      doesn't use, and a `use` line that lists nothing used.",
+        "Every imported item must be used in the file that imports it (R26). An imported type \
+      or unit is used when a name in the file, or an item it imports, relies on it: \
+      `leg__nautical_miles_q` uses `nautical_miles`. Remove the ones it doesn't use, and a \
+      `use` line that lists nothing used.",
     ),
     (
         "L0846",
@@ -2330,7 +2333,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "An imported name may not be the name of an item declared in the importing file, or of \
       an item imported from another module. Names ignore case (R28), so `LIMIT__COUNT_I` and \
       `limit__count_i` clash. Rename the local item, or leave the clashing item out of the \
-      `use` line.",
+      `use` line. A type or unit imported from a `.liner` (LN-664) may not share a name with \
+      one a recipe the file reads declares: a type's name is part of every value of it \
+      (`leg__nautical_miles_q`), so it can't be told apart by module as Ada's \
+      `Geodesy.Distance` is. If the two mean the same, remove the recipe's declaration and \
+      use the imported one; if they differ, rename one.",
     ),
     (
         "L0847",
@@ -2448,22 +2455,31 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0848",
         "Module spec and body",
-        "A module's `.liner` (R43) holds its public constants, with their values, and the \
+        "A module's `.liner` (R43) holds its public constants, with their values, the \
       signatures of its public functions and procedures, each with its `requires` and \
       `ensures` lines: `function digit_value__count_i(symbol__character);` (a signature \
-      without contracts ends with `;`; with contracts, its last contract ends it). Types go \
-      in recipes and bodies in the `.lane` file. The body defines every function and \
-      procedure the `.liner` lists, with the same parameters and contracts; its constants are \
-      declared in the `.liner` only, and the body uses them.",
+      without contracts ends with `;`; with contracts, its last contract ends it), and the \
+      records, choices, outcomes, text types, and units they use, written as in a recipe \
+      (LN-664). Encodings go in recipes and bodies in the `.lane` file. The body defines \
+      every function and procedure the `.liner` lists, with the same parameters and \
+      contracts; its constants and types are declared in the `.liner` only, and the body uses \
+      them.",
     ),
     (
         "L0849",
         "Types across a module boundary",
-        "A record, choice, outcome, named text type, or unit that an imported signature names \
-      must be declared in a recipe the importing file reads too, so both sides mean the same \
-      type. Recipes apply to their folder and every folder below it, so declare it in a \
-      recipe in a folder above both (the project root, say). A type a module uses only inside \
-      itself may come from the module's own recipes, but may not share a name with one of the \
+        "A record, choice, outcome, named text type, or unit that an imported item names (a \
+      signature's parameters and result, a constant, a record's fields, an outcome's \
+      payloads, or the units a unit is defined from) must mean the same type on both sides. \
+      Declare it in the module's `.liner`, and list it in the importer's `use` line like any \
+      other item (LN-664): `use lib geodesy.distance { great_circle__nautical_miles_q, \
+      nautical_miles };`. The help names the module whose `.liner` declares it, even when it \
+      reaches you through another module. Or declare it in a recipe the importer reads too: \
+      recipes apply to their folder and every folder below it, so a recipe in a folder above \
+      both (the project root, say); a dependency's recipes are in its own folder, which an \
+      importer never reads. A type a module uses only inside itself may come from the \
+      module's own recipes; stage 0 merges every module into one program, so such a type, or \
+      a `.liner` type the program doesn't import, may not share a name with one of the \
       program's types.",
     ),
     (

@@ -143,7 +143,7 @@ meaning.
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Proposed (LN-075) |
 | R42 | Array declarations give an explicit size and a complete initializer: one item per line with a trailing comma, or the fill form `{ all <value> }`. | Decided; implemented |
-| R43 | Modules have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures; an importer lists the constants by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, and shared constants implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370) |
+| R43 | Modules have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | No implicit `main`. The bakery names a program's entry procedure; libraries have none. Stage 0 uses `lane run file.lane --start <procedure>`. The start is a procedure with no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's start after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's start (13.2, LN-527), and `--start` chooses another |
 | R46 | A context may carry `if` arms on its `start` line. They are re-checked on every entry, including after `restart`, so a single arm with `restart` is a while loop (see R47). | Decided; implemented |
@@ -3811,10 +3811,11 @@ use local flight.control.pid { update };
   dependencies: a build is flat. A dependency's modules are named
   `geodesy::distance` in messages and in the merged program. The word is
   package (LN-473); the keyword stays `use lib` for now.
-- A type or unit that a dependency's signature names comes from the
-  dependency's own recipes, which an importer outside it doesn't read, so
-  importing it is L0849 (LN-664). A dependency's public items use
-  built-in types for now.
+- A type or unit that a dependency's signature names is declared in
+  the dependency's `.liner`, and the importer lists it (LN-664, below):
+  `use lib geodesy.distance { great_circle__nautical_miles_q,
+  nautical_miles };`. The importer reads none of the dependency's
+  recipes.
 - **One version of each package (LN-470, decided).** A program holds one
   version of a package. When two packages need different versions of a
   third, the build stops and names both requirements; nothing is chosen
@@ -3846,9 +3847,10 @@ use local flight.control.pid { update };
   higher-criticality modules without a justification.
 - Each module has a `.liner` spec and a `.lane` body. The spec lists the
   public items: constants with their values (declared only there; the
-  body uses them) and the signatures of functions and procedures with
+  body uses them), the signatures of functions and procedures with
   their proof lines (`-- requires`, `-- ensures`, `-- derives`,
-  12.1), exactly as the body writes them. A signature without proof
+  12.1), exactly as the body writes them, and the types and units they
+  use (below). A signature without proof
   lines ends with `;`, otherwise its last proof line's `;` ends it:
   ```
   constant LINE_CAPACITY__COUNT_I := 96;
@@ -3874,15 +3876,53 @@ use local flight.control.pid { update };
   `#define` or `extern const`. A recipe still can't name a constant, so
   a record's sizes and ranges are still restated where code needs them
   (LN-370).
-- **Types across the boundary.** Recipes apply to their folder and the
-  folders below it (4.3), so a module reads its own folder's recipes and
-  those above it. A record, choice, outcome, named text type, or unit
-  that an imported signature names must come from a recipe the importer
-  reads too, so both mean the same type (L0849); a type a module uses
-  only inside itself may come from its own recipes, but may not share a
-  name with one of the program's.
-- **Units** come from recipes as everywhere; an imported function keeps
-  its units, which are in its names (R66).
+- **Types across the boundary (LN-664, decided).** A module's `.liner`
+  may declare the records, choices, outcomes, named text types, and
+  units its public items use, written as in a recipe (encodings stay
+  in recipes). They are public: the body sees them as it sees its
+  recipes', and an importer lists the ones it needs in its `use` line,
+  by name, like any other item:
+  ```
+  // dependencies/geodesy/distance.liner
+  unit nautical_miles;
+  record Fix {
+      north__nautical_miles_q range 0.0 to 10_800.0 delta 0.1;
+      east__nautical_miles_q range 0.0 to 21_600.0 delta 0.1;
+  }
+  function great_circle__nautical_miles_q(from__fix, to__fix)
+          range 0.0 to 10_800.0 delta 0.1;
+
+  // app/route.lane
+  use lib geodesy.distance { great_circle__nautical_miles_q, Fix, nautical_miles };
+  ```
+  An importer then holds the result in its own `leg__nautical_miles_q`
+  without reading the package's recipes. It must list every type or
+  unit an item it imports names (a signature's parameters and result,
+  a constant, a record's fields, an outcome's payloads, the units a
+  unit is defined from), or else read the recipe that declares it, so
+  both sides mean the same type (L0849, whose help gives the `use` line
+  to write, naming the module whose `.liner` declares it even when it
+  reaches the importer through another module). A listed type is used
+  when a name in the file or an item it imports relies on it, else
+  L0845.
+  Types are named in values (`leg__nautical_miles_q`), so they can't
+  be qualified by package as Ada's `Geodesy.Distance` is: a type name
+  means one type in a file. A listed type that a recipe the importer
+  reads declares too is L0846, whose help says to drop one declaration
+  if they mean the same or rename one if they don't. A module's
+  internal types may still come from its own recipes, which only it
+  reads; stage 0 merges every module into one program (below), so an
+  internal type, or a `.liner` type the program doesn't list, may not
+  share a name with one of the program's (L0849).
+  Compared: Ada declares a package's public types in its specification,
+  as Lane now does in the `.liner`, and qualifies them by package; C
+  shares them through a header every user includes; Rust exports them
+  with `pub` and the user imports them by path (`use geodesy::Fix;`),
+  as Lane's `use` line lists them. Shared types in a package of their
+  own (LN-664's option c) still work: a module whose `.liner` holds
+  only types, and whose body is empty.
+- **Units** come from recipes, or from a `.liner` as above; an imported
+  function keeps its units, which are in its names (R66).
 - **Running (stage 0).** The program and every module it imports are
   merged into one program: modules first, a module before its importers;
   items the program imports keep their names, and every other module item

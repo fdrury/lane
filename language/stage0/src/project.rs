@@ -31,9 +31,15 @@
 //!   local` reads from the dependency's own root, and `use lib` names the
 //!   root bakery's dependencies: every dependency of a build is pinned in
 //!   the root bakery, once, as Go and Alire flatten them.
-//!   A record, choice, outcome, named text type, or unit that an imported
-//!   signature names must come from a recipe the importer reads too, so
-//!   both sides mean the same type (L0849).
+//! - **Types across the boundary (LN-664).** A module's `.liner` may
+//!   declare the records, choices, outcomes, text types, and units its
+//!   public items use, as a recipe does; they apply to its body as its
+//!   recipes do. An importer lists the ones it needs in its `use` line,
+//!   like any other item (`use lib geodesy.distance { great_circle__nautical_miles_q,
+//!   nautical_miles };`), and must list every one that an item it imports
+//!   names, or else read the recipe that declares it (L0849). A listed
+//!   type may not share a name with one the importer's recipes declare
+//!   (L0846).
 //! - **Running.** Every module's items are merged into one program, modules
 //!   first, in the order they finished loading (a module before its
 //!   importers). Items the program itself imports keep their names; every
@@ -226,9 +232,12 @@ struct Module {
     public: Vec<Item>,
     /// The items it imports: (module, lowercased name).
     imports: Vec<(String, String)>,
-    /// What its recipes declare (types and units, lowercased) and in which
-    /// recipe file.
+    /// What its recipes and `.liner` declare, and the types it imports
+    /// (types and units, lowercased), and in which file.
     declared: HashMap<String, String>,
+    /// The types and units its `.liner` declares, which importers list
+    /// (LN-664), as parsed, each with its `.liner` as its file.
+    types: Vec<Item>,
 }
 
 /// A dependency the root bakery pins, ready to import from.
@@ -257,6 +266,8 @@ struct Loader {
     order: Vec<String>,
     /// Modules being loaded, outermost first (for cycles).
     stack: Vec<String>,
+    /// The module whose `.liner` each `.liner` file is, by the name shown.
+    liners: HashMap<String, String>,
     diags: Vec<Diagnostic>,
 }
 
@@ -288,6 +299,7 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
         modules: HashMap::new(),
         order: Vec::new(),
         stack: Vec::new(),
+        liners: HashMap::new(),
         diags: Vec::new(),
     };
     ld.find_root(&shown_dir, &dir)?;
@@ -317,16 +329,21 @@ pub fn load_with(path: &Path, source: &str, options: &Options) -> Result<Loaded,
             source: spec_text.clone(),
         });
         let spec = parse_spec(&spec_text, spec_id, &ld.limits, &mut ld.diags);
+        let shown = spec_path.display().to_string();
+        let spec = ld.liner_types(spec, &shown, &spec_path, &spec_text, None)?;
         ld.match_spec(&spec, &parsed);
         let mut items: Vec<Item> = spec
             .into_iter()
-            .filter(|i| matches!(i, Item::Decl(_)))
+            .filter(|i| matches!(i, Item::Decl(_)) || declaration_of(i).is_some())
             .collect();
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
     }
     let uses = parsed.program.uses.clone();
-    let (imported, resolved) = ld.resolve(&uses, &recipes, None)?;
+    let (imported, resolved, types) = ld.resolve(&uses, &recipes, None)?;
+    let mut items = types;
+    items.append(&mut parsed.program.items);
+    parsed.program.items = items;
     let formats = ld.formats(None);
     let (program, mut diags) = check_parsed_in(parsed, &recipes, imported, &ld.limits, &formats);
     diags.extend(unused(&program, &resolved));
@@ -433,6 +450,8 @@ fn shown_parent(shown: &Path) -> PathBuf {
 struct Resolved {
     module: String,
     name: Name,
+    /// A type or unit from the module's `.liner` (LN-664).
+    is_type: bool,
 }
 
 impl Loader {
@@ -870,18 +889,24 @@ impl Loader {
     }
 
     /// Load the modules of `uses`, and find each listed item. Returns the
-    /// imported items and what each `use` line named.
+    /// imported items, what each `use` line named, and the types and units
+    /// imported from `.liner`s (LN-664), which the importer is checked
+    /// with as if its recipes declared them.
     /// `package` is the dependency the importing file belongs to, if it
     /// isn't the root project.
+    #[allow(clippy::type_complexity)]
     fn resolve(
         &mut self,
         uses: &[Use],
         recipes: &[Recipe],
         package: Option<&str>,
-    ) -> Result<(Vec<Imported>, Vec<Resolved>), String> {
+    ) -> Result<(Vec<Imported>, Vec<Resolved>, Vec<Item>), String> {
         let mut imported: Vec<Imported> = Vec::new();
         let mut resolved: Vec<Resolved> = Vec::new();
+        let mut types: Vec<Item> = Vec::new();
+        let mut crossing: Vec<(Rc<Module>, Item, Name, String)> = Vec::new();
         let mine = self.canonical_set(recipes);
+        let own = recipe_declarations(recipes, &self.limits);
         for u in uses {
             if self.root.is_none() {
                 self.diags.push(no_root(u.span));
@@ -956,6 +981,36 @@ impl Loader {
                     );
                     continue;
                 }
+                if let Some(t) = m
+                    .types
+                    .iter()
+                    .find(|t| declaration_of(t).is_some_and(|(n, _)| n.norm == item.norm))
+                {
+                    resolved.push(Resolved {
+                        module: module.clone(),
+                        name: item.clone(),
+                        is_type: true,
+                    });
+                    if let Some(file) = own.get(&item.norm) {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "L0846",
+                                item.span,
+                                format!(
+                                    "`{}` is imported from `{module}`, and `{file}` declares its own (names ignore case)",
+                                    item.text
+                                ),
+                            )
+                            .with_help(format!(
+                                "a name means one type in a file: if the two mean the same, remove the declaration from `{file}` and use the imported one; if they differ, rename one of them"
+                            )),
+                        );
+                        continue;
+                    }
+                    crossing.push((m.clone(), t.clone(), item.clone(), module.clone()));
+                    types.push(t.clone());
+                    continue;
+                }
                 let Some(found) = m.public.iter().find(|p| item_norm(p) == Some(&item.norm)) else {
                     let private = m
                         .program
@@ -987,7 +1042,7 @@ impl Loader {
                         .push(Diagnostic::error("L0843", item.span, msg).with_help(help));
                     continue;
                 };
-                self.check_boundary(&m, found, item, &module, &mine);
+                crossing.push((m.clone(), found.clone(), item.clone(), module.clone()));
                 imported.push(Imported {
                     module: module.clone(),
                     item: found.clone(),
@@ -995,14 +1050,26 @@ impl Loader {
                 resolved.push(Resolved {
                     module: module.clone(),
                     name: item.clone(),
+                    is_type: false,
                 });
             }
         }
-        Ok((imported, resolved))
+        // Once every `use` line is read, so a type may be listed after the
+        // function that names it.
+        for (m, item, at, module) in &crossing {
+            self.check_boundary(m, item, at, module, &mine, &mut types, package);
+        }
+        Ok((imported, resolved, types))
     }
 
-    /// L0849: every type and unit an imported signature names comes from
-    /// a recipe the importer reads too.
+    /// L0849: every type and unit an imported item names (a signature's,
+    /// a constant's, a record's fields, an outcome's payloads, or a unit's
+    /// definition) comes from a recipe the importer reads too, or from a
+    /// `.liner`, and then the importer lists it (LN-664). `types` holds
+    /// the types imported from `.liner`s; one that should have been listed
+    /// is added to it once reported, so the importer's check doesn't
+    /// report it again as unknown.
+    #[allow(clippy::too_many_arguments)]
     fn check_boundary(
         &mut self,
         m: &Module,
@@ -1010,42 +1077,59 @@ impl Loader {
         at: &Name,
         module: &str,
         mine: &HashSet<PathBuf>,
+        types: &mut Vec<Item>,
+        package: Option<&str>,
     ) {
-        let mut words = Vec::new();
-        match item {
-            Item::Function(f) => {
-                if f.result.is_some() {
-                    words.extend(type_words(&f.name.norm));
-                }
-                for p in &f.params {
-                    words.extend(type_words(&p.name.norm));
-                }
-            }
-            Item::Decl(d) => words.extend(type_words(&d.name.norm)),
-            _ => {}
-        }
-        for w in words {
-            let Some(recipe) = m.declared.get(&w) else {
+        for w in depends_on(item) {
+            let Some(file) = m.declared.get(&w) else {
                 continue;
             };
             // Every file reads the language's own recipe.
-            let seen = recipe == crate::process::RECIPE_FILE
-                || self.canonical.get(recipe).is_some_and(|c| mine.contains(c));
-            if !seen {
+            let seen = file == crate::process::RECIPE_FILE
+                || self.canonical.get(file).is_some_and(|c| mine.contains(c))
+                || types.iter().any(|t| {
+                    declaration_of(t).is_some_and(|(n, f)| n.norm == w && f.as_ref() == Some(file))
+                });
+            if seen {
+                continue;
+            }
+            let Some(owner) = self.liners.get(file).cloned() else {
                 self.diags.push(
                     Diagnostic::error(
                         "L0849",
                         at.span,
                         format!(
-                            "`{}` from `{module}` uses `{w}`, declared in `{recipe}`, which this file doesn't read",
+                            "`{}` from `{module}` uses `{w}`, declared in `{file}`, which this file doesn't read",
                             at.text
                         ),
                     )
                     .with_help(
-                        "recipes apply to their folder and the folders below it: declare the type or unit in a recipe in a folder above both the module and this file (the project root, for example)",
+                        "recipes apply to their folder and the folders below it: declare the type or unit in the module's `.liner`, which its importers list in their `use` lines (LN-664), or in a recipe in a folder above both the module and this file",
                     ),
                 );
+                continue;
+            };
+            let line = use_line(&owner, package);
+            let d = Diagnostic::error(
+                "L0849",
+                at.span,
+                format!(
+                    "`{}` from `{module}` uses `{w}`, which `{owner}` declares in its `.liner` and this file doesn't import",
+                    at.text
+                ),
+            )
+            .with_help(format!(
+                "list it in a `use` line, as any other item: `{line} {{ ..., {w} }};`"
+            ));
+            if let Some(t) = self.modules.get(&owner).cloned().flatten().and_then(|o| {
+                o.types
+                    .iter()
+                    .find(|t| declaration_of(t).is_some_and(|(n, _)| n.norm == w))
+                    .cloned()
+            }) {
+                types.push(t);
             }
+            self.diags.push(d);
         }
     }
 
@@ -1144,28 +1228,36 @@ impl Loader {
         });
         let spec_id = file_id(self.sources.files.len())?;
         self.sources.files.push(SourceFile {
-            path: spec_shown,
+            path: spec_shown.clone(),
             source: spec_text.clone(),
         });
         self.stack.push(module.to_string());
         let mut parsed = parse_file_with(&body_text, body_id, &self.limits);
         let spec = parse_spec(&spec_text, spec_id, &self.limits, &mut self.diags);
+        let spec = self.liner_types(spec, &spec_shown, &spec_path, &spec_text, Some(module))?;
         // R108 holds in a module's contracts too.
         self.diags.extend(crate::literals::check(&spec));
         let dir = canonical_dir(&dir)?;
         let recipes = self.recipes_for(&shown_dir, &dir, Some(&root))?;
         let uses = parsed.program.uses.clone();
-        let (imported, resolved) = self.resolve(&uses, &recipes, package)?;
+        let (imported, resolved, imported_types) = self.resolve(&uses, &recipes, package)?;
         self.match_spec(&spec, &parsed);
-        // The spec's constants belong to the module: the body uses them,
-        // and importers see them.
+        // The spec's types and constants belong to the module: the body
+        // uses them, and importers see them.
+        let liner_types: Vec<Item> = spec
+            .iter()
+            .filter(|i| declaration_of(i).is_some())
+            .cloned()
+            .collect();
         let constants: Vec<Item> = spec
             .iter()
             .filter(|i| matches!(i, Item::Decl(_)))
             .cloned()
             .collect();
         let public_names: HashSet<String> = spec.iter().filter_map(item_norm).cloned().collect();
-        let mut items = constants;
+        let mut items = imported_types;
+        items.extend(liner_types.iter().cloned());
+        items.extend(constants);
         items.append(&mut parsed.program.items);
         parsed.program.items = items;
         parsed.program.public = Some(public_names.clone());
@@ -1186,12 +1278,8 @@ impl Loader {
         let public = crate::ranges::fold_signatures(&program, public);
         let mut declared = HashMap::new();
         for item in &program.items {
-            let (name, file) = match item {
-                Item::Record(r) => (&r.name, &r.file),
-                Item::Choice(c) => (&c.name, &c.file),
-                Item::TextType(t) => (&t.name, &t.file),
-                Item::Unit(u) => (&u.name, &u.file),
-                _ => continue,
+            let Some((name, file)) = declaration_of(item) else {
+                continue;
             };
             if let Some(f) = file {
                 declared
@@ -1204,13 +1292,58 @@ impl Loader {
             public,
             imports: resolved
                 .iter()
+                .filter(|r| !r.is_type)
                 .map(|r| (r.module.clone(), r.name.norm.clone()))
                 .collect(),
             declared,
+            types: liner_types,
         });
         self.modules.insert(module.to_string(), Some(m.clone()));
         self.order.push(module.to_string());
         Ok(Some(m))
+    }
+
+    /// The types and units a `.liner` declares (LN-664) take the `.liner`
+    /// as their file, as a recipe's take the recipe: diagnostics in them
+    /// name it, and the merged program holds each once. `module` is the
+    /// module it belongs to, if it is imported. Returns the spec.
+    fn liner_types(
+        &mut self,
+        mut spec: Vec<Item>,
+        shown: &str,
+        path: &Path,
+        text: &str,
+        module: Option<&str>,
+    ) -> Result<Vec<Item>, String> {
+        let mut any = false;
+        for item in &mut spec {
+            let file = match item {
+                Item::Record(d) => &mut d.file,
+                Item::Choice(d) => &mut d.file,
+                Item::TextType(d) => &mut d.file,
+                Item::Unit(d) => &mut d.file,
+                Item::Outcome(d) => &mut d.file,
+                _ => continue,
+            };
+            *file = Some(shown.to_string());
+            any = true;
+        }
+        if !any {
+            return Ok(spec);
+        }
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        self.canonical.insert(shown.to_string(), canonical);
+        if !self.sources.recipes.iter().any(|r| r.file == shown) {
+            self.sources.recipes.push(Recipe {
+                file: shown.to_string(),
+                source: text.to_string(),
+            });
+        }
+        if let Some(m) = module {
+            self.liners.insert(shown.to_string(), m.to_string());
+        }
+        Ok(spec)
     }
 
     /// L0848: the body defines every function and procedure the spec
@@ -1509,6 +1642,84 @@ fn item_text(item: &Item) -> Option<&str> {
     }
 }
 
+/// A type or unit a recipe or `.liner` declares: its name and file.
+fn declaration_of(item: &Item) -> Option<(&Name, &Option<String>)> {
+    match item {
+        Item::Unit(u) => Some((&u.name, &u.file)),
+        Item::Outcome(o) => Some((&o.name, &o.file)),
+        _ => type_of(item),
+    }
+}
+
+/// The type and unit words an item relies on: a signature's result and
+/// parameters, a constant's name, a record's fields, an outcome's
+/// payloads, or the units a unit is defined from.
+fn depends_on(item: &Item) -> Vec<String> {
+    let mut words = Vec::new();
+    match item {
+        Item::Function(f) => {
+            if f.result.is_some() {
+                words.extend(type_words(&f.name.norm));
+            }
+            for p in &f.params {
+                words.extend(type_words(&p.name.norm));
+            }
+        }
+        Item::Decl(d) => words.extend(type_words(&d.name.norm)),
+        Item::Record(r) => {
+            for f in &r.fields {
+                words.extend(type_words(&f.name.norm));
+            }
+        }
+        Item::Outcome(o) => {
+            for m in &o.members {
+                for p in &m.payloads {
+                    words.extend(type_words(&p.name.norm));
+                }
+            }
+        }
+        Item::Unit(u) => {
+            let mut used = Used::default();
+            for e in u.definition.iter().chain(&u.factor) {
+                used.expr(&mut e.clone());
+            }
+            words.extend(used.names);
+            if let Some(n) = &u.reading_of {
+                words.push(n.norm.clone());
+            }
+        }
+        _ => {}
+    }
+    words
+}
+
+/// How a file of `package` (the root project's for `None`) imports from
+/// `module` (`geodesy::distance`, or `common.parsing`).
+fn use_line(module: &str, package: Option<&str>) -> String {
+    match module.split_once("::") {
+        Some((p, rest)) if Some(p) == package => format!("use local {rest}"),
+        Some((p, rest)) => format!("use lib {p}.{rest}"),
+        None => format!("use local {module}"),
+    }
+}
+
+/// The types and units `recipes` declare (lowercased), and in which file.
+fn recipe_declarations(recipes: &[Recipe], limits: &Limits) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for r in recipes {
+        let mut diags = Vec::new();
+        let tokens = crate::lexer::lex(&r.source, &mut diags, &mut Vec::new());
+        let mut p = parser::Parser::new(&tokens).with_limits(limits);
+        for item in p.parse_recipe() {
+            if let Some((name, _)) = declaration_of(&item) {
+                out.entry(name.norm.clone())
+                    .or_insert_with(|| r.file.clone());
+            }
+        }
+    }
+    out
+}
+
 /// A recipe type's name and recipe file.
 fn type_of(item: &Item) -> Option<(&Name, &Option<String>)> {
     match item {
@@ -1545,7 +1756,9 @@ fn type_words(norm: &str) -> Vec<String> {
     out
 }
 
-/// L0845: every imported item is used.
+/// L0845: every imported item is used. An imported type or unit is used
+/// when a name in the file, or an item it imports or its recipes declare,
+/// relies on it.
 fn unused(program: &Program, resolved: &[Resolved]) -> Vec<Diagnostic> {
     if resolved.is_empty() {
         return Vec::new();
@@ -1553,9 +1766,28 @@ fn unused(program: &Program, resolved: &[Resolved]) -> Vec<Diagnostic> {
     let mut used = Used::default();
     let mut items = program.items.clone();
     walk::walk_items(&mut used, &mut items);
+    let mut types: HashSet<String> = HashSet::new();
+    if resolved.iter().any(|r| r.is_type) {
+        for n in used.names.iter().chain(&used.declared) {
+            types.extend(type_words(n));
+        }
+        for item in program
+            .items
+            .iter()
+            .chain(program.imported.iter().map(|i| &i.item))
+        {
+            types.extend(depends_on(item));
+        }
+    }
     resolved
         .iter()
-        .filter(|r| !used.names.contains(&r.name.norm))
+        .filter(|r| {
+            if r.is_type {
+                !types.contains(&r.name.norm)
+            } else {
+                !used.names.contains(&r.name.norm)
+            }
+        })
         .map(|r| {
             Diagnostic::error(
                 "L0845",
@@ -1570,13 +1802,18 @@ fn unused(program: &Program, resolved: &[Resolved]) -> Vec<Diagnostic> {
         .collect()
 }
 
-/// The names a program refers to.
+/// The names a program refers to, and the names it declares.
 #[derive(Default)]
 struct Used {
     names: HashSet<String>,
+    declared: HashSet<String>,
 }
 
 impl VisitMut for Used {
+    fn decl_name(&mut self, name: &mut Name, _module_level: bool) {
+        self.declared.insert(name.norm.clone());
+    }
+
     fn expr(&mut self, e: &mut Expr) {
         walk::walk_expr(self, e);
         match &e.kind {

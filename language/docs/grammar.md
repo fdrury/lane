@@ -313,11 +313,16 @@ name_word = ( letter | digit ) { letter | digit } .
    (L0802). *)
 Program = { UseLine } { Item } .
 
-(* An import: `use local common.parsing { line_length__count_i };`. Every
-   imported item is listed, with no wildcard and no trailing comma
-   (R26, L0840). Checked: `lib` libraries aren't supported yet (L0847);
-   every item is public, used, and doesn't clash (L0843, L0845, L0846);
-   no cycles (L0844). *)
+(* An import: `use local common.parsing { line_length__count_i };`, or
+   from a dependency, `use lib geodesy.distance {
+   great_circle__nautical_miles_q, nautical_miles };`. Every imported
+   item, a function, constant, type, or unit from the module's `.liner`,
+   is listed, with no wildcard and no trailing comma (R26, L0840).
+   Checked: a `lib` module's dependency is pinned in the bakery (L0842);
+   every item is public, used, and doesn't clash, a type with one the
+   file's recipes declare too (L0843, L0845, L0846); every type or unit
+   an imported item names is listed or read from a recipe (L0849); no
+   cycles (L0844). *)
 UseLine = "use" ( "local" | "lib" ) ModulePath "{" name { "," name } "}" ";" .
 
 (* A module's path from the project root, `common.parsing` for
@@ -825,11 +830,18 @@ UnitDefinition = "is" ( "reading" "of" name [ "offset" Expression ] | Expression
    as a factor `2 - metres` (LN-390). *)
 Factor = Operand [ "/" Operand ] .
 
-(* A module's spec (R43): its public constants, with their values, and
-   the signatures of its public functions and procedures. Types go in
-   recipes and bodies in the `.lane` file (L0848). Checked: the body
-   matches each signature exactly (L0848). *)
-Spec = { ConstantDeclaration | Signature } .
+(* A module's spec (R43): its public constants, with their values, the
+   signatures of its public functions and procedures, and the records,
+   choices, outcomes, text types, and units they use, which importers
+   list in their `use` lines (LN-664). Encodings go in recipes and
+   bodies in the `.lane` file (L0848). Checked: the body matches each
+   signature exactly (L0848); an importer lists every type or unit an
+   imported item names, unless a recipe it reads declares it (L0849). *)
+Spec = { ConstantDeclaration | Signature | SpecType } .
+
+(* A type or unit a spec declares, written as in a recipe. *)
+SpecType = RecordDeclaration | ChoiceDeclaration | OutcomeDeclaration
+         | TextTypeDeclaration | UnitDeclaration .
 
 (* A signature ends with `;`, or with its last proof line's `;`. A body
    is L0848. *)

@@ -9,7 +9,8 @@ code with the same output for every checked program. `lane explain L0301` explai
 
 `lane.bakery` marks the project root, where `use local` paths start. A `.recipe` declares
 units, records, choices, outcomes, encodings, and text types for its folder and all below
-it. A `.liner` is a module's public part: constants and signatures. A `.lane` file holds
+it. A `.liner` is a module's public part: constants, signatures, and the types and units
+they use, which importers list (LN-664). A `.lane` file holds
 `use` lines, then constants, variables, functions, and procedures.
 
 ```bakery
@@ -45,11 +46,6 @@ record Point {
     y__count_i range 0 to 99;
 }
 
-outcome Parsed_Leg {
-    FOUND__PARSED_LEG gives distance__kilometres_i range 0 to 20_000,
-    MALFORMED__PARSED_LEG,
-}
-
 choice Flights_Status {
     OK__FLIGHTS_STATUS,
     BAD_LINE__FLIGHTS_STATUS,
@@ -65,6 +61,12 @@ encoding exit_code of Flights_Status {
 // legs.liner
 constant LONGEST__KILOMETRES_I := 20_000;
 
+// Public: an importer lists it as it lists a function.
+outcome Parsed_Leg {
+    FOUND__PARSED_LEG gives distance__kilometres_i range 0 to 20_000,
+    MALFORMED__PARSED_LEG,
+}
+
 // The leg in a line such as "LHR 5570": a code, a space, and kilometres.
 function parsed__parsed_leg(line__log_line);
 ```
@@ -73,10 +75,14 @@ function parsed__parsed_leg(line__log_line);
   (`is`; parenthesise a chain), a conversion `equals N * unit` whose factor is an exact
   fraction (`1/100 * metres`; `metres / 100` is L0711), or a reading scale
   (`unit celsius is reading of kelvin offset 27_315/100;`).
-- `use local legs { parsed__parsed_leg };` imports functions and constants (section 3)
-  from `legs.liner` (`common.parsing` is `common/parsing.liner`): every item used, nothing
-  else. The body `legs.lane` sees the liner's constants (don't declare them again) and
-  repeats each signature exactly, parameter names too (L0848).
+- `use local legs { parsed__parsed_leg, Parsed_Leg };` imports functions, constants
+  (section 3), types, and units from `legs.liner` (`common.parsing` is
+  `common/parsing.liner`): every item used, nothing else, and every type or unit an
+  imported item names, unless a recipe the importer reads declares it (L0849). A listed type
+  may not share a name with one the importer's recipes declare (L0846). The body
+  `legs.lane` sees the liner's constants and types (don't declare them again) and repeats
+  each signature exactly, parameter names too (L0848). A dependency's `.liner` works the
+  same way: `use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`.
 - The start is a `procedure` with `(void)`, in the file named for its program
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
   `report(void)` with `start: report,`; `cruise__report` reads as a result, L0409) or a
@@ -515,7 +521,7 @@ function parsed__parsed_leg(line__log_line) {
 
 ```lane
 // flights.lane: lane run flights.lane
-use local legs { parsed__parsed_leg };
+use local legs { parsed__parsed_leg, Parsed_Leg };
 
 constant LOG__LOG_LINE[4] := {
     "LHR 5570",

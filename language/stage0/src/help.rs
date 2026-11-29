@@ -135,10 +135,14 @@ COMMANDS
       (its spec) from there. The spec lists what is public: constants
       with their values, and the signatures of functions and procedures
       with their proof lines (`-- requires`, `-- ensures`, `-- derives`),
-      exactly as the body writes them. Everything else in the body is private. A constant in
+      exactly as the body writes them, and the records, choices,
+      outcomes, text types, and units they use, written as in a recipe.
+      Everything else in the body is private. A constant in
       the spec is shared: importers list it like a function
       (`use local common.parsing { TEXT_LIMIT__COUNT_I };`) and use it in
-      sizes and ranges too. List every item
+      sizes and ranges too, and so is a type or unit: list it too
+      (`use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`)
+      when a function you import names it. List every item
       you use, and nothing you don't (an unused import is an error). check,
       run, and build read every module, and build puts them all in one
       .exe. Errors name the file they are in. `use lib geodesy.distance`

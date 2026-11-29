@@ -1158,7 +1158,10 @@ impl<'a> Parser<'a> {
     /// A `.liner` file, a module's spec (R43): its public constants (with
     /// their values) and the signatures of its public functions and
     /// procedures, each with its contracts. A signature without contracts
-    /// ends with `;`; with contracts, the last contract's `;` ends it.
+    /// ends with `;`; with contracts, the last contract's `;` ends it. It
+    /// may also declare the records, choices, outcomes, text types, and
+    /// units its signatures use, as a recipe does (LN-664); importers list
+    /// them in their `use` lines.
     pub fn parse_spec(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         while *self.peek() != Tok::Eof {
@@ -1167,16 +1170,20 @@ impl<'a> Parser<'a> {
                 Tok::Keyword(Kw::Function) | Tok::Keyword(Kw::Procedure) => {
                     self.function_with(true).map(Item::Function)
                 }
+                Tok::Keyword(Kw::Record) | Tok::Keyword(Kw::Choice) => self.type_decl(),
+                Tok::Keyword(Kw::Type) => self.text_type_decl(),
+                Tok::Keyword(Kw::Unit) => self.unit_decl(),
+                Tok::Keyword(Kw::Outcome) => self.outcome_decl(),
                 _ => {
                     let span = self.span();
                     self.diags.push(
                         Diagnostic::error(
                             "L0848",
                             span,
-                            "a `.liner` holds only public constants and the signatures of public functions and procedures",
+                            "a `.liner` holds only public constants, the signatures of public functions and procedures, and the types and units they use",
                         )
                         .with_help(
-                            "e.g. `constant LIMIT__COUNT_I := 64;` or `function digit_value__count_i(symbol__character);`; types go in recipes, and bodies in the `.lane` file",
+                            "e.g. `constant LIMIT__COUNT_I := 64;`, `function digit_value__count_i(symbol__character);`, or `unit nautical_miles;`; encodings go in recipes, and bodies in the `.lane` file",
                         ),
                     );
                     Err(())
