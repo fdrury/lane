@@ -120,7 +120,7 @@ it; unit-first naming with an optional type word; or the collection kind
 in the declaration word.
 
 #### LN-003: One case rule
-- Status: fixed (e8dd73b), as decided (owner, 2026-11-25; K2, 2026-11-27): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case (a capitalized record value is L0902); types keep a capital first letter, named text types included (L0906)
+- Status: fixed (b7b73df), as decided (owner, 2026-11-25; K2, 2026-11-27): every constant is UPPER, whether known when compiling or worked out while running (the compiler tells them apart); variables, including record variables, are lower case (a capitalized record value is L0902); types keep a capital first letter, named text types included (L0906)
 - Source: learnability (case inconsistency, hardest to remember, simplification 2); review 11-18 other (UPPER_CASE for per-iteration values)
 - Rules: R28, R31, R79, R93
 
@@ -142,7 +142,7 @@ To decide: let parameters and locals shadow module constants, or keep
 the error.
 
 #### LN-005: Nullable markers and null mechanisms
-- Status: fixed (43cc2ec), as decided (owner, 2026-11-25): one nullable marker, always last after the representation letter (`best__position_i_n`, `found__flag_n`); on an array it marks the elements (`signals__count_i_n[729]`), and a collection takes none (its items can't be nullable). The old `_ni` is L0409, whose help gives the new name; every program and doc is migrated. The one meaning for `null` is not part of this fix
+- Status: fixed (801c3e2), as decided (owner, 2026-11-25): one nullable marker, always last after the representation letter (`best__position_i_n`, `found__flag_n`); on an array it marks the elements (`signals__count_i_n[729]`), and a collection takes none (its items can't be nullable). The old `_ni` is L0409, whose help gives the new name; every program and doc is migrated. The one meaning for `null` is not part of this fix
 - Source: learnability (`_ni` and `_n`, three null mechanisms, simplification 3); safety risk 1
 - Rules: R82, R91, R94
 
@@ -4088,7 +4088,7 @@ meant to fail, fails). The problems are in the docs and in the
 compiler's own texts. Line numbers are as of commit 9586b6b.
 
 #### LN-1000: The docs give `_ni` as the nullable marker after LN-005 chose one marker last
-- Status: fixed (43cc2ec): LN-005 is built; R82, 4.1, the grammar, the card, `lane help` and the editor grammars give `_i_n`, and L0409's help gives the new name instead of garbling it
+- Status: fixed (801c3e2): LN-005 is built; R82, 4.1, the grammar, the card, `lane help` and the editor grammars give `_i_n`, and L0409's help gives the new name instead of garbling it
 - Source: consistency audit, 2026-11-29
 - Rules: R82, R70; LN-005, LN-193
 
@@ -4244,7 +4244,7 @@ not yet built. Remains: the card's :109, `lane help` ("NUMBERS HAVE
 NAMES"), and the programs' bare `1`.
 
 #### LN-1008: The case rules contradict each other across R31, R79, R93, LN-003, the card and the compiler
-- Status: fixed (e8dd73b): R31, R79, R93, R95, 4.2, section 8, the grammar, the card and the compiler give LN-003's rule; record values are lower everywhere, and named text types are Capitalized_Words (L0906 warns, L0819 no longer refuses capitals); R31 and the grammar cite L0906; the decision sheet notes that K2 superseded its answer
+- Status: fixed (b7b73df): R31, R79, R93, R95, 4.2, section 8, the grammar, the card and the compiler give LN-003's rule; record values are lower everywhere, and named text types are Capitalized_Words (L0906 warns, L0819 no longer refuses capitals); R31 and the grammar cite L0906; the decision sheet notes that K2 superseded its answer
 - Source: consistency audit, 2026-11-29
 - Rules: R31, R79, R80, R93; LN-003, K2; L0819, L0901, L0902, L0906
 
@@ -4303,7 +4303,7 @@ to LN-511 and no longer mention protected objects or `within`; the
 proposal's status line says decided, not built.
 
 #### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
-- Status: open: K10 is registered and built (LN-1140, bb3074e); K5, K6 and K11 remain
+- Status: open: K10 is registered and built (LN-1140, 41f09ab); K5, K6 and K11 remain
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R45, R80, R93, R122; K5, K6, K10, K11; LN-301, LN-527
 
@@ -4810,7 +4810,7 @@ it is stored. Ada gives each type its own precision, so a dimensionless
 Recommended: (a): one place, as LN-620 intends.
 
 #### LN-1140: The entry point is the main procedure, `main:` in the bakery (K10)
-- Status: fixed (bb3074e): a program block's key is `main:` (`start:` is L0883 with the new key in its help); the command line's flag is `--main` (`--start` exits 64 and names it); messages, `lane help`, `lane explain`, R45 and the docs say "main procedure"; every bakery, script and program comment is migrated
+- Status: fixed (41f09ab): a program block's key is `main:` (`start:` is L0883 with the new key in its help); the command line's flag is `--main` (`--start` exits 64 and names it); messages, `lane help`, `lane explain`, R45 and the docs say "main procedure"; every bakery, script and program comment is migrated
 - Source: keyword review K10 (owner, 2026-11-27); consistency audit (LN-1010)
 - Rules: R45, R27; LN-527, LN-007
 

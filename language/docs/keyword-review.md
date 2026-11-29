@@ -372,7 +372,7 @@ Recommend (b): no new word, and `to` keeps one meaning. If you want
 
 ### K10. `start` and `end` (LN-007)
 
-**Answer:** decided (owner, 2026-11-27): (b), the entry point is `main` (bakery `main: run__flight_log`); `start`/`end` stay for contexts.
+**Answer:** decided (owner, 2026-11-27): (b), the entry point is `main` (bakery `main: run__flight_log`); `start`/`end` stay for contexts. Built (LN-1140): the command line's flag is `--main`.
 
 `start context_x ... end context_x`. `start` also names the program's
 entry point (the "start procedure", the bakery key `start:`). Options:
