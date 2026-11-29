@@ -2225,7 +2225,7 @@ impl Checker {
         }
     }
 
-    /// `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }`
+    /// `encoding Head_Status exit_code { SUCCESS__HEAD_STATUS := 0, ... }`
     /// (R80, R122, LN-301): a declared choice or record, one encoding of it
     /// at each boundary. A record's is a bit layout, which `bitpack.rs`
     /// checks. A choice's lists every member exactly once, each with a
@@ -2462,7 +2462,7 @@ impl Checker {
                 "L0836",
                 e.target.span,
                 format!("`exit_code` encodes a choice, and `{}` is a record", e.of.text),
-                "a program's status is a member of a choice (R122); a record's encoding is a bit layout at a boundary of its own, such as `encoding chassis_can of Wheel_Speed { ... }`",
+                "a program's status is a member of a choice (R122); a record's encoding is a bit layout at a boundary of its own, such as `encoding Wheel_Speed chassis_can { ... }`",
             );
             return false;
         }
