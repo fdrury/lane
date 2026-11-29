@@ -2572,7 +2572,7 @@ impl<'a> Parser<'a> {
         let mut help = String::new();
         if checked != shown && self.source.is_some() {
             help.push_str(&format!(
-                "`{shown}` is not a name: copy it into a constant first (`constant X__COUNT_NI := {shown};`), then handle that\n"
+                "`{shown}` is not a name: copy it into a constant first (`constant X__COUNT_I_N := {shown};`), then handle that\n"
             ));
         }
         help.push_str(&format!(

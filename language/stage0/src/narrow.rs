@@ -204,7 +204,9 @@ fn lower_one(
         ExprKind::Field { field, .. } => Some(field),
         _ => None,
     };
-    let Some(raw_name) = raw_name.filter(|n| !n.norm.ends_with("_ni")) else {
+    let Some(raw_name) = raw_name.filter(|n| {
+        crate::names::unit(&n.norm).is_none_or(|u| crate::names::nullable_base(u).is_none())
+    }) else {
         diags.push(
             Diagnostic::error(
                 "L0952",

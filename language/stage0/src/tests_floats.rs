@@ -846,30 +846,30 @@ fn floats_are_held_in_arrays_queues_and_nullable_names() {
 procedure main(void) {
     variable q__count_f_queue[4] := {};
     variable xs__count_f[3] := { all HALF__COUNT_F };
-    variable m__count_nf := null;
+    variable m__count_f_n := null;
     q__count_f_queue := q__count_f_queue.add(HALF__COUNT_F);
     xs__count_f[first + 1] := 1.0f;
-    m__count_nf := xs__count_f[first + 1];
+    m__count_f_n := xs__count_f[first + 1];
     start context_each for x__count_f in xs__count_f {
         write_output("{x__count_f:exact}\n");
         restart context_each;
     } end context_each
-    start context_m on m__count_nf {
+    start context_m on m__count_f_n {
         null {
             leave context_m;
         }
         not null {
-            write_output("m {m__count_nf:exact}\n");
+            write_output("m {m__count_f_n:exact}\n");
             leave context_m;
         }
     } end context_m
-    m__count_nf := q__count_f_queue.first();
-    start context_q on m__count_nf {
+    m__count_f_n := q__count_f_queue.first();
+    start context_q on m__count_f_n {
         null {
             leave context_q;
         }
         not null {
-            write_output("q {m__count_nf:exact}\n");
+            write_output("q {m__count_f_n:exact}\n");
             leave context_q;
         }
     } end context_q

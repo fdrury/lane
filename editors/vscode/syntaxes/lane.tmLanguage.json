@@ -96,7 +96,7 @@
       ]
     },
     "names": {
-      "comment": "Lane names have parts: description, `__`, unit or type, then `_` + optional nullable `n` + representation letter (i, q, r, f), or a bare `_n`. Order matters: at the same position the first pattern wins.",
+      "comment": "Lane names have parts: description, `__`, unit or type, then `_` + representation letter (i, q, r, f) for a number, then `_n`, always last, if nullable (LN-005). Order matters: at the same position the first pattern wins.",
       "patterns": [
         { "include": "#context-name" },
         { "include": "#constant-with-unit" },
@@ -116,16 +116,15 @@
       }
     },
     "constant-with-unit": {
-      "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)(?:(_)(N)?([IQRF])|(_)(N))?\\b",
+      "match": "\\b([A-Z][A-Z0-9_]*?)(__)([A-Z][A-Z0-9_]*?)(?:(_)([IQRF]))?(?:(_)(N))?\\b",
       "captures": {
         "1": { "name": "variable.other.constant.lane" },
         "2": { "name": "comment.separator.unit.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
         "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "invalid.deprecated.nullable.lane" },
-        "6": { "name": "storage.type.representation.lane" },
-        "7": { "name": "comment.separator.representation.lane" },
-        "8": { "name": "invalid.deprecated.nullable.lane" }
+        "5": { "name": "storage.type.representation.lane" },
+        "6": { "name": "comment.separator.representation.lane" },
+        "7": { "name": "invalid.deprecated.nullable.lane" }
       }
     },
     "record-variable": {
@@ -137,29 +136,27 @@
       }
     },
     "function-with-unit": {
-      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([nN])?([iqrfIQRF])|(_)([nN]))?\\b(?=\\s*\\()",
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b(?=\\s*\\()",
       "captures": {
         "1": { "name": "entity.name.function.lane" },
         "2": { "name": "comment.separator.unit.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
         "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "invalid.deprecated.nullable.lane" },
-        "6": { "name": "storage.type.representation.lane" },
-        "7": { "name": "comment.separator.representation.lane" },
-        "8": { "name": "invalid.deprecated.nullable.lane" }
+        "5": { "name": "storage.type.representation.lane" },
+        "6": { "name": "comment.separator.representation.lane" },
+        "7": { "name": "invalid.deprecated.nullable.lane" }
       }
     },
     "name-with-unit": {
-      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([nN])?([iqrfIQRF])|(_)([nN]))?\\b",
+      "match": "\\b([A-Za-z][A-Za-z0-9_]*?)(__)([A-Za-z][A-Za-z0-9_]*?)(?:(_)([iqrfIQRF]))?(?:(_)([nN]))?\\b",
       "captures": {
         "1": { "name": "variable.other.lane" },
         "2": { "name": "comment.separator.unit.lane" },
         "3": { "name": "entity.name.type.unit.lane" },
         "4": { "name": "comment.separator.representation.lane" },
-        "5": { "name": "invalid.deprecated.nullable.lane" },
-        "6": { "name": "storage.type.representation.lane" },
-        "7": { "name": "comment.separator.representation.lane" },
-        "8": { "name": "invalid.deprecated.nullable.lane" }
+        "5": { "name": "storage.type.representation.lane" },
+        "6": { "name": "comment.separator.representation.lane" },
+        "7": { "name": "invalid.deprecated.nullable.lane" }
       }
     },
     "type-name": {

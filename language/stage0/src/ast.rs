@@ -874,7 +874,7 @@ pub struct Decl {
     /// A set's `order (...)` (R103).
     pub order: Option<OrderSpec>,
     /// The starting value; `None` for a variable declared with no value
-    /// (`variable space__count_ni;`, R112), which the checker proves is
+    /// (`variable space__count_i_n;`, R112), which the checker proves is
     /// assigned before anything reads it (`definite.rs`). Before the
     /// engines run, `definite::lower` gives such a variable a starting
     /// value of its type that is never read, and sets `no_value`.
@@ -1038,7 +1038,7 @@ pub enum StmtKind {
     },
     Call(Expr),
     /// `return;`, `return value;`, or a guard with a trailing condition:
-    /// `return null if x__count_ni is null;` (R91), after which `x` is
+    /// `return null if x__count_i_n is null;` (R91), after which `x` is
     /// known present.
     Return {
         value: Option<Expr>,

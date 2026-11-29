@@ -500,9 +500,10 @@ impl Resolver<'_> {
             _ => return None,
         };
         let unit = crate::names::unit(norm)?;
-        let from = unit
-            .strip_suffix("_ni")
-            .or_else(|| unit.strip_suffix("_i"))?;
+        if crate::names::letter(unit) != Some('i') {
+            return None;
+        }
+        let from = crate::names::number_unit(unit)?;
         self.scales
             .as_ref()?
             .conversion(from, &to.to_ascii_lowercase())

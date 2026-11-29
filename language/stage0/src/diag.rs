@@ -498,7 +498,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       `_r` bounded fraction (rational), `_f` floating point. Example: \
       `steps__count_i`, `altitude__feet_q`, `gear__ratio_r`, `drag__newtons_f`. Flags, \
       characters, text, and bit patterns (`__flag`, `__character`, `__text`, `__bits32`) are \
-      not numbers and take no letter.",
+      not numbers and take no letter. A value that may be missing (R82) ends in one more \
+      part, `_n`, always last: `best__position_i_n`, `found__flag_n`; on an array it marks \
+      the elements (`signals__count_i_n[729]`). The older spelling with `n` before the \
+      letter (`best__position_ni`) is refused, and the help gives the new name (LN-005).",
     ),
     (
         "L0410",
@@ -854,7 +857,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0628",
         "Read before it is assigned",
-        "A variable declared with no value (`variable space__count_ni;`, R112) must be \
+        "A variable declared with no value (`variable space__count_i_n;`, R112) must be \
       assigned on every path before anything reads it. The compiler follows the \
       statements in order:\n\
       - only `x := ...;` (or `x := { ... };`, R113) assigns `x`; writing an element or a \
@@ -877,7 +880,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A constant is its value, so it is always declared with one: `constant \
       LIMIT__COUNT_I := 10;`. A module-level variable needs one too: any procedure may \
       read it, so no path in statement order can show it assigned first. Only a \
-      variable in a block may be declared with no value (`variable space__count_ni;`, \
+      variable in a block may be declared with no value (`variable space__count_i_n;`, \
       R112) and assigned later.",
     ),
     (
@@ -1040,7 +1043,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       defined as one other unit (that would be a second spelling, R74), can't be \
       dimensionless (that is `count`), and can't be defined in terms of itself. Its name \
       is lower-case words, and can't be a built-in unit, a record, choice, or named text \
-      type, or end like a representation letter or collection kind (`_i`, `_ni`, `_n`, \
+      type, or end like a representation letter or collection kind (`_i`, `_i_n`, `_n`, \
       `_set`). A scaled unit's factor is an exact positive number (`1000`, `381/1250`, or \
       `0.3048`, read exactly) followed by the units it applies to, which may be compound \
       (`unit knots equals 1852/3600 * metres_per_second;`); a factor of 1 would be a second \
@@ -1176,7 +1179,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0720",
         "Missing range",
-        "A whole number (`_i`, or nullable `_ni`) declares the values it can hold (R22), \
+        "A whole number (`_i`, or nullable `_i_n`) declares the values it can hold (R22), \
       written after its name and any sizes: `variable floor__count_i range -10_000 to 10_000 \
       := 0;`, `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };` (each \
       element), `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a \
@@ -1721,16 +1724,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0812",
         "`on` needs a choice or a nullable value",
         "`on` acts on a choice or on a nullable value (R81, R82). Over a nullable value, the \
-      value must be a variable, parameter, or field (such as `best__position_ni` or \
-      `route.best__cost_ni`), so the `not null` branch can use it; copy an array element or \
+      value must be a variable, parameter, or field (such as `best__position_i_n` or \
+      `route.best__cost_i_n`), so the `not null` branch can use it; copy an array element or \
       a call's result into a constant first. For other conditions, use `if` arms.",
     ),
     (
         "L0813",
         "`null` where a value is needed",
-        "`null` is assignable only to nullable names (R82): numbers with `n` before the \
-      representation letter (`best__position_ni`), other values with a final `_n` \
-      (`found__flag_n`, `start__point_n`). It can't be used in arithmetic or passed to a \
+        "`null` is assignable only to nullable names (R82), which end in `_n`: after the \
+      representation letter for a number (`best__position_i_n`), after the unit or type \
+      for anything else (`found__flag_n`, `start__point_n`). It can't be used in arithmetic or passed to a \
       parameter that isn't nullable.",
     ),
     (
@@ -1771,16 +1774,16 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (null neither equals nor differs from 3). Test it first, in one line: `(x is not \
       null) and (x == 3)` runs the comparison only when `x` is present (R106); for `!=` \
       say what null means, `(x is null) or (x != 3)` if null counts as different.\n\
-      An array of nullable values (`starts__count_ni[8]`) is never null itself, and \
+      An array of nullable values (`starts__count_i_n[8]`) is never null itself, and \
       neither is a view of it: both are read whole, by `for` or as an argument, and each \
       element is checked where it is used. They go only to a parameter whose elements \
-      are nullable too (`xs__count_ni[]`).",
+      are nullable too (`xs__count_i_n[]`).",
     ),
     (
         "L0816",
         "Never null",
         "`is null` and `is not null` apply only to nullable values (R82, R94): \
-      names with `n` before the representation letter (`_ni`) or a final `_n`. This value's \
+      names that end in `_n` (`best__position_i_n`, `found__flag_n`). This value's \
       name says it is always present, so the test would always give the same answer.",
     ),
     (
@@ -2039,7 +2042,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       - a number has no `null` code (LN-647): a code the sender reserves for \"not \
       available\" (DBC's 0xFFF in 12 bits) is a value of a plain whole-number field whose \
       range is all its bits hold, and the program compares it with the code where the frame \
-      is read and gives its own nullable its value. A nullable number field (`_ni`) is \
+      is read and gives its own nullable its value. A nullable number field (`_i_n`) is \
       refused, and the help writes the pattern out for it:\n\n\
       constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;\n\
       return null if to_count(frame__engine_frame.oil__kilopascals_i) == \
@@ -2163,7 +2166,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "The text helpers work on text, a named text type, a view of one, or the result \
       of a function named as text (`__text`, `__character`, or a named text type) (R85 \
       call style): `t.starts_with(other)` gives a flag, `t.find(other)` the first \
-      position and `t.find_last(other)` the last (`_ni`, or null), and `t.parse_integer()` reads an optional sign (`-` or `+`) and digits from the \
+      position and `t.find_last(other)` the last (`_i_n`, or null), and `t.parse_integer()` reads an optional sign (`-` or `+`) and digits from the \
       start (null if there are none). `other` is text or a single character. Trailing \
       spaces are padding, so they never match: `\"ab  \".find(\" \")` is null, and a text \
       pattern's own trailing spaces are dropped. A character such as `\" \"` matches \
@@ -2184,7 +2187,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       function, `return null if x is null;` (the result is nullable then). After the \
       guard, `x` is known present for the rest of the block.\n\
       A guard or `on` covers a name: copy a call's result or an array element into a \
-      constant first (`constant COMMA__COUNT_NI := line__text.find(\",\");`). When a value \
+      constant first (`constant COMMA__COUNT_I_N := line__text.find(\",\");`). When a value \
       is genuinely right for the null case (a count of things not seen is 0), write it in \
       the `null` branch, where a reader can see the decision.",
     ),
@@ -2954,7 +2957,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       or an array operation, never on a single value or a collection; `minimum(a, b)` and \
       `maximum(a, b)` of two numbers are the built-ins. `.minimum()` and `.maximum()` give \
       null for an empty array unless the lengths are known above 0 when compiling \
-      (LN-593): `_ni` then, as `find` gives.\n\
+      (LN-593): `_i_n` then, as `find` gives.\n\
       Fix: reduce an array or a view; to count other elements, use `.count_of(v)`.",
     ),
     (

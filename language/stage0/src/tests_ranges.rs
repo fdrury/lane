@@ -30,7 +30,7 @@ unit centimetres equals 1/100 * metres;
 record Car {
     speed__count_i range 0 to 300;
     gears__count_i[2] range 1 to 6;
-    best__count_ni range 0 to 9;
+    best__count_i_n range 0 to 9;
 }
 ";
 
@@ -90,7 +90,7 @@ fn whole_numbers_declare_where_ranges_are_required() {
         "    variable a__count_i[3] := { all 0 };\n",
         "    variable q__count_i_queue[4] := {};\n",
         "    variable m__count_i_to_count_i_map[4] := {};\n",
-        "    variable b__count_ni := null;\n",
+        "    variable b__count_i_n := null;\n",
     ] {
         assert_eq!(codes(&main_with(decl)), vec!["L0720"], "{decl}");
     }
@@ -270,11 +270,11 @@ fn a_range_that_cant_be_calculated_names_the_store_and_the_fix() {
         "{m:?}"
     );
     // A value from outside has no bound until it is validated.
-    let outside = main_with("    variable n__count_ni range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_ni {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_ni * n__count_ni;\n            leave context_m;\n        }\n    } end context_m\n    write_output(\"{m__count_i}\\n\");\n");
+    let outside = main_with("    variable n__count_i_n range ? := \"12\".parse_integer();\n    variable m__count_i range ? := 0;\n    start context_m on n__count_i_n {\n        null {\n            leave context_m;\n        }\n        not null {\n            m__count_i := n__count_i_n * n__count_i_n;\n            leave context_m;\n        }\n    } end context_m\n    write_output(\"{m__count_i}\\n\");\n");
     let m = messages(&outside);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(
-        m[0].ends_with("`n__count_ni * n__count_ni` (line 9) has no bound"),
+        m[0].ends_with("`n__count_i_n * n__count_i_n` (line 9) has no bound"),
         "{m:?}"
     );
 }
@@ -292,34 +292,34 @@ function clamp__count_i(x__count_i range 0 to 100) range 0 to 50 {{
     return x__count_i;
 }}
 
-function half__count_ni(x__count_i range 0 to 100) range 0 to 20 {{
+function half__count_i_n(x__count_i range 0 to 100) range 0 to 20 {{
     return null if x__count_i == 0;
     return (x__count_i / HALVES__COUNT_I).round_toward_zero();
 }}
 
 procedure main(void) {{
     variable digits__text[8] := \"{input}\";
-    variable input__count_ni range ? := digits__text.parse_integer();
-    variable length__metres_ni range ? := digits__text.parse_integer();
+    variable input__count_i_n range ? := digits__text.parse_integer();
+    variable length__metres_i_n range ? := digits__text.parse_integer();
     variable n__count_i range 0 to 100 := 0;
-    variable h__count_ni range 0 to 20 := null;
+    variable h__count_i_n range 0 to 20 := null;
     variable g__count_i[3] range 1 to 6 := {{ all 1 }};
     variable m__metres_i range 0 to 99 := 0;
     variable cm__centimetres_i range 0 to 250 := 0;
     variable Fast__Car := Car {{
         speed__count_i := CRUISING__COUNT_I,
         gears__count_i := {{ all 1 }},
-        best__count_ni := null,
+        best__count_i_n := null,
     }};
-    return if input__count_ni is null;
-    return if length__metres_ni is null;
+    return if input__count_i_n is null;
+    return if length__metres_i_n is null;
     write_output(\"1\\n\");
-    n__count_i := input__count_ni;
+    n__count_i := input__count_i_n;
     write_output(\"{{n__count_i}}\\n\");
     write_output(clamp__count_i(n__count_i));
     write_output(\"\\n\");
-    h__count_ni := half__count_ni(n__count_i - MARGIN__COUNT_I);
-    start context_shown_119 if h__count_ni is null {{
+    h__count_i_n := half__count_i_n(n__count_i - MARGIN__COUNT_I);
+    start context_shown_119 if h__count_i_n is null {{
         write_output(\"true\");
         leave context_shown_119;
     }} else {{
@@ -329,7 +329,7 @@ procedure main(void) {{
     write_output(\"\\n\");
     g__count_i[first] := n__count_i;
     Fast__Car.speed__count_i := n__count_i * SPEED_SCALE__COUNT_I;
-    m__metres_i := length__metres_ni;
+    m__metres_i := length__metres_i_n;
     cm__centimetres_i := m__metres_i;
     write_output(\"{{cm__centimetres_i}}\\n\");
     return;
@@ -347,11 +347,11 @@ pub(crate) const FAILURES: &[(i64, &str)] = &[
     ),
     (
         1,
-        "-1 is outside the range 0 to 100 of the parameter `x__count_i` of `half__count_ni`",
+        "-1 is outside the range 0 to 100 of the parameter `x__count_i` of `half__count_i_n`",
     ),
     (
         45,
-        "21 is outside the range 0 to 20 of the result of `half__count_ni`",
+        "21 is outside the range 0 to 20 of the result of `half__count_i_n`",
     ),
     (7, "7 is outside the range 1 to 6 of `g__count_i`"),
     (

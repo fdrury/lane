@@ -74,17 +74,17 @@ function sign__count_i(x__count_i range -9 to 9) range -1 to 1 {
 }
 
 // The last even item of `xs`, or null: guards before the assignment.
-function last_even__count_ni(xs__count_i[] range 0 to 9) range 0 to 9 {
-    variable found__count_ni range 0 to 9;
+function last_even__count_i_n(xs__count_i[] range 0 to 9) range 0 to 9 {
+    variable found__count_i_n range 0 to 9;
     return null if xs__count_i.length == 0;
-    found__count_ni := null;
+    found__count_i_n := null;
     start context_each for x__count_i in xs__count_i {
         restart context_each if (x__count_i mod TWO__COUNT_I) != 0;
-        found__count_ni := x__count_i;
+        found__count_i_n := x__count_i;
         restart context_each;
     }
     end context_each
-    return found__count_ni;
+    return found__count_i_n;
 }
 
 // The shade of a count, through `on` over a choice: both branches assign.
@@ -115,7 +115,7 @@ procedure main(void) {
     variable plot__plot;
     variable shade__shade;
     variable word__code;
-    variable maybe__count_ni range 0 to 9;
+    variable maybe__count_i_n range 0 to 9;
     variable line__text[8];
     variable masks__bits8[SIZE__COUNT_I];
     variable by_shade__count_i[Shade] range 0 to 9;
@@ -138,7 +138,7 @@ procedure main(void) {
     plot__plot.label__text := { all "z" };
     shade__shade := flipped__shade(LIGHT__SHADE);
     word__code := "xy";
-    maybe__count_ni := last_even__count_ni(EVENS__COUNT_I);
+    maybe__count_i_n := last_even__count_i_n(EVENS__COUNT_I);
     line__text := "hi";
     masks__bits8 := { all ALL_ONES__BITS8 };
     by_shade__count_i := {
@@ -165,7 +165,7 @@ procedure main(void) {
     } end context_shown_29
     write_output("\n");
     write_output("{word__code}\n");
-    start context_shown_34 if maybe__count_ni is null {
+    start context_shown_34 if maybe__count_i_n is null {
         write_output("true\n");
         leave context_shown_34;
     } else {
@@ -250,12 +250,12 @@ constant HALF__COUNT_F := 0.5f;
 procedure main(void) {
     variable measured__count_f;
     variable levels__count_f[SIZE__COUNT_I];
-    variable maybe__count_nf;
+    variable maybe__count_f_n;
     variable last__count_f;
     measured__count_f := HALF__COUNT_F;
     levels__count_f := { all HALF__COUNT_F };
     levels__count_f[last] := measured__count_f + HALF__COUNT_F;
-    maybe__count_nf := null;
+    maybe__count_f_n := null;
     last__count_f := levels__count_f[last];
     write_output(\"{measured__count_f:exact} {last__count_f:exact}\\n\");
     return;

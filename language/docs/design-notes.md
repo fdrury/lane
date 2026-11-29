@@ -184,7 +184,7 @@ a real name carries its unit (L0406).
 | R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too; The encoding's word order is decided, not yet built (3.1) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
-| R82 | Nullable values: `n` before the representation letter for numbers (`best__position_ni`, `reading__knots_nq`), a bare `_n` for non-numbers (`found__flag_n`, `name__text_n`). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
+| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_i_n` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first for all` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270); Ranges written `a .. b` are decided, not yet built (LN-010) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
@@ -214,7 +214,7 @@ a real name carries its unit (L0406).
 | R109 | A constant takes its size from its value: `constant HASH__TEXT := md5_hex__text(input__text);` needs no `[32]`. | Decided; implemented in stage 0 (10.1, L0852 when the size is known only when the program runs), on every engine and natively (LN-092) |
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains join the fixed rules (built, prover phase 2: relations, congruences, loop exits, inferred loop bounds, 5.2a); the decision procedure only accepts or rejects (built, prover phase 3: it shows proof lines, never removes a check, 5.2a); the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
-| R112 | A variable may be declared with no value (`variable space__count_ni;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
+| R112 | A variable may be declared with no value (`variable space__count_i_n;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
 | R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4); Fills written `{ all := v }` are decided, not yet built (LN-482) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --start` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
@@ -261,9 +261,11 @@ A value name is `description__unit`, plus endings:
 - Everything after the single `__` is the **unit**, in its plural form
   (R74), e.g. `metres_per_second`.
 - A number's name ends with its representation letter (`_i`, `_q`, `_r`,
-  `_f`, R70), with `n` before it if the value is nullable (`_ni`); other
-  nullable values end in `_n` (R82). A collection's kind comes last
-  (`_queue`, `_set`, `_map`, R89, R95).
+  `_f`, R70). A nullable value adds one marker, `_n`, always last: after
+  the letter for a number (`best__position_i_n`), after the unit or type
+  for anything else (`found__flag_n`) (R82, LN-005). On an array the
+  marker marks the elements (`signals__count_i_n[729]`). A collection's
+  kind comes last (`_queue`, `_set`, `_map`, R89, R95).
 - Words before `__` are free **description** (`indicated`, `first`).
 - Some units name the type as well: `count` in `first__count_i` is the
   type and the unit (R44). A choice or record value carries its type as
@@ -665,7 +667,7 @@ variable main__engine_state := STOPPED__ENGINE_STATE;
   value. A constant always has one (L0629), and so does a package-level
   variable, which any procedure may read.
 - **A variable in a block may be declared with no value (R112,
-  implemented in stage 0):** `variable space__count_ni;`, with sizes, a
+  implemented in stage 0):** `variable space__count_i_n;`, with sizes, a
   range, or a record type as usual. The compiler proves, along every
   path in statement order, that it is assigned before anything reads it;
   a read that may come first is L0628, which names the read and a path
@@ -746,7 +748,7 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   by name. **Outcome** (R38): a choice whose members may carry values;
   once checked it is a record holding the member and every payload
   (`outcomes.rs`).
-- **Nullable** (R82, `_n`, `_ni`): a value of the base type, or `null`.
+- **Nullable** (R82, `_n`, `_i_n`): a value of the base type, or `null`.
   On a text name the `n` is the whole text's; on any other array, each
   element's.
 - **Array** (R42, R56): an element type and one size per dimension,
@@ -1156,7 +1158,7 @@ A fraction with a fixed denominator is fixed point.
 
 ### 5.2 Integer ranges and representation (R22, R24, R86, R98)
 
-Every whole number (`_i`, nullable `_ni`) declares the values it can
+Every whole number (`_i`, nullable `_i_n`) declares the values it can
 hold, after its name and any array sizes:
 ```
 constant GRID_SIZE__COUNT_I := 512;
@@ -1689,8 +1691,8 @@ approximations, as in every finite number system.
   `!=`.
 - **A nullable value is compared once it is present** (R82, R91, R94):
   null is no value, so it neither equals nor differs from one, and
-  `x__count_ni == 3` is L0815, whose help gives the one-line form,
-  `(x__count_ni is not null) and (x__count_ni == 3)` (the comparison runs
+  `x__count_i_n == 3` is L0815, whose help gives the one-line form,
+  `(x__count_i_n is not null) and (x__count_i_n == 3)` (the comparison runs
   only when `x` is present, R106), and for `!=` both readings of null:
   `(x is null) or (x != 3)` if it counts as different, `(x is not null)
   and (x != 3)` if not. An array or view that may hold null isn't compared
@@ -1913,13 +1915,13 @@ reserve their top code for "not available" (0xFFF in 12 bits). A number
 field has no `null` code: it is a plain whole number whose range is
 exactly what its bits hold, and the program compares it with the
 reserved code where the frame is read and gives its own nullable its
-value. A nullable number field (`_ni`) is L0892, whose help writes the
+value. A nullable number field (`_i_n`) is L0892, whose help writes the
 pattern out for the field:
 ```
 // The record: oil__kilopascals_i range 0 to 4095;
 constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
 
-function oil__kilopascals_ni(frame__engine_frame) range 0 to 4094 {
+function oil__kilopascals_i_n(frame__engine_frame) range 0 to 4094 {
     return null if to_count(frame__engine_frame.oil__kilopascals_i)
             == to_count(OIL_NOT_AVAILABLE__BITS16);
     return frame__engine_frame.oil__kilopascals_i;
@@ -2212,7 +2214,7 @@ procedure copied__cat_status(file__count_i range 0 to 9_223_372_036_854_775_807)
   (`function result__knots_q name(...)`) gets a targeted error (L0407). It returns exactly one value, writes nothing
   outside itself, and can't call procedures (L0614, L0622). A function
   whose name carries a nullable
-  unit (`find__position_ni`) may return `null`.
+  unit (`find__position_i_n`) may return `null`.
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
   constant holding a function's result can't reuse the function's name
   (`constant STEP_X__COUNT_I := step_x__count_i(...)` collides; R73,
@@ -2435,10 +2437,10 @@ One family, each a generalization of the last:
      (4.3).
 4. **Nullable** (R82, R91, R94, implemented): a two-valued outcome
    (present or `null`). Non-nullable is the default. The name says so:
-   `n` before a number's representation letter (`best__position_ni`;
-   `_nq`, `_nr`, `_nf` are accepted names), a final `_n` otherwise
-   (`found__flag_n`, `start__wheel_state_n`); on an array's name it
-   makes each element nullable (`signals__count_ni[729] := { all null };`).
+   a final `_n`, always last: after a number's representation letter
+   (`best__position_i_n`; `_q_n`, `_r_n`, `_f_n` likewise), after the
+   unit or type otherwise (`found__flag_n`, `start__wheel_state_n`); on
+   an array's name it makes each element nullable (`signals__count_i_n[729] := { all null };`).
    `null` goes only into nullable names (L0813). Tests are
    `x is null` and `x is not null`; `== null` is an error (L0814).
    There is no default for a null value (R91, L0825). Anywhere else (arithmetic, an
@@ -2463,7 +2465,7 @@ One family, each a generalization of the last:
      condition was false, so a guard that needs statements first is
      written as one:
      ```
-     start context_stuck if (LEFT__CHIP_VALUES_NI is null) or (RULE__BOT_RULE_N is null) {
+     start context_stuck if (LEFT__CHIP_VALUES_I_N is null) or (RULE__BOT_RULE_N is null) {
          Next__Factory.faulty__flag := true;
          return Next__Factory;
      } end context_stuck
@@ -2471,7 +2473,7 @@ One family, each a generalization of the last:
      ```
 
    A proof covers a variable, parameter, or field path
-   (`route.best__cost_ni`), never an array element or a call (copy those
+   (`route.best__cost_i_n`), never an array element or a call (copy those
    into a constant first). It holds in statement order, at most to the
    end of its block, until the first statement that may assign to that
    variable: an assignment, a method statement `x.f();`, or a nested context with an
@@ -2500,13 +2502,13 @@ start context_apply on kind__gate {
     }
 } end context_apply
 
-start context_found on best__position_ni {
+start context_found on best__position_i_n {
     null {
         ...
         leave context_found;
     }
     not null {
-        // best__position_ni is present here
+        // best__position_i_n is present here
         ...
         leave context_found;
     }
@@ -3202,12 +3204,12 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   the smallest key and last the largest. **On a map, `first()` and
   `last()` give the value** (the key of the smallest or largest entry is
   found by iterating). `index_of(x)` on
-  a set gives the position in sorted order (`_ni`), or null.
+  a set gives the position in sorted order (`_i_n`), or null.
   `contains(x)` gives a flag: whether a set holds the item, or a map the
   key (fitted to its type as `index_of` fits an item; a queue has none).
   `.size()` is the item count and `.length` the capacity (R58).
 - **Maps index like arrays:** `m["ab"] := 5;` inserts or updates, and
-  `v__count_ni := m["ab"];` gives a nullable value, null if the key is
+  `v__count_i_n := m["ab"];` gives a nullable value, null if the key is
   missing. A map's value is replaced as a whole (`m[k].field := ...` is
   L0822). Keys and items are fitted to their type: `m["a"]` with
   `wire_name` keys looks up `"a "`.
@@ -3252,10 +3254,10 @@ a function's result whose name says it is text (`__text`,
 `__character`, or a named text type, as in
 `decrypted__room_name(R).starts_with("north")`):
 - `t.starts_with(other)` gives a flag;
-- `t.find(other)` gives the first position of `other` in `t` (`_ni`), or
+- `t.find(other)` gives the first position of `other` in `t` (`_i_n`), or
   null;
 - `t.find_last(other)` gives the last position of `other` in `t`
-  (`_ni`), or null: `line__text[first for BRACKET__COUNT_I].find_last("-")`;
+  (`_i_n`), or null: `line__text[first for BRACKET__COUNT_I].find_last("-")`;
 - `t.parse_integer()` reads an optional leading sign (`-` or `+`) and
   digits, stopping at the first other character, and gives a nullable
   whole number (null if there are no digits, or if they don't fit 64
@@ -3330,7 +3332,7 @@ limited__volts_i := readings__volts_i.each(clamped__volts_i, LIMIT__VOLTS_I);
   elements that compare (L0925). They take an array, a row, a field, a
   view, or an operation, in order, first dimension slowest. The names
   are reserved helpers, as `find` is (K18, L0604). `.minimum()` and
-  `.maximum()` are nullable (`_ni`) unless every length is known above 0
+  `.maximum()` are nullable (`_i_n`) unless every length is known above 0
   when compiling; a sum and a count of nothing are 0, `.all_of` of
   nothing is true.
 - **`.each(f, extra...)` (LN-599).** A function of the program, named,

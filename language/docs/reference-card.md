@@ -101,8 +101,8 @@ function parsed__parsed_leg(line__log_line);
   Built-in units: `count`, `flag`, `character`, `text`, `byte`, `bits8` to `bits64`.
   Declare every other unit in a recipe (L0710).
 - A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
-  binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable puts `n` before the letter (`_ni`) or `_n` after
-  any other unit (`found__flag_n`). A choice, record, outcome, or text type value has its
+  binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
+  `found__flag_n`; on an array it marks the elements (`signals__count_i_n[729]`). A choice, record, outcome, or text type value has its
   type as its unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
 - Constants are `UPPER__CASE_I`; other values lower (a record value may be `Here__Point`);
@@ -139,13 +139,13 @@ procedure declarations(void) {
         x__count_i := 0,
         y__count_i := 1,
     };
-    variable space__count_ni range ?;
+    variable space__count_i_n range ?;
     variable share__count_f;
     variable line__text[80] := GREETING__TEXT;
     variable tally__count_i[LETTERS__COUNT_I] range 0 to 1000 := { all 0 };
     variable todo__count_i_queue[64] range 0 to 99 := {};
     variable age__log_line_to_count_i_map[16] range 0 to 150 := {};
-    space__count_ni := line__text.find(" ");
+    space__count_i_n := line__text.find(" ");
     total__count_i := tally__count_i[first] + tally__count_i[last];
     Here__Point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
@@ -294,7 +294,7 @@ procedure arrays(void) {
 constant ROUNDS__COUNT_I := 10;
 
 procedure control(input__text[], raw__count_i range 0 to 1000) {
-    constant NUMBER__COUNT_NI := input__text.parse_integer();
+    constant NUMBER__COUNT_I_N := input__text.parse_integer();
     variable speed__count_i range 0 to 120;
     variable i__count_i range 0 to 100 := 0;
     -- invariant i__count_i <= ROUNDS__COUNT_I;
@@ -314,13 +314,13 @@ procedure control(input__text[], raw__count_i range 0 to 1000) {
         } end context_kind
         restart context_walk;
     } end context_walk
-    start context_number on NUMBER__COUNT_NI {
+    start context_number on NUMBER__COUNT_I_N {
         null {
             write_output("no number\n");
             leave context_number;
         }
         not null {
-            write_output("{NUMBER__COUNT_NI} after {i__count_i} rounds\n");
+            write_output("{NUMBER__COUNT_I_N} after {i__count_i} rounds\n");
             leave context_number;
         }
     } end context_number
@@ -449,8 +449,8 @@ procedure io__flights_status(void) {
   `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
   `append_file(path)` (an `Open_Result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
   `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.
-- Text: `t.find(x)`, `t.find_last(x)` give a position (`_ni`), `t.starts_with(x)` a flag,
-  `t.parse_integer()` a `_ni`; `t[first + i]` is a character.
+- Text: `t.find(x)`, `t.find_last(x)` give a position (`_i_n`), `t.starts_with(x)` a flag,
+  `t.parse_integer()` a `_i_n`; `t[first + i]` is a character.
 
 ## 9. Bit encodings
 
@@ -508,10 +508,10 @@ encoding engine_can of Engine_Frame {
   A raw value with no member needs a nullable field (`_n`) and a `null := 0b11,` line. An
   `exit_code` is a status number, in decimal; bit positions, lengths, `byte[N]`, and
   `offset` are decimal too.
-- A number field has no `null` code (LN-647; a `_ni` field is L0892). A code the sender
+- A number field has no `null` code (LN-647; a `_i_n` field is L0892). A code the sender
   reserves for "not available" (DBC's top code, 0xFFF in 12 bits) is a value of a plain
   field whose range is all its bits hold (`0 to 4095`); the program compares it with the
-  code and gives its own nullable its value (`oil__kilopascals_ni`, below).
+  code and gives its own nullable its value (`oil__kilopascals_i_n`, below).
 - `constant FRAME__ENGINE_FRAME := decoded(frame__byte, engine_can);` takes its record type
   from its name; `encoded(FRAME__ENGINE_FRAME, engine_can)` gives the `byte` frame, with
   every `unused` bit 0. A `_n` choice field, known present, is acted on by its members:
@@ -532,7 +532,7 @@ function reversing__flag(frame__engine_frame) {
 // The sender's code for "not available".
 constant OIL_NOT_AVAILABLE__BITS16 := 0b1111_1111_1111;
 
-function oil__kilopascals_ni(frame__engine_frame) range 0 to 4094 {
+function oil__kilopascals_i_n(frame__engine_frame) range 0 to 4094 {
     return null if to_count(frame__engine_frame.oil__kilopascals_i)
             == to_count(OIL_NOT_AVAILABLE__BITS16);
     return frame__engine_frame.oil__kilopascals_i;
@@ -544,14 +544,14 @@ function oil__kilopascals_ni(frame__engine_frame) range 0 to 4094 {
 ```lane
 // legs.lane
 function parsed__parsed_leg(line__log_line) {
-    constant SPACE__COUNT_NI := line__log_line.find(" ");
-    variable distance__kilometres_ni range ?;
-    return MALFORMED__PARSED_LEG if SPACE__COUNT_NI is null;
-    distance__kilometres_ni := line__log_line[first + SPACE__COUNT_NI + 1 for all].parse_integer();
-    return MALFORMED__PARSED_LEG if distance__kilometres_ni is null;
-    return MALFORMED__PARSED_LEG if (distance__kilometres_ni < 0)
-            or (distance__kilometres_ni > LONGEST__KILOMETRES_I);
-    return FOUND__PARSED_LEG(distance__kilometres_ni);
+    constant SPACE__COUNT_I_N := line__log_line.find(" ");
+    variable distance__kilometres_i_n range ?;
+    return MALFORMED__PARSED_LEG if SPACE__COUNT_I_N is null;
+    distance__kilometres_i_n := line__log_line[first + SPACE__COUNT_I_N + 1 for all].parse_integer();
+    return MALFORMED__PARSED_LEG if distance__kilometres_i_n is null;
+    return MALFORMED__PARSED_LEG if (distance__kilometres_i_n < 0)
+            or (distance__kilometres_i_n > LONGEST__KILOMETRES_I);
+    return FOUND__PARSED_LEG(distance__kilometres_i_n);
 }
 ```
 
@@ -609,7 +609,7 @@ exits with 1 (`BAD_LINE__FLIGHTS_STATUS`).
 | L0848 | liner parameter names differ from the body | repeat the signature exactly in both |
 | L0720, L0723 | `variable n__count_i := 0;` | `range ? := 0` or `range 0 to 99` |
 | L0827 | `x[i]`, `x[0]`, `x[x.length - 1]` | `x[first + i]`, `x[first]`, `x[last]` |
-| L0815 | `a + found__count_ni` | `return if found__count_ni is null;`, or `on` |
+| L0815 | `a + found__count_i_n` | `return if found__count_i_n is null;`, or `on` |
 | L0413, L0504 | `frame__byte[8]` parameter; a procedure with no `return;` | `frame__byte[]`; end with `return;` |
 | L0802, L0710 | `type`, `unit` in a `.lane` file; an undeclared unit | declare in a `.recipe` |
 | L0891 to L0893 | encoding leaves bits, a range, or a choice unmatched | `unused`, `TWOS_COMPLEMENT__SIGNEDNESS`, `null := 0b11,` (section 9) |

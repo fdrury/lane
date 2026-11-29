@@ -741,14 +741,14 @@ fn a_number_field_has_no_null_code_and_the_help_shows_the_pattern() {
     let recipe = "unit kilopascals;
 
 record Oil_Frame {
-    oil__kilopascals_ni range 0 to 4094;
+    oil__kilopascals_i_n range 0 to 4094;
 }
 
 encoding engine_can of Oil_Frame {
     byte[2],
     MOST_SIGNIFICANT_FIRST__BYTE_ORDER,
     ZERO_IS_MOST_SIGNIFICANT__BIT_NUMBERING,
-    oil__kilopascals_ni := bits[first for 12],
+    oil__kilopascals_i_n := bits[first for 12],
     unused := bits[first + 12 for all],
 }
 ";
@@ -757,7 +757,7 @@ encoding engine_can of Oil_Frame {
     assert_eq!(d.len(), 1, "{diags:#?}");
     assert_eq!(
         d[0].message,
-        "`oil__kilopascals_ni` can't be placed in bits: a number field has no `null` code (LN-647)"
+        "`oil__kilopascals_i_n` can't be placed in bits: a number field has no `null` code (LN-647)"
     );
     assert_eq!(
         d[0].help.as_deref(),

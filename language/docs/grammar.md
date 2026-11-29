@@ -298,8 +298,9 @@ description = letter { letter | digit } { "_" name_word } .
 
 (* The unit and its endings: the unit's own words (`metres_per_second`),
    then `_` and the representation letter, `i`, `q`, `r`, or `f`, for a
-   number (R70, L0409), with `n` before it when nullable (`_ni`), or `_n`
-   alone for other nullable values (R82); a collection's kind comes last
+   number (R70, L0409); then `_n`, always last, when the value is
+   nullable (`_i_n`, `flag_n`; on an array, the elements are nullable;
+   R82, LN-005); a collection's kind comes last
    (`_queue`, `_set`, `_map`), and a map's key and value types are joined
    by `_to_` (R89, R95). Checked: the checker splits it, using the
    recipe's units. *)
@@ -516,7 +517,7 @@ Statement = Context | Exit | Return | Discard | CallOrAssignment .
 Exit = ( "leave" | "restart" ) name [ "if" Expression ] ";" .
 
 (* `return`, with a value in a function or a procedure that gives one,
-   and an optional guard: `return null if x__count_ni is null;` (R47,
+   and an optional guard: `return null if x__count_i_n is null;` (R47,
    R91). *)
 Return = "return" [ Expression ] [ "if" Expression ] ";" .
 

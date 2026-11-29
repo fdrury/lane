@@ -47,7 +47,7 @@ spaces (R21). That one choice causes several problems:
 - A trailing space can't be data. `"ab" == "ab "` is true, and `find`
   drops a pattern's trailing spaces silently (LN-128: `find(" a ")` also
   matches `" and"`).
-- `name__text_n[20]` is one nullable text, but `xs__count_ni[8]` is an
+- `name__text_n[20]` is one nullable text, but `xs__count_i_n[8]` is an
   array of nullable numbers: one suffix, two meanings (LN-193).
 - Grids and buffers that are really arrays of characters (a keypad, a
   row of lights) are written as text, so their padding rules apply where
@@ -146,10 +146,10 @@ Example (a recipe declares `type wire_name is text[2];`):
 // null if the line has no space or the name is longer than a wire name.
 function wire__wire_name_n(line__text[]) {
     variable wire__wire_name := "";
-    constant SPACE__COUNT_NI := line__text.find(" ");
-    return null if SPACE__COUNT_NI is null;
-    return null if SPACE__COUNT_NI > wire__wire_name.length;
-    wire__wire_name := line__text[first for SPACE__COUNT_NI];
+    constant SPACE__COUNT_I_N := line__text.find(" ");
+    return null if SPACE__COUNT_I_N is null;
+    return null if SPACE__COUNT_I_N > wire__wire_name.length;
+    wire__wire_name := line__text[first for SPACE__COUNT_I_N];
     return wire__wire_name;
 }
 ```
@@ -254,18 +254,18 @@ The 2016 day 4 parser works unchanged under the proposal:
 
 ```
 function room_of__room_n(line__text[]) {
-    constant BRACKET__COUNT_NI := line__text.find("[");
-    variable dash__count_ni range 0 to INPUT_CAPACITY__COUNT_I := null;
-    variable sector__id_ni range 0 to SECTOR_LIMIT__ID_I := null;
-    return null if BRACKET__COUNT_NI is null;
-    dash__count_ni := line__text[first for BRACKET__COUNT_NI].find_last("-");
-    return null if dash__count_ni is null;
-    sector__id_ni := line__text[first + dash__count_ni + 1 for all].parse_integer();
-    return null if sector__id_ni is null;
+    constant BRACKET__COUNT_I_N := line__text.find("[");
+    variable dash__count_i_n range 0 to INPUT_CAPACITY__COUNT_I := null;
+    variable sector__id_i_n range 0 to SECTOR_LIMIT__ID_I := null;
+    return null if BRACKET__COUNT_I_N is null;
+    dash__count_i_n := line__text[first for BRACKET__COUNT_I_N].find_last("-");
+    return null if dash__count_i_n is null;
+    sector__id_i_n := line__text[first + dash__count_i_n + 1 for all].parse_integer();
+    return null if sector__id_i_n is null;
     return Room {
-        name__room_name := line__text[first for dash__count_ni],
-        sector__id_i := sector__id_ni,
-        checksum__checksum := line__text[first + BRACKET__COUNT_NI + 1 for CHECKSUM_LENGTH__COUNT_I],
+        name__room_name := line__text[first for dash__count_i_n],
+        sector__id_i := sector__id_i_n,
+        checksum__checksum := line__text[first + BRACKET__COUNT_I_N + 1 for CHECKSUM_LENGTH__COUNT_I],
     };
 }
 ```
@@ -997,9 +997,9 @@ A test program (a function start):
 // check fails.
 function parsing_checks_status__count_i(void) range 0 to 1 {
     constant TWELVE__COUNT_I := 12;
-    constant PARSED__COUNT_NI := "-12".parse_integer();
-    return 1 if PARSED__COUNT_NI is null;
-    return 1 if PARSED__COUNT_NI != -TWELVE__COUNT_I;
+    constant PARSED__COUNT_I_N := "-12".parse_integer();
+    return 1 if PARSED__COUNT_I_N is null;
+    return 1 if PARSED__COUNT_I_N != -TWELVE__COUNT_I;
     return 0;
 }
 ```
@@ -1361,7 +1361,7 @@ with text and a hole holding bytes (section 5), declare-now-assign-later
 
 | | Today (246 lines) | Proposed (about 120 lines, plus 30 in the recipe) |
 |---|---|---|
-| Option loop: `-n N`, `-nN`, `-N`, `--`, options anywhere | 60 lines in `main`, plus `argument_kind__count_i` (12), `count_of__count_ni` (5), `refuse` (10) | The declaration |
+| Option loop: `-n N`, `-nN`, `-N`, `--`, options anywhere | 60 lines in `main`, plus `argument_kind__count_i` (12), `count_of__count_i_n` (5), `refuse` (10) | The declaration |
 | Second pass to skip options and find files | 15 lines | `for name__file_name in ...files__file_name_queue` |
 | "option requires an argument", "invalid number of lines" | Written by hand | `invalid` clause and the runtime |
 | `-q`, `-v`, `--lines=`, `--quiet`, `--silent`, `--verbose` | Not supported | Declared (8 lines) |
@@ -1477,7 +1477,7 @@ declared form, using the types it already has:
 - **An optional value**: a `default`, or a nullable field (absent is
   `null`):
   ```
-  option width__columns_ni range 1 to 4096 {
+  option width__columns_i_n range 1 to 4096 {
       short "-w";
       long "--width";
       placeholder "COLS";
@@ -1889,7 +1889,7 @@ hold any bytes, so a string is not known to be text; Ada streams use
   a later library can decode and check it. Text stays 7-bit ASCII (R21).
 
 `common.bytes`'s `same_text__flag` and `starts_with_text__flag` become
-`==` and `starts_with`, and `number__count_ni` becomes the command's
+`==` and `starts_with`, and `number__count_i_n` becomes the command's
 typed options for arguments and `parse_integer` on bytes for data.
 
 ### 5.4 The current folder

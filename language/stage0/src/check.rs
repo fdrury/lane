@@ -5,8 +5,8 @@
 //!
 //! Types come from names (R1, R3): a value whose unit (after `__`) is a
 //! record or choice from a recipe holds that record or choice, and a unit
-//! with `n` before the representation letter (`_ni`) or a final `_n` is
-//! nullable (R82). Any other value is a single value (`Kind::Scalar`): a
+//! that ends in `_n`, after everything else (`_i_n`, `flag_n`), is
+//! nullable (R82, LN-005). Any other value is a single value (`Kind::Scalar`): a
 //! whole number, a flag, a character, a bit pattern, or a byte, with the
 //! type its unit or literal gives (`types.rs`). This checker works on the
 //! program as written, before lowering; the type table of the lowered
@@ -19,7 +19,7 @@
 //! `on` over it, inside a context arm whose condition proves
 //! `x is not null` (through `and`, or through earlier arms that tested
 //! `x is null`), and on the right of `x is not null and ...`. A proof covers
-//! a variable or a field path (`route.best__cost_ni`), never an array
+//! a variable or a field path (`route.best__cost_i_n`), never an array
 //! element or a call. It holds, statement by statement, until the first
 //! statement of the branch that may assign to that variable (anywhere
 //! inside it, including a nested context or `x.f();`), or, for a
@@ -294,7 +294,7 @@ pub struct Checker {
     /// Names imported from modules, with the module each comes from
     /// (R26), for the message when a local name clashes with one.
     imported: HashMap<String, String>,
-    /// Nullable paths known to be present here (`x`, `route.best__cost_ni`).
+    /// Nullable paths known to be present here (`x`, `route.best__cost_i_n`).
     proven: Vec<String>,
     /// Paths whose proof ended at an assignment earlier in the branch
     /// (for the help of L0815). An ended proof leaves an empty entry in
@@ -522,7 +522,7 @@ impl Checker {
         }
     }
 
-    /// An array by name whose `n` is its elements' (`starts__count_ni[8]`,
+    /// An array by name whose `n` is its elements' (`starts__count_i_n[8]`,
     /// `names__text_n[4][20]`): the array itself is never null. A text's
     /// `n` (`name__text_n[20]`) is the whole text's.
     fn nullable_elements(&self, e: &Expr) -> bool {
@@ -1148,10 +1148,21 @@ impl Checker {
         }
         let problem = names::representation_problem(&name.norm, &|u| self.is_type(u));
         if let Some(msg) = problem {
-            self.diags.push(
-                Diagnostic::error("L0409", name.span, msg)
-                    .with_help("e.g. `steps__count_i`, `altitude__feet_q`, `best__position_ni`, `front__wheel_state`"),
-            );
+            // The old nullable spelling (`best__position_i_n`) has one fix:
+            // the same name with the marker last (LN-005).
+            let help = match names::old_nullable_fix(&name.text) {
+                Some(fixed)
+                    if names::representation_problem(&fixed.to_ascii_lowercase(), &|u| {
+                        self.is_type(u)
+                    })
+                    .is_none() =>
+                {
+                    format!("write `{fixed}`")
+                }
+                _ => "e.g. `steps__count_i`, `altitude__feet_q`, `best__position_i_n`, `front__wheel_state`".to_string(),
+            };
+            self.diags
+                .push(Diagnostic::error("L0409", name.span, msg).with_help(help));
         }
     }
 
@@ -3459,7 +3470,7 @@ impl Checker {
                     "L0813",
                     e.span,
                     format!("`null` can't be stored in `{what}`, which is not nullable"),
-                    "only nullable names hold `null`: `_ni` (or `_nq`, ...) for numbers, a final `_n` for anything else",
+                    "only nullable names hold `null`: they end in `_n`, after the letter for a number (`best__position_i_n`, `found__flag_n`)",
                 );
             }
             return;
@@ -3474,7 +3485,7 @@ impl Checker {
                     "L0815",
                     e.span,
                     format!("{} may hold null, but `{what}` holds no null", self.show(e)),
-                    "pass it to a parameter whose elements are nullable (`_ni`, or a final `_n`), or copy the present elements into an array that holds none, checking each with `on`",
+                    "pass it to a parameter whose elements are nullable (a final `_n`, as in `starts__count_i_n[]`), or copy the present elements into an array that holds none, checking each with `on`",
                 );
                 return;
             }
@@ -4613,7 +4624,7 @@ impl Checker {
                                 self.show(&fe.array),
                                 fe.item.text
                             ),
-                            "name the item nullable (`_ni`, `_n`) and check each one",
+                            "name the item nullable (a final `_n`, `_i_n` for a whole number) and check each one",
                         );
                     }
                     self.declare_local(
@@ -4719,7 +4730,7 @@ impl Checker {
                     "L0812",
                     value.span,
                     "`on` a nullable value needs a variable or field, so `not null` can use it",
-                    "copy the value into a constant first: `constant BEST__POSITION_NI := ...;`",
+                    "copy the value into a constant first: `constant BEST__POSITION_I_N := ...;`",
                 );
             }
             let mut nulls = 0;
@@ -4798,7 +4809,7 @@ impl Checker {
                         "`on` needs a choice or a nullable value; the name `{}` doesn't say it is one",
                         expr_text(value)
                     ),
-                    "a choice value's unit is the choice (`kind__gate`); a nullable one ends in `_ni` or `_n`",
+                    "a choice value's unit is the choice (`kind__gate`); a nullable one ends in `_n` (`kind__gate_n`)",
                 );
             }
             return;
@@ -5408,7 +5419,7 @@ impl Checker {
                 }
             }
             // An array by name is never null, though its elements may be
-            // (`starts__count_ni[first for n]`): it is viewed as it is read
+            // (`starts__count_i_n[first for n]`): it is viewed as it is read
             // whole, by `for` or as an argument.
             _ if self.nullable_elements(base) => self.read(base),
             _ => {
@@ -6564,7 +6575,7 @@ impl Checker {
                             "{} is never null, so `{test}` always gives the same answer",
                             self.show(value)
                         ),
-                        "only nullable values (`_ni`, `_n`) can be null",
+                        "only nullable values (a final `_n`: `_i_n`, `flag_n`) can be null",
                     );
                 }
             }
@@ -7033,7 +7044,7 @@ fn rounding_quotient(op: BinOp, l: i128, r: i128) -> i128 {
 }
 
 /// The variable or field path an expression names, if it is one:
-/// `x`, `route.best__cost_ni`. Array elements and calls are not paths.
+/// `x`, `route.best__cost_i_n`. Array elements and calls are not paths.
 /// Every name an expression mentions as a value or a callee (not field
 /// names), for the initialization order (L0626).
 fn names_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a Name>) {

@@ -278,10 +278,17 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
          _=comment.separator.representation q=storage.type.representation",
     ),
     (
-        "best__position_ni",
+        "best__position_i_n",
         "best=variable.other __=comment.separator.unit position=entity.name.type.unit \
-         _=comment.separator.representation n=invalid.deprecated.nullable \
-         i=storage.type.representation",
+         _=comment.separator.representation i=storage.type.representation \
+         _=comment.separator.representation n=invalid.deprecated.nullable",
+    ),
+    (
+        "LOW__COUNT_I_N",
+        "LOW=variable.other.constant __=comment.separator.unit \
+         COUNT=entity.name.type.unit _=comment.separator.representation \
+         I=storage.type.representation _=comment.separator.representation \
+         N=invalid.deprecated.nullable",
     ),
     (
         "found__flag_n",
@@ -567,6 +574,7 @@ fn vim_defines_every_name_part() {
         "laneUnitSep",
         "laneUnit",
         "laneRepSep",
+        "laneNullSep",
         "laneNullable",
         "laneRep",
         "laneContextPrefix",
@@ -581,6 +589,7 @@ fn vim_defines_every_name_part() {
         "laneUnitSep",
         "laneUnit",
         "laneRepSep",
+        "laneNullSep",
         "laneNullable",
         "laneRep",
     ] {

@@ -57,7 +57,7 @@ procedure main(void) {
     variable below__count_i range -50 to 50 := LOW__COUNT_I;
     variable letter__character := "q";
     variable name__text[10] := "Lane";
-    variable maybe__count_ni range 0 to 9 := null;
+    variable maybe__count_i_n range 0 to 9 := null;
     variable car__car := Car {
         speed__count_i := CRUISE__COUNT_I,
         name__car_name := "zip",
@@ -82,19 +82,19 @@ procedure main(void) {
     tell("a{letter__character}b");
     write_output(shown__count_i("a{letter__character}b"));
     write_output("\n");
-    start context_maybe on maybe__count_ni {
+    start context_maybe on maybe__count_i_n {
         null {
             write_output("none\n");
             leave context_maybe;
         }
         not null {
-            write_output("{maybe__count_ni}\n");
+            write_output("{maybe__count_i_n}\n");
             leave context_maybe;
         }
     } end context_maybe
-    maybe__count_ni := FOUND__COUNT_I;
-    start context_found if maybe__count_ni is not null {
-        write_output("found {maybe__count_ni}\n");
+    maybe__count_i_n := FOUND__COUNT_I;
+    start context_found if maybe__count_i_n is not null {
+        write_output("found {maybe__count_i_n}\n");
         leave context_found;
     } end context_found
     start context_rows for row__text in grid__text[x: first + 1 for PAIR__COUNT_I, y: first for PAIR__COUNT_I] {
@@ -260,7 +260,7 @@ fn a_float_names_a_format() {
 #[test]
 fn a_nullable_hole_is_known_present() {
     let d = diags(&main_with(
-        "    variable n__count_ni range 0 to 9 := null;\n    write_output(\"{n__count_ni}\");\n",
+        "    variable n__count_i_n range 0 to 9 := null;\n    write_output(\"{n__count_i_n}\");\n",
     ));
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0815"]);
 }

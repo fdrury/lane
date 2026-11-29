@@ -17,7 +17,7 @@ outcome Parsed {
     WORD__PARSED gives word__tag,
     SPOT__PARSED gives spot__point,
     LENGTH__PARSED gives length__centimetres_i range -1_000_000_000 to 1_000_000_000,
-    MAYBE__PARSED gives best__count_ni range -1_000_000_000 to 1_000_000_000,
+    MAYBE__PARSED gives best__count_i_n range -1_000_000_000 to 1_000_000_000,
     NOTHING__PARSED,
 }
 record Line {
@@ -82,13 +82,13 @@ procedure show(item__parsed) {
             leave context_show;
         }
         MAYBE__PARSED {
-            start context_best on item__parsed.best__count_ni {
+            start context_best on item__parsed.best__count_i_n {
                 null {
                     write_output(\"no best\\n\");
                     leave context_best;
                 }
                 not null {
-                    write_output(\"{item__parsed.best__count_ni}\\n\");
+                    write_output(\"{item__parsed.best__count_i_n}\\n\");
                     leave context_best;
                 }
             } end context_best

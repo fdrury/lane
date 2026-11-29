@@ -186,7 +186,7 @@ fn suffix_of(t: &Type) -> Option<String> {
         Type::Choice(c) => c.to_string(),
         Type::Record(r) => r.to_string(),
         Type::Nullable(inner) => match &**inner {
-            Type::Whole => "count_ni".into(),
+            Type::Whole => "count_i_n".into(),
             other => format!("{}_n", suffix_of(other)?),
         },
         _ => return None,

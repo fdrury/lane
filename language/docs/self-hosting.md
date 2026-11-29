@@ -111,7 +111,7 @@ Lane takes the same two ideas:
     `range ?`; flags; bytes; characters; `bits64` for bit patterns;
   - one-dimensional fixed arrays and their views; text constants;
   - records (nested), choices, the built-in outcomes (`Open_Result`,
-    `Read_Result`), nullable whole numbers (`_ni`);
+    `Read_Result`), nullable whole numbers (`_i_n`);
   - contexts, `for` over arrays, `on`, guards, `-- decreases` lines;
   - functions, procedures, `.liner` packages, one recipe;
   - `write_output`, `write_error` with holes, `open_file`,
@@ -451,7 +451,7 @@ today, on milestone 1's 1,300 lines:
 
 | Change | What it touches in stage 1 today | Kind of rewrite |
 |--------|----------------------------------|-----------------|
-| Nullable `_i_n` instead of `_ni` | four names; the checker's reading of names (milestone 5) | mechanical |
+| Nullable `_i_n` instead of `_ni` | done (LN-005): the names are migrated; the checker's reading of names (milestone 5) follows the new rule | mechanical |
 | `..` ranges | 45 `range a to b`; both lexers' number rule (LN-1127) | mechanical, plus a lexer change in stage 0 and stage 1 together |
 | `main` instead of `start` | the start procedure and the bakery's `start:` key; the keyword table if keywords change | mechanical |
 | `.capacity()` and `.used()` | 16 uses of `.length` and `.size()` | mechanical |

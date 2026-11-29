@@ -295,10 +295,10 @@ fn stores_need_the_destination_unit() {
         // A whole row takes the array's unit.
         "    variable ts__seconds_i[2] range ? := { all 0 };\n    variable g__metres_i[x: 2, y: 2] range ? := { all 0 };\n    g__metres_i[x: first + 1, y: all] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
-        "    variable at__seconds_ni range ? := \"a-b\".find_last(\"-\");\n",
+        "    variable at__seconds_i_n range ? := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
         "    variable m__count_i_to_metres_i_map[2] range ? := {};\n    m__count_i_to_metres_i_map[1] := t__seconds_i;\n",
-        "    variable m__count_i_to_metres_i_map[2] range ? := {};\n    variable v__seconds_ni range ? := m__count_i_to_metres_i_map.first();\n",
+        "    variable m__count_i_to_metres_i_map[2] range ? := {};\n    variable v__seconds_i_n range ? := m__count_i_to_metres_i_map.first();\n",
     ] {
         assert_eq!(errors(body), vec!["L0713"], "{body}");
     }
@@ -384,8 +384,8 @@ fn built_ins_have_units() {
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    n__count_i := character_code(c__character) - character_code(\"0\");\n",
-        "    variable at__count_ni range ? := \"abc\".find(\"b\");\n",
-        "    variable p__metres_ni range ? := \"12\".parse_integer();\n",
+        "    variable at__count_i_n range ? := \"abc\".find(\"b\");\n",
+        "    variable p__metres_i_n range ? := \"12\".parse_integer();\n",
         "    n__count_i := file_length(\"x.txt\");\n",
         "    write_output(to_bits8(n__count_i));\n",
         "    write_output(character_from_code(to_count(d__metres_i)));\n",
@@ -531,7 +531,7 @@ procedure main(void) {
     variable far__kilometres_i range ? := (speed__kilometres_per_hour_i * flown__seconds_i).round_nearest_even();
     variable halves__half_metres_i[6] range ? := TIES__HALF_METRES_I;
     variable row__metres_i[2] range ? := { all k__kilometres_i };
-    variable n__metres_ni range ? := k__kilometres_i;
+    variable n__metres_i_n range ? := k__kilometres_i;
     variable q__metres_i_queue[2] range ? := {
         k__kilometres_i,
         i__inches_i.round_nearest_even(),
@@ -575,7 +575,7 @@ procedure main(void) {
     } end context_shown_53
     write_output(\"}}\");
     write_output(\"\\n\");
-    show_metres(n__metres_ni);
+    show_metres(n__metres_i_n);
     start context_items for item__metres_i in q__metres_i_queue {
         write_output(\"{item__metres_i}\\n\");
         restart context_items;
@@ -587,14 +587,14 @@ procedure main(void) {
 }
 
 // A distance that may be absent, or 0 when it is.
-procedure show_metres(d__metres_ni range -1_000_000_000 to 1_000_000_000) {
-    start context_show on d__metres_ni {
+procedure show_metres(d__metres_i_n range -1_000_000_000 to 1_000_000_000) {
+    start context_show on d__metres_i_n {
         null {
             write_output(\"0\\n\");
             leave context_show;
         }
         not null {
-            write_output(\"{d__metres_ni}\\n\");
+            write_output(\"{d__metres_i_n}\\n\");
             leave context_show;
         }
     } end context_show
@@ -733,7 +733,7 @@ fn every_implicit_conversion_is_listed() {
         "`i__inches_i` into an item of `q__metres_i_queue`: inches -> metres, × 127/5000 (rounds to nearest, ties to even)",
         "`k__kilometres_i` into `map__count_i_to_metres_i_map[1]`: kilometres -> metres",
         "`k__kilometres_i` into field `length__metres_i`: kilometres -> metres",
-        "`k__kilometres_i` into `n__metres_ni`: kilometres -> metres",
+        "`k__kilometres_i` into `n__metres_i_n`: kilometres -> metres",
     ] {
         assert!(listing.contains(line), "{line}\n{listing}");
     }
@@ -789,7 +789,7 @@ fn conversions_only_where_a_value_is_stored() {
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(a__feet_i));\n",
         "    variable bs__metres_i[2] range ? := fs__feet_i;\n",
         "    start context_each for x__metres_i in fs__feet_i {\n        restart context_each;\n    } end context_each\n",
-        "    variable n__feet_ni range ? := null;\n    variable o__metres_ni range ? := n__feet_ni;\n",
+        "    variable n__feet_i_n range ? := null;\n    variable o__metres_i_n range ? := n__feet_i_n;\n",
     ] {
         assert_eq!(check(line), vec!["L0713"], "{line}");
     }
@@ -804,7 +804,7 @@ fn conversions_only_where_a_value_is_stored() {
     );
     // A value known present converts into a nullable.
     assert!(
-        check("    variable o__metres_ni range ? := a__feet_i.round_toward_positive();\n")
+        check("    variable o__metres_i_n range ? := a__feet_i.round_toward_positive();\n")
             .is_empty()
     );
 }

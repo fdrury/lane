@@ -2251,7 +2251,7 @@ impl Gen {
             }
             58..=65 => {
                 let range = self.pick_range();
-                let name = format!("n{n}__count_ni");
+                let name = format!("n{n}__count_i_n");
                 let init = if self.rng.chance(50) {
                     E::raw("null")
                 } else {
@@ -3402,7 +3402,7 @@ impl Gen {
         let n = self.fresh();
         match t {
             Ty::Int(_) => format!("a{n}__count_i"),
-            Ty::NInt(_) => format!("a{n}__count_ni"),
+            Ty::NInt(_) => format!("a{n}__count_i_n"),
             Ty::Flag => format!("a{n}__flag"),
             Ty::Arr(..) => format!("a{n}__count_i"),
             Ty::Rec(r) => format!("a{n}__{}", self.recs[*r].unit),

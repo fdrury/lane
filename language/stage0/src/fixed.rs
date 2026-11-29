@@ -42,13 +42,13 @@ pub const MAX_DEN: u64 = 1_000_000_000_000_000_000;
 /// by a test over every delta.
 pub const SHOWN_MAX: usize = 64;
 
-/// Does a unit hold fixed-point numbers (`volts_q`, or `volts_nq` if
+/// Does a unit hold fixed-point numbers (`volts_q`, or `volts_q_n` if
 /// nullable, R70)?
 pub fn is_fixed_unit(unit: &str) -> bool {
-    (unit.ends_with("_q") || unit.ends_with("_nq")) && crate::names::number_unit(unit).is_some()
+    crate::names::letter(unit) == Some('q')
 }
 
-/// Does a name hold fixed-point numbers (its unit ends in `_q` or `_nq`)?
+/// Does a name hold fixed-point numbers (its unit ends in `_q` or `_q_n`)?
 pub fn is_fixed_name(norm: &str) -> bool {
     crate::names::unit(norm).is_some_and(is_fixed_unit)
 }

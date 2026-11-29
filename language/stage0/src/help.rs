@@ -271,7 +271,7 @@ COMMANDS
       This text.
 
 RANGES OF WHOLE NUMBERS
-  A whole number (a name ending in `_i`, or `_ni` if it may be missing)
+  A whole number (a name ending in `_i`, or `_i_n` if it may be missing)
   says which values it can hold, after its name and any sizes:
       variable floor__count_i range -10_000 to 10_000 := 0;
       variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };
@@ -348,9 +348,9 @@ TWO RULES THAT SHAPE EVERY BLOCK
       variable input__text[20_000] := read_file("input_day01.txt");
   If a value needs earlier statements, declare it at the top with no
   value and assign it after them:
-      variable high__count_ni range ?;
-      return null if DASH__COUNT_NI is null;
-      high__count_ni := line__text[first + DASH__COUNT_NI + 1 for all].parse_integer();
+      variable high__count_i_n range ?;
+      return null if DASH__COUNT_I_N is null;
+      high__count_i_n := line__text[first + DASH__COUNT_I_N + 1 for all].parse_integer();
   Lane proves, along every path, that it is assigned before anything
   reads it (L0628): every arm assigns it, or the ones that don't leave
   or return. A constant always has its value. A whole array is refilled
@@ -395,12 +395,14 @@ TWO RULES THAT SHAPE EVERY BLOCK
               "line {count__count_i}\n";
 
 VALUES THAT MAY BE MISSING
-  A value that may be absent is "nullable", and its name says so with an
-  `n` (`comma__count_ni`, `best__point_n`). `find`, `parse_integer`, and
+  A value that may be absent is "nullable", and its name says so with a
+  final `_n`, always last, after the letter for a number
+  (`comma__count_i_n`, `best__point_n`). On an array it marks the
+  elements: `signals__count_i_n[729]`. `find`, `parse_integer`, and
   a map lookup give one. There is no default for a missing value: Lane
   makes you decide what absence means, where it happens (L0825).
   When absence means something, act on both cases:
-      start context_found on comma__count_ni {
+      start context_found on comma__count_i_n {
           null {
               ...
               leave context_found;
@@ -412,10 +414,10 @@ VALUES THAT MAY BE MISSING
       } end context_found
   When absence means the input is malformed or the work is done, guard
   it; after the guard the value is known present:
-      leave context_lines if COMMA__COUNT_NI is null;
-      return null if COMMA__COUNT_NI is null;   (in a function)
+      leave context_lines if COMMA__COUNT_I_N is null;
+      return null if COMMA__COUNT_I_N is null;   (in a function)
   A guard that needs statements first is a context that always returns:
-      start context_missing if COMMA__COUNT_NI is null {
+      start context_missing if COMMA__COUNT_I_N is null {
           print_malformed_line(line__count_i);
           return;
       } end context_missing

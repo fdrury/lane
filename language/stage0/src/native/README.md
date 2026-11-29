@@ -156,7 +156,7 @@ Each value's machine type is fixed when compiling:
 | bit-pattern literal | width 0, as in the VM: it takes the width of where it is used |
 | a choice (`__gate`) | the member's position (0, 1, ...), 4 bytes in arrays and records |
 | a record (`__wheel_state`) | its fields in memory (below) |
-| nullable (`_ni`, `_n`) | the value, then a presence byte (below) |
+| nullable (`_i_n`, `_n`) | the value, then a presence byte (below) |
 | a collection (`__point_queue`, R92) | a block of memory: a header, then its items (below) |
 | a view (`line__text[6 for 7]`, R84) | a pointer and a length per dimension, like an array parameter; a block or a column (`grid[first + 2 for 3][first + 4 for 5]`, `grid[all][first + 2]`) has a step per dimension too (`codegen/views.rs`) |
 
@@ -194,7 +194,7 @@ register:
   recipe). Records are laid out when first used, so a recipe record the
   program doesn't use can't stop a build.
 - **Nullable layout:** the value at offset 0, then one presence byte
-  (1 present, 0 null), padded to the value's alignment: `_ni` is 16
+  (1 present, 0 null), padded to the value's alignment: `_i_n` is 16
   bytes, `_n` on a flag 2 bytes. A nullable record holds the record at
   offset 0, so a nullable record known present is used in place.
 - **Canonical bytes:** a null value is all zero bytes, and every record

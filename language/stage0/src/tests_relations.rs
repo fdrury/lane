@@ -34,13 +34,13 @@ constant TEXT_LIMIT__COUNT_I := 400;
 function line_length__count_i(text__text[]) range 0 to TEXT_LIMIT__COUNT_I
 -- ensures line_length__count_i <= text__text.length;
 {
-    constant NEWLINE__COUNT_NI := text__text.find(\"\\n\");
-    start context_end on NEWLINE__COUNT_NI {
+    constant NEWLINE__COUNT_I_N := text__text.find(\"\\n\");
+    start context_end on NEWLINE__COUNT_I_N {
         null {
             return text__text.size();
         }
         not null {
-            return NEWLINE__COUNT_NI;
+            return NEWLINE__COUNT_I_N;
         }
     } end context_end
 }
@@ -245,7 +245,7 @@ fn narrowing_is_refused_where_it_cant_work() {
         format!(
             "procedure main(void) {{
     constant RAW__COUNT_I := 7;
-    variable raw__count_ni range ? := null;
+    variable raw__count_i_n range ? := null;
     variable kept__count_i range 0 to 10;
     variable calc__count_i range ? := 0;
     variable other__metres_i range 0 to 10 := 0;
@@ -265,7 +265,7 @@ fn narrowing_is_refused_where_it_cant_work() {
     assert!(codes(&shape("RAW__COUNT_I", "calc__count_i", all)).contains(&"L0950"));
     assert!(codes(&shape("RAW__COUNT_I", "RAW__COUNT_I", all)).contains(&"L0950"));
     // A nullable value, or a computed one.
-    assert!(codes(&shape("raw__count_ni", "kept__count_i", all)).contains(&"L0952"));
+    assert!(codes(&shape("raw__count_i_n", "kept__count_i", all)).contains(&"L0952"));
     assert!(codes(&shape("RAW__COUNT_I + 1", "kept__count_i", all)).contains(&"L0952"));
     // Another unit.
     let units = shape("RAW__COUNT_I", "other__metres_i", all);

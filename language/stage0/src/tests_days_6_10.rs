@@ -60,14 +60,14 @@ constant PEARS__COUNT_I := 3;
 // The length of the line at the start of `text`, without its line break
 // or a carriage return before it.
 function line_length__count_i(text__text[]) range 0 to CAPACITY__COUNT_I {
-    constant NEWLINE__COUNT_NI := text__text.find("\n");
+    constant NEWLINE__COUNT_I_N := text__text.find("\n");
     variable length__count_i range 0 to CAPACITY__COUNT_I := text__text.size();
-    start context_end on NEWLINE__COUNT_NI {
+    start context_end on NEWLINE__COUNT_I_N {
         null {
             leave context_end;
         }
         not null {
-            length__count_i := NEWLINE__COUNT_NI;
+            length__count_i := NEWLINE__COUNT_I_N;
             leave context_end;
         }
     } end context_end
@@ -78,13 +78,13 @@ function line_length__count_i(text__text[]) range 0 to CAPACITY__COUNT_I {
 
 // The sum of two numbers that may be absent, or -1: the context returns
 // on every path, so after it both are known present.
-function sum_or_none__count_i(a__count_ni range 0 to 100, b__count_ni range 0 to 100) range -1 to 200 {
+function sum_or_none__count_i(a__count_i_n range 0 to 100, b__count_i_n range 0 to 100) range -1 to 200 {
     variable missing__count_i range 0 to 2 := 0;
-    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         missing__count_i := 1;
         return -missing__count_i;
     } end context_missing
-    return a__count_ni + b__count_ni;
+    return a__count_i_n + b__count_i_n;
 }
 
 procedure main(void) {
@@ -231,11 +231,11 @@ function top__letter_count_set(tallies__letter_count_set order (count__count_i d
 procedure ends(tallies__letter_count_set order (count__count_i descending, letter__character ascending)) {
     constant FIRST__LETTER_COUNT_N := tallies__letter_count_set.first();
     constant LAST__LETTER_COUNT_N := tallies__letter_count_set.last();
-    constant AT__COUNT_NI := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
-    return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_NI is null);
+    constant AT__COUNT_I_N := tallies__letter_count_set.index_of(counted__letter_count(OCCASIONAL__COUNT_I, "c"));
+    return if (FIRST__LETTER_COUNT_N is null) or (LAST__LETTER_COUNT_N is null) or (AT__COUNT_I_N is null);
     write_output("{FIRST__LETTER_COUNT_N.letter__character}\n");
     write_output("{LAST__LETTER_COUNT_N.letter__character}\n");
-    write_output("{AT__COUNT_NI}\n");
+    write_output("{AT__COUNT_I_N}\n");
     return;
 }
 
@@ -484,15 +484,15 @@ fn escapes_in_text_and_characters() {
 fn a_context_that_always_returns_is_a_guard() {
     let function = |body: &str| {
         codes(&format!(
-            "function f__count_i(a__count_ni range 0 to 9, b__count_ni range 0 to 9) range 0 to 18 {{
+            "function f__count_i(a__count_i_n range 0 to 9, b__count_i_n range 0 to 9) range 0 to 18 {{
     variable seen__count_i range 0 to 1 := 0;
-{body}    return a__count_ni + b__count_ni;
+{body}    return a__count_i_n + b__count_i_n;
 }}
 "
         ))
     };
     // Every path returns: the lines after it know both are present.
-    let guard = "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+    let guard = "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         seen__count_i := 1;
         return 0;
     } end context_missing
@@ -501,22 +501,22 @@ fn a_context_that_always_returns_is_a_guard() {
     // Paths that return, restart the context (which tests the condition
     // again), or leave an enclosing context.
     let nested = "    start context_outer {
-        start context_missing if a__count_ni is null {
+        start context_missing if a__count_i_n is null {
             start context_which if seen__count_i == 0 {
                 seen__count_i := 1;
                 restart context_missing;
             } end context_which
             return 0;
         } end context_missing
-        start context_other if b__count_ni is null {
+        start context_other if b__count_i_n is null {
             leave context_outer;
         } end context_other
-        return a__count_ni + b__count_ni;
+        return a__count_i_n + b__count_i_n;
     } end context_outer
     return 0;
 ";
     let nested_codes = codes(&format!(
-        "function f__count_i(a__count_ni range 0 to 9, b__count_ni range 0 to 9) range 0 to 18 {{
+        "function f__count_i(a__count_i_n range 0 to 9, b__count_i_n range 0 to 9) range 0 to 18 {{
     variable seen__count_i range 0 to 1 := 0;
 {nested}}}
 "
@@ -527,21 +527,21 @@ fn a_context_that_always_returns_is_a_guard() {
     // Not a guard: a path leaves the context itself, there is an `else`,
     // or a second arm.
     for body in [
-        "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         leave context_missing if seen__count_i == 0;
         return 0;
     } end context_missing
 ",
-        "    start context_missing if (a__count_ni is null) or (b__count_ni is null) {
+        "    start context_missing if (a__count_i_n is null) or (b__count_i_n is null) {
         return 0;
     } else {
         // present here, but not after the context
         leave context_missing;
     } end context_missing
 ",
-        "    start context_missing if a__count_ni is null {
+        "    start context_missing if a__count_i_n is null {
         return 0;
-    } else if b__count_ni is null {
+    } else if b__count_i_n is null {
         return 1;
     } end context_missing
 ",
@@ -550,10 +550,10 @@ fn a_context_that_always_returns_is_a_guard() {
     }
     // The proof ends at the first assignment, as for other guards.
     let assigned = function(
-        "    start context_missing if a__count_ni is null {
+        "    start context_missing if a__count_i_n is null {
         return 0;
     } end context_missing
-    a__count_ni := null;
+    a__count_i_n := null;
 ",
     );
     assert!(assigned.contains(&"L0815"), "{assigned:?}");

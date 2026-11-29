@@ -1799,7 +1799,7 @@ impl UnitChecker {
         };
         let null = names::nullable_base(unit).is_some();
         // A float's width is its unit's (LN-620).
-        let float = unit.ends_with("_f") || unit.ends_with("_nf");
+        let float = names::letter(unit) == Some('f');
         if word == "count" {
             return U::Dim {
                 dim: Dim::new(),

@@ -34,10 +34,11 @@ syn keyword laneOther       out all first last
 syn keyword laneCollection  queue set map
 
 " --- Names -----------------------------------------------------------------
-" A name is description__unit_rep: description words, the `__` separator,
-" the unit or type, then `_` + optional nullable `n` + representation letter
-" (i, q, r, f), or a bare `_n`. When several items start at the same place,
-" the one defined last wins, so the general items come first.
+" A name is description__unit_rep_n: description words, the `__` separator,
+" the unit or type, then `_` + a representation letter (i, q, r, f) for a
+" number, then `_n`, always last, if it is nullable (LN-005). When several
+" items start at the same place, the one defined last wins, so the general
+" items come first.
 syn match laneConstant "\<\u[A-Z0-9_]*\>"
 syn match laneType     "\<\u\l[A-Za-z0-9]*\%(_\u[A-Za-z0-9]*\)*\>"
 syn match laneFunction "\<\a\w*\ze\s*("
@@ -48,10 +49,11 @@ syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\u" nextgroup=laneUnitS
 syn match laneRecordDescription   "\<\u\l[a-z0-9]*\%(_\u[a-z0-9]*\)*\ze__\u\l" nextgroup=laneUnitSep
 
 syn match laneUnitSep  "__" contained nextgroup=laneUnit
-syn match laneUnit     "\a\w\{-}\ze\%(_[nN]\=[iqrfIQRF]\|_[nN]\)\=\>" contained nextgroup=laneRepSep
-syn match laneRepSep   "_\ze\%([nN]\=[iqrfIQRF]\|[nN]\)\>" contained nextgroup=laneNullable,laneRep
-syn match laneNullable "[nN]\ze[iqrfIQRF]\=\>" contained nextgroup=laneRep
-syn match laneRep      "[iqrfIQRF]\>" contained
+syn match laneUnit     "\a\w\{-}\ze\%(_[iqrfIQRF]\)\=\%(_[nN]\)\=\>" contained nextgroup=laneRepSep,laneNullSep
+syn match laneRepSep   "_\ze[iqrfIQRF]\%(_[nN]\)\=\>" contained nextgroup=laneRep
+syn match laneRep      "[iqrfIQRF]\ze\%(_[nN]\)\=\>" contained nextgroup=laneNullSep
+syn match laneNullSep  "_\ze[nN]\>" contained nextgroup=laneNullable
+syn match laneNullable "[nN]\>" contained
 
 " Context names: start context_walk ... end context_walk
 syn match laneContextPrefix "\<context_\ze\w" nextgroup=laneContextName
@@ -117,6 +119,7 @@ hi def link laneFunctionDescription Function
 hi def link laneUnitSep            Comment
 hi def link laneUnit                Type
 hi def link laneRepSep              Comment
+hi def link laneNullSep             Comment
 hi def link laneRep                 StorageClass
 hi def link laneNullable            WarningMsg
 hi def link laneContextPrefix       Statement

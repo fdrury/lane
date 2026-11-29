@@ -3,7 +3,7 @@
 //! (`ExprKind::RangeCheck`), wrapped by `apply` around a stored value the
 //! checker can't prove in range.
 //!
-//! **Where ranges are written.** A whole number (`_i`, or nullable `_ni`)
+//! **Where ranges are written.** A whole number (`_i`, or nullable `_i_n`)
 //! declares its range after its name and any sizes: `range LOW to HIGH`,
 //! with bounds that are constant expressions, or `range ?`. Parameters,
 //! function results, record fields (and outcome payloads), and module-level
@@ -348,11 +348,10 @@ pub fn never_negative(e: &Expr, nonneg: &HashSet<String>) -> Option<&'static str
     }
 }
 
-/// A unit that is a whole number: `count_i`, `metres_ni`.
+/// A unit that is a whole number: `count_i`, `metres_i_n`.
 fn whole_unit(unit: &str) -> bool {
     // A fixed-point value's range is of its stored whole numbers (LN-108).
-    matches!(unit.rsplit_once('_'), Some((base, "i" | "ni" | "q" | "nq")) if !base.is_empty())
-        && names::number_unit(unit).is_some()
+    matches!(names::letter(unit), Some('i' | 'q'))
 }
 
 /// Does a value with this name hold whole numbers: a whole number, an
@@ -363,8 +362,7 @@ pub fn holds_whole(norm: &str) -> bool {
     };
     // A collection whose parts aren't allowed (L0821: an inexact or
     // nullable key or item) is reported there, not here.
-    let exact =
-        |u: &str| names::number_unit(u).is_none() || u.ends_with("_i") && !u.ends_with("_ni");
+    let exact = |u: &str| names::number_unit(u).is_none() || u.ends_with("_i");
     match names::collection(unit) {
         Some((CollKind::Map, inner)) => match names::map_parts(inner) {
             Some((k, v)) => exact(k) && (whole_unit(k) || whole_unit(v)),
@@ -5799,7 +5797,7 @@ impl Validator<'_> {
             "L0721",
             spec.span(),
             format!("`{}` isn't a whole number, so it takes no range", name.text),
-            "only whole numbers (`_i`, `_ni`) declare a range; a bit pattern has its width, a float (`_f`) has none yet (LN-623), and flags, characters, text, choices, and records have none".into(),
+            "only whole numbers (`_i`, `_i_n`) declare a range; a bit pattern has its width, a float (`_f`) has none yet (LN-623), and flags, characters, text, choices, and records have none".into(),
             file,
         );
     }

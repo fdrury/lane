@@ -151,15 +151,15 @@ fn array_operations_lower_to_well_formed_stack_code() {
 fn reductions_of_an_empty_view() {
     let body = "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
     variable none__count_i range 0 to 4 := 0;
-    variable low__count_ni range ? := a__count_i[first for none__count_i].minimum();
+    variable low__count_i_n range ? := a__count_i[first for none__count_i].minimum();
     variable top__count_i range ? := a__count_i.maximum();
-    start context_low on low__count_ni {
+    start context_low on low__count_i_n {
         null {
             write_output(\"none\\n\");
             leave context_low;
         }
         not null {
-            show(low__count_ni);
+            show(low__count_i_n);
             leave context_low;
         }
     } end context_low
@@ -334,11 +334,11 @@ fn overlap_is_refused() {
 fn kinds_of_elements() {
     let with = |line: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all 1 }};\n    variable f__flag[N__COUNT_I] := {{ all false }};\n    variable n__count_ni[N__COUNT_I] range -100 to 100 := {{ all null }};\n    variable one__count_i range ? := 1;\n{line}"
+            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all 1 }};\n    variable f__flag[N__COUNT_I] := {{ all false }};\n    variable n__count_i_n[N__COUNT_I] range -100 to 100 := {{ all null }};\n    variable one__count_i range ? := 1;\n{line}"
         ))
     };
     for (line, want) in [
-        ("    a__count_i := n__count_ni + 1;\n", "L0921"),
+        ("    a__count_i := n__count_i_n + 1;\n", "L0921"),
         ("    show(f__flag.sum());\n", "L0925"),
         ("    show(one__count_i.sum());\n", "L0925"),
         ("    show(a__count_i.count_of());\n", "L0618"),

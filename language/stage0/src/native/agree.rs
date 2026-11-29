@@ -408,26 +408,26 @@ last park
         }];
         let src = r#"procedure main(void) {
     constant LINE__TEXT := "ab 12";
-    constant AT__COUNT_NI := LINE__TEXT.find(" ");
+    constant AT__COUNT_I_N := LINE__TEXT.find(" ");
     constant LETTER__CHARACTER_N := "x";
     variable page__page := Page {
         length__count_i := 0,
     };
     variable spare__count_i[3] range 0 to 99 := { all 0 };
     variable word__text[4] := "";
-    start context_at on AT__COUNT_NI {
+    start context_at on AT__COUNT_I_N {
         null {
             leave context_at;
         }
         not null {
             variable list__count_i[2] range 0 to 99 := {
-                AT__COUNT_NI,
-                AT__COUNT_NI,
+                AT__COUNT_I_N,
+                AT__COUNT_I_N,
             };
-            variable fill__count_i[2] range 0 to 99 := { all AT__COUNT_NI };
-            page__page.length__count_i := AT__COUNT_NI;
-            spare__count_i[first + 1] := AT__COUNT_NI;
-            spare__count_i := { all AT__COUNT_NI };
+            variable fill__count_i[2] range 0 to 99 := { all AT__COUNT_I_N };
+            page__page.length__count_i := AT__COUNT_I_N;
+            spare__count_i[first + 1] := AT__COUNT_I_N;
+            spare__count_i := { all AT__COUNT_I_N };
             write_output(list__count_i.sum());
             write_output(fill__count_i.sum());
             write_output(page__page.length__count_i);

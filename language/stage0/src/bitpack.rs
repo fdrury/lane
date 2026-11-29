@@ -850,7 +850,10 @@ impl Context<'_> {
             return self.choice_kind(e, r, line, width, choice_norm, nullable, diags);
         }
         let Some(base) = whole else {
-            if unit.ends_with("_ni") && width <= MAX_WHOLE_BITS {
+            if names::letter(unit) == Some('i')
+                && names::nullable_base(unit).is_some()
+                && width <= MAX_WHOLE_BITS
+            {
                 return fail(
                     diags,
                     format!(
@@ -860,7 +863,7 @@ impl Context<'_> {
                     reserved_code_help(&name.text, &e.of.norm, width),
                 );
             }
-            let what = if unit.ends_with("_n") || unit.ends_with("_ni") {
+            let what = if unit.ends_with("_n") {
                 "a nullable field can't be placed in bits: a number or flag field has no `null` code (LN-647); place a plain one, and give the program's own nullable its value where the frame is read"
             } else if names::number_unit(unit).is_some() {
                 "only a whole number (`_i`) can be placed in bits yet; fixed-point and other numbers wait for their raw form (LN-647)"
@@ -1564,7 +1567,7 @@ fn binary_code(v: i128, width: u32) -> String {
 /// its bits hold, and the program compares it with the reserved code
 /// (written in binary, LN-985) and gives its own nullable its value.
 fn reserved_code_help(field: &str, record: &str, width: u32) -> String {
-    let plain = format!("{}i", &field[..field.len() - 2]);
+    let plain = field.strip_suffix("_n").unwrap_or(field).to_string();
     let ones = crate::lexer::grouped(&"1".repeat(width as usize), 4);
     let description = plain
         .split("__")

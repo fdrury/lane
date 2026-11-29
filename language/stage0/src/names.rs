@@ -116,14 +116,33 @@ pub fn unit(norm: &str) -> Option<&str> {
 }
 
 /// The measurement unit of a number's unit (R3, R96): `metres` in
-/// `metres_i`, `metres_q`, or nullable `metres_ni`. `None` for a unit that
+/// `metres_i`, `metres_q`, or nullable `metres_i_n`. `None` for a unit that
 /// isn't a number's (flags, text, bit patterns, records, collections).
 pub fn number_unit(unit: &str) -> Option<&str> {
-    let (base, letter) = unit.rsplit_once('_')?;
+    split_letter(unit).map(|(base, _)| base)
+}
+
+/// A unit's representation letter (`i` in `metres_i` and in nullable
+/// `metres_i_n`), if it ends like a number's.
+pub fn letter(unit: &str) -> Option<char> {
+    split_letter(unit).map(|(_, letter)| letter)
+}
+
+/// A number's unit split into its measurement unit and its letter:
+/// `metres_i_n` is `metres` and `i`. The old nullable spelling
+/// (`metres_ni`) splits the same way, so that only L0409 reports it.
+fn split_letter(unit: &str) -> Option<(&str, char)> {
+    let plain = strip_nullable(unit);
+    let (base, ending) = plain.rsplit_once('_')?;
     if base.is_empty() || NON_NUMERIC_UNITS.contains(&base) {
         return None;
     }
-    matches!(letter, "i" | "q" | "r" | "f" | "ni" | "nq" | "nr" | "nf").then_some(base)
+    let letter = match ending {
+        "i" | "q" | "r" | "f" => ending,
+        "ni" | "nq" | "nr" | "nf" if plain.len() == unit.len() => &ending[1..],
+        _ => return None,
+    };
+    letter.chars().next().map(|c| (base, c))
 }
 
 /// The three kinds of collection (R92).
@@ -175,61 +194,127 @@ pub fn map_parts(inner: &str) -> Option<(&str, &str)> {
     (!key.is_empty() && !value.is_empty()).then_some((key, value))
 }
 
-/// A nullable unit (R82): `n` before a number's representation letter
-/// (`position_ni`), or a final `_n` on anything else (`flag_n`, `point_n`).
-/// Returns the unit without the nullable mark (`position_i`, `flag`).
+/// A nullable unit (R82, LN-005): one marker, a final `_n`, after
+/// everything else, the representation letter included (`position_i_n`,
+/// `flag_n`, `point_n`). Returns the unit without the marker
+/// (`position_i`, `flag`). The old spelling with `n` before the letter
+/// (`position_ni`) is read the same way, so that its one error (L0409,
+/// from `representation_problem`) isn't followed by others.
 pub fn nullable_base(unit: &str) -> Option<String> {
-    if let Some(base) = unit.strip_suffix("_n") {
+    if let Some(base) = unit.strip_suffix("_n").filter(|base| !base.is_empty()) {
         return Some(base.to_string());
     }
-    for letter in ["i", "q", "r", "f"] {
-        if let Some(base) = unit.strip_suffix(&format!("_n{letter}")) {
-            return Some(format!("{base}_{letter}"));
-        }
+    old_nullable_base(unit)
+}
+
+/// `position_i` for the old spelling `position_ni` (LN-005).
+fn old_nullable_base(unit: &str) -> Option<String> {
+    let (base, ending) = unit.rsplit_once('_')?;
+    let letter = ending.strip_prefix('n')?;
+    (!base.is_empty() && matches!(letter, "i" | "q" | "r" | "f"))
+        .then(|| format!("{base}_{letter}"))
+}
+
+/// The unit without its final `_n`, if it has one (`position_i` for
+/// `position_i_n`, and `count_i` for `count_i`).
+pub fn strip_nullable(unit: &str) -> &str {
+    unit.strip_suffix("_n")
+        .filter(|b| !b.is_empty())
+        .unwrap_or(unit)
+}
+
+/// The old nullable spelling, `n` before the letter (`_ni`, `_nq`, `_nr`,
+/// `_nf`), which LN-005 replaced with a final `_n`: the name with the new
+/// ending (`best__position_i_n` for `best__position_ni`), in the case it
+/// was written in.
+pub fn old_nullable_fix(text: &str) -> Option<String> {
+    let (_, unit) = text.split_once("__")?;
+    let lower = unit.to_ascii_lowercase();
+    let letter = ["i", "q", "r", "f"]
+        .into_iter()
+        .find(|l| lower.ends_with(&format!("_n{l}")))?;
+    let base = lower.strip_suffix(&format!("_n{letter}"))?;
+    if base.is_empty() {
+        return None;
     }
-    None
+    let head = &text[..text.len() - 3];
+    let upper = text.ends_with(|c: char| c.is_ascii_uppercase());
+    let ending = if upper {
+        format!("_{}_N", letter.to_ascii_uppercase())
+    } else {
+        format!("_{letter}_n")
+    };
+    Some(format!("{head}{ending}"))
 }
 
 /// R70: a numeric name ends with a representation letter after its unit:
 /// `_i` whole number, `_q` fixed point, `_r` bounded fraction, `_f` float,
-/// with `n` before the letter if it is nullable (`_ni`, R82). Values that
-/// aren't numbers (flags, text, records, choices: `is_type` says which
-/// units are recipe types) take no letter, only an optional `_n`.
+/// then `_n` if it is nullable (`_i_n`, R82). Values that aren't numbers
+/// (flags, text, records, choices: `is_type` says which units are recipe
+/// types) take no letter, only an optional `_n`.
 /// Returns an error message, or `None` if the name is fine.
 pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Option<String> {
-    let (_, unit) = norm.split_once("__")?;
+    let (_, full) = norm.split_once("__")?;
+    if is_type(full) {
+        return None;
+    }
+    if let Some(fixed) = old_nullable_fix(norm) {
+        let (_, new_unit) = fixed.split_once("__")?;
+        let base = &full[..full.len() - 3];
+        if is_type(base) || NON_NUMERIC_UNITS.contains(&base) {
+            return Some(format!(
+                "`__{base}` values aren't numbers, so they take no representation letter: a nullable one ends in `_n`, `__{base}_n`"
+            ));
+        }
+        return Some(format!(
+            "the nullable marker goes last, after the representation letter: `__{new_unit}`, not `__{full}` (LN-005)"
+        ));
+    }
+    let nullable = full.ends_with("_n");
+    let unit = strip_nullable(full);
+    if nullable && nullable_base(unit).is_some() {
+        return Some(format!(
+            "a name has one nullable marker, at the end: `__{unit}`, not `__{full}`"
+        ));
+    }
+    if nullable && collection(unit).is_some() {
+        return Some(format!(
+            "a collection is never null, and holds no nullable items, so `__{full}` takes no `_n` (`first()` and `last()` give null when it is empty)"
+        ));
+    }
+    let (base, letter) = match unit.rsplit_once('_') {
+        Some((b, l)) if l.len() == 1 => (b, Some(l)),
+        _ => (unit, None),
+    };
     if is_type(unit) {
         return None;
     }
-    let (base, letter) = match unit.rsplit_once('_') {
-        Some((b, l)) if l.len() == 1 || (l.len() == 2 && l.starts_with('n')) => (b, Some(l)),
-        _ => (unit, None),
+    let nullable_hint = if nullable {
+        ""
+    } else {
+        "; a nullable one ends in `_n`"
     };
     if is_type(base) {
-        return match letter {
-            Some("n") | None => None,
-            Some(l) => Some(format!(
-                "`__{base}` is a type from a recipe (a record, choice, or named text type), not a number, so it takes no representation letter (found `_{l}`; a nullable one ends in `_n`)"
-            )),
-        };
+        return letter.map(|l| format!(
+            "`__{base}` is a type from a recipe (a record, choice, or named text type), not a number, so it takes no representation letter (found `_{l}`{nullable_hint})"
+        ));
     }
     let non_numeric = NON_NUMERIC_UNITS.contains(&base) || NON_NUMERIC_UNITS.contains(&unit);
     match (non_numeric, letter) {
-        (true, Some("n")) if NON_NUMERIC_UNITS.contains(&base) => None,
         (true, Some(l)) if NON_NUMERIC_UNITS.contains(&base) => Some(format!(
-            "`__{base}` values aren't numbers, so they take no representation letter (found `_{l}`; a nullable one ends in `_n`)"
+            "`__{base}` values aren't numbers, so they take no representation letter (found `_{l}`{nullable_hint})"
         )),
         (true, _) => None,
-        (false, Some("i" | "q" | "r" | "f" | "ni" | "nq" | "nr" | "nf")) => None,
-        (false, Some("n")) => Some(format!(
-            "a nullable number puts `n` before its representation letter: `__{base}_ni` (or `_nq`, `_nr`, `_nf`)"
-        )),
+        (false, Some("i" | "q" | "r" | "f")) => None,
         (false, Some(l)) => Some(format!(
-            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f` (`_ni` and so on if nullable)"
+            "`_{l}` is not a representation letter; use `_i`, `_q`, `_r`, or `_f` (then `_n` if nullable, `_i_n`)"
         )),
-        (false, None) => Some(format!(
-            "a number's name ends with its representation: `__{unit}_i` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float); records and choices come from a `.recipe` file"
-        )),
+        (false, None) => {
+            let marker = if nullable { "_n" } else { "" };
+            Some(format!(
+                "a number's name ends with its representation, then `_n` if nullable: `__{unit}_i{marker}` (whole), `_q` (fixed point), `_r` (fraction), or `_f` (float); records and choices come from a `.recipe` file"
+            ))
+        }
     }
 }
 
@@ -241,8 +326,11 @@ mod tests {
     fn nullable_and_type_units() {
         let types = |u: &str| u == "wheel_state" || u == "gate";
         let ok = |n: &str| representation_problem(n, &types).is_none();
-        assert!(ok("best__position_ni"));
-        assert!(ok("reading__knots_nq"));
+        assert!(ok("best__position_i_n"));
+        assert!(ok("reading__knots_q_n"));
+        assert!(!ok("best__position_ni"));
+        assert!(!ok("reading__knots_nq"));
+        assert!(!ok("best__count_i_n_n"));
         assert!(ok("found__flag_n"));
         assert!(ok("name__text_n"));
         assert!(ok("front__wheel_state"));
@@ -251,7 +339,22 @@ mod tests {
         assert!(!ok("best__position_n"));
         assert!(!ok("front__wheel_state_i"));
         assert!(!ok("found__flag_ni"));
+        assert!(!ok("found__flag_i_n"));
+        assert_eq!(nullable_base("position_i_n").as_deref(), Some("position_i"));
+        // The old spelling is read as nullable, and refused by L0409.
         assert_eq!(nullable_base("position_ni").as_deref(), Some("position_i"));
+        assert!(!ok("seen__count_i_set_n"));
+        assert_eq!(
+            old_nullable_fix("best__position_ni").as_deref(),
+            Some("best__position_i_n")
+        );
+        assert_eq!(
+            old_nullable_fix("DASH__COUNT_NI").as_deref(),
+            Some("DASH__COUNT_I_N")
+        );
+        assert_eq!(old_nullable_fix("low__nibble"), None);
+        assert_eq!(letter("metres_i_n"), Some('i'));
+        assert_eq!(letter("flag_n"), None);
         assert_eq!(nullable_base("flag_n").as_deref(), Some("flag"));
         assert_eq!(nullable_base("count_i"), None);
         assert!(is_capitalized_words("Front__Wheel_State"));

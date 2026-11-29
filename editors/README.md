@@ -16,8 +16,8 @@ Lane names have a fixed structure, and the VS Code and Vim files colour
 each part on its own:
 
 ```
-best__position_ni          best | __ | position | _ | n        | i
-                           description, separator, unit, `_`, nullable, representation letter
+best__position_i_n         best | __ | position | _ | i                     | _ | n
+                           description, separator, unit, `_`, representation letter, `_`, nullable
 INPUT_CAPACITY__COUNT_I    INPUT_CAPACITY | __ | COUNT | _ | I
 context_walk               context_ | walk
 ```
@@ -27,9 +27,9 @@ context_walk               context_ | walk
 | Description | `floor` in `floor__count_i` | `variable.other.lane` | `laneDescription` (normal colour) |
 | `__` separator | `__` | `comment.separator.unit.lane` (dim) | `laneUnitSep` (Comment) |
 | Unit or type | `count`, `metres_per_second`, `flag`, `bits32` | `entity.name.type.unit.lane` | `laneUnit` (Type) |
-| `_` before the letter | `_` in `_i` | `comment.separator.representation.lane` (dim) | `laneRepSep` (Comment) |
-| Nullable marker | `n` in `best__position_ni`, `found__flag_n` | `invalid.deprecated.nullable.lane` (stands out) | `laneNullable` (WarningMsg) |
-| Representation letter | `i`, `q`, `r`, `f` at the end | `storage.type.representation.lane` | `laneRep` (StorageClass) |
+| `_` before the letter or the nullable marker | `_` in `_i` and `_n` | `comment.separator.representation.lane` (dim) | `laneRepSep` (Comment) |
+| Nullable marker, always last | `n` in `best__position_i_n`, `found__flag_n` | `invalid.deprecated.nullable.lane` (stands out) | `laneNullable` (WarningMsg) |
+| Representation letter | `i`, `q`, `r`, `f` after the unit | `storage.type.representation.lane` | `laneRep` (StorageClass) |
 | Constant or choice member | `INPUT_CAPACITY` in `INPUT_CAPACITY__COUNT_I`, `AND` in `AND__GATE` | `variable.other.constant.lane` | `laneConstantDescription`, `laneConstant` |
 | Type name | `Wheel_State` | `entity.name.type.lane` | `laneType` |
 | Record variable | `Front` in `Front__Wheel_State` | `variable.other.record.lane` | `laneRecordDescription` |

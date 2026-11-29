@@ -93,15 +93,15 @@ procedure greet(void) {
 }
 
 function point_of__parsed_point(line__text[]) {
-    constant COMMA__COUNT_NI := line__text.find(\",\");
+    constant COMMA__COUNT_I_N := line__text.find(\",\");
     return EMPTY__PARSED_POINT if line__text.size() == 0;
-    return BAD__PARSED_POINT(0) if COMMA__COUNT_NI is null;
+    return BAD__PARSED_POINT(0) if COMMA__COUNT_I_N is null;
     return BAD__PARSED_POINT(0) if character_code(line__text[first]) < ZERO_CODE__COUNT_I;
-    return BAD__PARSED_POINT(COMMA__COUNT_NI + 1)
-            if character_code(line__text[first + COMMA__COUNT_NI + 1]) < ZERO_CODE__COUNT_I;
+    return BAD__PARSED_POINT(COMMA__COUNT_I_N + 1)
+            if character_code(line__text[first + COMMA__COUNT_I_N + 1]) < ZERO_CODE__COUNT_I;
     return POINT__PARSED_POINT(Point {
         x__count_i := digit_value__count_i(line__text[first]),
-        y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_NI + 1]),
+        y__count_i := digit_value__count_i(line__text[first + COMMA__COUNT_I_N + 1]),
     });
 }
 ",
@@ -494,9 +494,9 @@ procedure main(void) {
 fn set_orders_cross_a_module_boundary() {
     let spec = "procedure show_largest(values__count_i_set range 0 to 9 order (descending));\n";
     let body = "procedure show_largest(values__count_i_set range 0 to 9 order (descending)) {
-    constant LARGEST__COUNT_NI := values__count_i_set.first();
-    return if LARGEST__COUNT_NI is null;
-    write_output(\"{LARGEST__COUNT_NI}\\n\");
+    constant LARGEST__COUNT_I_N := values__count_i_set.first();
+    return if LARGEST__COUNT_I_N is null;
+    write_output(\"{LARGEST__COUNT_I_N}\\n\");
     return;
 }
 ";

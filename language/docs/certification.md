@@ -272,7 +272,7 @@ A = `count__count_i == 0`, B = `done__flag`. Tests (T, –) leaves;
 
 **A guarded return, a for-each, and the exit points:**
 ```
-function first_big__count_ni(values__count_i[], limit__count_i) {
+function first_big__count_i_n(values__count_i[], limit__count_i) {
     start context_scan for value__count_i in values__count_i {
         return context_scan.restarts() if value__count_i > limit__count_i;
         restart context_scan;
@@ -320,8 +320,8 @@ and a failed reading.
 
 **A nullable value:**
 ```
-return if best__count_ni is null;
-write_output(best__count_ni + 1);
+return if best__count_i_n is null;
+write_output(best__count_i_n + 1);
 ```
 One decision, one condition: a test with null and one with a value.
 

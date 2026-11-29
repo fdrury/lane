@@ -907,12 +907,12 @@ record Cell {
     seen__flag;
     mask__bits16;
     at__point;
-    best__count_ni range -1_000_000_000 to 1_000_000_000;
+    best__count_i_n range -1_000_000_000 to 1_000_000_000;
     near__point_n;
     label__text[6];
     grid__count_i[x: 2, y: 3] range -1_000_000_000 to 1_000_000_000;
     path__point[2];
-    marks__count_ni[3] range -1_000_000_000 to 1_000_000_000;
+    marks__count_i_n[3] range -1_000_000_000 to 1_000_000_000;
 }
 
 choice Gate {
@@ -999,14 +999,14 @@ procedure show_point(p__point_n, if_null__point) {
     return;
 }
 
-procedure show_count(n__count_ni range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
-    start context_show on n__count_ni {
+procedure show_count(n__count_i_n range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
+    start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
             leave context_show;
         }
         not null {
-            write_output("{n__count_ni}\n");
+            write_output("{n__count_i_n}\n");
             leave context_show;
         }
     } end context_show
@@ -1106,18 +1106,18 @@ function cell_at__cell(where__point) {
         seen__flag := false,
         mask__bits16 := CELL_MASK__BITS16,
         at__point := where__point.same_place__point(),
-        best__count_ni := null,
+        best__count_i_n := null,
         near__point_n := null,
         label__text := "cell",
         grid__count_i := { all 1 },
         path__point := { all where__point },
-        marks__count_ni := { all null },
+        marks__count_i_n := { all null },
     };
 }
 
 procedure main(void) {
     variable zero__count_i range ? := 0;
-    variable q__count_ni range ? := SHOWN__COUNT_I;
+    variable q__count_i_n range ? := SHOWN__COUNT_I;
     variable gates__gate_n[3] := { all null };
     variable flags__flag_n[2] := { all true };
     drift(home__point);
@@ -1181,10 +1181,10 @@ procedure main(void) {
             }
         } end context_shown_108
         write_output("\n");
-        c__cell.best__count_ni := BEST__COUNT_I;
+        c__cell.best__count_i_n := BEST__COUNT_I;
         c__cell.near__point_n := c__cell.at__point;
         c__cell.grid__count_i[x: first + 1, y: first + GRID_COLUMN__COUNT_I] := GRID_MARK__COUNT_I;
-        c__cell.marks__count_ni[first + 1] := MARK__COUNT_I;
+        c__cell.marks__count_i_n[first + 1] := MARK__COUNT_I;
         c__cell.path__point[first + 1].y__count_i := PATH_Y__COUNT_I;
         c__cell.label__text := "ab";
         c__cell.mask__bits16 := c__cell.mask__bits16 <<% MASK_SHIFT__COUNT_I;
@@ -1250,7 +1250,7 @@ procedure main(void) {
         write_output("{p__point.y__count_i}");
         write_output(" }}");
         write_output("\n");
-        show_count(q__count_ni, zero__count_i);
+        show_count(q__count_i_n, zero__count_i);
         show_point(last__point_n, ORIGIN__POINT);
         visit(p__point);
         visit(c__cell.path__point[first + 1]);
@@ -1275,11 +1275,11 @@ procedure main(void) {
                 leave context_shown_126;
             } end context_shown_126
             start context_each for each__cell in cells__cell {
-                cells__cell[first + 1].best__count_ni := null;
-                show_count(each__cell.best__count_ni, -1);
+                cells__cell[first + 1].best__count_i_n := null;
+                show_count(each__cell.best__count_i_n, -1);
                 restart context_each;
             } end context_each
-            show_count(cells__cell[first + 1].best__count_ni, -1);
+            show_count(cells__cell[first + 1].best__count_i_n, -1);
             gates__gate_n[first + 1] := OR__GATE;
             show_gate(gates__gate_n[first + 1], AND__GATE);
             show_gate(gates__gate_n[first + UNSET_GATE__COUNT_I], NOT__GATE);
@@ -1325,14 +1325,14 @@ procedure show_cell(cell__cell) {
     write_hex_digits(to_bits64(to_count(cell__cell.mask__bits16)), DIGITS16__COUNT_I);
     write_output(", at__point := ");
     show_place(cell__cell.at__point);
-    write_output(", best__count_ni := ");
-    start context_best on cell__cell.best__count_ni {
+    write_output(", best__count_i_n := ");
+    start context_best on cell__cell.best__count_i_n {
         null {
             write_output("null");
             leave context_best;
         }
         not null {
-            write_output("{cell__cell.best__count_ni}");
+            write_output("{cell__cell.best__count_i_n}");
             leave context_best;
         }
     } end context_best
@@ -1374,19 +1374,19 @@ procedure show_cell(cell__cell) {
         show_place(step__point);
         restart context_path;
     } end context_path
-    write_output("}}, marks__count_ni := {{");
-    start context_marks for mark__count_ni in cell__cell.marks__count_ni {
+    write_output("}}, marks__count_i_n := {{");
+    start context_marks for mark__count_i_n in cell__cell.marks__count_i_n {
         start context_marks_comma if context_marks.restarts() > 0 {
             write_output(", ");
             leave context_marks_comma;
         } end context_marks_comma
-        start context_mark on mark__count_ni {
+        start context_mark on mark__count_i_n {
             null {
                 write_output("null");
                 leave context_mark;
             }
             not null {
-                write_output("{mark__count_ni}");
+                write_output("{mark__count_i_n}");
                 leave context_mark;
             }
         } end context_mark
@@ -1432,7 +1432,7 @@ fn record_errors_match_the_vm() {
         },
         history__count_i := { all 0 },
         name__text := \"car\",
-        best__count_ni := null,
+        best__count_i_n := null,
     };
     variable i__count_i range ? := PAST_HISTORY__COUNT_I;
     my__car.history__count_i[first + i__count_i] := 1;
@@ -1882,7 +1882,7 @@ const EXTRA_TYPES: &str = r#"type tag is text[3];
 
 record Entry {
     name__tag;
-    rank__count_ni range -1_000_000_000 to 1_000_000_000;
+    rank__count_i_n range -1_000_000_000 to 1_000_000_000;
     marks__count_i[2] range -1_000_000_000 to 1_000_000_000;
 }
 
@@ -1941,14 +1941,14 @@ procedure note(n__count_i range -1_000_000_000 to 1_000_000_000) {
 }
 
 // Prints a nullable number, or the second argument when it is null.
-procedure show_count(n__count_ni range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
-    start context_show on n__count_ni {
+procedure show_count(n__count_i_n range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
+    start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
             leave context_show;
         }
         not null {
-            write_output("{n__count_ni}\n");
+            write_output("{n__count_i_n}\n");
             leave context_show;
         }
     } end context_show
@@ -1964,10 +1964,10 @@ function total__count_i(items__count_i_queue range -1_000_000_000 to 1_000_000_0
     return sum__count_i;
 }
 
-function entry__entry(name__tag, rank__count_ni range -1_000_000_000 to 1_000_000_000, mark__count_i range -1_000_000_000 to 1_000_000_000) {
+function entry__entry(name__tag, rank__count_i_n range -1_000_000_000 to 1_000_000_000, mark__count_i range -1_000_000_000 to 1_000_000_000) {
     return Entry {
         name__tag := name__tag,
-        rank__count_ni := rank__count_ni,
+        rank__count_i_n := rank__count_i_n,
         marks__count_i := { all mark__count_i },
     };
 }
@@ -2060,14 +2060,14 @@ procedure main(void) {
         write_output("Entry {{ ");
         write_output("name__tag := ");
         write_output("{e__entry.name__tag}");
-        write_output(", rank__count_ni := ");
-        start context_shown_24 on e__entry.rank__count_ni {
+        write_output(", rank__count_i_n := ");
+        start context_shown_24 on e__entry.rank__count_i_n {
             null {
                 write_output("null");
                 leave context_shown_24;
             }
             not null {
-                write_output("{e__entry.rank__count_ni}");
+                write_output("{e__entry.rank__count_i_n}");
                 leave context_shown_24;
             }
         } end context_shown_24
@@ -2114,14 +2114,14 @@ procedure main(void) {
             write_output("Entry {{ ");
             write_output("name__tag := ");
             write_output("{last__entry_n.name__tag}");
-            write_output(", rank__count_ni := ");
-            start context_shown_212 on last__entry_n.rank__count_ni {
+            write_output(", rank__count_i_n := ");
+            start context_shown_212 on last__entry_n.rank__count_i_n {
                 null {
                     write_output("null");
                     leave context_shown_212;
                 }
                 not null {
-                    write_output("{last__entry_n.rank__count_ni}");
+                    write_output("{last__entry_n.rank__count_i_n}");
                     leave context_shown_212;
                 }
             } end context_shown_212
@@ -2151,14 +2151,14 @@ procedure main(void) {
         write_output("Entry {{ ");
         write_output("name__tag := ");
         write_output("{shown_219__entry.name__tag}");
-        write_output(", rank__count_ni := ");
-        start context_shown_223 on shown_219__entry.rank__count_ni {
+        write_output(", rank__count_i_n := ");
+        start context_shown_223 on shown_219__entry.rank__count_i_n {
             null {
                 write_output("null");
                 leave context_shown_223;
             }
             not null {
-                write_output("{shown_219__entry.rank__count_ni}");
+                write_output("{shown_219__entry.rank__count_i_n}");
                 leave context_shown_223;
             }
         } end context_shown_223
@@ -2212,14 +2212,14 @@ procedure main(void) {
                 write_output("Entry {{ ");
                 write_output("name__tag := ");
                 write_output("{SHOWN_VALUE_242__ENTRY_N.name__tag}");
-                write_output(", rank__count_ni := ");
-                start context_shown_247 on SHOWN_VALUE_242__ENTRY_N.rank__count_ni {
+                write_output(", rank__count_i_n := ");
+                start context_shown_247 on SHOWN_VALUE_242__ENTRY_N.rank__count_i_n {
                     null {
                         write_output("null");
                         leave context_shown_247;
                     }
                     not null {
-                        write_output("{SHOWN_VALUE_242__ENTRY_N.rank__count_ni}");
+                        write_output("{SHOWN_VALUE_242__ENTRY_N.rank__count_i_n}");
                         leave context_shown_247;
                     }
                 } end context_shown_247
@@ -2292,14 +2292,14 @@ procedure main(void) {
                 write_output("Entry {{ ");
                 write_output("name__tag := ");
                 write_output("{SHOWN_VALUE_242__ENTRY_N.name__tag}");
-                write_output(", rank__count_ni := ");
-                start context_shown_247 on SHOWN_VALUE_242__ENTRY_N.rank__count_ni {
+                write_output(", rank__count_i_n := ");
+                start context_shown_247 on SHOWN_VALUE_242__ENTRY_N.rank__count_i_n {
                     null {
                         write_output("null");
                         leave context_shown_247;
                     }
                     not null {
-                        write_output("{SHOWN_VALUE_242__ENTRY_N.rank__count_ni}");
+                        write_output("{SHOWN_VALUE_242__ENTRY_N.rank__count_i_n}");
                         leave context_shown_247;
                     }
                 } end context_shown_247
@@ -2326,7 +2326,7 @@ procedure main(void) {
     flags__flag_to_count_i_map[false] := FALSE_COUNT__COUNT_I;
     write_output("{{");
     start context_shown_252 for shown_252__flag in flags__flag_to_count_i_map {
-        constant SHOWN_VALUE_252__COUNT_NI := flags__flag_to_count_i_map[shown_252__flag];
+        constant SHOWN_VALUE_252__COUNT_I_N := flags__flag_to_count_i_map[shown_252__flag];
         start context_shown_253 if context_shown_252.restarts() > 0 {
             write_output(", ");
             leave context_shown_253;
@@ -2339,13 +2339,13 @@ procedure main(void) {
             leave context_shown_254;
         } end context_shown_254
         write_output(" := ");
-        start context_shown_255 on SHOWN_VALUE_252__COUNT_NI {
+        start context_shown_255 on SHOWN_VALUE_252__COUNT_I_N {
             null {
                 write_output("null");
                 leave context_shown_255;
             }
             not null {
-                write_output("{SHOWN_VALUE_252__COUNT_NI}");
+                write_output("{SHOWN_VALUE_252__COUNT_I_N}");
                 leave context_shown_255;
             }
         } end context_shown_255
@@ -2427,20 +2427,20 @@ procedure main(void) {
     show_count(masks__bits8_set.index_of(ALL_BITS__BITS8), -1);
     write_output("{{");
     start context_shown_272 for shown_272__tag in empty__tag_to_count_i_map {
-        constant SHOWN_VALUE_272__COUNT_NI := empty__tag_to_count_i_map[shown_272__tag];
+        constant SHOWN_VALUE_272__COUNT_I_N := empty__tag_to_count_i_map[shown_272__tag];
         start context_shown_273 if context_shown_272.restarts() > 0 {
             write_output(", ");
             leave context_shown_273;
         } end context_shown_273
         write_output("{shown_272__tag}");
         write_output(" := ");
-        start context_shown_274 on SHOWN_VALUE_272__COUNT_NI {
+        start context_shown_274 on SHOWN_VALUE_272__COUNT_I_N {
             null {
                 write_output("null");
                 leave context_shown_274;
             }
             not null {
-                write_output("{SHOWN_VALUE_272__COUNT_NI}");
+                write_output("{SHOWN_VALUE_272__COUNT_I_N}");
                 leave context_shown_274;
             }
         } end context_shown_274
@@ -2527,14 +2527,14 @@ function first_or_default__tag(name__tag_n) {
 }
 
 // Prints a nullable number, or the second argument when it is null.
-procedure show_count(n__count_ni range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
-    start context_show on n__count_ni {
+procedure show_count(n__count_i_n range -1_000_000_000 to 1_000_000_000, if_null__count_i range -1_000_000_000 to 1_000_000_000) {
+    start context_show on n__count_i_n {
         null {
             write_output("{if_null__count_i}\n");
             leave context_show;
         }
         not null {
-            write_output("{n__count_ni}\n");
+            write_output("{n__count_i_n}\n");
             leave context_show;
         }
     } end context_show
@@ -2725,20 +2725,20 @@ procedure main(void) {
     show_count(counts__tag_to_count_i_map["a  "], 0);
     write_output("{{");
     start context_shown_147 for shown_147__tag in counts__tag_to_count_i_map {
-        constant SHOWN_VALUE_147__COUNT_NI := counts__tag_to_count_i_map[shown_147__tag];
+        constant SHOWN_VALUE_147__COUNT_I_N := counts__tag_to_count_i_map[shown_147__tag];
         start context_shown_148 if context_shown_147.restarts() > 0 {
             write_output(", ");
             leave context_shown_148;
         } end context_shown_148
         write_output("{shown_147__tag}");
         write_output(" := ");
-        start context_shown_149 on SHOWN_VALUE_147__COUNT_NI {
+        start context_shown_149 on SHOWN_VALUE_147__COUNT_I_N {
             null {
                 write_output("null");
                 leave context_shown_149;
             }
             not null {
-                write_output("{SHOWN_VALUE_147__COUNT_NI}");
+                write_output("{SHOWN_VALUE_147__COUNT_I_N}");
                 leave context_shown_149;
             }
         } end context_shown_149
@@ -2781,22 +2781,22 @@ fn more_collections_match_the_vm() {
 3
 4
 {30, 40, 90}
-Entry { name__tag := al, rank__count_ni := null, marks__count_i := {1, 1} }
-Entry { name__tag := al, rank__count_ni := -5, marks__count_i := {3, 3} }
-Entry { name__tag := bob, rank__count_ni := null, marks__count_i := {1, 1} }
-Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {0, 0} }
-Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {1, 1} }
+Entry { name__tag := al, rank__count_i_n := null, marks__count_i := {1, 1} }
+Entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }
+Entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }
+Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }
+Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
 5
 2
 true
 false
-Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {1, 1} }
+Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {1, 1} }
 bob
-{Entry { name__tag := al, rank__count_ni := -5, marks__count_i := {3, 3} }, Entry { name__tag := bob, rank__count_ni := null, marks__count_i := {1, 1} }, Entry { name__tag := bob, rank__count_ni := 2, marks__count_i := {0, 0} }}
-{AND__GATE := Entry { name__tag := a, rank__count_ni := 2, marks__count_i := {2, 2} }, NOT__GATE := Entry { name__tag := not, rank__count_ni := 3, marks__count_i := {3, 3} }}
+{Entry { name__tag := al, rank__count_i_n := -5, marks__count_i := {3, 3} }, Entry { name__tag := bob, rank__count_i_n := null, marks__count_i := {1, 1} }, Entry { name__tag := bob, rank__count_i_n := 2, marks__count_i := {0, 0} }}
+{AND__GATE := Entry { name__tag := a, rank__count_i_n := 2, marks__count_i := {2, 2} }, NOT__GATE := Entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
 a
 true
-{NOT__GATE := Entry { name__tag := not, rank__count_ni := 3, marks__count_i := {3, 3} }}
+{NOT__GATE := Entry { name__tag := not, rank__count_i_n := 3, marks__count_i := {3, 3} }}
 {false := 2, true := 1}
 {-30 := y, -3 := x, 10 := ten}
 false
@@ -2884,7 +2884,7 @@ fn text_and_collection_errors_match_the_vm() {
             format!(
                 "    constant TURN_LENGTH__COUNT_I := 4;\n{line}    variable e__entry := Entry {{\n        \
                  name__tag := line__text[first for TURN_LENGTH__COUNT_I],\n        \
-                 rank__count_ni := null,\n        marks__count_i := {{ all 0 }},\n    }};\n    write_output(\"{{e__entry.name__tag}}\\n\");\n"
+                 rank__count_i_n := null,\n        marks__count_i := {{ all 0 }},\n    }};\n    write_output(\"{{e__entry.name__tag}}\\n\");\n"
             ),
             "L1011",
             5,

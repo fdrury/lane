@@ -69,7 +69,7 @@ procedure squares__count_i(n__count_i range 0 to 9) range 0 to 81 {
     return out__count_i;
 }
 
-procedure found__count_ni(n__count_i range 0 to 9) range 0 to 9 {
+procedure found__count_i_n(n__count_i range 0 to 9) range 0 to 9 {
     write_output(\"find\\n\");
     return null if n__count_i == 0;
     return n__count_i;
@@ -84,7 +84,7 @@ procedure main(void) {
     };
     variable got__taken := take__taken(0);
     variable table__count_i[3] range 0 to 81 := squares__count_i(THREE__COUNT_I);
-    variable spot__count_ni range 0 to 9 := found__count_ni(0);
+    variable spot__count_i_n range 0 to 9 := found__count_i_n(0);
     write_output(\"{length__metres_i}\\n\");
     tally__tally := tally__tally.counted__tally(SEVEN__COUNT_I);
     tally__tally := counted__tally(tally__tally, THREE__COUNT_I);
@@ -106,15 +106,15 @@ procedure main(void) {
     } end context_taken
     write_output(table__count_i[first]);
     write_output(\"\\n\");
-    start context_shown_28 if spot__count_ni is null {
+    start context_shown_28 if spot__count_i_n is null {
         write_output(\"true\\n\");
         leave context_shown_28;
     } else {
         write_output(\"false\\n\");
         leave context_shown_28;
     } end context_shown_28
-    spot__count_ni := found__count_ni(THREE__COUNT_I);
-    start context_shown_28 if spot__count_ni is null {
+    spot__count_i_n := found__count_i_n(THREE__COUNT_I);
+    start context_shown_28 if spot__count_i_n is null {
         write_output(\"true\\n\");
         leave context_shown_28;
     } else {

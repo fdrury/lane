@@ -88,11 +88,11 @@ impl Widths {
         Widths { single }
     }
 
-    /// The width of a float unit with its letter (`volts_f`, `volts_nf`);
+    /// The width of a float unit with its letter (`volts_f`, `volts_f_n`);
     /// `None` for a unit that isn't a float's.
     pub fn of_unit(&self, unit: &str) -> Option<Width> {
         let base = crate::names::number_unit(unit)?;
-        if !(unit.ends_with("_f") || unit.ends_with("_nf")) {
+        if crate::names::letter(unit) != Some('f') {
             return None;
         }
         Some(if self.single.contains(base) {
@@ -235,12 +235,10 @@ fn nonzero_digits(digits: &str) -> bool {
     mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b))
 }
 
-/// Does a name hold floats (its unit ends in `_f`, or `_nf` if nullable,
+/// Does a name hold floats (its unit ends in `_f`, or `_f_n` if nullable,
 /// R70)?
 pub fn is_float_name(norm: &str) -> bool {
-    crate::names::unit(norm).is_some_and(|u| {
-        (u.ends_with("_f") || u.ends_with("_nf")) && crate::names::number_unit(u).is_some()
-    })
+    crate::names::unit(norm).is_some_and(|u| crate::names::letter(u) == Some('f'))
 }
 
 /// Is `e` a float, as written: a float literal, a name, element, field or

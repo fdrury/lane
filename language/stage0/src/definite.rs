@@ -1,5 +1,5 @@
 //! Definite assignment (R112): a variable may be declared with no value
-//! (`variable space__count_ni;`), and the compiler proves, along every
+//! (`variable space__count_i_n;`), and the compiler proves, along every
 //! path in statement order, that it is assigned before anything reads it.
 //!
 //! The rule is Java's and C#'s "definitely assigned", with Rust's

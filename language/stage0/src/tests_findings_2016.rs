@@ -31,14 +31,14 @@ pub(crate) const PARSE_PAST_64_BITS: &str = "procedure main(void) {
 }
 
 procedure show(t__text[]) {
-    constant N__COUNT_NI := t__text.parse_integer();
-    start context_n on N__COUNT_NI {
+    constant N__COUNT_I_N := t__text.parse_integer();
+    start context_n on N__COUNT_I_N {
         null {
             write_output(\"null\\n\");
             leave context_n;
         }
         not null {
-            write_output(\"{N__COUNT_NI}\\n\");
+            write_output(\"{N__COUNT_I_N}\\n\");
             leave context_n;
         }
     } end context_n
@@ -50,7 +50,7 @@ pub(crate) const PARSE_PAST_64_BITS_OUT: &str = "9223372036854775807\nnull\n-922
 
 /// Finding 47: a view of an array of nullable values is read as the array
 /// is, by `for` and as an argument.
-pub(crate) const NULLABLE_VIEWS: &str = "constant LEG_STARTS__COUNT_NI := {
+pub(crate) const NULLABLE_VIEWS: &str = "constant LEG_STARTS__COUNT_I_N := {
     1,
     null,
     3,
@@ -59,15 +59,15 @@ pub(crate) const NULLABLE_VIEWS: &str = "constant LEG_STARTS__COUNT_NI := {
 constant LEGS__COUNT_I := 3;
 constant SPAN__COUNT_I := 2;
 
-procedure show(xs__count_ni[] range 0 to 9) {
-    start context_each for x__count_ni in xs__count_ni {
-        start context_x on x__count_ni {
+procedure show(xs__count_i_n[] range 0 to 9) {
+    start context_each for x__count_i_n in xs__count_i_n {
+        start context_x on x__count_i_n {
             null {
                 write_output(\"null\\n\");
                 leave context_x;
             }
             not null {
-                write_output(\"{x__count_ni}\\n\");
+                write_output(\"{x__count_i_n}\\n\");
                 leave context_x;
             }
         } end context_x
@@ -77,10 +77,10 @@ procedure show(xs__count_ni[] range 0 to 9) {
 }
 
 procedure main(void) {
-    variable starts__count_ni[4] range 0 to 9 := LEG_STARTS__COUNT_NI;
+    variable starts__count_i_n[4] range 0 to 9 := LEG_STARTS__COUNT_I_N;
     variable n__count_i range 0 to 4 := LEGS__COUNT_I;
-    start context_legs for start__count_ni in starts__count_ni[first for n__count_i] {
-        start context_shown_12 if start__count_ni is null {
+    start context_legs for start__count_i_n in starts__count_i_n[first for n__count_i] {
+        start context_shown_12 if start__count_i_n is null {
             write_output(\"true\\n\");
             leave context_shown_12;
         } else {
@@ -89,8 +89,8 @@ procedure main(void) {
         } end context_shown_12
         restart context_legs;
     } end context_legs
-    show(starts__count_ni[first + 1 for SPAN__COUNT_I]);
-    show(starts__count_ni[last for all]);
+    show(starts__count_i_n[first + 1 for SPAN__COUNT_I]);
+    show(starts__count_i_n[last for all]);
     return;
 }
 ";
@@ -132,8 +132,8 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
     let src = format!(
         "{}\nprocedure total(xs__count_i[] range 0 to 9) {{\n    return;\n}}\n",
         NULLABLE_VIEWS.replace(
-            "    show(starts__count_ni[last for all]);\n",
-            "    total(starts__count_ni[first for SPAN__COUNT_I]);\n    total(starts__count_ni);\n"
+            "    show(starts__count_i_n[last for all]);\n",
+            "    total(starts__count_i_n[first for SPAN__COUNT_I]);\n    total(starts__count_i_n);\n"
         )
     );
     let d = diags(&src);
@@ -143,11 +143,11 @@ fn views_of_nullable_arrays_are_read_as_the_array() {
         vec![
             (
                 "L0815",
-                "`starts__count_ni[first for SPAN__COUNT_I]` may hold null, but `xs__count_i` holds no null"
+                "`starts__count_i_n[first for SPAN__COUNT_I]` may hold null, but `xs__count_i` holds no null"
             ),
             (
                 "L0815",
-                "`starts__count_ni` may hold null, but `xs__count_i` holds no null"
+                "`starts__count_i_n` may hold null, but `xs__count_i` holds no null"
             ),
         ]
     );
@@ -249,41 +249,41 @@ fn a_nullable_value_is_compared_after_a_test() {
     // only when the value is present (R106).
     let body = |line: &str| {
         main_with(&format!(
-            "    constant TARGET__COUNT_I := 3;\n    variable x__count_ni range 0 to 9 := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
+            "    constant TARGET__COUNT_I := 3;\n    variable x__count_i_n range 0 to 9 := TARGET__COUNT_I;\n    start context_check if {line} {{\n        write_output(\"true\\n\");\n        leave context_check;\n    }} else {{\n        write_output(\"false\\n\");\n        leave context_check;\n    }} end context_check\n"
         ))
     };
-    let d = diags(&body("x__count_ni == TARGET__COUNT_I"));
+    let d = diags(&body("x__count_i_n == TARGET__COUNT_I"));
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0815");
     assert_eq!(
         d[0].message,
-        "`x__count_ni` may be null, and null is no value, so `==` can't compare it"
+        "`x__count_i_n` may be null, and null is no value, so `==` can't compare it"
     );
     assert!(d[0].help.as_deref().unwrap().starts_with(
-        "test it first, in one line: `(x__count_ni is not null) and (x__count_ni == TARGET__COUNT_I)`"
+        "test it first, in one line: `(x__count_i_n is not null) and (x__count_i_n == TARGET__COUNT_I)`"
     ));
-    let d = diags(&body("TARGET__COUNT_I != x__count_ni"));
+    let d = diags(&body("TARGET__COUNT_I != x__count_i_n"));
     assert!(d[0].help.as_deref().unwrap().contains(
-        "`(x__count_ni is null) or (x__count_ni != TARGET__COUNT_I)` if null counts as different, or `(x__count_ni is not null) and (x__count_ni != TARGET__COUNT_I)` if it doesn't"
+        "`(x__count_i_n is null) or (x__count_i_n != TARGET__COUNT_I)` if null counts as different, or `(x__count_i_n is not null) and (x__count_i_n != TARGET__COUNT_I)` if it doesn't"
     ));
     // An array (or a view) that may hold null isn't compared whole either.
     let arrays = main_with(
-        "    variable a__count_ni[2] range 0 to 9 := { all null };\n    variable b__count_ni[2] range 0 to 9 := { all 1 };\n    write_output(a__count_ni[first for 1] == b__count_ni[first for 1]);\n",
+        "    variable a__count_i_n[2] range 0 to 9 := { all null };\n    variable b__count_i_n[2] range 0 to 9 := { all 1 };\n    write_output(a__count_i_n[first for 1] == b__count_i_n[first for 1]);\n",
     );
     let d = diags(&arrays);
     assert_eq!(d.len(), 2, "{d:#?}");
     assert_eq!(
         d[0].message,
-        "`a__count_ni[first for 1]` may hold null, and null is no value, so `==` can't compare it"
+        "`a__count_i_n[first for 1]` may hold null, and null is no value, so `==` can't compare it"
     );
     // The forms the help gives check and run.
     for (line, out) in [
         (
-            "(x__count_ni is not null) and (x__count_ni == TARGET__COUNT_I)",
+            "(x__count_i_n is not null) and (x__count_i_n == TARGET__COUNT_I)",
             "true\n",
         ),
         (
-            "(x__count_ni is null) or (x__count_ni != TARGET__COUNT_I)",
+            "(x__count_i_n is null) or (x__count_i_n != TARGET__COUNT_I)",
             "false\n",
         ),
     ] {

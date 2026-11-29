@@ -165,7 +165,7 @@ function spells__flag(name__byte[], word__keyword_word) {
 
 // The keyword a name spells: its position in KEYWORDS__KEYWORD_WORD, or
 // null for a name.
-function keyword__count_ni(name__byte[]) range 0 to 61 {
+function keyword__count_i_n(name__byte[]) range 0 to 61 {
     return null if name__byte.length > KEYWORD_LONGEST__COUNT_I;
     start context_words for word__keyword_word in KEYWORDS__KEYWORD_WORD {
         restart context_words if word__keyword_word.size() != name__byte.length;
@@ -177,7 +177,7 @@ function keyword__count_ni(name__byte[]) range 0 to 61 {
 
 // The value of a digit of a bit pattern, or null if it is no digit of
 // its base.
-function bits_digit__count_ni(code__count_i range -1 to 255, hex__flag) range 0 to 15 {
+function bits_digit__count_i_n(code__count_i range -1 to 255, hex__flag) range 0 to 15 {
     return null if (not hex__flag) and (code__count_i != character_code("0")) and (code__count_i != character_code("1"));
     return code__count_i - character_code("0") if digit__flag(code__count_i);
     return (code__count_i - character_code("a")) + HEX_A_VALUE__COUNT_I
@@ -205,20 +205,20 @@ function bits_value__bits64(written__byte[], hex__flag) {
     } end context_base
     start context_digits for byte__byte in written__byte {
         constant CODE__COUNT_I := to_count(byte__byte);
-        constant DIGIT__COUNT_NI := bits_digit__count_ni(CODE__COUNT_I, hex__flag);
+        constant DIGIT__COUNT_I_N := bits_digit__count_i_n(CODE__COUNT_I, hex__flag);
         start context_underscore if CODE__COUNT_I == character_code("_") {
             return NO_BITS__BITS64 if underscore__flag;
             underscore__flag := true;
             restart context_digits;
         } end context_underscore
         underscore__flag := false;
-        return NO_BITS__BITS64 if DIGIT__COUNT_NI is null;
-        start context_significant if (DIGIT__COUNT_NI != 0) or (significant__count_i > 0) {
+        return NO_BITS__BITS64 if DIGIT__COUNT_I_N is null;
+        start context_significant if (DIGIT__COUNT_I_N != 0) or (significant__count_i > 0) {
             significant__count_i := significant__count_i + 1;
             leave context_significant;
         } end context_significant
         return NO_BITS__BITS64 if significant__count_i > limit__count_i;
-        value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_NI);
+        value__bits64 := (value__bits64 << shift__count_i) or to_bits64(DIGIT__COUNT_I_N);
         restart context_digits;
     } end context_digits
     return value__bits64;
@@ -386,10 +386,10 @@ function skipped__scan(state__lexer_state, kind__scan_kind, end__cursor) {
 function name__scan(source__byte[], state__lexer_state) {
     constant START__CURSOR := state__lexer_state.cursor__cursor;
     constant END__CURSOR := word_end__cursor(source__byte, START__CURSOR);
-    constant POSITION__COUNT_NI := keyword__count_ni(source__byte[first + START__CURSOR.at__count_i
+    constant POSITION__COUNT_I_N := keyword__count_i_n(source__byte[first + START__CURSOR.at__count_i
             for END__CURSOR.at__count_i - START__CURSOR.at__count_i]);
-    return plain__scan(state__lexer_state, NAME__TOKEN_KIND, END__CURSOR) if POSITION__COUNT_NI is null;
-    return made__scan(state__lexer_state, KEYWORD__TOKEN_KIND, POSITION__COUNT_NI, NO_BITS__BITS64, END__CURSOR);
+    return plain__scan(state__lexer_state, NAME__TOKEN_KIND, END__CURSOR) if POSITION__COUNT_I_N is null;
+    return made__scan(state__lexer_state, KEYWORD__TOKEN_KIND, POSITION__COUNT_I_N, NO_BITS__BITS64, END__CURSOR);
 }
 
 // A bit pattern: `0x` or `0b`, then every letter, digit, and `_`.

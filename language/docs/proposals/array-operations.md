@@ -244,7 +244,7 @@ and R98 refuses a `range ?` running total with no bound.
 
 A view can have length 0. `sum` is 0 and `count_of` is 0, and `all_of` is
 true. `minimum` and `maximum` have no answer. Options are in LN-593.
-Recommended: the result is nullable (`minimum_ni`) unless the length is
+Recommended: the result is nullable (`minimum_i_n`) unless the length is
 proven above 0, and the proven case gives a plain value. This is the
 shape `find` already has.
 
