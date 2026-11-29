@@ -55,7 +55,7 @@ sits in the section where it was registered, whatever its ID):
 | Area | IDs (lowest to highest) | open | decision needed | decided | fixed | wontfix | deferred | duplicate | Total |
 |------|-----|-----:|----------------:|--------:|------:|--------:|---------:|----------:|------:|
 | Language design | 001-994 | 97 | 15 | 90 | 156 | 7 | 1 | 1 | 367 |
-| Consistency audit, 2026-11-29 | 987-1143 | 10 | 5 | 0 | 19 | 0 | 0 | 0 | 34 |
+| Consistency audit, 2026-11-29 | 987-1144 | 10 | 6 | 0 | 19 | 0 | 0 | 0 | 35 |
 | Compiler and checker | 079-580 | 15 | 0 | 1 | 16 | 0 | 0 | 0 | 32 |
 | Engines and native | 106-988 | 18 | 0 | 1 | 9 | 0 | 0 | 0 | 28 |
 | Standard library | 125-139 | 9 | 0 | 1 | 5 | 0 | 0 | 0 | 15 |
@@ -74,7 +74,7 @@ sits in the section where it was registered, whatever its ID):
 | Fixed point | 920-931 | 10 | 0 | 1 | 1 | 0 | 0 | 0 | 12 |
 | Advent of Code starter kit | 1100-1108 | 1 | 4 | 0 | 4 | 0 | 0 | 0 | 9 |
 | Stage 1 | 1120-1164 | 10 | 3 | 0 | 4 | 0 | 0 | 0 | 17 |
-| **Total** | | **253** | **30** | **112** | **266** | **8** | **1** | **1** | **671** |
+| **Total** | | **253** | **31** | **112** | **266** | **8** | **1** | **1** | **672** |
 
 Duplicates: LN-626 is a duplicate of LN-960. The register's counts are
 re-run whenever entries change status in bulk; if the table and the entries
@@ -4887,6 +4887,36 @@ depend on the place in the grammar, not on a kind of text the reader sees
 at a glance. A proof line is marked by its `-- `, so the lexer knows
 which words are live. K11 also names command words reserved only inside a
 `command`; commands are not built (LN-248), so there are none yet.
+
+#### LN-1144: Does a named literal replace only `1`, or let any number into an expression?
+- Status: decision needed
+- Source: planning LN-317's build, 2026-11-29
+- Rules: R108; LN-317, LN-1007, LN-1131, LN-731, LN-928
+
+R108 lets only `0`, `1` and `-1` into an expression; every other number
+is a named constant (`constant STEP__METRES_I := 5;`). LN-317 decided
+that every literal but `0` carries its name (`1__count_i`), but not
+whether that also lifts R108's limit:
+- (a) Only `1` and `-1` change: `x__metres_i + 1__metres_i`,
+  `-1__count_i`. Every other number is still a named constant, so
+  `x__count_i + 2__count_i` is L0851 as `x__count_i + 2` is today.
+- (b) Any number may appear once it carries its name:
+  `offset__count_i + 3__count_i`, `limit__volts_q := 4.5__volts_q;`.
+  R108 then limits only bare numbers. LN-1131's lexer offsets (three
+  constants that are all 2) would become `2__count_i`.
+
+Either way: constant declarations, ranges, sizes and format places stay
+bare (`constant MAX__COUNT_I := 120;`, `range 0 .. 120`, LN-210); a
+fixed-point or float literal is spelled `1__volts_q` and
+`1.0__volts_f` (the name replaces the `f` suffix); `0` stays bare for
+every type.
+
+Elsewhere: F# requires the unit on every literal
+(`1.0<m>`), Ada lets a bare literal take any numeric type, and MISRA C
+and the Power of Ten ask for named constants instead of magic numbers,
+as R108 does. Recommended: (a). It keeps R108's rule that a number with
+a meaning gets a name, and LN-317's point (a `1` that silently meant a
+metre or a foot) is answered either way.
 
 #### LN-1142: `out` is retired (K6)
 - Status: fixed (3658d12): `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow
