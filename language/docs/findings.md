@@ -7590,7 +7590,7 @@ capacities), and a parameter clashing with a constant in another case
 (LN-004: `grid__text` against `GRID__TEXT`).
 
 #### LN-1100: The kit's types sit in a root recipe because `lane.exe` predates LN-664
-- Status: open
+- Status: fixed (f077811): the records and `Grid_Direction` are in `common/parsing.liner` and `common/grid.liner`, and each program lists the types it uses; `parsing.recipe` is gone. `Verdict` and its exit codes stay in a root recipe, `answers.recipe`, since a `.liner` can't hold an encoding (LN-1161). The kit needs a `lane` built with LN-664 and LN-1101
 - Source: AoC starter kit, 2026-11-29
 - Rules: R43, R96; related LN-664
 
@@ -7971,3 +7971,38 @@ facts. Options: (a) the ranges treat `.restarts()` as a counter that
 moves the measure down by 1 on every pass, and prove the lower bound
 from a written invariant; (b) leave it, and L0917's help says a measure
 over `.restarts()` runs only in a development build.
+
+#### LN-1161: A `.liner` can't hold an encoding, so a module's status choice stays in a recipe
+- Status: decision needed
+- Source: LN-1100's fix, 2026-11-29
+- Rules: R43, R122; related LN-664
+
+`common.answers` gives `verdict__verdict`, the status of every `check`
+start, and a start's status needs `encoding exit_code of Verdict` (R122).
+A `.liner` holds records, choices and outcomes since LN-664, but not
+encodings (L0848: "encodings go in recipes"), and an encoding in a root
+recipe that names a choice from a `.liner` would break every program
+that doesn't import the choice. So `Verdict` and its encoding stay in
+`projects/advent-of-code/answers.recipe`, which every program reads. Ada
+puts a representation clause in the package spec beside its type, and
+Rust's `#[repr]` sits on the enum, so both travel with the type. Options:
+(a) a `.liner` may hold an encoding of a choice it declares, imported
+with the choice; (b) keep encodings in recipes, and a status choice a
+module gives stays in a recipe at the project root, as now.
+
+#### LN-1162: A recipe that names a module's type makes every program in its folder import it
+- Status: open
+- Source: LN-1100's fix, 2026-11-29
+- Rules: R43, R80; related LN-664
+
+`template/demo/demo.recipe` declares `record Maze_Step {
+point__grid_point; ... }` for 2016 day 24. With `Grid_Point` in
+`common/grid.liner`, a program that reads the recipe and doesn't import
+`Grid_Point` gets L0409 on the field (`__grid_point_i`), so days 1, 3
+and 20 of the demo import it too, with a comment saying why. A day's own
+recipe (`2026/aoc2026.recipe`) will meet the same thing as soon as a
+record holds a `Grid_Point` or a `Text_Span`. Rust and Ada resolve a
+type in a declaration by the declaring file's own imports, not by each
+reader's. Expected: a recipe's types read a module's types through a
+`use` line of the recipe's own, or a record whose field type isn't
+imported is checked only in the programs that name the record.
