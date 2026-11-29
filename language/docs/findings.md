@@ -67,7 +67,8 @@ Counts by area and status (the per-area rows are as of the register's creation; 
 | Prover phase 2 | 800-809 | 10 | 0 | 0 | 0 | 0 | 10 |
 | Prover phase 3 | 860-867 | 8 | 0 | 0 | 0 | 0 | 8 |
 | Native optimisation | 830-834 | 2 | 1 | 0 | 2 | 0 | 5 |
-| **Total** | | **215** | **61** | **88** | **166** | **7** | **537** |
+| AoC starter kit | 1100-1108 | 5 | 4 | 0 | 0 | 0 | 9 |
+| **Total** | | **220** | **65** | **88** | **166** | **7** | **546** |
 
 No entry is a duplicate yet: every repeated point was merged when the
 register was made.
@@ -7478,3 +7479,199 @@ fixed-point value's stored steps would show as that number. The format's
 conversion (`unit`, `places`, `rounding`) already shows a whole number as
 a ratio (`formats::raw_ratio`), so a delta 1/N could join it as one more
 factor, and the literal's length would count the delta's places.
+
+---
+
+## Advent of Code starter kit
+
+Found while building the Advent of Code 2026 starter kit
+(`projects/advent-of-code/template/`, `common/parsing`, `common/grid`,
+`common/answers`, `tools/new-day.sh`; see
+`projects/advent-of-code/STARTER.md`), 2026-11-29, with the release
+`lane.exe` of 2026-11-28 20:54. Points it met again that already have
+entries: declarations before the guards that make them safe (LN-013:
+the breadth-first search of `y2016_day24` wraps a constant in a block of
+its own after the `return if`), running totals that don't calculate (a
+loop's sum needs the answer's range written out), text padded with
+spaces (LN-189, LN-230: `.size()` of a line that ends in spaces is
+short, so a line's length is its view's `.length`), text of different
+lengths stopping `==` (L1011; LN-233, decided, would make them unequal),
+no assert (LN-137: a `check` start is a status choice, its `exit_code`
+encoding and compare procedures, in `common.answers`), no nullable
+collection (LN-205), no generics (LN-038: two list records of two
+capacities), and a parameter clashing with a constant in another case
+(LN-004: `grid__text` against `GRID__TEXT`).
+
+#### LN-1100: The kit's types sit in a root recipe because `lane.exe` predates LN-664
+- Status: open
+- Source: AoC starter kit, 2026-11-29
+- Rules: R43, R96; related LN-664
+
+The release `lane.exe` (2026-11-28 20:54) was built before LN-664
+(9558acf, 22:38), so a `.liner` still refuses `record`, `choice` and
+`outcome` (L0848), although the reference card shows `outcome Parsed_Leg`
+in `legs.liner`. The kit's records (`Text_Span`, `Span_List`,
+`Field_List`, `Number_List`, `Grid_Shape`, `Grid_Point`), the
+`Grid_Direction` and `Verdict` choices and `Verdict`'s exit codes are in
+`projects/advent-of-code/parsing.recipe`, which every program of the
+project reads, as `assembunny.recipe` is. To do before December 1:
+rebuild `lane.exe`, then move these types into `common/parsing.liner`,
+`common/grid.liner` and `common/answers.liner`, and list them in each
+day's `use` line.
+
+#### LN-1101: A choice-indexed constant array in a `.liner` loses its choice index
+- Status: open
+- Source: AoC starter kit, 2026-11-29
+- Rules: R102
+
+```lane
+// grid.liner
+constant STEP_X__COUNT_I[Grid_Direction] := {
+    NORTH__GRID_DIRECTION := 0,
+    EAST__GRID_DIRECTION := 1,
+    ...
+};
+```
+
+An importer's `STEP_X__COUNT_I[WEST__GRID_DIRECTION]` is L0828 ("indexed
+by position, and this is a `Grid_Direction` choice"): the imported
+constant arrives as a plain array. In the declaring file the same table
+works (`RIGHT_OF__GRID_DIRECTION` in `grid.lane`, `RIGHT_OF__HEADING` in
+2016's day 1). `common.grid` exports `step_x__count_i(direction)` and
+`step_y__count_i(direction)` functions instead of the two tables. Ada and
+Rust keep an array's index type across a package or crate boundary.
+
+#### LN-1102: A `-- decreases` line that reads `.restarts()` crashes the compiler
+- Status: open
+- Source: AoC starter kit, 2026-11-29
+- Rules: R7; related LN-548
+
+```lane
+constant LIMIT__COUNT_I := 10;
+procedure solve(void) {
+    variable left__count_i range 0 to LIMIT__COUNT_I := LIMIT__COUNT_I;
+    start context_loop {
+        -- decreases LIMIT__COUNT_I - context_loop.restarts();
+        return if left__count_i == 0;
+        left__count_i := left__count_i - 1;
+        restart context_loop;
+    } end context_loop
+}
+```
+
+`lane check` passes it; `lane run` panics at `src\vm.rs:128` and `lane
+build` at `src\native\codegen\stmts.rs:171`, both "index out of bounds:
+the len is 2 but the index is 4294967295", an internal compiler error.
+A breadth-first search has no counter of its own, so `.restarts()` is the
+natural measure; `y2016_day24` counts its passes in a variable instead.
+Expected: the measure is read like any other, or L0955's help says which
+names a measure may read.
+
+#### LN-1103: A span can't stand for its text, so each use repeats the whole view
+- Status: decision needed
+- Source: AoC starter kit, 2026-11-29
+- Rules: R84; related LN-460
+
+A helper can't give a view, so `lines_of__span_list_n` gives spans
+(start and length), and every use writes the view out again:
+
+```lane
+total__count_i := total__count_i + line_value__count_i(input__text[
+        first + line__text_span.start__count_i for line__text_span.length__count_i]);
+```
+
+A view can't be named either (L0823), so each line goes straight into a
+function call, and 2016 day 3's part 2 writes three such views, each
+two lines long, for its three lines. This was the most awkward part of
+the parsing code. Compared: Ada names a slice with `renames`
+(`Line : String renames Input (A .. B);`), checked once and read in place;
+Rust names a borrowed slice (`let line = &input[a..b];`); C keeps a
+pointer and a length. Options: (a) a constant may hold a view for the
+rest of its block, read where it is used, as Ada's `renames` (LN-460's
+fix too): `constant LINE__TEXT := input__text[first + s.start__count_i
+for s.length__count_i];`; (b) a built-in that takes a span record,
+`input__text.part(line__text_span)`, valid wherever a view is; (c) both.
+Recommended: (a), which needs no new type and settles LN-460 as well.
+
+#### LN-1104: No indexable list with a used count; `[last]` of a hand-made one reads its capacity's end
+- Status: decision needed
+- Source: AoC starter kit, 2026-11-29
+- Rules: R16, R92; related LN-038
+
+A queue knows how many items it holds, but isn't indexed (L0822), and a
+day needs "line k" or "the third number". So the kit's lists are
+records of an array and a count (`Span_List`, `Field_List`,
+`Number_List`), and every loop writes `spans__text_span[first for
+count__count_i]`. Writing `LINES__SPAN_LIST_N.spans__text_span[last]` for
+the last line compiles and reads slot 10000, an empty span: the kit's own
+test did it before it was caught. Compared: Ada's
+`Ada.Containers.Bounded_Vectors` and Rust's `heapless::Vec` are a fixed
+capacity with a length, indexed only below the length; C keeps an array
+and a length by hand, as the kit does. Options: (a) a built-in list kind,
+`spans__text_span_list[10_000]`, indexed from `first` below `.size()`,
+`last` its last item, `for` over its items, `add` stopping when full as a
+queue's does (L1018); (b) let a queue be indexed. Recommended: (a); it is
+one of R16's fixed-capacity building blocks, and the kit's two list
+records and their two `with_...` functions would go.
+
+#### LN-1105: A parsing function can't give "a collection, or malformed"
+- Status: decision needed
+- Source: AoC starter kit, 2026-11-29
+- Rules: R82; related LN-205
+
+2016 day 20 wanted `ranges_of(input)` giving its ranges as a sorted set,
+or nothing when a line is malformed. Collections are never null (LN-205),
+and an outcome's payload can't be a collection (L0829), so the demo
+parses and walks the ranges in one function. Writing
+`ranges_of__ip_range_set_n` gets L0409 with the help "a nullable number
+puts `n` before its representation letter: `__ip_range_set_ni`", which
+is wrong advice: a set is no number, and `_ni` doesn't fix it. Options:
+(a) an outcome's payload may be a collection; (b) L0409 says collections
+are never null and points to an outcome or a flag. Recommended: (b) now,
+and (a) with it, since an outcome is the R38 way to report a malformed
+input.
+
+#### LN-1106: A guard on a record field doesn't show a `requires` on it
+- Status: open
+- Source: AoC starter kit, 2026-11-29
+- Rules: R100; related LN-601
+
+```lane
+return null if lines__span_list.count__count_i == LINE_CAPACITY__COUNT_I;
+lines__span_list := lines__span_list.with_span__span_list(start__count_i, end__count_i);
+// with_span__span_list requires List__Span_List.count__count_i < LINE_CAPACITY__COUNT_I
+```
+
+L0909: "the ranges give no interval for `List__Span_List.count__count_i`".
+The field is declared `range 0 to 10_000`, and with `!= 10_000` that gives
+`< 10_000`, but the prover doesn't read a field's declared range, so the
+kit writes `>=` in every such guard. Expected: a field's declared range is
+a fact, as a local's is.
+
+#### LN-1107: A `check` start that gives a status must be called `check__verdict`
+- Status: decision needed
+- Source: AoC starter kit, 2026-11-29
+- Rules: R45, R122; related LN-666
+
+A start that sets the exit code gives a status choice, so its name ends
+in the status's unit (L0409): `lane run day07.lane --start
+check__verdict`, where `solve` and `example` are one word. A day's three
+starts can't be named in the bakery (LN-666), so the owner types the
+long one every day. Options: (a) `--start check` also finds a start
+named `check__...` when exactly one exists; (b) keep the rule; the
+template and `tools/new-day.sh` print the command. Recommended: (a), for
+`--start` only, since the name in the source stays exact.
+
+#### LN-1108: `.size()` on the whole input in a line loop is 250 times slower than a view
+- Status: open
+- Source: AoC starter kit, 2026-11-29
+- Rules: R21; related LN-189, LN-230
+
+`.size()` scans the text for its last character that isn't a space
+(LN-189), so a helper that takes the whole input and a position, and
+calls `.size()` on each line, scans the whole capacity per line: 10000
+lines in a 400000-character text took 15 s in the VM, 0.6 s with the
+size passed in instead, and 0.06 s through `line_length__count_i(
+input__text[first + start for all])`. The kit calls `.size()` once per text and passes views. LN-230's
+stored length (decided) fixes it; this measures how much it matters to
+any text loop.
