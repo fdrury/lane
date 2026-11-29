@@ -4826,7 +4826,7 @@ this build: a `task`, `interrupt`, `channel`, `partition`, or `schedule`
 block is L0883, whose help names this ID.
 
 #### LN-664: A dependency's types and units can't reach an importer
-- Status: decided 2026-11-28, option (b): a package's `.liner` declares the types and units its signatures use; to build
+- Status: fixed (9558acf), option (b): a module's `.liner` declares the records, choices, outcomes, text types, and units its items use; an importer lists them in its `use` line (`use lib geodesy.distance { great_circle__nautical_miles_q, nautical_miles };`) and must list every one an imported item names unless a recipe it reads declares it (L0849); a listed type its own recipes declare too is L0846
 - Source: bakery build (c5ed8b8), 2026-11-27
 - Rules: R43, R96; related L0849, LN-526
 
