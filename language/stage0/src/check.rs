@@ -6027,6 +6027,34 @@ impl Checker {
             }
         }
         let effect = builtins::EFFECT_FUNCTIONS.contains(&callee.norm.as_str());
+        // LN-015, LN-201: a read of the outside world is for procedures
+        // only, as an effect is.
+        let reads = builtins::READ_FUNCTIONS.contains(&callee.norm.as_str());
+        if reads && self.in_proof {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0908",
+                    span,
+                    format!(
+                        "a proof line cannot call `{}`: it reads the world outside the program",
+                        callee.text
+                    ),
+                )
+                .with_help("a proof line depends only on the program's values, as a function does (R37): pass what was read as a parameter"),
+            );
+        } else if reads && self.in_function {
+            self.diags.push(
+                Diagnostic::error(
+                    "L0622",
+                    span,
+                    format!(
+                        "a function cannot call `{}`: it reads the world outside the program",
+                        callee.text
+                    ),
+                )
+                .with_help("make it a procedure, or read in the procedure that calls it and pass what was read as a parameter: a function's result depends on its parameters alone"),
+            );
+        }
         if (sym.is_procedure || effect) && self.in_proof {
             self.diags.push(
                 Diagnostic::error(

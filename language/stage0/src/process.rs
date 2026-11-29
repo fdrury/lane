@@ -500,7 +500,9 @@ procedure main(void) {
     return;
 }
 ";
-        assert_eq!(codes(in_function), ["L0622"]);
+        // `read_chunk` acts on the outside world and `standard_input` reads
+        // it (LN-015): each is for procedures only.
+        assert_eq!(codes(in_function), ["L0622", "L0622"]);
         // The language's types are there for every program to use.
         let in_procedure = "procedure got__count_i(void) range 0 to 1 {
     variable got__read_result := read_chunk(standard_input());
@@ -526,6 +528,66 @@ procedure main(void) {
 }
 ";
         assert_eq!(codes(misused), ["L0630", "L0832", "L0630", "L0632"]);
+    }
+
+    #[test]
+    fn only_procedures_read_the_outside_world() {
+        // LN-015, LN-201: a function's result depends on its parameters
+        // alone, so no function reads a file, its length, or the
+        // arguments, and no proof line does.
+        let reads = "function size__count_i(void) range 0 to 1_000_000 {
+    return file_length(\"input.txt\");
+}
+
+function text_size__count_i(void) range 0 to 1_000_000 {
+    return read_file(\"input.txt\").length;
+}
+
+function given__count_i(void) range 0 to 1_000_000 {
+    return argument_count();
+}
+
+function first__count_i(void) range 0 to 65_536 {
+    return argument(0).length;
+}
+
+function input__count_i(void) range 0 to 9_223_372_036_854_775_807 {
+    return standard_input();
+}
+
+procedure guarded(k__count_i range 0 to 9)
+-- requires k__count_i < argument_count();
+{
+    return;
+}
+";
+        let found: Vec<(&str, u32)> = crate::check_source(reads)
+            .iter()
+            .map(|d| (d.code, d.span.line))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("L0622", 2),
+                ("L0622", 6),
+                ("L0622", 10),
+                ("L0622", 14),
+                ("L0622", 18),
+                ("L0908", 22),
+            ]
+        );
+        let help = crate::check_source(reads)[0]
+            .help
+            .clone()
+            .unwrap_or_default();
+        assert!(help.starts_with("make it a procedure"), "{help}");
+        // A procedure reads them anywhere in an expression, as a view.
+        let in_procedure = "procedure first__count_i(void) range 0 to 65_536 {
+    return 0 if argument_count() == 0;
+    return argument(0).length + (file_length(\"input.txt\") * 0);
+}
+";
+        assert!(codes(in_procedure).is_empty(), "{:?}", codes(in_procedure));
     }
 
     #[test]

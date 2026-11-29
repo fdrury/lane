@@ -444,8 +444,8 @@ procedure io__flights_status(void) {
 - `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
   exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent
   literals, one per line. Escapes: `\\ \" \n \t \r \a \b \e \f \v`.
-- Procedures read input (the decision is that only procedures may, LN-015; stage 0 still
-  accepts `read_file`, `file_length` and `argument_count` in a function): `read_file("f.txt")` (a file next to the program, as text),
+- Only procedures read input (L0622, LN-015): a function takes what was read as a parameter.
+  `read_file("f.txt")` (a file next to the program, as text), `file_length(path)`,
   `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
   `append_file(path)` (an `Open_Result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
   `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.

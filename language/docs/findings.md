@@ -241,7 +241,7 @@ have emptied the file before `-a` was read, a real bug. Proposed:
 read (definite assignment, as in Ada, Java and Rust).
 
 #### LN-015: Effects: reading the outside world
-- Status: decided (owner, 2026-11-26): functions stay pure; every outside-world built-in, reads included, is procedure-only
+- Status: fixed (LN015-COMMIT): functions stay pure; `read_file`, `file_length`, `argument_count`, `argument` and `standard_input` are for procedures only, as the file built-ins were (L0622, help "make it a procedure"), and no proof line reads them (L0908); a procedure reads them anywhere in an expression. The coreutils and the AoC day 7 test copies pass what was read as a parameter, or became procedures
 - Source: review 11-18 #7; safety scorecard 7; notes OQ 19 and OQ (from the AoC 2015 samples); AoC 2015 finding 21; coreutils finding 2
 - Rules: R37, R53, R72; L0622
 
@@ -1341,7 +1341,7 @@ compiled against, with the bakery pinning each module's version so two
 programs can't see different definitions.
 
 #### LN-201: Effects: functions must not read the outside world
-- Status: decided (owner, 2026-11-26): functions stay pure; every outside-world built-in, reads included, is procedure-only
+- Status: fixed (LN015-COMMIT): every outside-world built-in, reads included, is procedure-only (L0622); see LN-015
 - Source: owner question about LN-015, 2026-11-20
 - Rules: R37, R53
 
@@ -4539,6 +4539,9 @@ flags and `==` are described as decided and not yet built; set keys say `_q`
 is exact (L0310 for a `_q` collection). Remains: the compiler accepts
 `read_file`, `file_length` and `argument_count` in a function, `p__flag ==
 true`, and refuses `xor` on flags (stage 0 source).
+
+Stage 0 pass. Effects: fixed (LN015-COMMIT): a read in a function is L0622,
+and the card and notes say so.
 
 #### LN-1019: R42 says every array declaration has an initializer; R112, 4.7 and the compiler allow none
 - Status: fixed (e3ae886, f9a9625)

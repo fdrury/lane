@@ -996,7 +996,12 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0622",
         "Function calls a procedure",
-        "Functions are free of side effects (R37), so they may not call procedures.",
+        "Functions are free of side effects (R37), so they may not call procedures, nor \
+      the built-ins that act on or read the world outside the program: `read_file`, \
+      `file_length`, `argument_count`, `argument`, `standard_input`, and the file \
+      built-ins (LN-015, LN-201). A function's result depends on its parameters alone.\n\
+      Fix: make the function a procedure, or read in the procedure that calls it and pass \
+      what was read as a parameter.",
     ),
     (
         "L0623",
@@ -1461,7 +1466,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "`-- requires`, `-- ensures`, and `-- invariant` hold a condition, a flag; \
       `-- decreases` holds a whole number; the depth of `-- recursion <= N;` is a constant \
       whole number. A routine's lines name its parameters, the program's constants, and \
-      functions (never procedures: a proof line has no effects); `-- ensures` also names \
+      functions (never procedures, nor a built-in that reads the world outside the \
+      program, such as `read_file` or `argument_count`: a proof line has no effects and \
+      depends on the program's values alone); `-- ensures` also names \
       the result by the function's name (R66). A loop's lines name what is in scope where \
       its block starts. Parameters never change (R37), so there is no `old`: an \
       `-- ensures` reads them as they were at the call, as Dafny and SPARK would need \

@@ -32,6 +32,21 @@ pub const EFFECT_FUNCTIONS: &[&str] = &[
     "current_folder",
 ];
 
+/// The built-ins that read the world outside the program and change
+/// nothing (LN-015, LN-201): a file, its length, the arguments, the file
+/// number of standard input. Only procedures call them (L0622), and no
+/// proof line does (L0908), so a function's result depends on its
+/// parameters alone (R37). A read may stand anywhere in a procedure's
+/// expression, as a view does (`argument(k)[first + 1 for n]`): unlike
+/// [`EFFECT_FUNCTIONS`], it changes nothing a later read sees.
+pub const READ_FUNCTIONS: &[&str] = &[
+    "read_file",
+    "file_length",
+    "argument_count",
+    "argument",
+    "standard_input",
+];
+
 /// The built-ins whose result is a type the language provides in its own
 /// recipe (`process::RECIPE`): (built-in, type, lowercased).
 pub const TYPED_RESULTS: &[(&str, &str)] = &[

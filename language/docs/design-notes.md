@@ -139,7 +139,7 @@ a real name carries its unit (L0406).
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
 | R35 | Lane calling C (a foreign-function interface) is deferred. C calling Lane is planned separately (R54). | Deferred |
 | R36 | The documentation tool is named **Cookbook**. | Decided |
-| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
+| R37 | **All parameters are passed by value and are read-only.** There are no `in`/`out` modes. A **function** is pure: it returns exactly one value (possibly an array or record), has no side effects, reads nothing outside the program (`read_file`, `argument`: L0622, LN-015), and can't call procedures. A **procedure** may have effects such as I/O and may return one value, used only as the whole value of a declaration, assignment, or `return`. A program always starts with a procedure; its result, if it declares one, is the program's status, a choice it declares (R122). Every change to a variable is a visible assignment (`grid := step(grid);`). | Decided; implemented in stage 0, on every engine and natively (7.1, 13.10; L0630, L0631) |
 | R38 | Errors are reported through exhaustive outcomes, never exceptions, NaN, or null. A value is readable only inside the arm that checked its status. Outcomes are declared in recipes (`outcome Parsed_Line { WIRE__PARSED_LINE gives instruction__instruction, MALFORMED__PARSED_LINE, }`; several payloads in parentheses, `gives (data__byte[65_536], size__count_i range 1 to 65_536)`), built as `WIRE__PARSED_LINE(x)` or `MALFORMED__PARSED_LINE`, and handled only with `on` (section 8). Failures are outcomes; ordinary absence is a nullable value (R82). | Decided; implemented in stage 0, on every engine and natively (L0829-L0832) |
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
@@ -246,7 +246,6 @@ points at its entry in the register.
 | `out` is retired | K6 |
 | A word is reserved only in its own kind of file | K11, LN-512 |
 | `xor` works on flags; `==` and `!=` between flags are errors | LN-144 |
-| Every outside-world built-in, reads included, is procedure-only | LN-015, LN-201 |
 | Tasks are steps, with shared values and channels, no protected objects, and no `within` in source | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
 
@@ -2217,7 +2216,13 @@ procedure copied__cat_status(file__count_i range 0 to 9_223_372_036_854_775_807)
   the result in `ensures` (L0405). Call sites show the unit:
   `speed__knots_q := ground_speed__knots_q(...)`. A separate result name
   (`function result__knots_q name(...)`) gets a targeted error (L0407). It returns exactly one value, writes nothing
-  outside itself, and can't call procedures (L0614, L0622). A function
+  outside itself, reads nothing outside the program, and can't call
+  procedures (L0614, L0622). So its result depends on its parameters
+  alone: the built-ins that read the outside world (`read_file`,
+  `file_length`, `argument_count`, `argument`, `standard_input`) are for
+  procedures only (L0622, LN-015, LN-201), and so are those that act on
+  it (13.10). A function that needs what was read takes it as a
+  parameter (`option__flag(argument(k__count_i))`). A function
   whose name carries a nullable
   unit (`find__position_i_n`) may return `null`.
 - **Consequence found in AoC day 3:** names are case-insensitive, so a
@@ -4544,9 +4549,9 @@ covers them).
   passed to a `name__byte[]` parameter, written, looped over, indexed,
   viewed (`argument(k)[first + 1 for argument(k).length - 1]`), or
   `.length`. Built-ins, not a parameter of the main procedure, so a procedure
-  anywhere can read them; they never change while the program runs. The
-  decision is that only procedures may read the outside world
-  (LN-015, LN-201); stage 0 still lets a function call them. `lane run file.lane --main main -- args...`
+  anywhere can read them; they never change while the program runs.
+  Only procedures read them (L0622, LN-015, LN-201): a function takes
+  the bytes as a parameter. `lane run file.lane --main main -- args...`
   passes them to the VM.
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,
@@ -4604,7 +4609,15 @@ covers them).
   world outside the program, so they are procedures that give a result:
   only procedures call them (L0622), and their result is the whole value
   of a declaration, an assignment, or a `return` (L0630), as for a
-  program's own procedures.
+  program's own procedures. `read_file`, `file_length`,
+  `argument_count`, `argument`, and `standard_input` read the outside
+  world and change nothing, so only procedures call them too (L0622,
+  LN-015, LN-201), and no proof line does (L0908); in a procedure they
+  may stand anywhere in an expression, as a view does
+  (`argument(k)[first + 1 for n]`), since no read changes what another
+  sees. Nim's `func` and SPARK's functions draw the same line: a
+  function reads only its parameters (SPARK's global inputs are named in
+  its contract, which Lane has no need of, having no globals, R53).
 - **The language's recipe:** `File_Error`, `Open_Result`,
   `Read_Result`, `Write_Result`, and `Folder_Result` are declared in Lane
   in a recipe every program reads first (`process::RECIPE` in stage 0),
