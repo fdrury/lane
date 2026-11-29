@@ -1,0 +1,9 @@
+// Float exponents for the stage 1 differential test (difftest.sh,
+// LN-621, LN-1163). This file is not a valid program: it holds the forms
+// stage 0 takes and the ones it reports errors for, to see that stage 1
+// makes the same tokens of them.
+6.022e+23f 1.0e-300f 1.0e+0f 0.5e-1f 1.0e+1_000f 1.0e+1000f 12_345.678e+9f
+1.0e300f 1.0e5f 2.5e1_0f
+1.0e+5 1.0e-5 1.0e5 1e+5 1e5 1e+5f 1e5f 1e-5x 1.0e+5x 2.5e+10fx 1.e+5f
+1.0e 1.0e+ 1.0e- 1.0e+x 1.0e-f 1.0ee+5f 1.0E+5f 1.0e_5f 1.0e+_5f 1e 1ex
+x.e+5 a1.0e+5f 1.0e+5f.e 1.0e+5f+1.0e-5f 1.0e+5..2.0e+5

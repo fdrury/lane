@@ -514,8 +514,8 @@ Each is in the [findings register](findings.md), source "stage 1 lexer":
   loop (LN-1126); there are no unit tests (LN-1130).
 - The prover can't use a view's length (LN-1124); the tables' home
   (LN-1125).
-- `..` will change both lexers (LN-1127); stage 1 reads no float
-  exponent yet (LN-1163).
+- `..` changed both lexers (LN-1127); stage 1 had no float exponent
+  until LN-1163.
 - Already in the register, with this source added: a result can't be
   named like its function (LN-004), changing one field rebuilds a record
   (LN-054), padded text loses trailing spaces (LN-195), a bit pattern

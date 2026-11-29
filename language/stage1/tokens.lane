@@ -105,10 +105,13 @@ procedure write_value_byte(code__count_i range 0 .. 255) {
     return;
 }
 
-// A number's digits, without `_`, and without a float's `f`.
+// A number's digits, without `_`, and without a float's `f`. A float's
+// exponent shows its sign, `+` where none is written (`1.0e300f` is
+// 1.0e+300, after L0106), as stage 0 lists it (LN-621, LN-1163).
 procedure write_digits(source__byte[], token__token) {
     constant START__COUNT_I := token__token.start__cursor.at__count_i;
     variable length__count_i range 0 .. SOURCE_LIMIT__COUNT_I := token__token.end__cursor.at__count_i - START__COUNT_I;
+    variable after_e__flag := false;
     start context_float if token__token.kind__token_kind == FLOAT__TOKEN_KIND {
         length__count_i := length__count_i - 1;
         leave context_float;
@@ -120,6 +123,11 @@ procedure write_digits(source__byte[], token__token) {
         // (LN-621, LN-1163).
         leave context_digits if (byte__byte == to_byte("e"))
                 and (token__token.kind__token_kind != FLOAT__TOKEN_KIND);
+        start context_sign if after_e__flag and (byte__byte != to_byte("+")) and (byte__byte != to_byte("-")) {
+            write_output("+");
+            leave context_sign;
+        } end context_sign
+        after_e__flag := byte__byte == to_byte("e");
         write_output(byte__byte);
         restart context_digits;
     } end context_digits

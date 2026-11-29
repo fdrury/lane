@@ -9,12 +9,14 @@
 constant PEEK_LIMIT__COUNT_I := SOURCE_LIMIT__COUNT_I + 3;
 
 // The length of a bit pattern's `0x` or `0b`, and of a proof line's
-// `--`; and the offset of a symbol's third byte from its first (`<<%`),
-// or of the space after `--`. Each is its own name, though all are 2
+// `--`; the offset of a symbol's third byte from its first (`<<%`), or
+// of the space after `--`; and the offset of a signed exponent's first
+// digit from its `e` (`e+23`). Each is its own name, though all are 2
 // (R108).
 constant BITS_PREFIX__COUNT_I := 2;
 constant PROOF_MARK_LENGTH__COUNT_I := 2;
 constant THIRD_BYTE__COUNT_I := 2;
+constant SIGNED_EXPONENT_DIGIT__COUNT_I := 2;
 
 // A bit pattern's digits: hex digits hold four bits each, binary one;
 // at most 16 hex or 64 binary digits count, not including leading
@@ -422,6 +424,21 @@ function fraction_end__cursor(source__byte[], cursor__cursor) {
     return digits_end__cursor(source__byte, moved__cursor(cursor__cursor, 1));
 }
 
+// The cursor after a number's exponent, `e`, maybe a sign, and digits,
+// if one starts at `cursor__cursor` (LN-621): `e` followed by a digit, or
+// by `+` or `-` and a digit. A missing sign is L0106, and an exponent on
+// anything but a float is L0106 too, but both are read here.
+function exponent_end__cursor(source__byte[], cursor__cursor) {
+    constant AT__COUNT_I := cursor__cursor.at__count_i;
+    constant NEXT__COUNT_I := code_at__count_i(source__byte, AT__COUNT_I + 1);
+    constant SIGNED__FLAG := ((NEXT__COUNT_I == character_code("+")) or (NEXT__COUNT_I == character_code("-")))
+            and digit__flag(code_at__count_i(source__byte, AT__COUNT_I + SIGNED_EXPONENT_DIGIT__COUNT_I));
+    return cursor__cursor if code_at__count_i(source__byte, AT__COUNT_I) != character_code("e");
+    return digits_end__cursor(source__byte, moved__cursor(cursor__cursor, SIGNED_EXPONENT_DIGIT__COUNT_I)) if SIGNED__FLAG;
+    return digits_end__cursor(source__byte, moved__cursor(cursor__cursor, 1)) if digit__flag(NEXT__COUNT_I);
+    return cursor__cursor;
+}
+
 // The cursor after a number: after its `f` if it has one (a float, or
 // L0106 when it has no fraction); otherwise after any letters, digits,
 // and `_` glued to it (L0106).
@@ -433,16 +450,17 @@ function number_end__cursor(source__byte[], cursor__cursor, float__flag) {
     return cursor__cursor;
 }
 
-// A number: digits with `_` between them, maybe a fraction, maybe `f`.
-// Its text is the source between its cursors, without `_`, and without
-// a float's `f`.
+// A number: digits with `_` between them, maybe a fraction, maybe an
+// exponent, maybe `f`. Its text is the source between its cursors,
+// without `_`, and without a float's `f`.
 function number__scan(source__byte[], state__lexer_state) {
     constant WHOLE__CURSOR := digits_end__cursor(source__byte, state__lexer_state.cursor__cursor);
     constant FRACTION__CURSOR := fraction_end__cursor(source__byte, WHOLE__CURSOR);
     constant DECIMAL__FLAG := FRACTION__CURSOR.at__count_i != WHOLE__CURSOR.at__count_i;
-    constant FLOAT__FLAG := (code_at__count_i(source__byte, FRACTION__CURSOR.at__count_i) == character_code("f"))
-            and (not word_part__flag(code_at__count_i(source__byte, FRACTION__CURSOR.at__count_i + 1)));
-    constant END__CURSOR := number_end__cursor(source__byte, FRACTION__CURSOR, FLOAT__FLAG);
+    constant EXPONENT__CURSOR := exponent_end__cursor(source__byte, FRACTION__CURSOR);
+    constant FLOAT__FLAG := (code_at__count_i(source__byte, EXPONENT__CURSOR.at__count_i) == character_code("f"))
+            and (not word_part__flag(code_at__count_i(source__byte, EXPONENT__CURSOR.at__count_i + 1)));
+    constant END__CURSOR := number_end__cursor(source__byte, EXPONENT__CURSOR, FLOAT__FLAG);
     return plain__scan(state__lexer_state, FLOAT__TOKEN_KIND, END__CURSOR) if FLOAT__FLAG and DECIMAL__FLAG;
     return plain__scan(state__lexer_state, DECIMAL__TOKEN_KIND, END__CURSOR) if DECIMAL__FLAG;
     return plain__scan(state__lexer_state, INTEGER__TOKEN_KIND, END__CURSOR);
