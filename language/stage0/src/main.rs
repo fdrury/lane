@@ -1736,7 +1736,7 @@ function differ__flag(a__flag, b__flag) {
 procedure main(void) {
     constant P__FLAG := true;
     constant Q__FLAG := false;
-    variable n__count_i range 0 to 9 := THREE__COUNT_I;
+    variable n__count_i range 0 .. 9 := THREE__COUNT_I;
     start context_one if differ__flag(P__FLAG, Q__FLAG) {
         write_output(\"differ\\n\");
         leave context_one;
@@ -1777,7 +1777,7 @@ function same__flag(a__flag, b__flag) {
     return a__flag == b__flag;
 }
 
-function other__flag(a__flag, b__flag, n__count_i range 0 to 9) {
+function other__flag(a__flag, b__flag, n__count_i range 0 .. 9) {
     return (n__count_i > ONE__COUNT_I) != a__flag if b__flag != false;
     return a__flag == true;
 }

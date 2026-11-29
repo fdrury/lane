@@ -535,27 +535,27 @@ procedure main(void) {
         // LN-015, LN-201: a function's result depends on its parameters
         // alone, so no function reads a file, its length, or the
         // arguments, and no proof line does.
-        let reads = "function size__count_i(void) range 0 to 1_000_000 {
+        let reads = "function size__count_i(void) range 0 .. 1_000_000 {
     return file_length(\"input.txt\");
 }
 
-function text_size__count_i(void) range 0 to 1_000_000 {
+function text_size__count_i(void) range 0 .. 1_000_000 {
     return read_file(\"input.txt\").length;
 }
 
-function given__count_i(void) range 0 to 1_000_000 {
+function given__count_i(void) range 0 .. 1_000_000 {
     return argument_count();
 }
 
-function first__count_i(void) range 0 to 65_536 {
+function first__count_i(void) range 0 .. 65_536 {
     return argument(0).length;
 }
 
-function input__count_i(void) range 0 to 9_223_372_036_854_775_807 {
+function input__count_i(void) range 0 .. 9_223_372_036_854_775_807 {
     return standard_input();
 }
 
-procedure guarded(k__count_i range 0 to 9)
+procedure guarded(k__count_i range 0 .. 9)
 -- requires k__count_i < argument_count();
 {
     return;
@@ -582,7 +582,7 @@ procedure guarded(k__count_i range 0 to 9)
             .unwrap_or_default();
         assert!(help.starts_with("make it a procedure"), "{help}");
         // A procedure reads them anywhere in an expression, as a view.
-        let in_procedure = "procedure first__count_i(void) range 0 to 65_536 {
+        let in_procedure = "procedure first__count_i(void) range 0 .. 65_536 {
     return 0 if argument_count() == 0;
     return argument(0).length + (file_length(\"input.txt\") * 0);
 }
