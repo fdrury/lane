@@ -4,6 +4,10 @@
 CONSTANT If eNd Descending descendingx _x x_ a1_b2
 0 1 -1 1000 20_000 1_0 1__0 10_ 1. 1.5 1.5f 1f 1.5fx 12ab 3_x 0.000_001 1.0e
 1..5 1.5..2 1...2 x..y .. ... 0.0..1.0f 1..f [first .. last] 9_9..1_0
+requires ensures from -- requires from x;
+from derives
+-- derives x from (a, b);
+from invariant
 0x 0b 0x1F 0xff_ff 0b1011 0b102 0x_1 0x1_ 0x1__2 0xg 0B1 0X1
 0xFFFF_FFFF_FFFF_FFFF 0x1_0000_0000_0000_0000 0x0000_0000_0000_0000_0001
 0b1111111111111111111111111111111111111111111111111111111111111111

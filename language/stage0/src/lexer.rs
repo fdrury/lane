@@ -95,10 +95,21 @@ pub enum Kw {
 }
 
 impl Kw {
+    #[cfg(test)]
     fn from_word(lower: &str) -> Option<Kw> {
         KEYWORDS
             .iter()
             .find(|entry| entry.word == lower)
+            .and_then(|entry| entry.token)
+    }
+
+    /// The keyword `lower` spells where the lexer is, in a proof line or
+    /// not: a proof-line word is a name elsewhere (K11).
+    fn in_text(lower: &str, proof_line: bool) -> Option<Kw> {
+        KEYWORDS
+            .iter()
+            .find(|entry| entry.word == lower)
+            .filter(|entry| proof_line || entry.scope != Scope::Proof)
             .and_then(|entry| entry.token)
     }
 }
@@ -129,14 +140,43 @@ impl KeywordKind {
     }
 }
 
+/// Where a keyword is reserved (R93, K11): each word is a keyword
+/// everywhere in its own kind of text, and an ordinary word elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Source text: every `.lane`, `.liner`, and `.recipe` file, and the
+    /// bakery, which Lane's lexer reads too.
+    Source,
+    /// Proof lines only, from a line's `-- ` to its `;` (LN-206).
+    Proof,
+    /// The bakery only (LN-512): its scheduling words.
+    Bakery,
+    /// Only as the last word of a name, as `channel` ends a connection's
+    /// name (LN-512); never a word on its own.
+    NameEnd,
+}
+
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Source => "source",
+            Scope::Proof => "proof",
+            Scope::Bakery => "bakery",
+            Scope::NameEnd => "name-end",
+        }
+    }
+}
+
 /// One entry of the shared keyword list. `token` is the lexer's keyword for
 /// a current keyword, and `None` for a planned one. Planned keywords are not
-/// reserved yet, so they still lex as names. There are no contextual
-/// keywords: every current keyword is reserved everywhere (R93).
+/// reserved yet, so they still lex as names. A current keyword is reserved
+/// everywhere in its `scope` (R93, K11): a proof-line word is a name
+/// outside proof lines.
 pub struct KeywordEntry {
     pub word: &'static str,
     pub kind: KeywordKind,
     pub token: Option<Kw>,
+    pub scope: Scope,
 }
 
 impl KeywordEntry {
@@ -154,16 +194,27 @@ const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEnt
         word,
         kind,
         token: Some(token),
+        scope: Scope::Source,
     }
 }
 
-// No keyword is planned at the moment; the next one starts here.
-#[allow(dead_code)]
-const fn planned(word: &'static str, kind: KeywordKind) -> KeywordEntry {
+/// A keyword of proof lines only (K11).
+const fn proof(word: &'static str, token: Kw) -> KeywordEntry {
+    KeywordEntry {
+        word,
+        kind: KeywordKind::Contract,
+        token: Some(token),
+        scope: Scope::Proof,
+    }
+}
+
+/// A word decided but not built: a name until it is (LN-512).
+const fn planned(word: &'static str, kind: KeywordKind, scope: Scope) -> KeywordEntry {
     KeywordEntry {
         word,
         kind,
         token: None,
+        scope,
     }
 }
 
@@ -191,14 +242,15 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `requires`, `ensures`, `recursion`, and `derives ... from` after a
     // signature; `decreases` there too (a recursion's measure) and first
     // in a loop's block, with `invariant`, which also follows a
-    // declaration (LN-012, LN-543, LN-546, LN-550).
-    current("requires", KeywordKind::Contract, Kw::Requires),
-    current("ensures", KeywordKind::Contract, Kw::Ensures),
-    current("decreases", KeywordKind::Contract, Kw::Decreases),
-    current("invariant", KeywordKind::Contract, Kw::Invariant),
-    current("recursion", KeywordKind::Contract, Kw::Recursion),
-    current("derives", KeywordKind::Contract, Kw::Derives),
-    current("from", KeywordKind::Contract, Kw::From),
+    // declaration (LN-012, LN-543, LN-546, LN-550). They are keywords
+    // only inside a proof line (K11).
+    proof("requires", Kw::Requires),
+    proof("ensures", Kw::Ensures),
+    proof("decreases", Kw::Decreases),
+    proof("invariant", Kw::Invariant),
+    proof("recursion", Kw::Recursion),
+    proof("derives", Kw::Derives),
+    proof("from", Kw::From),
     current("all", KeywordKind::Other, Kw::All),
     // Anchors of an index or a view's start (R99): `x[first + i]` and
     // `x[last - 1]`. After `.` they are a collection's methods,
@@ -273,6 +325,22 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `start context_x on compare(a, b) { above { ... } overlap { ... }
     // below { ... } } end context_x` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
+    // Concurrency (LN-500 to LN-512), decided and not built (LN-072):
+    // `channel` and `shared` end a connection's name, as `queue` ends a
+    // collection's; the scheduling words belong to the bakery alone.
+    planned("channel", KeywordKind::Collection, Scope::NameEnd),
+    planned("shared", KeywordKind::Collection, Scope::NameEnd),
+    planned("task", KeywordKind::Other, Scope::Bakery),
+    planned("interrupt", KeywordKind::Other, Scope::Bakery),
+    planned("step", KeywordKind::Other, Scope::Bakery),
+    planned("initial", KeywordKind::Other, Scope::Bakery),
+    planned("every", KeywordKind::Other, Scope::Bakery),
+    planned("separation", KeywordKind::Other, Scope::Bakery),
+    planned("deadline", KeywordKind::Other, Scope::Bakery),
+    planned("budget", KeywordKind::Other, Scope::Bakery),
+    planned("vector", KeywordKind::Other, Scope::Bakery),
+    planned("clock", KeywordKind::Other, Scope::Bakery),
+    planned("core", KeywordKind::Other, Scope::Bakery),
 ];
 
 /// `lane keywords [--json]`: print the shared keyword list.
@@ -290,10 +358,11 @@ pub fn keywords_command(args: &[String]) -> std::process::ExitCode {
     } else {
         for entry in KEYWORDS {
             println!(
-                "{:<10} {:<12} {}",
+                "{:<10} {:<12} {:<8} {}",
                 entry.word,
                 entry.kind.name(),
-                entry.status()
+                entry.status(),
+                entry.scope.name()
             );
         }
     }
@@ -307,10 +376,11 @@ pub fn keywords_json() -> String {
         .iter()
         .map(|entry| {
             format!(
-                "    {{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\"}}",
+                "    {{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\", \"scope\": \"{}\"}}",
                 entry.word,
                 entry.kind.name(),
-                entry.status()
+                entry.status(),
+                entry.scope.name()
             )
         })
         .collect();
@@ -675,7 +745,7 @@ pub fn lex(source: &str, diags: &mut Vec<Diagnostic>, comment_lines: &mut Vec<u3
             }
             let text = &source[start..c.pos];
             let lower = text.to_ascii_lowercase();
-            let tok = match Kw::from_word(&lower) {
+            let tok = match Kw::in_text(&lower, proof_open) {
                 Some(k) => Tok::Keyword(k),
                 None => Tok::Ident(text.to_string()),
             };
@@ -1456,6 +1526,23 @@ mod tests {
         }
     }
 
+    /// K11: a proof-line word is a keyword inside a proof line and a name
+    /// everywhere else, so `Invariant` may name a type.
+    #[test]
+    fn proof_words_are_keywords_only_in_proof_lines() {
+        for entry in KEYWORDS.iter().filter(|e| e.scope == Scope::Proof) {
+            let mut diags = Vec::new();
+            let alone = lex(entry.word, &mut diags, &mut Vec::new());
+            assert_eq!(alone[0].tok, Tok::Ident(entry.word.to_string()));
+            let source = format!("-- {} x;\n{}", entry.word, entry.word);
+            let tokens = lex(&source, &mut diags, &mut Vec::new());
+            assert!(diags.is_empty(), "{diags:?}");
+            assert_eq!(tokens[0].tok, Tok::ProofMark);
+            assert_eq!(tokens[1].tok, Tok::Keyword(entry.token.unwrap()));
+            assert_eq!(tokens[4].tok, Tok::Ident(entry.word.to_string()));
+        }
+    }
+
     #[test]
     fn keywords_lex_case_insensitively() {
         let mut diags = Vec::new();
@@ -1469,10 +1556,11 @@ mod tests {
         let json = keywords_json();
         for entry in KEYWORDS {
             let item = format!(
-                "{{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\"}}",
+                "{{\"word\": \"{}\", \"kind\": \"{}\", \"status\": \"{}\", \"scope\": \"{}\"}}",
                 entry.word,
                 entry.kind.name(),
-                entry.status()
+                entry.status(),
+                entry.scope.name()
             );
             assert!(json.contains(&item), "missing {item}");
         }

@@ -1140,7 +1140,7 @@ its configuration; (c) Lane's own kernel first, and AUTOSAR Classic as a
 later target (a step is a runnable). Recommended: (c).
 
 #### LN-512: New reserved words for concurrency
-- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency
+- Status: decided 2026-11-28, option (a): `channel` and `shared` only as the last word of a connection's name in source; the scheduling words reserved only in the bakery; to build with concurrency. The words are in `KEYWORDS` as planned, with their scopes (`name-end`, `bakery`), since K11 is built (LN-1143)
 - Source: [proposal](proposals/concurrency-and-timing.md) 9; related LN-314, LN-249
 - Rules: R27, R89, R93
 
@@ -4308,7 +4308,7 @@ to LN-511 and no longer mention protected objects or `within`; the
 proposal's status line says decided, not built.
 
 #### LN-1010: Keyword-review answers K5, K6, K10 and K11 are not in the register, and the docs give the old forms
-- Status: open: K10 is registered and built (LN-1140, 6f89c65); K5, K6 and K11 remain
+- Status: fixed: K10 (LN-1140, 6f89c65), K5 (LN-1141), K6 (LN-1142) and K11 (LN-1143) are registered and built
 - Source: consistency audit, 2026-11-29
 - Rules: R23, R45, R80, R93, R122; K5, K6, K10, K11; LN-301, LN-527
 
@@ -4873,6 +4873,20 @@ one meaning (`reading of`, R27). The use site, `encoded(value,
 exit_code)`, still names the boundary last. Ada names the type first too
 (`for Head_Status use (Success => 0);`); C and Rust number the enum
 itself.
+
+#### LN-1143: Words are reserved only in their own kind of text (K11)
+- Status: fixed: `KEYWORDS` gives each word a scope (`lane keywords` prints it): the proof-line words (`requires`, `ensures`, `decreases`, `invariant`, `recursion`, `derives`, `from`) are keywords only inside a proof line, in stage 0's and stage 1's lexers, and names elsewhere (a record may be called `Invariant`; `requires` before a signature's `{` without `-- ` is still L0217); the bakery's scheduling words and `channel` and `shared` are listed as planned with their scopes (LN-512); VS Code and Vim colour proof words only in proof lines (Notepad++ can't); R93, grammar.md (`source_keyword`, `proof_keyword`) and the editors follow
+- Source: keyword review K11 (owner, 2026-11-27); LN-512; consistency audit (LN-1010)
+- Rules: R27, R93; LN-206, LN-512, LN-096
+
+R93 reserved every keyword everywhere. K11 chose (b): each word is
+reserved everywhere in its own kind of text, and a name elsewhere, as
+SPARK's aspect names (`Pre`, `Post`) and Frama-C's ACSL words are words
+only in their annotations. Rust's and Python's soft keywords differ: they
+depend on the place in the grammar, not on a kind of text the reader sees
+at a glance. A proof line is marked by its `-- `, so the lexer knows
+which words are live. K11 also names command words reserved only inside a
+`command`; commands are not built (LN-248), so there are none yet.
 
 #### LN-1142: `out` is retired (K6)
 - Status: fixed: `out` is no longer in `KEYWORDS` (61 words), so it is an ordinary word; the parser still explains `in` or `out` before a parameter name (L0624); the stage 1 lexer's table, the editor grammars, grammar.md and keyword-review.md follow

@@ -260,11 +260,13 @@ COMMANDS
       Full explanation of an error code, with how to fix it.
 
   keywords [--json]
-      Lists every keyword with its kind, marked current or planned.
-      Current keywords are reserved everywhere, in any case (R93), so
-      `reading` or `Of` can't be a name; planned ones are not reserved
-      yet. Editor syntax colouring in editors/ is checked against this
-      list.
+      Lists every keyword with its kind, marked current or planned, and
+      where it is reserved (R93, K11): `source` words in all source, in
+      any case, so `reading` or `Of` can't be a name; `proof` words
+      (`requires`, `invariant`, `from`, ...) only inside a proof line,
+      and names elsewhere; `bakery` words only in the bakery. Planned
+      ones are not reserved yet. Editor syntax colouring in editors/ is
+      checked against this list.
 
   preheat
       Checks your installation and explains anything that is wrong.

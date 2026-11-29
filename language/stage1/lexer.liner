@@ -21,9 +21,10 @@ constant START__LEXER_STATE := Lexer_State {
     last_line__count_i := 0,
 };
 
-// Lane's keywords, in the order of stage 0's KEYWORDS (lexer.rs), which
-// is what a token's `keyword__count_i` counts from. Every keyword is
-// reserved everywhere, in any case (`If` is `if`, R93).
+// Lane's keywords, in the order of stage 0's KEYWORDS (lexer.rs), its
+// planned words left out; a token's `keyword__count_i` counts from it.
+// Each keyword is reserved in any case (`If` is `if`, R28), the
+// proof-line words only inside a proof line (R93, K11).
 constant KEYWORDS__KEYWORD_WORD[61] := {
     "constant",
     "variable",

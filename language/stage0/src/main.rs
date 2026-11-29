@@ -6280,6 +6280,24 @@ procedure main(void) {
         assert!(d.iter().any(|d| d.0 == "L0828"), "{d:?}");
     }
 
+    /// K11: a proof-line word is a name outside proof lines, so a record
+    /// may be called `Invariant`, while the same word opens a proof line.
+    #[test]
+    fn a_proof_word_names_a_type_outside_proof_lines() {
+        let recipes = vec![super::Recipe {
+            file: "words.recipe".into(),
+            source: "record Invariant {\n    from__count_i range 0 .. 9;\n}\n".into(),
+        }];
+        let src = "procedure main(void) {\n    variable x__invariant := Invariant {\n        from__count_i := 1,\n    };\n    -- invariant x__invariant.from__count_i >= 0;\n    write_output(x__invariant.from__count_i);\n    write_output(\"\\n\");\n    return;\n}\n";
+        let (_, diags) = super::front_end_with(src, &recipes);
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == crate::diag::Severity::Error)
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(run_in(&recipes, src, "main", ".".into()).unwrap(), "1\n");
+    }
+
     /// A fill with keys (LN-482): `all := value,` first, then the members
     /// it doesn't cover, in a declaration and an assignment (R113).
     pub(crate) const KEYED_FILL: &str = r#"procedure main(void) {

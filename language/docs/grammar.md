@@ -133,23 +133,41 @@ digit = "0" .. "9" .
 (* A word: a letter, then letters, digits, and underscores. *)
 word = letter { letter | digit | "_" } .
 
-(* A name: any word that isn't a keyword. Names and keywords ignore case
-   (R28): `Airspeed__KNOTS_q` is `airspeed__knots_q`, and `END` is the
-   keyword `end`. Section 3 gives a name's inner structure. *)
+(* A name: any word that isn't a keyword where it stands. Names and
+   keywords ignore case (R28): `Airspeed__KNOTS_q` is `airspeed__knots_q`,
+   and `END` is the keyword `end`. Section 3 gives a name's inner
+   structure. A proof keyword is a name outside proof lines (K11). *)
 name = word - keyword .
 
-(* The keywords, reserved everywhere: none is ever a name (R93). They are
-   the lexer's `KEYWORDS` table, which `lane keywords` prints. *)
-keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
-        | "decreases" | "delta" | "derives" | "descending" | "else" | "encoding"
-        | "end" | "ensures" | "equals" | "false" | "first" | "for"
-        | "from" | "function" | "gives" | "if" | "in" | "invariant"
+(* The keywords: each is reserved everywhere in its own kind of text, and
+   is a name elsewhere (R93, K11). The source keywords are reserved in
+   every `.lane`, `.liner`, and `.recipe` file and in the bakery; the
+   proof keywords only inside a proof line, after its `-- ` (LN-206),
+   as SPARK's aspect names and Frama-C's ACSL words are only words in
+   their annotations. They are the lexer's `KEYWORDS` table, which
+   `lane keywords` prints with each word's scope; its planned words (the
+   bakery's scheduling words, reserved only in the bakery, and `channel`
+   and `shared`, only as the last word of a connection's name, LN-512)
+   are names until concurrency is built. *)
+keyword = source_keyword | proof_keyword .
+
+(* The keywords of source text, reserved everywhere. *)
+source_keyword = "all" | "and" | "ascending" | "choice" | "compare" | "constant"
+        | "delta" | "descending" | "else" | "encoding"
+        | "end" | "equals" | "false" | "first" | "for"
+        | "function" | "gives" | "if" | "in"
         | "is" | "last" | "leave" | "lib" | "local" | "mod" | "narrow"
         | "not" | "null" | "of" | "offset" | "on" | "or" | "order" | "outcome"
-        | "procedure" | "range" | "reading" | "record" | "recursion"
-        | "rem" | "requires" | "restart" | "return" | "start" | "to"
+        | "procedure" | "range" | "reading" | "record"
+        | "rem" | "restart" | "return" | "start" | "to"
         | "true" | "type" | "unit" | "unused" | "use" | "variable" | "void"
         | "xor" | reserved_word .
+
+(* The keywords of proof lines (LN-206), reserved only inside one, from
+   its `-- ` to its `;` (K11): outside, `from` or `invariant` is a
+   word like any other, so a type may be called `Invariant`. *)
+proof_keyword = "decreases" | "derives" | "ensures" | "from" | "invariant"
+              | "recursion" | "requires" .
 
 (* Keywords no syntax uses: `queue`, `set`, and `map` are only ever the last
    word of a collection's name (R89). `out` is no keyword (K6); the parser

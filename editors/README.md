@@ -178,16 +178,23 @@ table, so the compiler and the list cannot differ. Print it with:
 
 ```
 cd language/stage0
-cargo run -- keywords          # word, kind, current or planned
+cargo run -- keywords          # word, kind, current or planned, scope
 cargo run -- keywords --json   # the same, for scripts
 ```
 
 Planned keywords are listed (and coloured) but not reserved yet, so they
-still work as names in programs today. Every current keyword is reserved
-everywhere, in any case (R93): there are no contextual keywords, so
-`reading`, `of`, and `offset` (a reading scale, `unit celsius is reading
-of kelvin offset 27_315/100;`) can't be names, while `point` is no
-longer a keyword and a record may be called `Point`.
+still work as names in programs today. Each current keyword is reserved
+everywhere in its own kind of text, in any case (R93, K11): the source
+words in all source, so `reading`, `of`, and `offset` (a reading scale,
+`unit celsius is reading of kelvin offset 27_315/100;`) can't be names;
+the proof-line words (scope `proof`: `requires`, `ensures`, `decreases`,
+`invariant`, `recursion`, `derives`, `from`) only inside a proof line,
+so a record may be called `Invariant`. VS Code and Vim colour those only
+in proof lines; a Notepad++ UDL can't keep a list to one delimiter, so
+it colours them everywhere. The bakery's words (scope `bakery`, planned)
+are in no `.lane` grammar, and `channel` and `shared` (scope
+`name-end`, planned) end a connection's name, as `queue` ends a
+collection's.
 
 The editor files are written by hand, not generated. `cargo test` checks
 them against the list (`language/stage0/tests/editor_grammars.rs`): every

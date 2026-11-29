@@ -33,6 +33,12 @@ constant CASE_SHIFT__COUNT_I := 32;
 // as `not`, after L0105.
 constant NOT_KEYWORD__COUNT_I := 15;
 
+// The positions of the proof-line words in KEYWORDS__KEYWORD_WORD,
+// `requires` to `from`: keywords only inside a proof line, names
+// elsewhere (K11).
+constant FIRST_PROOF_KEYWORD__COUNT_I := 16;
+constant LAST_PROOF_KEYWORD__COUNT_I := 22;
+
 // The first byte that is no longer ASCII, and the bytes that go on a
 // UTF-8 character (0x80 to 0xBF), which stage 0 skips without a token.
 constant FIRST_HIGH_CODE__COUNT_I := 128;
@@ -382,13 +388,17 @@ function skipped__scan(state__lexer_state, kind__scan_kind, end__cursor) {
     };
 }
 
-// A name or a keyword.
+// A name or a keyword. A proof-line word is a keyword only inside a
+// proof line (K11).
 function name__scan(source__byte[], state__lexer_state) {
     constant START__CURSOR := state__lexer_state.cursor__cursor;
     constant END__CURSOR := word_end__cursor(source__byte, START__CURSOR);
     constant POSITION__COUNT_I_N := keyword__count_i_n(source__byte[first + START__CURSOR.at__count_i
             .. first + (END__CURSOR.at__count_i - 1)]);
     return plain__scan(state__lexer_state, NAME__TOKEN_KIND, END__CURSOR) if POSITION__COUNT_I_N is null;
+    return plain__scan(state__lexer_state, NAME__TOKEN_KIND, END__CURSOR)
+            if (not state__lexer_state.proof_open__flag) and (POSITION__COUNT_I_N >= FIRST_PROOF_KEYWORD__COUNT_I)
+                and (POSITION__COUNT_I_N <= LAST_PROOF_KEYWORD__COUNT_I);
     return made__scan(state__lexer_state, KEYWORD__TOKEN_KIND, POSITION__COUNT_I_N, NO_BITS__BITS64, END__CURSOR);
 }
 

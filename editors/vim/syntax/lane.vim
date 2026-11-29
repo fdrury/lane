@@ -27,11 +27,14 @@ syn keyword laneDeclaration order ascending descending encoding unused
 syn keyword laneDeclaration reading of offset
 syn keyword laneControl     in return start end leave restart if else for compare on narrow
 syn keyword laneOperator    and or not xor rem mod is
-" Proof lines (LN-206): `-- requires ...;` and the rest.
-syn keyword laneContract    requires ensures decreases invariant recursion derives from
+" Proof lines (LN-206): `-- requires ...;` and the rest. These words are
+" keywords only inside a proof line (K11), so they are contained in it.
+syn keyword laneContract    requires ensures decreases invariant recursion derives from contained
 syn keyword laneLiteral     true false null
 syn keyword laneOther       all first last
 syn keyword laneCollection  queue set map
+" Planned (LN-512): the last word of a connection's name.
+syn keyword laneCollection  channel shared
 
 " --- Names -----------------------------------------------------------------
 " A name is description__unit_rep_n: description words, the `__` separator,
@@ -90,7 +93,7 @@ syn match laneDimension      ":\(=\)\@!"
 " line it goes on to starts with `-- ` too. It is code, not a comment: its
 " words keep their colours, and the rest of the line takes laneProofLine's.
 " Defined after the `--` error so the mark wins there.
-syn region laneProofLine matchgroup=laneProofMark start="^\s*\zs--\ze " end=";" contains=TOP,laneProofLine keepend
+syn region laneProofLine matchgroup=laneProofMark start="^\s*\zs--\ze " end=";" contains=TOP,laneContract,laneProofLine keepend
 syn match  laneProofMark "^\s*\zs--\ze " contained containedin=laneProofLine
 
 " --- Comments (last, so `//` wins over the `/` operator) ------------------

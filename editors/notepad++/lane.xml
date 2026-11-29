@@ -7,7 +7,9 @@
   Keywords8 is the `context_` prefix (prefix mode colours the whole name).
   Delimiters 2 (03 to 05) is a proof line (LN-206): from `--` to its `;`,
   in its own colour, with keywords, numbers, and operators still coloured
-  inside it (nesting).
+  inside it (nesting). A UDL can't keep a keyword list to one delimiter,
+  so Keywords4, the proof-line words, are coloured outside proof lines
+  too, where they are names (K11). The bakery's words are in no list.
 -->
 <NotepadPlus>
     <UserLang name="Lane" ext="lane" udlVersion="2.1">
@@ -41,7 +43,7 @@
             <Keywords name="Keywords4">requires ensures decreases invariant recursion derives from</Keywords>
             <Keywords name="Keywords5">true false null</Keywords>
             <Keywords name="Keywords6">all first last</Keywords>
-            <Keywords name="Keywords7">queue set map</Keywords>
+            <Keywords name="Keywords7">queue set map channel shared</Keywords>
             <Keywords name="Keywords8">context_</Keywords>
             <Keywords name="Delimiters">00&quot; 01\ 02&quot; ((EOL)) 03-- 04 05; 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23</Keywords>
         </KeywordLists>

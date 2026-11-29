@@ -2001,8 +2001,16 @@ impl<'a> Parser<'a> {
     fn routine_proofs(&mut self, lines: &mut RoutineProofs) -> PResult<()> {
         loop {
             let start = self.span();
-            if self.at_kw(Kw::Requires) || self.at_kw(Kw::Ensures) {
-                let word = if self.at_kw(Kw::Requires) {
+            // Outside a proof line `requires` and `ensures` are words, not
+            // keywords (K11); before `-- ` they are a contract written the
+            // old way.
+            let old = match self.peek() {
+                Tok::Ident(s) if s.eq_ignore_ascii_case("requires") => Some(Kw::Requires),
+                Tok::Ident(s) if s.eq_ignore_ascii_case("ensures") => Some(Kw::Ensures),
+                _ => None,
+            };
+            if let Some(kw) = old {
+                let word = if kw == Kw::Requires {
                     "requires"
                 } else {
                     "ensures"
@@ -2021,7 +2029,11 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
             lines.any = true;
-            match self.peek().clone() {
+            let tok = match old {
+                Some(kw) => Tok::Keyword(kw),
+                None => self.peek().clone(),
+            };
+            match tok {
                 Tok::Keyword(Kw::Requires) => {
                     self.bump();
                     lines.requires.push(self.expr()?);

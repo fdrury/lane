@@ -30,6 +30,9 @@ struct Keyword {
     word: String,
     kind: String,
     planned: bool,
+    /// Where the word is reserved (R93, K11): `source`, `proof` (proof
+    /// lines only), `bakery` (the bakery only), or `name-end`.
+    scope: String,
 }
 
 fn shared_keywords() -> Vec<Keyword> {
@@ -53,10 +56,16 @@ fn shared_keywords() -> Vec<Keyword> {
                 status == "current" || status == "planned",
                 "bad status {status}"
             );
+            let scope = field("scope");
+            assert!(
+                ["source", "proof", "bakery", "name-end"].contains(&scope.as_str()),
+                "bad scope {scope}"
+            );
             Keyword {
                 word: field("word"),
                 kind: field("kind"),
                 planned: status == "planned",
+                scope,
             }
         })
         .collect();
@@ -75,11 +84,12 @@ fn shared_keywords() -> Vec<Keyword> {
     keywords
 }
 
-/// Words of `kind`, current and planned, sorted.
+/// Words of `kind`, current and planned, sorted: the words of `.lane`
+/// text, so not the bakery's (K11).
 fn words_of_kind(keywords: &[Keyword], kind: &str) -> Vec<String> {
     let mut words: Vec<String> = keywords
         .iter()
-        .filter(|k| k.kind == kind)
+        .filter(|k| k.kind == kind && k.scope != "bakery")
         .map(|k| k.word.clone())
         .collect();
     words.sort();
@@ -217,16 +227,14 @@ fn textmate_grammar_structure() {
     }
 }
 
-#[test]
-fn textmate_keywords_match_shared_list() {
-    let g = textmate();
-    let keywords = shared_keywords();
+/// The words of a repository entry's keyword patterns, with their scopes.
+fn textmate_words(g: &Json, entry: &str) -> BTreeMap<String, String> {
     let patterns = g
         .get("repository")
-        .and_then(|r| r.get("keywords"))
+        .and_then(|r| r.get(entry))
         .and_then(|k| k.get("patterns"))
         .and_then(Json::as_array)
-        .expect("repository.keywords.patterns");
+        .unwrap_or_else(|| panic!("repository.{entry}.patterns"));
     let mut seen: BTreeMap<String, String> = BTreeMap::new();
     for p in patterns {
         let scope = p.get("name").and_then(Json::as_str).expect("name");
@@ -238,16 +246,40 @@ fn textmate_keywords_match_shared_list() {
         for word in inner.split('|') {
             assert!(
                 seen.insert(word.to_string(), scope.to_string()).is_none(),
-                "`{word}` appears twice in the TextMate keywords"
+                "`{word}` appears twice in the TextMate {entry}"
             );
         }
     }
+    seen
+}
+
+#[test]
+fn textmate_keywords_match_shared_list() {
+    let g = textmate();
+    let keywords = shared_keywords();
+    // Each word in its own kind of text (K11): proof-line words only in
+    // `proof-keywords`, which only proof lines include; the bakery's in
+    // neither; the rest in `keywords`.
+    let mut seen = textmate_words(&g, "keywords");
+    let mut proof = textmate_words(&g, "proof-keywords");
     for k in &keywords {
         let expected = textmate_scope(&k.kind, k.planned);
+        let (list, name) = match k.scope.as_str() {
+            "proof" => (&mut proof, "proof-keywords"),
+            "bakery" => {
+                assert!(
+                    !seen.contains_key(&k.word) && !proof.contains_key(&k.word),
+                    "TextMate grammar: `{}` is a bakery word, not a `.lane` keyword",
+                    k.word
+                );
+                continue;
+            }
+            _ => (&mut seen, "keywords"),
+        };
         assert_eq!(
-            seen.remove(&k.word).as_deref(),
+            list.remove(&k.word).as_deref(),
             Some(expected.as_str()),
-            "TextMate grammar: `{}` needs scope {expected}",
+            "TextMate grammar: `{}` needs scope {expected} in {name}",
             k.word
         );
     }
@@ -255,12 +287,45 @@ fn textmate_keywords_match_shared_list() {
         seen.is_empty(),
         "TextMate keywords not in `lane keywords`: {seen:?}"
     );
+    assert!(
+        proof.is_empty(),
+        "TextMate proof keywords not in `lane keywords`: {proof:?}"
+    );
+    let proof_lines = g
+        .get("repository")
+        .and_then(|r| r.get("proof-lines"))
+        .and_then(|p| p.get("patterns"))
+        .and_then(Json::as_array)
+        .expect("repository.proof-lines.patterns");
+    assert!(
+        proof_lines
+            .iter()
+            .any(|p| p.get("include").and_then(Json::as_str) == Some("#proof-keywords")),
+        "proof lines include #proof-keywords"
+    );
+    let top = g
+        .get("patterns")
+        .and_then(Json::as_array)
+        .expect("patterns");
+    assert!(
+        !top.iter()
+            .any(|p| p.get("include").and_then(Json::as_str) == Some("#proof-keywords")),
+        "proof-line words are keywords only in proof lines (K11)"
+    );
     // Run the whole grammar on each keyword alone, so a name pattern listed
-    // earlier cannot steal it.
+    // earlier cannot steal it; a proof-line word alone is no keyword.
     let tm = TextMate::new(&g);
-    for k in &keywords {
+    for k in keywords.iter().filter(|k| k.scope != "bakery") {
         let expected = textmate_scope(&k.kind, k.planned);
-        assert_eq!(tm.scopes(&k.word), vec![(k.word.clone(), expected)]);
+        if k.scope == "proof" {
+            assert!(
+                tm.scopes(&k.word).iter().all(|(_, s)| *s != expected),
+                "`{}` alone is a name (K11)",
+                k.word
+            );
+        } else {
+            assert_eq!(tm.scopes(&k.word), vec![(k.word.clone(), expected)]);
+        }
     }
 }
 

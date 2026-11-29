@@ -26,10 +26,17 @@
         { "include": "#comments" },
         { "include": "#strings" },
         { "include": "#numbers" },
+        { "include": "#proof-keywords" },
         { "include": "#keywords" },
         { "include": "#names" },
         { "include": "#operators" },
         { "include": "#punctuation" }
+      ]
+    },
+    "proof-keywords": {
+      "comment": "The proof-line words (LN-206) are keywords only inside a proof line (R93, K11), so only proof-lines includes them. Checked against `lane keywords` (scope `proof`) by language/stage0/tests/editor_grammars.rs.",
+      "patterns": [
+        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" }
       ]
     },
     "comments": {
@@ -84,15 +91,15 @@
       ]
     },
     "keywords": {
-      "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope.",
+      "comment": "Checked against `lane keywords` by language/stage0/tests/editor_grammars.rs. Planned keywords get a `.planned` scope. Proof-line words are in proof-keywords, and the bakery's words are in no `.lane` grammar (K11).",
       "patterns": [
         { "name": "storage.type.declaration.lane", "match": "\\b(constant|variable|function|procedure|void|record|choice|type|unit|equals|reading|of|offset|use|local|lib|outcome|gives|range|to|delta|order|ascending|descending|encoding|unused)\\b" },
         { "name": "keyword.control.lane", "match": "\\b(in|return|start|end|leave|restart|if|else|for|compare|on|narrow)\\b" },
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
-        { "name": "keyword.other.contract.lane", "match": "\\b(requires|ensures|decreases|invariant|recursion|derives|from)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
         { "name": "keyword.other.lane", "match": "\\b(all|first|last)\\b" },
-        { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" }
+        { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" },
+        { "name": "support.type.collection.planned.lane", "match": "\\b(channel|shared)\\b" }
       ]
     },
     "names": {

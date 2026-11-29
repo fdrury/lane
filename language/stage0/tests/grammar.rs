@@ -899,17 +899,35 @@ fn terminals_match_the_lexer() {
     }
 
     // Each keyword, symbol, and error token, lexed alone, is that one
-    // token: its spelling in the grammar is the lexer's.
+    // token: its spelling in the grammar is the lexer's. A proof keyword
+    // is one only in a proof line (K11), so it is lexed after `-- `, and
+    // alone it is a name.
+    let proof = g.alternatives("proof_keyword");
+    let in_place = |text: &str, proof_word: bool| -> Vec<Option<String>> {
+        if proof_word {
+            let (tokens, _) = lex(&format!("-- {text}"));
+            tokens[1..].iter().map(|t| terminal(&t.tok)).collect()
+        } else {
+            let (tokens, _) = lex(text);
+            tokens.iter().map(|t| terminal(&t.tok)).collect()
+        }
+    };
     for spelling in keywords.iter().chain(&operators).chain(&errors) {
-        let (tokens, _) = lex(spelling);
-        let got: Vec<Option<String>> = tokens.iter().map(|t| terminal(&t.tok)).collect();
+        let proof_word = proof.contains(spelling);
+        let got = in_place(spelling, proof_word);
         if got != vec![Some(spelling.clone()), Some(END.to_string())] {
             problems.push(format!("`{spelling}` lexes as {got:?}"));
         }
+        if proof_word {
+            let (tokens, _) = lex(spelling);
+            if terminal(&tokens[0].tok).as_deref() != Some("name") {
+                problems.push(format!("`{spelling}` outside a proof line isn't a name"));
+            }
+        }
         // Keywords ignore case (R28).
         if keywords.contains(spelling) {
-            let (tokens, _) = lex(&spelling.to_ascii_uppercase());
-            if terminal(&tokens[0].tok).as_deref() != Some(spelling) {
+            let got = in_place(&spelling.to_ascii_uppercase(), proof_word);
+            if got[0].as_deref() != Some(spelling) {
                 problems.push(format!(
                     "`{}` isn't the keyword `{spelling}`",
                     spelling.to_ascii_uppercase()
