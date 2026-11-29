@@ -229,7 +229,9 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
   (`K__KILOMETRES_I := d__metres_i.round_nearest_even();`). `+` never converts.
 - `and` and `or` stop early. Built-ins: `minimum`, `maximum`, `absolute_value` (whole
   numbers only), `character_code`, `character_from_code`; no `clamp` (LN-734).
-- Bit patterns (`bits8` to `bits64`): `and or xor not` (`xor` of flags is L0834 today; decided to work, not yet built, LN-144), `<< >>`
+- Flags: `and or xor not`; never `==` or `!=` (L0838): `p__flag`, not `p__flag == true`;
+  `a__flag xor b__flag` for differ, `not (a__flag xor b__flag)` for the same (LN-144).
+- Bit patterns (`bits8` to `bits64`): `and or xor not`, `<< >>`
   (bits fall off), `<<% >>%` (rotate), `+% -% *%` (wrap). `to_bits32(n)` makes one from a
   count; `to_count(b)` gives the value of a bit pattern or a `byte` (not `to_bits8(byte)`).
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==`, so never

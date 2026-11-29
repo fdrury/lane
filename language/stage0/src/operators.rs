@@ -437,6 +437,15 @@ pub(crate) fn binary(op: BinOp, l: Value, r: Value, span: Span) -> R<Value> {
             };
             arithmetic(*op, *a, *b, span)
         }
+        // `xor` of two flags (LN-144), as `types::binary` says.
+        BinOp::Xor if matches!(l, Value::Bool(_)) => match r {
+            Value::Bool(b) => Ok(Value::Bool(matches!(l, Value::Bool(a) if a != b))),
+            _ => Err(rt(
+                "L1010",
+                span,
+                format!("expected a condition, found a {}", r.kind()),
+            )),
+        },
         BinOp::Xor
         | BinOp::ShiftLeft
         | BinOp::ShiftRight

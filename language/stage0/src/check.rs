@@ -6720,6 +6720,10 @@ impl Checker {
             );
             return;
         }
+        if equality && (self.flag_valued(lhs) || self.flag_valued(rhs)) {
+            self.flag_equality(e, *op, lhs, rhs);
+            return;
+        }
         let special = |k: &Kind| matches!(k, Kind::Record(_) | Kind::Choice(_));
         if special(&lt.kind) || special(&rt.kind) {
             if !equality {
@@ -6747,6 +6751,76 @@ impl Checker {
                 );
             }
         }
+    }
+
+    /// Whether `e` is a single flag: `true` or `false`, a comparison, a
+    /// null test, `and`, `or`, `xor` or `not` of flags, or a name, element,
+    /// field or call whose unit is `flag`.
+    fn flag_valued(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Bool(_) | ExprKind::IsNull { .. } => true,
+            ExprKind::Binary { op, lhs, .. } => match op {
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => true,
+                BinOp::And | BinOp::Or | BinOp::Xor => self.flag_valued(lhs),
+                _ => false,
+            },
+            ExprKind::Unary {
+                op: UnOp::Not,
+                operand,
+            } => self.flag_valued(operand),
+            _ => {
+                let t = self.ty_of(e, true);
+                t.kind == Kind::Scalar(Type::Flag) && t.dims.unwrap_or(0) == 0
+            }
+        }
+    }
+
+    /// `==` or `!=` with a flag on one side (LN-144): a flag is tested as
+    /// it is, `p` or `not p`, never against `true` or `false`, and two
+    /// flags differ by `xor`.
+    fn flag_equality(&mut self, e: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) {
+        let shown = |x: &Expr| match &x.kind {
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => {
+                format!("({})", crate::units::show(x))
+            }
+            _ => crate::units::show(x),
+        };
+        let literal = |x: &Expr| match x.kind {
+            ExprKind::Bool(b) => Some(b),
+            _ => None,
+        };
+        let (message, help) = match (literal(lhs), literal(rhs)) {
+            (Some(a), Some(b)) => (
+                format!("`{}` compares two flag literals", crate::units::show(e)),
+                format!("write `{}`", (a == b) == (op == BinOp::Eq)),
+            ),
+            (Some(b), None) | (None, Some(b)) => {
+                let other = if literal(lhs).is_some() { rhs } else { lhs };
+                let plain = crate::units::show(other);
+                let fix = if b == (op == BinOp::Eq) {
+                    plain
+                } else {
+                    format!("not {}", shown(other))
+                };
+                (
+                    format!("a flag is compared with `{b}`: a flag is a condition already"),
+                    format!("write `{fix}`"),
+                )
+            }
+            (None, None) => {
+                let xor = format!("{} xor {}", shown(lhs), shown(rhs));
+                let fix = if op == BinOp::Eq {
+                    format!("not ({xor})")
+                } else {
+                    xor
+                };
+                (
+                    format!("flags are not compared with `{}`", op.symbol()),
+                    format!("two flags differ by `xor`: write `{fix}`"),
+                )
+            }
+        };
+        self.err_help("L0838", e.span, message, help);
     }
 
     /// `last` in an index or a view's start (R99): the last position of

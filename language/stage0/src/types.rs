@@ -318,6 +318,12 @@ pub fn binary(op: BinOp, l: Operand, r: Operand) -> Rule {
                 format!("`{}` needs whole numbers", op.symbol()),
             )),
         },
+        // `xor` of two flags (LN-144): true when exactly one is true. It
+        // never stops early, since both sides decide it.
+        BinOp::Xor if l == Operand::Flag => match r {
+            Operand::Flag => Ok(Operand::Flag),
+            _ => Err(condition(r)),
+        },
         BinOp::Xor
         | BinOp::ShiftLeft
         | BinOp::ShiftRight

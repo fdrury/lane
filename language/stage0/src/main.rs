@@ -1687,6 +1687,88 @@ procedure scan(void) {
     }
 
     #[test]
+    fn flags_differ_by_xor_and_are_never_compared() {
+        // LN-144: `xor` of two flags, on the VM and natively alike, in a
+        // function, a chain, and a condition.
+        let xor = "constant ONE__COUNT_I := 1;
+constant THREE__COUNT_I := 3;
+
+function differ__flag(a__flag, b__flag) {
+    return a__flag xor b__flag;
+}
+
+procedure main(void) {
+    constant P__FLAG := true;
+    constant Q__FLAG := false;
+    variable n__count_i range 0 to 9 := THREE__COUNT_I;
+    start context_one if differ__flag(P__FLAG, Q__FLAG) {
+        write_output(\"differ\\n\");
+        leave context_one;
+    } end context_one
+    start context_two if P__FLAG xor (n__count_i > ONE__COUNT_I) xor Q__FLAG {
+        write_output(\"odd\\n\");
+        leave context_two;
+    } end context_two
+    start context_three if not (Q__FLAG xor differ__flag(Q__FLAG, Q__FLAG)) {
+        write_output(\"same\\n\");
+        leave context_three;
+    } end context_three
+    n__count_i := 0;
+    start context_four if Q__FLAG xor (n__count_i > ONE__COUNT_I) {
+        write_output(\"never\\n\");
+        leave context_four;
+    } end context_four
+    return;
+}
+";
+        assert_eq!(run(xor).unwrap(), "differ\nsame\n");
+        // `xor` of a flag and a whole number stops every time (L0834).
+        let mixed = "procedure main(void) {
+    constant P__FLAG := true;
+    constant N__COUNT_I := 3;
+    start context_one if P__FLAG xor N__COUNT_I {
+        leave context_one;
+    } end context_one
+    return;
+}
+";
+        assert_eq!(codes(mixed), ["L0834"]);
+        // A flag is tested as it is, and two flags differ by `xor`
+        // (L0838): each help writes the replacement.
+        let compared = "constant ONE__COUNT_I := 1;
+
+function same__flag(a__flag, b__flag) {
+    return a__flag == b__flag;
+}
+
+function other__flag(a__flag, b__flag, n__count_i range 0 to 9) {
+    return (n__count_i > ONE__COUNT_I) != a__flag if b__flag != false;
+    return a__flag == true;
+}
+";
+        let found: Vec<(&str, String)> = crate::check_source(compared)
+            .iter()
+            .map(|d| (d.code, d.help.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "L0838",
+                    "two flags differ by `xor`: write `not (a__flag xor b__flag)`".to_string()
+                ),
+                (
+                    "L0838",
+                    "two flags differ by `xor`: write `(n__count_i > ONE__COUNT_I) xor a__flag`"
+                        .to_string()
+                ),
+                ("L0838", "write `b__flag`".to_string()),
+                ("L0838", "write `a__flag`".to_string()),
+            ]
+        );
+    }
+
+    #[test]
     fn arms_flags_and_contracts() {
         let src = ARMS_FLAGS_AND_CONTRACTS;
         // A precondition not shown is an error (LN-601); with the error

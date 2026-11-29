@@ -1979,6 +1979,18 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (LN-919).",
     ),
     (
+        "L0838",
+        "A flag compared with `==` or `!=`",
+        "A flag is a condition already, so it is tested as it is, never compared with `true` \
+      or `false` (LN-144): write `p__flag`, not `p__flag == true`, and `not p__flag`, not \
+      `p__flag == false`. Two flags are not compared with `==` or `!=` either: they differ \
+      by `xor`, so `a__flag != b__flag` is `a__flag xor b__flag`, and `a__flag == b__flag` \
+      is `not (a__flag xor b__flag)`. One way to say each thing, and no `== true` that \
+      reads as if a flag could be something else. MISRA C:2012 rule 14.4 asks for an \
+      essentially Boolean condition in C for the same reason; Ada and Rust allow `= True` \
+      and leave it to linters (`clippy::bool_comparison`).",
+    ),
+    (
         "L0890",
         "A bit encoding's frame: its shape, byte order, and bit numbering",
         "An encoding of a record is a bit layout at one boundary (LN-207): the record stays \

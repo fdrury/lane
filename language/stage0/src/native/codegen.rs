@@ -3953,6 +3953,8 @@ impl<'p> Cg<'p> {
             (Sc::Int, Sc::Int) => self.int_op(op, e),
             (Sc::Float, Sc::Float) => self.float_op(op, e, false)?,
             (Sc::Float32, Sc::Float32) => self.float_op(op, e, true)?,
+            // `xor` of two flags (LN-144): both are 0 or 1.
+            (Sc::Bool, Sc::Bool) if op == BinOp::Xor => self.a.alu_rr(Alu::Xor, W32, Rax, Rcx),
             (Sc::Char, Sc::Char) | (Sc::Bool, Sc::Bool) => self.compare(op, false),
             // Members of the same choice: by position.
             (Sc::Choice(a), Sc::Choice(b)) if a == b => self.compare(op, false),

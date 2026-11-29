@@ -121,7 +121,7 @@ a real name carries its unit (L0406).
 | R16 | No user-defined generics. The language provides fixed-capacity building blocks and numeric operations that work on every type. | Decided |
 | R17 | `==` and `!=` are allowed only on exact values (no accumulated error). Values that carry error are compared with `compare` (R20). | Decided; floats are compared only with `compare` (L0881) |
 | R18 | Angles have both units, `turns` and `radians`. The standard math library is written in turns: wrapping and common fractions are exact, especially with `_r` fractions, where 1/360 turn is exact. Radians come from a declared conversion whose 2π factor carries a declared error, so kinematics written in radians still works. | Decided |
-| R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`. | Decided; implemented |
+| R19 | `:=` assigns, `==` compares, `!=` is not-equal. A lone `=` is a syntax error. Logical operators are `and`, `or`, `not`, and `xor`. A flag is never compared with `==` or `!=`: it is tested as it is (`p__flag`, `not p__flag`, never `p__flag == true`), and two flags differ by `xor` (`a__flag xor b__flag`; the same is `not (a__flag xor b__flag)`) (LN-144, L0838). | Decided; implemented |
 | R20 | Values that carry error are compared with an exhaustive three-way `compare` (above / overlap / below). Every outcome is handled, and outcomes share an arm only by being listed explicitly. No built-in margin: a margin is ordinary arithmetic on an operand. | Decided; implemented in stage 0 on every engine and natively as `start context_x on compare(a, b) { above ... overlap ... below ... }` (LN-008, 5.6, L0880), on whole numbers and floats; error bands wait for declared accuracies (R12) |
 | R21 | Text is fixed-length 7-bit ASCII character arrays, padded with spaces. Text compares only at equal lengths. A long text literal is written over several lines as adjacent literals, joined when compiling, one part per line (LN-343, 10.3). | Decided; implemented (adjacent literals on one line are L0117); Text as its own type, compared by its used characters, is decided, not yet built (LN-230 to LN-233) |
 | R22 | Integers declare only a range: `variable floor__count_i range -10_000 to 10_000 := 0;`, after the name and any sizes. Parameters, function results, record fields, and package-level variables declare it explicitly; locals declare it or `range ?` (R98); constants need none. The compiler picks signedness and width by a fixed rule in the spec. A record's bit layout at a boundary is declared apart from it, as an encoding (R23, 5.9). | Decided; ranges implemented in stage 0 on every engine and natively (5.2, L0720-L0725, L1020); widths not yet (R86); a store proved in range has no check, and `lane build --listing` lists each range check kept or left out; review concerns open (LN-106, LN-026); Ranges written `a .. b` are decided, not yet built (LN-010); package-level variables are removed by decision, not yet built (LN-545) |
@@ -245,7 +245,6 @@ points at its entry in the register.
 | An encoding is written `encoding Head_Status exit_code { ... }`, the type first and no `of` | K5 |
 | `out` is retired | K6 |
 | A word is reserved only in its own kind of file | K11, LN-512 |
-| `xor` works on flags; `==` and `!=` between flags are errors | LN-144 |
 | Tasks are steps, with shared values and channels, no protected objects, and no `within` in source | LN-500 to LN-512 |
 | Bounded fractions (`_r`) are built | LN-066 |
 
@@ -781,9 +780,12 @@ with: L1010 for kinds, L1017 for bit widths):
   `<< >> <<% >>%` take a pattern of known width and a whole number.
 - `== !=`: two values of the same kind (bit patterns of one width,
   records of one type, arrays item by item), or anything with `null`;
-  a flag. `< <= > >=`: two whole numbers or two characters; a flag.
-- `and`, `or` on flags stop early and need a flag on the right; `not`
-  takes a flag or a pattern of known width; `-` a whole number.
+  a flag. Never a single flag, nor `true` or `false`, when checking
+  (L0838, LN-144): `xor` says two flags differ. `< <= > >=`: two whole
+  numbers or two characters; a flag.
+- `and`, `or` on flags stop early and need a flag on the right; `xor`
+  of two flags evaluates both and gives a flag (LN-144); `not` takes a
+  flag or a pattern of known width; `-` a whole number.
 - `x is null`: a flag. `.length`, `.size()`, `first`, `last`,
   `context_x.restarts()`: whole numbers.
 - Storing (`:=`, a starting value, an argument, a field, `return`): the
@@ -1771,8 +1773,11 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   `<<`/`>>` discard the bits shifted out. C has no rotate operator (it
   is written `(x << n) | (x >> (32 - n))`, undefined when `n` is 0).
 - `and`, `or`, `xor`, `not` act per bit on bit patterns and logically
-  on flags; mixing them is an error. `xor` on flags is decided and not
-  yet built (LN-144, L0834).
+  on flags; mixing them is an error (L0834). `xor` of two flags is true
+  when exactly one is, and evaluates both (LN-144). A flag is never
+  compared with `==` or `!=` (L0838): `a__flag xor b__flag` says they
+  differ, `not (a__flag xor b__flag)` that they are the same, and a
+  flag is tested as it is, never against `true` or `false`.
 - Literals are hex or binary (R61). They take the width of where they
   are used and must fit. An encoding's raw codes are written the same
   way (LN-985, 5.9).

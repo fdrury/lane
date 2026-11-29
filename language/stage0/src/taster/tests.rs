@@ -476,7 +476,7 @@ function f__flag(a__count_i range 0 to 9, b__count_i range 0 to 9)
 }
 
 function same__flag(a__flag, b__flag) {
-    return a__flag == b__flag;
+    return not (a__flag xor b__flag);
 }
 
 procedure main(void) {
@@ -492,8 +492,8 @@ procedure main(void) {
 ";
     let (model, hits, files) = taste(src, &["main"]);
     let kinds: Vec<String> = model.decisions.iter().map(|d| d.kind.describe()).collect();
-    // The contract and the bit pattern `and` are not decisions; `==`
-    // between flags is a Boolean operator (D2); the stored flag's later
+    // The contract and the bit pattern `and` are not decisions; `xor`
+    // between flags is a Boolean operator (D2, LN-144); the stored flag's later
     // use is shown beside it (D6).
     assert_eq!(
         kinds,
@@ -510,7 +510,7 @@ procedure main(void) {
         text.contains("stored flag used as a condition at line(s) 20 (D6)"),
         "{text}"
     );
-    // `a == b` with (T, F) -> F only: neither shown.
+    // `not (a xor b)` with (T, F) -> F only: neither shown.
     assert_eq!(a.decisions[0].vectors.len(), 1);
     assert!(model.checks.iter().any(|c| c.kind == CheckKind::Contract));
 }

@@ -4509,7 +4509,7 @@ questions 15, 18 and 20 are gone; R51 is described as retired and L0114 is
 no longer cited; section 7 says which of D2 it follows.
 
 #### LN-1018: The card and the design notes say what the compiler doesn't do, on effects and on flags
-- Status: open
+- Status: fixed (e3ae886, d837166, LN015-COMMIT, LN144-COMMIT)
 - Source: consistency audit, 2026-11-29
 - Rules: R37, R63, R17; LN-015, LN-201, LN-144
 
@@ -4541,7 +4541,10 @@ is exact (L0310 for a `_q` collection). Remains: the compiler accepts
 true`, and refuses `xor` on flags (stage 0 source).
 
 Stage 0 pass. Effects: fixed (LN015-COMMIT): a read in a function is L0622,
-and the card and notes say so.
+and the card and notes say so. Flags: fixed (LN144-COMMIT): `xor` of flags
+works, `p__flag == true` and `a__flag != b__flag` are L0838, and R19, 4.8,
+5.8 and the card say so. Remains: nothing on effects or flags; set keys
+were fixed in the documentation pass.
 
 #### LN-1019: R42 says every array declaration has an initializer; R112, 4.7 and the compiler allow none
 - Status: fixed (e3ae886, f9a9625)
@@ -5682,7 +5685,7 @@ Yes: left to right, stopping once the result is known; coverage is
 masking MC/DC.
 
 #### LN-144: `xor`, `==` and `!=` on flags (D2)
-- Status: decided (owner, 2026-11-25): `xor` works on flags; `==` and `!=` between flags are errors (use `xor` or `not (a xor b)`); comparing with `true` or `false` is an error
+- Status: fixed (LN144-COMMIT): `xor` works on flags, on every engine and natively; `==` and `!=` with a flag on either side, two flags or a flag and `true` or `false`, are L0838, whose help writes `p`, `not p`, `a xor b` or `not (a xor b)`. The coreutils, AoC 2016 day 18 and a Taster test now write `xor`
 - Source: certification D2, 3.6, section 7; AoC 2016 finding 37
 - Rules: R63, R106
 
