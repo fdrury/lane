@@ -368,3 +368,31 @@ fn a_failed_write_exits_1_quietly_on_every_engine() {
         assert_eq!(text, "1 0\n141\n", "Linux");
     }
 }
+
+/// `lane floats` lists each float literal that isn't exact in binary, with
+/// the float it names (LN-624); a program with errors lists nothing.
+#[test]
+fn inexact_float_literals_are_listed() {
+    let p = Program::new(
+        "floats",
+        "constant TENTH__COUNT_F := 0.1f;\nconstant HALF__COUNT_F := 0.5f;\n\nprocedure main(void) {\n    return;\n}\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["floats", &p.file()])
+        .output()
+        .expect("run lane");
+    let listing = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{listing}");
+    assert!(
+        listing.contains(":1:28  `0.1f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625\n"),
+        "{listing}"
+    );
+    assert!(listing.contains("1 of 2 float literals round"), "{listing}");
+    let bad = Program::new("floats_bad", "constant TENTH__COUNT_F := 0.1;\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_lane"))
+        .args(["floats", &bad.file()])
+        .output()
+        .expect("run lane");
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}

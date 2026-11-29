@@ -128,6 +128,106 @@ pub fn literal32(digits: &str) -> Option<f32> {
     (v.is_finite() && (v != 0.0 || !nonzero_digits(digits))).then_some(v)
 }
 
+/// A float literal's exact decimal value (LN-624), as `show` writes a
+/// float's: the exponent applied, no leading zeros before the point but
+/// one, at least one digit after it, no trailing zeros. `6.022e+23` is
+/// `602200000000000000000000.0`, `1.50e-2` is `0.015`.
+pub fn exact_decimal(digits: &str) -> String {
+    let digits = digits.replace('_', "");
+    let (mantissa, exp) = match digits.split_once('e') {
+        Some((m, e)) => (m.to_string(), e.parse::<i64>().unwrap_or(0)),
+        None => (digits.clone(), 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((&mantissa, ""));
+    // All the digits, and where the point is among them.
+    let all: String = format!("{whole}{fraction}");
+    let point = whole.len() as i64 + exp;
+    let (int, frac) = if point <= 0 {
+        (
+            "0".to_string(),
+            format!("{}{all}", "0".repeat((-point) as usize)),
+        )
+    } else if point as usize >= all.len() {
+        (
+            format!("{all}{}", "0".repeat(point as usize - all.len())),
+            String::new(),
+        )
+    } else {
+        (
+            all[..point as usize].to_string(),
+            all[point as usize..].to_string(),
+        )
+    };
+    let int = int.trim_start_matches('0');
+    let int = if int.is_empty() { "0" } else { int };
+    let frac = frac.trim_end_matches('0');
+    let frac = if frac.is_empty() { "0" } else { frac };
+    format!("{int}.{frac}")
+}
+
+/// `lane floats <file>` (LN-624): every float literal of the program's
+/// own file that isn't exact in binary, with the float it names (its
+/// exact decimal value), in source order, for review, as `lane units`
+/// lists conversions. Nothing is refused: each rounds once, to nearest
+/// even, at the width of where it is (LN-620).
+pub fn listing(program: &crate::ast::Program, file: &str) -> String {
+    use crate::ast::ExprKind;
+    let mut found: Vec<(crate::span::Span, String, bool)> = Vec::new();
+    crate::typed::each_expr(program, &mut |e| {
+        // Only literals as written: one the compiler wrote (a starting
+        // value, R112) spans its whole declaration.
+        let written = |digits: &str| {
+            e.span.end_line == e.span.line
+                && (e.span.end_col - e.span.col) as usize
+                    == crate::lexer::show_int(digits).len() + 1
+        };
+        if let ExprKind::Float { digits, single } = &e.kind {
+            if e.span.file == 0 && written(digits) {
+                found.push((e.span, digits.clone(), *single));
+            }
+        }
+    });
+    found.sort_by_key(|(s, ..)| (s.line, s.col));
+    found.dedup_by_key(|(s, ..)| (s.line, s.col));
+    let total = found.len();
+    let mut out = String::new();
+    let rounded: Vec<String> = found
+        .iter()
+        .filter_map(|(span, digits, single)| {
+            let (named, width) = if *single {
+                (literal32(digits).map(f64::from)?, "binary32")
+            } else {
+                (literal(digits)?, "binary64")
+            };
+            let exact = exact_decimal(digits);
+            let names = show(named.abs());
+            (exact != names).then(|| {
+                format!(
+                    "  {file}:{}:{}  `{}f` ({width}) names {names}\n",
+                    span.line,
+                    span.col,
+                    crate::lexer::show_int(digits)
+                )
+            })
+        })
+        .collect();
+    if rounded.is_empty() {
+        out.push_str(&format!(
+            "No float literal rounds: each of the {total} is exact in binary.\n"
+        ));
+    } else {
+        out.push_str("Float literals that aren't exact in binary (LN-624), each naming the float nearest it, rounded once to nearest even at its width:\n");
+        for r in &rounded {
+            out.push_str(r);
+        }
+        out.push_str(&format!(
+            "{} of {total} float literals round; the others are exact.\n",
+            rounded.len()
+        ));
+    }
+    out
+}
+
 /// Does a literal's decimal part (before any exponent) have a digit
 /// other than 0?
 fn nonzero_digits(digits: &str) -> bool {

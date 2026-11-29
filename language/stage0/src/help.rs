@@ -190,6 +190,13 @@ COMMANDS
       and every place the program deliberately strips a unit with
       `to_count(...)`.
 
+  floats <file.lane>
+      Lists every float literal that isn't exact in binary, with the
+      float it names, its exact decimal value: `0.1f` (binary64) names
+      0.1000000000000000055511151231257827021181583404541015625. Each is
+      accepted, rounded once to nearest even at its width (binary32 in a
+      unit whose recipe says `float 32`), and listed for review.
+
   ranges <file.lane>
       Lists every whole number's range: declared, or calculated for
       `range ?` (with the stores it came from), the storage width it

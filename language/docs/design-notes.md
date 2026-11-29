@@ -957,8 +957,24 @@ Every number's name ends with a letter that says which one it uses
      optional, and Ada `6.022E+23` with it optional too (Ada's exponent
      is also allowed on whole literals, `1E6`); Lane keeps the exponent
      on floats, which are approximate anyway, and makes the sign
-     mandatory. A literal that isn't exact in binary (`0.1f`) is accepted
-     (LN-624). Only `0.0f` and `1.0f` are written in expressions (R108).
+     mandatory. Only `0.0f` and `1.0f` are written in expressions (R108).
+   - **Inexact literals are listed, not refused** (LN-624). A literal
+     that isn't exact in binary (`0.1f`) is accepted and names the float
+     nearest it, and `lane floats <file>` lists each one, in source
+     order, with its width and the float it names, its exact decimal:
+     `` main.lane:1:29  `0.1f` (binary64) names
+     0.1000000000000000055511151231257827021181583404541015625 ``, then
+     how many of the file's float literals round. It is a separate
+     command beside `lane units`, which lists unit conversions, because
+     a literal's rounding has nothing to do with units; both are review
+     lists of every rounding the source doesn't spell out (certification
+     5.0), and a program with errors lists nothing. Compared: C, Rust,
+     Ada and Fortran accept `0.1` silently; GCC and Clang have no
+     warning for an inexact literal (`-Wfloat-conversion` covers
+     narrowing, not this), Clippy's `excessive_precision` warns only
+     when more digits are written than the format holds, and SPARK's
+     proofs reason about the rounded value. Lane accepts it, as they do,
+     and puts it on a list a reviewer reads.
    - **Arithmetic.** `+ - * /` and negation on two floats, each rounded
      once to nearest even: no fused multiply-add, no flush to zero (a
      tiny result becomes subnormal, then 0). `/` needs no rounding
@@ -4722,7 +4738,7 @@ design", to be addressed together):
 
 **Numbers and accuracy**
 
-9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 and binary32 (5.1, LN-620). Still open: a dimensionless binary32 float (LN-987), binary32's 4-byte storage natively (LN-988), ranges and proofs (LN-623), inexact literals (LN-624), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
+9. **Floating point:** decided (R59, R116) and built in stage 0 for binary64 and binary32 (5.1, LN-620). Still open: a dimensionless binary32 float (LN-987), binary32's 4-byte storage natively (LN-988), ranges and proofs (LN-623), the bakery opt-in (LN-625), the default shown form (LN-626), the float library (LN-627), error analysis, and the conversion built-ins `nearest_fraction(x, tolerance)` / `simplify_fraction(f, tolerance)`. (LN-025)
 10. **Error tracking redesign** for feedback loops (5.4) (LN-001).
 11. **A division that converts rounds twice:** a division says how it
     rounds (R104), and a conversion after it says how the conversion

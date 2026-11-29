@@ -918,6 +918,7 @@ DO-330.
 | checker: rules and diagnostics | parts of the code standard review (6.3.4.d) | no | 3 | TQL-5 | qualify the rules a project relies on |
 | unit checker (R96, R25, R101) | dimensional and conversion review (6.3.4.f) | no | 3 | TQL-5 | qualify |
 | `lane units` | the list of conversions and roundings (derived requirements, 5.0) | reviewed | 3 | none if reviewed, else TQL-5 | review or qualify |
+| `lane floats` | the list of float literals that round (LN-624), each with the float it names | reviewed | 3 | none if reviewed, else TQL-5 | review or qualify |
 | prover, used only for what it automates (range, index, division, overflow: 6.3.4.f) | that analysis | no | 3 | TQL-5 | qualify; keep it a gate that never changes generated code |
 | prover, used to reduce testing | robustness tests | no | 2 | TQL-4 | only if a project claims it |
 | Taster | structural coverage analysis (6.4.4.2) | no | 3 | TQL-5 | qualify |

@@ -237,7 +237,8 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
   stay `_f`). The widths never meet in one operation (L0899); a literal or `to_float(n)`
   takes the width it meets. Stored, binary32 widens to binary64 exactly (not straight from
   arithmetic, L0899), and binary64 narrows only as `x__metres_f.round_nearest_even()`
-  (L0898). `count` floats are binary64.
+  (L0898). `count` floats are binary64. `lane floats` lists each literal that isn't exact
+  in binary (`0.1f`) with the float it names.
 - Fixed point (`_q`): a whole number of steps of its `delta` (`0.01`, `1/256`), stated
   after every `_q` range, and after a constant's name (L0303). `+ -`, comparisons,
   `minimum`, `maximum` need one delta (L0306). A product is exact and rounds where it is

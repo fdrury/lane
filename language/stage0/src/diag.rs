@@ -264,7 +264,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (ties to even), so it must have one: not too large (about 1.8 * 10^308 at most), and \
       not so near zero that it would become 0; in a unit whose floats are binary32 \
       (LN-620) it names the binary32 value nearest it, rounded once from its decimal, and \
-      must have one of those (about 3.4 * 10^38 at most). A float may have an exponent \
+      must have one of those (about 3.4 * 10^38 at most). One that isn't exact in binary \
+      (`0.1f`) is accepted, and `lane floats` lists it with the float it names (LN-624). \
+      A float may have an exponent \
       after its fraction, its sign always written (LN-621): `6.022e+23f`, `1.0e-300f`; \
       `1.0e300f` is this error, so a lost `-` shows, and only a float has one (`1.0e+3` \
       is this error). C, Rust and Fortran write `6.022e23` with the sign optional; Ada \

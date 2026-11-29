@@ -574,7 +574,7 @@ pub fn no_start(command: &str) -> String {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
+        "usage:\n  lane check <file.lane>... [--format human|json] [--target <target>] [--proven [--start <procedure>]]\n  lane run <file.lane> [--start <procedure>] [--target <target>] [--audit-checks] [-- arguments...]\n  lane build <file.lane> [--start <procedure>] [--target <target>] [-o out] [--proven]\n  lane fetch [<folder>]\n  lane ir <file.lane> --start <procedure>\n  lane units <file.lane>\n  lane floats <file.lane>\n  lane ranges <file.lane>\n  lane flow <file.lane>\n  lane proof <file.lane> --start <procedure> [-o <file.proof>] [--check <file.proof>]\n  lane taste <file.lane> --start <procedure> [--save <file.taste>]   (coverage)\n  lane explain <CODE>\n  lane preheat\n  lane help        (start here: explains everything)"
     );
     ExitCode::from(diag::exit::USAGE)
 }
@@ -897,6 +897,40 @@ fn command() -> ExitCode {
             } else {
                 ExitCode::from(diag::exit::COMPILE)
             }
+        }
+        "floats" => {
+            // Every float literal that isn't exact in binary, with the
+            // float it names (LN-624).
+            let [_, file] = args.as_slice() else {
+                return usage();
+            };
+            let source = match std::fs::read_to_string(file) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("cannot read `{file}`: {e}");
+                    return ExitCode::from(diag::exit::NO_INPUT);
+                }
+            };
+            let loaded = match project::load(std::path::Path::new(file), &source) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(diag::exit::NO_INPUT);
+                }
+            };
+            let errors: Vec<&Diagnostic> = loaded
+                .diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            if errors.is_empty() {
+                print!("{}", floats::listing(&loaded.program, file));
+                return ExitCode::SUCCESS;
+            }
+            for d in &errors {
+                eprint!("{}", loaded.sources.render(d));
+            }
+            ExitCode::from(diag::exit::COMPILE)
         }
         "flow" => flow::command(&args[1..]),
         "proof" => proofcheck::command(&args[1..]),

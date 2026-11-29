@@ -1223,3 +1223,46 @@ constant HALF__COUNT_F := 0.5f;";
     let d = crate::front_end_formats("constant A__VOLTS_F := 1.0f;\n", &bad, &exact_format()).1;
     assert_eq!(d.iter().map(|d| d.code).collect::<Vec<_>>(), vec!["L0711"]);
 }
+
+/// LN-624: every float literal that isn't exact in binary is listed with
+/// the float it names, at its width; exact ones aren't.
+#[test]
+fn inexact_literals_are_listed_for_review() {
+    assert_eq!(
+        crate::floats::exact_decimal("6.022e+23"),
+        "602200000000000000000000.0"
+    );
+    assert_eq!(crate::floats::exact_decimal("1.50e-2"), "0.015");
+    assert_eq!(crate::floats::exact_decimal("0.5"), "0.5");
+    assert_eq!(crate::floats::exact_decimal("100.0"), "100.0");
+    assert_eq!(crate::floats::exact_decimal("0.0e+5"), "0.0");
+    let src = program(
+        "constant TENTH__METRES_F := 0.1f;
+constant TENTH__VOLTS_F := 0.1f;
+constant HALF__METRES_F := 0.5f;
+constant BIG__METRES_F := 1.0e+300f;
+constant QUARTER__VOLTS_F := 2.5e-1f;",
+        "    variable d__metres_f := TENTH__METRES_F * 1.0f;\n",
+    );
+    let (checked, diags) = crate::front_end_formats(&src, &single_recipes(), &exact_format());
+    assert!(diags.is_empty(), "{diags:#?}");
+    let listed = crate::floats::listing(&checked, "main.lane");
+    assert_eq!(
+        listed,
+        format!(
+            "Float literals that aren't exact in binary (LN-624), each naming the float nearest it, rounded once to nearest even at its width:
+  main.lane:1:29  `0.1f` (binary64) names 0.1000000000000000055511151231257827021181583404541015625
+  main.lane:2:28  `0.1f` (binary32) names 0.100000001490116119384765625
+  main.lane:4:27  `1.0e+300f` (binary64) names {}
+3 of 6 float literals round; the others are exact.
+",
+            crate::floats::show(1e300)
+        )
+    );
+    let exact = program("constant HALF__METRES_F := 0.5f;", "");
+    let (checked, _) = crate::front_end_formats(&exact, &single_recipes(), &exact_format());
+    assert_eq!(
+        crate::floats::listing(&checked, "main.lane"),
+        "No float literal rounds: each of the 1 is exact in binary.\n"
+    );
+}
