@@ -84,6 +84,11 @@ struct Compiler<'p> {
     index_spans: Vec<Span>,
     /// The statements being lowered, innermost last (their marks).
     stmt_stack: Vec<usize>,
+    /// Each routine's parameters' bit-pattern widths, by its name: a
+    /// bit-pattern literal argument takes its parameter's width.
+    param_bits: HashMap<String, Vec<Option<u8>>>,
+    /// The bit-pattern width of the result of the routine being compiled.
+    result_bits: Option<u8>,
 }
 
 /// Lower a checked program to Lane IR.
@@ -177,6 +182,26 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
         type_ids: HashMap::new(),
         index_spans: Vec::new(),
         stmt_stack: Vec::new(),
+        param_bits: program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Function(f) => Some((
+                    f.name.norm.clone(),
+                    f.params
+                        .iter()
+                        .map(|p| {
+                            p.dims
+                                .is_empty()
+                                .then(|| bits_width(&p.name.norm))
+                                .flatten()
+                        })
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect(),
+        result_bits: None,
     };
     c.type_id(&Type::Void);
     for item in &program.items {
@@ -639,6 +664,23 @@ impl Compiler<'_> {
         }
     }
 
+    /// Push `e`; a bit-pattern literal going where `width` bits are held
+    /// (a parameter, a variable, a result) takes that width, as a
+    /// declaration sizes it, so every engine holds it at that width.
+    fn expr_sized(&mut self, e: &Expr, width: Option<u8>) {
+        if let (ExprKind::Bits(v), Some(w)) = (&e.kind, width) {
+            let literal = Value::Bits {
+                value: *v,
+                width: 0,
+            };
+            if let Ok(sized) = crate::value::size_bits(literal, w, e.span) {
+                self.constant(sized, e.span);
+                return;
+            }
+        }
+        self.expr(e);
+    }
+
     fn constant(&mut self, v: Value, span: Span) {
         let i = self.ir.consts.len() as u32;
         self.ir.consts.push(v);
@@ -809,7 +851,9 @@ impl Compiler<'_> {
         };
         self.ir.funcs[index].body = self.here();
         self.recursion_entry(f, index);
+        self.result_bits = f.result.as_ref().and(bits_width(&f.name.norm));
         self.block(&f.body);
+        self.result_bits = None;
         let id = self.failure(
             "L0504",
             format!("`{}` ended without `return`", f.name.text),
@@ -1441,7 +1485,7 @@ impl Compiler<'_> {
                         self.emit(Op::MapStore(slot), target.span);
                     }
                     ExprKind::Name(n) => {
-                        self.expr(value);
+                        self.expr_sized(value, bits_width(&n.norm));
                         let slot = self.resolve(n);
                         self.emit(Op::Store(slot), target.span);
                     }
@@ -1453,7 +1497,7 @@ impl Compiler<'_> {
                         for i in indices {
                             self.expr(i);
                         }
-                        self.expr(value);
+                        self.expr_sized(value, bits_width(&base.norm));
                         let slot = self.resolve(base);
                         self.emit_indexed(
                             Op::StoreIndex(slot, indices.len() as u8),
@@ -1613,7 +1657,7 @@ impl Compiler<'_> {
                 });
                 match v {
                     Some(e) => {
-                        self.expr(e);
+                        self.expr_sized(e, self.result_bits);
                         self.emit_ensures(true, s.span);
                         self.emit(Op::ReturnValue, s.span);
                     }
@@ -1808,11 +1852,17 @@ impl Compiler<'_> {
             self.expr(r);
         }
         let process = receiver.is_none() && crate::process::NAMES.contains(&callee.norm.as_str());
-        for a in args {
+        let widths = self
+            .param_bits
+            .get(&callee.norm)
+            .cloned()
+            .unwrap_or_default();
+        let first = usize::from(receiver.is_some());
+        for (k, a) in args.iter().enumerate() {
             match &a.kind {
                 // Text with holes is written exactly (LN-253).
                 ExprKind::Holes { parts, .. } if process => self.holes(parts, None, a.span),
-                _ => self.expr(a),
+                _ => self.expr_sized(a, widths.get(first + k).copied().flatten()),
             }
         }
         let argc = args.len() + usize::from(receiver.is_some());

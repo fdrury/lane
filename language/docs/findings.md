@@ -5482,6 +5482,19 @@ target with a single-precision unit only (a Cortex-M4) would need the
 widening it where it is shown, compared or rounded, as the stored width
 of a whole number will follow its range (R86, LN-106).
 
+#### LN-1180: The VM didn't size a bit-pattern literal passed, assigned or returned
+- Status: fixed (LN1180-COMMIT): the lowering gives such a literal the width of the parameter, the name or the result it goes to, as a declaration does
+- Source: building LN-118, 2026-11-29
+- Rules: R100, R21; related LN-119
+
+`show(0x1)` with `procedure show(b__bits8)` ran natively (the literal
+takes its parameter's width, LN-119), but on the VM the parameter held
+the literal unsized, so `not b__bits8` stopped with L1010 ("invalid
+operand: a bit pattern") where native code printed 254. Storing a
+literal into a nullable bit pattern that held null, or returning one,
+did the same. A checked program must give the same output on every
+engine.
+
 ---
 
 ## Standard library

@@ -486,4 +486,41 @@ procedure main(void) {
 "#;
         assert_eq!(super::native_too(src), "1111 7 3 1\n");
     }
+
+    /// LN-1180: a bit-pattern literal passed, assigned or returned takes
+    /// the width of where it goes on the VM too, so `not` of it agrees.
+    #[test]
+    fn bit_literals_take_the_width_they_go_to() {
+        let src = r#"function one__bits8(void) {
+    return 0x1;
+}
+
+procedure show(b__bits8) {
+    constant FLIPPED__BITS8 := not b__bits8;
+    write_output(to_count(FLIPPED__BITS8));
+    write_output(" ");
+    return;
+}
+
+procedure show_wide(b__bits16) {
+    constant FLIPPED__BITS16 := not b__bits16;
+    write_output(to_count(FLIPPED__BITS16));
+    write_output("\n");
+    return;
+}
+
+procedure main(void) {
+    variable b__bits8 := 0x0;
+    variable many__bits16[2] := { all 0x0 };
+    show(0x1);
+    show(one__bits8());
+    b__bits8 := 0x1;
+    show(b__bits8);
+    many__bits16[first] := 0x1;
+    show_wide(many__bits16[first]);
+    return;
+}
+"#;
+        assert_eq!(super::native_too(src), "254 254 254 65534\n");
+    }
 }
