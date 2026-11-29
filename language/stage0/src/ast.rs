@@ -1292,7 +1292,7 @@ pub struct BitPlace {
     pub span: Span,
 }
 
-/// `type wire_name is text[2];`, declared in a recipe (R95): a value whose
+/// `type Wire_Name is text[2];`, declared in a recipe (R95): a value whose
 /// unit is `wire_name` is text of exactly that many characters.
 #[derive(Debug, Clone)]
 pub struct TextTypeDecl {

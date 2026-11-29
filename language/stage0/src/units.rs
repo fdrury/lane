@@ -1387,7 +1387,7 @@ impl UnitChecker {
             );
             return false;
         }
-        names::check_case(&name.text, false, false, name.span, &mut self.diags);
+        names::check_case(&name.text, false, name.span, &mut self.diags);
         true
     }
 

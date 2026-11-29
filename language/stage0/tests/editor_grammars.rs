@@ -323,8 +323,8 @@ const NAME_EXAMPLES: &[(&str, &str)] = &[
         "context_=keyword.control.context walk=entity.name.tag.context",
     ),
     (
-        "Front__Wheel_State",
-        "Front=variable.other.record __=comment.separator.unit Wheel_State=entity.name.type.record",
+        "front__wheel_state",
+        "front=variable.other __=comment.separator.unit wheel_state=entity.name.type.unit",
     ),
     ("Wheel_State", "Wheel_State=entity.name.type"),
     ("GATE_AND", "GATE_AND=variable.other.constant"),
@@ -569,7 +569,6 @@ fn vim_defines_every_name_part() {
     for group in [
         "laneDescription",
         "laneConstantDescription",
-        "laneRecordDescription",
         "laneFunctionDescription",
         "laneUnitSep",
         "laneUnit",

@@ -54,22 +54,14 @@ pub fn is_capitalized_words(text: &str) -> bool {
     })
 }
 
-/// Casing style (R31). Case has no meaning to the compiler; these are
-/// warnings until the formatter exists to fix them automatically. A value
-/// holding a record (`record`) may also be written in capitalized words,
-/// `Front__Wheel_State` (R79).
-pub fn check_case(
-    text: &str,
-    is_constant: bool,
-    record: bool,
-    span: Span,
-    diags: &mut Vec<Diagnostic>,
-) {
+/// Casing style (R31, LN-003): every constant is UPPER, whether known
+/// when compiling or worked out while running; every other value is
+/// lower, a record value included (`front__wheel_state`, R79). Case has
+/// no meaning to the compiler; these are warnings until the formatter
+/// exists to fix them automatically.
+pub fn check_case(text: &str, is_constant: bool, span: Span, diags: &mut Vec<Diagnostic>) {
     let has_lower = text.chars().any(|c| c.is_ascii_lowercase());
     let has_upper = text.chars().any(|c| c.is_ascii_uppercase());
-    if !is_constant && record && is_capitalized_words(text) {
-        return;
-    }
     if is_constant && has_lower {
         diags.push(
             Diagnostic::warning(

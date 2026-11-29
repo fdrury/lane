@@ -7,7 +7,7 @@ use crate::Recipe;
 
 pub(crate) const OUTCOME_TYPES: &str = "unit metres;
 unit centimetres equals 1/100 * metres;
-type tag is text[3];
+type Tag is text[3];
 record Point {
     x__count_i range -1_000_000_000 to 1_000_000_000;
     y__count_i range -1_000_000_000 to 1_000_000_000;

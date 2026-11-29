@@ -422,8 +422,8 @@ an encoding with a `null` line.
 Unpacking and packing are two built-ins. The record's type comes from
 the destination's name, as every value's type does:
 ```
-variable Wheel__Wheel_Speed_Frame := decoded(message__byte);
-constant FRAME__BYTE := encoded(Wheel__Wheel_Speed_Frame);
+variable wheel__wheel_speed_frame := decoded(message__byte);
+constant FRAME__BYTE := encoded(wheel__wheel_speed_frame);
 ```
 After `decoded` the record is ordinary: its fields are read and written
 as any field, and the compiler may lay it out as it likes (R24). Only
@@ -590,8 +590,8 @@ Reading a value from it is ordinary Lane:
 ```
 // 4_095 / 16 is 255.94, which rounds to 256.
 variable speed__kilometres_per_hour_i range 0 to 256 :=
-        Wheel__Wheel_Speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
-start context_direction on Wheel__Wheel_Speed.direction__wheel_direction_n {
+        wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i.round_nearest_even();
+start context_direction on wheel__wheel_speed.direction__wheel_direction_n {
     null {
         // The sender doesn't know the direction.
         leave context_direction;

@@ -750,13 +750,13 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `type wire_name is text[2];` (R95).
+    /// `type Wire_Name is text[2];` (R95).
     fn text_type_decl(&mut self) -> PResult<Item> {
         let start = self.bump().span; // `type`
         let name = self.name("a type name, such as `wire_name`")?;
         self.expect_kw(
             Kw::Is,
-            "`is` (a named text type is `type name is text[N];`)",
+            "`is` (a named text type is `type Name is text[N];`)",
         )?;
         let base = self.name("`text`")?;
         self.expect(Tok::LBracket, "`[` and the number of characters")?;

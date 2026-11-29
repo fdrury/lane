@@ -44,7 +44,7 @@ unit centimetres equals 1/100 * metres;
 unit seconds;
 unit metres_per_second is metres / seconds;
 unit square_metres is metres * metres;
-type log_line is text[12];
+type Log_Line is text[12];
 
 record Point {
     x__count_i range 0 to 99;
@@ -103,10 +103,10 @@ function parsed__parsed_leg(line__log_line);
 - A number ends in `_i` (whole, 64-bit), `_q` (fixed point, section 4), or `_f` (float,
   binary64, or binary32 by its unit's recipe); `_r` is not built. Nullable adds `_n`, always last: `best__count_i_n`,
   `found__flag_n`; on an array it marks the elements (`signals__count_i_n[729]`). A choice, record, outcome, or text type value has its
-  type as its unit and no letter: `facing__heading`, `Here__Point`, `line__log_line`.
+  type as its unit and no letter: `facing__heading`, `here__point`, `line__log_line`.
   Collections end in their kind: `todo__count_i_queue`, `age__log_line_to_count_i_map`.
-- Constants are `UPPER__CASE_I`; other values lower (a record value may be `Here__Point`);
-  types `Capitalized_Words`; members `NAME__TYPE_NAME`; contexts `context_word`. Names
+- Every constant is `UPPER__CASE_I`, known when compiling or worked out while running;
+  variables lower, a record value too (`here__point`); types `Capitalized_Words`; members `NAME__TYPE_NAME`; contexts `context_word`. Names
   ignore case (`SEED__COUNT_I` and `seed__count_i` clash, L0604), so a value can't take a
   function's or a member's name (L0410, L0607), and a local never reuses an outer one.
 - A function's name carries its result's unit (`area__square_metres_i`, L0405), a
@@ -135,7 +135,7 @@ variable mean__count_f := 0.0f;
 procedure declarations(void) {
     constant LAST__COUNT_I := LETTERS__COUNT_I - 1;
     variable total__count_i range ? := 0;
-    variable Here__Point := Point {
+    variable here__point := Point {
         x__count_i := 0,
         y__count_i := 1,
     };
@@ -147,7 +147,7 @@ procedure declarations(void) {
     variable age__log_line_to_count_i_map[16] range 0 to 150 := {};
     space__count_i_n := line__text.find(" ");
     total__count_i := tally__count_i[first] + tally__count_i[last];
-    Here__Point.x__count_i := LAST__COUNT_I;
+    here__point.x__count_i := LAST__COUNT_I;
     todo__count_i_queue := todo__count_i_queue.add(LAST__COUNT_I);
     age__log_line_to_count_i_map["ann"] := LAST__COUNT_I;
     share__count_f := mean__count_f;

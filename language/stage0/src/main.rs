@@ -2284,7 +2284,7 @@ choice Gate {
         slip__count_i := 2,
         brake__flag := false,
     };
-    variable Front__Wheel_State := ROLLING__WHEEL_STATE;
+    variable front__wheel_state := ROLLING__WHEEL_STATE;
 ";
 
     /// Programs using records, with their output on the VM (and
@@ -2297,11 +2297,11 @@ choice Gate {
     constant TOP_SPEED__COUNT_I := 99;
     write_output(\"Wheel_State {{{{ \");
     write_output(\"speed__count_i := \");
-    write_output(\"{{Front__Wheel_State.speed__count_i}}\");
+    write_output(\"{{front__wheel_state.speed__count_i}}\");
     write_output(\", slip__count_i := \");
-    write_output(\"{{Front__Wheel_State.slip__count_i}}\");
+    write_output(\"{{front__wheel_state.slip__count_i}}\");
     write_output(\", brake__flag := \");
-    start context_shown_14 if Front__Wheel_State.brake__flag {{
+    start context_shown_14 if front__wheel_state.brake__flag {{
         write_output(\"true\");
         leave context_shown_14;
     }} else {{
@@ -2310,19 +2310,19 @@ choice Gate {
     }} end context_shown_14
     write_output(\" }}}}\");
     write_output(\"\\n\");
-    Front__Wheel_State.speed__count_i := Front__Wheel_State.speed__count_i + 1;
-    Front__Wheel_State.slip__count_i := Front__Wheel_State.slip__count_i + SKID__COUNT_I;
-    write_output(\"{{Front__Wheel_State.speed__count_i}}\\n\");
+    front__wheel_state.speed__count_i := front__wheel_state.speed__count_i + 1;
+    front__wheel_state.slip__count_i := front__wheel_state.slip__count_i + SKID__COUNT_I;
+    write_output(\"{{front__wheel_state.speed__count_i}}\\n\");
     // Declarations come first (R97), so the copies of the changed
     // wheel are made in a nested context.
     start context_car {{
         variable my__car := Car {{
-            front__wheel_state := Front__Wheel_State,
+            front__wheel_state := front__wheel_state,
             history__count_i := {{ all 0 }},
             name__text := \"lane\",
             best__count_i_n := null,
         }};
-        variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
+        variable wheels__wheel_state[2] := {{ all front__wheel_state }};
         my__car.history__count_i[first + 1] := LOGGED__COUNT_I;
         my__car.front__wheel_state.slip__count_i := SLIPPING__COUNT_I;
         write_output(\"{{{{\");
@@ -2351,7 +2351,7 @@ choice Gate {
             leave context_shown_24;
         }} end context_shown_24
         write_output(\"\\n\");
-        start context_shown_25 if wheels__wheel_state[first] == Front__Wheel_State {{
+        start context_shown_25 if wheels__wheel_state[first] == front__wheel_state {{
             write_output(\"true\");
             leave context_shown_25;
         }} else {{
@@ -2359,7 +2359,7 @@ choice Gate {
             leave context_shown_25;
         }} end context_shown_25
         write_output(\"\\n\");
-        start context_shown_26 if wheels__wheel_state[first] != Front__Wheel_State {{
+        start context_shown_26 if wheels__wheel_state[first] != front__wheel_state {{
             write_output(\"true\");
             leave context_shown_26;
         }} else {{
@@ -2382,7 +2382,7 @@ choice Gate {
 }}
 {}",
             main_with(&format!(
-                "{WHEEL}    constant HALTED__WHEEL_STATE := stopped__wheel_state(Front__Wheel_State);
+                "{WHEEL}    constant HALTED__WHEEL_STATE := stopped__wheel_state(front__wheel_state);
     write_output(\"Wheel_State {{{{ speed__count_i := {{HALTED__WHEEL_STATE.speed__count_i}}, slip__count_i := {{HALTED__WHEEL_STATE.slip__count_i}}, brake__flag := \");
     start context_brake if HALTED__WHEEL_STATE.brake__flag {{
         write_output(\"true }}}}\\n\");
@@ -2391,7 +2391,7 @@ choice Gate {
         write_output(\"false }}}}\\n\");
         leave context_brake;
     }} end context_brake
-    start context_shown_34 if stopped__wheel_state(Front__Wheel_State).brake__flag {{
+    start context_shown_34 if stopped__wheel_state(front__wheel_state).brake__flag {{
         write_output(\"true\");
         leave context_shown_34;
     }} else {{
@@ -2459,8 +2459,8 @@ choice Gate {
         // Fields exist, belong to records, and arrays are indexed first.
         let field = main_with(&format!(
             "{WHEEL}    variable n__count_i range ? := 1;
-    variable all__wheel_state[2] := {{ all Front__Wheel_State }};
-    write_output(Front__Wheel_State.grip__count_i);
+    variable all__wheel_state[2] := {{ all front__wheel_state }};
+    write_output(front__wheel_state.grip__count_i);
     write_output(n__count_i.speed__count_i);
     write_output(all__wheel_state.speed__count_i);
 "
@@ -2473,9 +2473,9 @@ choice Gate {
         );
         // Types must match; records have no arithmetic or ordering.
         let mismatch = main_with(&format!(
-            "{WHEEL}    variable kind__gate := Front__Wheel_State;
-    variable n__count_i range ? := Front__Wheel_State + 1;
-    write_output(Front__Wheel_State < Front__Wheel_State);
+            "{WHEEL}    variable kind__gate := front__wheel_state;
+    variable n__count_i range ? := front__wheel_state + 1;
+    write_output(front__wheel_state < front__wheel_state);
 "
         ));
         assert_eq!(typed_codes(&mismatch), vec!["L0818", "L0810", "L0810"]);
@@ -2493,8 +2493,8 @@ choice Gate {
     fn methods_call_functions_on_their_first_parameter() {
         let (src, out) = methods_program();
         let wrong = src.replace(
-            "    report(Front__Wheel_State);\n",
-            "    Front__Wheel_State.report();\n",
+            "    report(front__wheel_state);\n",
+            "    front__wheel_state.report();\n",
         );
         let c = typed_codes(&wrong);
         assert_eq!(c, vec!["L0809"], "{c:?}");
@@ -2510,7 +2510,7 @@ choice Gate {
                 "{WHEEL}    variable n__count_i range ? := 1;
     write_output(n__count_i.total__count_i());
     write_output(\"\\n\");
-    Front__Wheel_State.total__count_i();
+    front__wheel_state.total__count_i();
     write_output(n__count_i.absolute_value());
 "
             ))
@@ -2546,22 +2546,22 @@ procedure report(wheel__wheel_state) {{
 {}",
             main_with(&format!(
                 "{WHEEL}    variable n__count_i range ? := START__COUNT_I;
-    variable wheels__wheel_state[2] := {{ all Front__Wheel_State }};
-    write_output(Front__Wheel_State.total__count_i());
+    variable wheels__wheel_state[2] := {{ all front__wheel_state }};
+    write_output(front__wheel_state.total__count_i());
     write_output(\"\\n\");
-    Front__Wheel_State := Front__Wheel_State.braked__wheel_state(LIGHT_BRAKING__COUNT_I);
-    write_output(\"{{Front__Wheel_State.speed__count_i}}\\n\");
-    write_output(Front__Wheel_State.braked__wheel_state(1).total__count_i());
+    front__wheel_state := front__wheel_state.braked__wheel_state(LIGHT_BRAKING__COUNT_I);
+    write_output(\"{{front__wheel_state.speed__count_i}}\\n\");
+    write_output(front__wheel_state.braked__wheel_state(1).total__count_i());
     write_output(\"\\n\");
     n__count_i := n__count_i.doubled__count_i();
     write_output(n__count_i.doubled__count_i());
     write_output(\"\\n\");
-    write_output(Front__Wheel_State.speed__count_i.doubled__count_i());
+    write_output(front__wheel_state.speed__count_i.doubled__count_i());
     write_output(\"\\n\");
     wheels__wheel_state[first + 1] := wheels__wheel_state[first + 1].braked__wheel_state(HARD_BRAKING__COUNT_I);
     write_output(wheels__wheel_state[first + 1].speed__count_i);
     write_output(\"\\n\");
-    report(Front__Wheel_State);
+    report(front__wheel_state);
 "
             ))
         );
@@ -3291,14 +3291,14 @@ procedure touch(void) {
         let shown = super::render(&d[0], "main.lane", "", &r);
         assert!(shown.contains("--> bad.recipe:2:5"), "{shown}");
         assert!(shown.contains("a__count;"), "{shown}");
-        // Record values may be written in capitalized words (R79); other
-        // values may not.
+        // A record value is lower case like every variable (R79, LN-003):
+        // capitalized words are a casing warning.
         let names = "variable Front__Wheel_State := Wheel_State {
     speed__count_i := 0,
     slip__count_i := 0,
     brake__flag := false,
 };
-variable Count__Count_I range -1_000_000_000 to 1_000_000_000 := 0;
+variable count__count_i range -1_000_000_000 to 1_000_000_000 := 0;
 ";
         assert_eq!(typed_codes(names), vec!["L0902"]);
         // A record unit takes no representation letter.
@@ -3446,7 +3446,7 @@ true
     // ----- named text types, collections, views, text helpers -------------
     // (R84, R85, R88, R92, R95)
 
-    const MORE_TYPES: &str = "type wire_name is text[2];
+    const MORE_TYPES: &str = "type Wire_Name is text[2];
 unit volts;
 
 record Point {
@@ -3631,23 +3631,26 @@ record Link {
             )),
             vec!["L0409"]
         );
-        // The declaration: lower case, from `text`, a positive size, a name
-        // that can't be mistaken for a unit, and only in a recipe.
+        // The declaration: from `text`, a positive size, a name that can't
+        // be mistaken for a unit, and only in a recipe. Its name is
+        // Capitalized_Words like every type's (LN-003): lower case is a
+        // warning, as for a record.
+        assert_eq!(recipe_codes("type wire_name is text[2];\n"), vec!["L0906"]);
+        assert!(recipe_codes("type Wire_Name is text[2];\n").is_empty());
         for bad in [
-            "type Wire_Name is text[2];\n",
-            "type count_i is text[2];\n",
-            "type flag is text[2];\n",
-            "type point_set is text[2];\n",
-            "type tag is count[2];\n",
-            "type tag is text[0];\n",
+            "type Count_I is text[2];\n",
+            "type Flag is text[2];\n",
+            "type Point_Set is text[2];\n",
+            "type Tag is count[2];\n",
+            "type Tag is text[0];\n",
         ] {
             assert_eq!(recipe_codes(bad), vec!["L0819"], "{bad}");
         }
         assert_eq!(
-            recipe_codes("type tag is text[2];\nrecord Tag {\n    a__count_i range -1_000_000_000 to 1_000_000_000;\n}\n"),
+            recipe_codes("type Tag is text[2];\nrecord Tag {\n    a__count_i range -1_000_000_000 to 1_000_000_000;\n}\n"),
             vec!["L0604"]
         );
-        assert!(codes("type tag is text[2];\n").contains(&"L0802"));
+        assert!(codes("type Tag is text[2];\n").contains(&"L0802"));
     }
 
     /// Queues, sets, and maps (R92), with their output (natively too).
@@ -5962,11 +5965,11 @@ function total__count_i(counts__count_i[] range -1_000_000_000 to 1_000_000_000)
     return sum__count_i;
 }
 
-function stepped__machine(Current__Machine, register__register) {
-    variable Next__Machine := Current__Machine;
-    Next__Machine.registers__count_i[register__register] := Next__Machine.registers__count_i[register__register] + STEP_GAIN__COUNT_I;
-    Next__Machine.position__count_i := Next__Machine.position__count_i + 1;
-    return Next__Machine;
+function stepped__machine(current__machine, register__register) {
+    variable next__machine := current__machine;
+    next__machine.registers__count_i[register__register] := next__machine.registers__count_i[register__register] + STEP_GAIN__COUNT_I;
+    next__machine.position__count_i := next__machine.position__count_i + 1;
+    return next__machine;
 }
 
 procedure main(void) {

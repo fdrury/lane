@@ -15,7 +15,7 @@ choice Shade {
     LIGHT__SHADE,
     DARK__SHADE,
 }
-type code is text[3];
+type Code is text[3];
 ";
 
 pub(crate) fn assignment_types() -> Vec<Recipe> {

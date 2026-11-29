@@ -10,7 +10,7 @@ pub(crate) const FIXES_TYPES: &str = "record Letter_Count {
     count__count_i range 0 to 100;
     letter__character;
 }
-type tag is text[3];
+type Tag is text[3];
 choice Heading {
     NORTH__HEADING,
     SOUTH__HEADING,

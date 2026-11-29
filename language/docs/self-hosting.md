@@ -201,7 +201,7 @@ record Name {                    one per name
 slots__count_i[131_072]          hash table: a name's number, or 0
 ```
 
-To intern `Total__Count_I`: hash its bytes *lowercased* (names ignore
+To intern `total__count_i`: hash its bytes *lowercased* (names ignore
 case, R28), for example FNV-1a with `xor` and the wrapping multiply `*%`
 on a `bits64`; look in `slots` from that position on until an empty slot
 or a name with the same lowercased bytes. Comparing two names is then

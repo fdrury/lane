@@ -239,17 +239,17 @@ fn a_field_guard_shows_a_requires_by_the_declared_range() {
         format!(
             "constant CAP__COUNT_I := 10;
 
-function grown__bag(Bag__Bag)
--- requires Bag__Bag.count__count_i < CAP__COUNT_I;
+function grown__bag(bag__bag)
+-- requires bag__bag.count__count_i < CAP__COUNT_I;
 {{
     return Bag {{
-        count__count_i := Bag__Bag.count__count_i + 1,
+        count__count_i := bag__bag.count__count_i + 1,
     }};
 }}
 
-function topped__bag(Held__Bag) {{
-    return Held__Bag if Held__Bag.count__count_i == {guard};
-    return Held__Bag.grown__bag();
+function topped__bag(held__bag) {{
+    return held__bag if held__bag.count__count_i == {guard};
+    return held__bag.grown__bag();
 }}
 
 procedure main(void) {{

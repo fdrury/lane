@@ -46,7 +46,6 @@ syn match laneFunction "\<\a\w*\ze\s*("
 syn match laneDescription         "\<\a\w\{-}\ze__\a" nextgroup=laneUnitSep
 syn match laneFunctionDescription "\<\a\w\{-}\ze__\a\w*\s*(" nextgroup=laneUnitSep
 syn match laneConstantDescription "\<\u[A-Z0-9_]\{-}\ze__\u" nextgroup=laneUnitSep
-syn match laneRecordDescription   "\<\u\l[a-z0-9]*\%(_\u[a-z0-9]*\)*\ze__\u\l" nextgroup=laneUnitSep
 
 syn match laneUnitSep  "__" contained nextgroup=laneUnit
 syn match laneUnit     "\a\w\{-}\ze\%(_[iqrfIQRF]\)\=\%(_[nN]\)\=\>" contained nextgroup=laneRepSep,laneNullSep
@@ -115,7 +114,7 @@ hi def link laneConstantDescription Constant
 hi def link laneType                Type
 hi def link laneFunction            Function
 hi def link laneFunctionDescription Function
-" laneDescription and laneRecordDescription keep the normal text colour.
+" laneDescription keeps the normal text colour.
 hi def link laneUnitSep            Comment
 hi def link laneUnit                Type
 hi def link laneRepSep              Comment

@@ -15,7 +15,7 @@ unit metres_per_second is metres / seconds;
 unit square_feet is feet * feet;
 unit hertz is count / seconds;
 unit metres_per_second_squared is metres / (seconds * seconds);
-type tag is text[2];
+type Tag is text[2];
 ";
 
 pub(crate) fn units() -> Vec<Recipe> {
@@ -334,7 +334,7 @@ fn record_fields_take_their_names_units() {
     });
     let src = |length: &str| {
         crate::tests::main_with(&format!(
-            "    constant LEG_TIME__SECONDS_I := 2;\n    variable t__seconds_i range ? := LEG_TIME__SECONDS_I;\n    variable Trip__Leg := Leg {{\n        length__metres_i := {length},\n        time__seconds_i := t__seconds_i,\n    }};\n    variable s__metres_per_second_i range ? := (Trip__Leg.length__metres_i / Trip__Leg.time__seconds_i).round_toward_zero();\n    write_output(\"{{s__metres_per_second_i}}\\n\");\n"
+            "    constant LEG_TIME__SECONDS_I := 2;\n    variable t__seconds_i range ? := LEG_TIME__SECONDS_I;\n    variable trip__leg := Leg {{\n        length__metres_i := {length},\n        time__seconds_i := t__seconds_i,\n    }};\n    variable s__metres_per_second_i range ? := (trip__leg.length__metres_i / trip__leg.time__seconds_i).round_toward_zero();\n    write_output(\"{{s__metres_per_second_i}}\\n\");\n"
         ))
     };
     let codes = |s: &str| -> Vec<&str> { diags_with(&r, s).iter().map(|d| d.code).collect() };
@@ -537,7 +537,7 @@ procedure main(void) {
         i__inches_i.round_nearest_even(),
     };
     variable map__count_i_to_metres_i_map[2] range ? := {};
-    variable Trip__Leg := Leg {
+    variable trip__leg := Leg {
         length__metres_i := k__kilometres_i,
         time__seconds_i := LEG_TIME__SECONDS_I,
     };
@@ -582,7 +582,7 @@ procedure main(void) {
     } end context_items
     map__count_i_to_metres_i_map[1] := k__kilometres_i;
     show_metres(map__count_i_to_metres_i_map[1]);
-    write_output(\"{Trip__Leg.length__metres_i}\\n\");
+    write_output(\"{trip__leg.length__metres_i}\\n\");
     return;
 }
 
@@ -843,7 +843,7 @@ fn rounding_is_written_where_a_conversion_can_round() {
         d[0].message
     );
     // Every place that converts needs it: results, arguments, fields.
-    let src = "function to_metres__metres_i(d__feet_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return d__feet_i;\n}\n\nprocedure main(void) {\n    variable a__feet_i range ? := 1;\n    variable m__metres_i range ? := to_metres__metres_i(1);\n    variable Leg__Leg := Leg {\n        length__metres_i := a__feet_i,\n        time__seconds_i := 1,\n    };\n    take(a__feet_i);\n    return;\n}\n\nprocedure take(d__metres_i range -1_000_000_000 to 1_000_000_000) {\n    return;\n}\n";
+    let src = "function to_metres__metres_i(d__feet_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return d__feet_i;\n}\n\nprocedure main(void) {\n    variable a__feet_i range ? := 1;\n    variable m__metres_i range ? := to_metres__metres_i(1);\n    variable leg__leg := Leg {\n        length__metres_i := a__feet_i,\n        time__seconds_i := 1,\n    };\n    take(a__feet_i);\n    return;\n}\n\nprocedure take(d__metres_i range -1_000_000_000 to 1_000_000_000) {\n    return;\n}\n";
     let codes: Vec<&str> = conversion_diags(src).iter().map(|d| d.code).collect();
     assert_eq!(codes, vec!["L0715", "L0715", "L0715"], "{src}");
     // Nothing to round: no conversion, an exact one, or no destination.

@@ -277,9 +277,11 @@ is as much of it as is syntactic; it is not part of the token grammar.
 
 ```ebnf
 (* Every name is one of these two shapes. Checked: shape rules, no
-   trailing `_`, no `___`, at most one `__` (L0403); constants UPPER and
-   other names lower snake case, records also Capitalized_Words (R31,
-   R79, warnings L0901, L0902). *)
+   trailing `_`, no `___`, at most one `__` (L0403); every constant UPPER,
+   known when compiling or worked out while running; variables (record
+   values too), parameters, functions, and units lower snake case; type
+   names Capitalized_Words (R31, R79, LN-003; warnings L0901, L0902,
+   L0906). *)
 name_structure = value_name | plain_name .
 
 (* A value's name: free description, `__`, then its unit and endings
@@ -833,7 +835,7 @@ EncodedCode = bit_pattern | whole_number .
 BitPlace = name "[" ( "first" | "last" ) [ ( "+" | "-" ) whole_number ]
            [ "for" ( whole_number | "all" ) ] "]" .
 
-(* A named text type (R95): `type wire_name is text[2];`. Checked: the
+(* A named text type (R95): `type Wire_Name is text[2];`. Checked: the
    base is `text`. *)
 TextTypeDeclaration = "type" name "is" name "[" Expression "]" ";" .
 

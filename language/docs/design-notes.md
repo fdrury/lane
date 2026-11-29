@@ -133,7 +133,7 @@ a real name carries its unit (L0406).
 | R28 | Identifiers and keywords are case-insensitive. The formatter enforces one canonical capitalisation. A recipe rejects unit names that collide case-insensitively. | Decided; implemented |
 | R29 | Units are spelled out in names (`metres_per_second`, `megawatts`), after a double underscore `__`. | Decided |
 | R30 | Canadian spelling, falling back to US spelling where Canada doesn't specify. Applies to keywords, the standard recipe, and documentation. | Decided |
-| R31 | Constants are written UPPER_SNAKE_CASE and everything else lower snake_case, enforced by the formatter. Case has no meaning to the compiler. | Decided; implemented as warnings |
+| R31 | Every constant is written UPPER_SNAKE_CASE, whether its value is known when compiling or worked out while running (the compiler tells them apart, K2); every variable, parameter, function, and unit is lower snake_case, a record value included; type names are Capitalized_Words (R79). Case has no meaning to the compiler; the formatter enforces it (LN-003). | Decided; implemented as warnings (L0901, L0902, L0906) |
 | R32 | Retired, see R99: positions are written from an anchor, so a bare index (and with it the zero-or-one choice) no longer appears. Counts measured from `first` start at 0. | Retired |
 | R33 | Multi-dimensional arrays are native, with static shapes checked at compile time. NumPy- and Matplotlib-like libraries (`numerics`, `plotting`) come early. | Decided; design proposed |
 | R34 | Builds work by convention with zero configuration, plus declarative variants, workspaces, and target files. No build scripts, no conditional compilation. Builds are reproducible bit for bit. | Decided |
@@ -181,10 +181,10 @@ a real name carries its unit (L0406).
 | R76 | For-each contexts: `start context_each for item__unit in array { ...; restart context_each; } end context_each`. `restart` moves to the next element, `leave` stops early, and the item is a read-only copy. | Decided; implemented |
 | R77 | Every context has `context_x.restarts()`: how many times it has restarted, starting at 0 (the index in a for-each; the pass number in any loop). Counted loops need no other syntax: `start context_x if context_x.restarts() < ROUNDS__COUNT_I {` runs exactly `ROUNDS__COUNT_I` times. | Decided; implemented; natively a counter is kept only where `.restarts()` is read, and in a for-each (certification.md D7 (b)); the bound for never-ending contexts is written `-- decreases` (LN-012, L0955) |
 | R78 | Warn on `restarts() <=` (L0905): it runs one extra pass; `< N` means exactly N passes. | Decided; implemented |
-| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`). A variable holding a record is written with capitalized words too (`Front__Wheel_State`); constants stay UPPER. | Decided; implemented in stage 0, natively too |
+| R79 | Records (grouped fields) are declared in `.recipe` files, keyword `record`, and are how a function returns several results. Type names are Capitalized_Words (`Wheel_State`), records, choices, outcomes, and named text types alike (L0906). A value holding a record is lower case like any variable (`front__wheel_state`, L0902), and a constant one UPPER (LN-003). | Decided; implemented in stage 0, natively too |
 | R80 | Choices (enums): one member per line, members numbered implicitly in order (no manual values; outside encodings are declared separately on interfaces), members named `NAME__CHOICE` like constants (`AND__GATE`), variables lower snake (`kind__gate`). An outside encoding is declared in a recipe, apart from the choice: `encoding exit_code of Head_Status { SUCCESS__HEAD_STATUS := 0, ... }` (LN-301: one line per member, written `:=` as in a keyed list; `exit_code` is the process status, R122; any other boundary is a bit encoding's, where each code, written in binary or hex (L0837, LN-985), decodes to one member and `null := 0b11,` names a code that means `null`, 5.9; L0836). | Decided; implemented in stage 0, natively too; The encoding's word order is decided, not yet built (3.1) |
 | R81 | Acting on a choice, outcome, or nullable value uses `on`: `start context_apply on kind__gate { AND__GATE { ... } OR__GATE, NOR__GATE { ... } } end context_apply`. Every case is handled exactly once, there is no fall-through, and several values may share one branch. | Decided; implemented in stage 0, natively too (choices, outcomes, and nullables); natively the last branch is taken without a compare and nothing follows the branches (R100) |
-| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_i_n` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
+| R82 | Nullable values: one marker, `_n`, always last, after the representation letter for numbers (`best__position_i_n`, `reading__knots_q_n`) and after the unit or type for anything else (`found__flag_n`, `name__text_n`); on an array or collection it marks the items (`signals__count_i_n[729]`). The older `_ni` is L0409, whose help gives the new name (LN-005). They are handled with `on` (R81) using `null { … }` and `not null { … }` branches (R94); inside `not null` the value is known to be present. A guard (`leave`/`restart`/`return … if x is null;`) also proves it present for the rest of the block, and so does a context with one arm that never leaves to the lines after it (`start context_x if x is null { …; return …; } end context_x`, section 8). | Decided; implemented in stage 0, natively too |
 | R83 | Containers start empty with `:= {}`; items may be listed to pre-fill them, as with arrays (a queue or set; a map starts empty). | Decided; implemented in stage 0, natively too |
 | R84 | Views (windows into any array, internally a pointer, a length per dimension, and a step per dimension, existing only for the statement or call that reads them): `line__text[first + 6 for 7]` (7 elements from 6 after `first`), `line__text[first + 6 for all]` (to the end; `all` is already a keyword). On an array of more dimensions each is named (R56): a position drops it, a range keeps it, and `all` keeps it whole: `grid[x: first + 2 for 3, y: first + 4 for 5]` is a 3 by 5 block, `grid[x: all, y: first + 2]` a column, `grid[x: first + 1, y: all]` a row (`x: first for all` is never written, L0823). A view is read where it is written, and a view of a variable is also a place of `:=`, which writes the array (R113). The start is a position, anchored (R99); the length is a count. See 10.4. A view is an operand of an array operation and the place it is computed into (LN-590, 10.7). | Decided; implemented in stage 0, natively too: blocks, columns, and view places on every engine (LN-250); natively, text helpers on a column are not compiled yet (LN-270); Ranges written `a .. b` are decided, not yet built (LN-010) |
 | R85 | Methods without OOP: `x.f(args)` means `f(x, args)`, in expressions only. There is no statement shorthand for changing `x`: a change is always written `x := x.f(args);` (R37). With the same variable on both sides, `x := x.f(...)` updates `x` in place: a language rule, not an optimisation, so no copy of `x` is ever made and the stack and timing a program states don't rest on something hidden (LN-312, 7.2). No inheritance, no dynamic dispatch, no hidden `this`. | Decided; implemented (the statement form is L0809; the update runs in place on every engine and natively) |
@@ -195,9 +195,9 @@ a real name carries its unit (L0406).
 | R90 | Comments and documentation follow a controlled English modelled on ASD-STE100 Simplified Technical English (one instruction per sentence, short sentences, active voice, words with one meaning), using **Lane's own dictionary**, named **Lane Plain English**, so nothing copyrighted is shipped. (Teams needing official STE compliance can load the real ASD-STE100 dictionary into the same checker.) A lint checks it, and a helper suggests rewrites. | Decided; not yet implemented (LN-141) |
 | R91 | Operators stay words throughout (`and`, `or`, `not`, `xor`, `rem`, `mod`). There is no null default and no shorthand for one (no `otherwise`, no declared defaults): a nullable value is handled with `on` (R81), or with `leave`/`restart`/`return … if x is null;`, after which `x` is known present (R82). Null tests are `is null` / `is not null` (R94). | Decided; implemented (`otherwise` is not a keyword; writing it is L0825, which names both ways) |
 | R92 | Collections are `queue`, `set`, and `map`; one queue kind serves as both FIFO and LIFO. Sets and maps are sorted (R88). Collection methods never change the collection: a change is an assignment (R37). `q := q.add(x);` puts an item in (at the end of a queue; a map stores with `m[key] := value;`). `first()` / `last()` give the first or last item, or null (oldest or newest in a queue; smallest or largest in a set or map, where they give the value). `q := q.without_first();` / `q := q.without_last();` remove it. `contains(x)` gives a flag on a set (an item) or a map (a key). A queue read with `first()` is FIFO, with `last()` LIFO; a sorted set read with `first()` is a priority queue (records compare field by field, in declaration order). `q := q.add(x);` updates `q` in place, by rule (R85, LN-312). | Decided; implemented in stage 0, natively too |
-| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096); Reserving words only in their own kind of file is decided, not yet built (K11, 3.1) |
+| R93 | Keywords are lowercase and reserved everywhere: there are no contextual keywords that are words in one place and names in another. Capitals are reserved for fixed values (constants, choice members), and a capital first letter for type names (R31). Syntax colouring is provided for several editors from one shared keyword list. | Decided; implemented: `reading`, `of`, and `offset` are reserved everywhere and there are no contextual keywords (LN-096); Reserving words only in their own kind of file is decided, not yet built (K11, 3.1) |
 | R94 | Null tests use SQL's words: `x is null`, `x is not null`. `== null` and `!= null` are errors. The `on` branches are named `null` and `not null` (two words). | Decided; implemented in stage 0, natively too |
-| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type wire_name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
+| R95 | Map names give the key type first, then the value type: `signals__wire_name_to_count_i_map` (keys are `wire_name`, values are whole numbers). Sets need no joining word: `seen__point_set`. Text keys use a named text type from the recipe (`type Wire_Name is text[2]`), so the key length is declared once. | Decided; implemented in stage 0, natively too |
 | R96 | Lane ships no units. Every unit, including compound units, is declared by the project in its recipes. A compound unit is declared from other declared units with `*` and `/` (`metres / seconds`), so its declaration never depends on how its name reads. Only `count`, `flag`, `character`, `text`, `byte`, and `bits8`-`bits64` are built in; there is no built-in exit-status unit (R122). An array operation has the unit rules of the same operation on one element; a sum of readings is refused, a minimum or maximum of readings is a reading, and `.count_of(v)` is a `count` (10.7). | Decided; implemented in stage 0 (4.3), compile time only |
 | R97 | Declarations come before logic in every block: each block (a function body or a context arm) declares its constants and variables first, then its statements. Names are scoped to their block, and a name may not reuse one from an enclosing block in any case (L0607). | Decided; implemented (L0627) |
 | R98 | A whole number declared with range `?` gets its range calculated by the compiler from the declared ranges of everything it is computed from. Ranges are declared at boundaries (recipe types, parameters, record fields, function results); `?` is for the values in between. When a range can't be calculated (e.g. a running total in a loop with no bound), it is a compile error asking for a declared range. A reduction's range is calculated from the elements' declared ranges and the array's lengths: a sum of `n` elements in `lo to hi` lies in `n * lo to n * hi`, a count in `0 to n` (LN-592, 10.7). | Decided; implemented in stage 0 (5.2, L0723); the checks its ranges prove away are absent from native code (R100) |
@@ -269,7 +269,7 @@ A value name is `description__unit`, plus endings:
 - Words before `__` are free **description** (`indicated`, `first`).
 - Some units name the type as well: `count` in `first__count_i` is the
   type and the unit (R44). A choice or record value carries its type as
-  the unit (`kind__gate`, `Front__Wheel_State`, R79, R80), with no
+  the unit (`kind__gate`, `front__wheel_state`, R79, R80), with no
   representation letter (R70).
 
 Shape rules (implemented, L0403): no leading or trailing `_`, no `___`,
@@ -295,8 +295,12 @@ and `line_length` only says what the number is for.
 - Case-insensitivity makes symbol pairs such as `MW` (megawatt) and `mW`
   (milliwatt) collide, which is why units are spelled out (R29) and why a
   recipe rejects case-insensitive collisions.
-- Constants are UPPER_SNAKE_CASE and everything else lower snake_case.
-  Case carries no meaning, so the `constant` keyword is still required.
+- Every constant is UPPER_SNAKE_CASE, known when compiling or worked
+  out while running (`constant TOTAL__COUNT_I := f(x__count_i);`);
+  variables, parameters, functions, and units are lower snake_case, a
+  record value included (`front__wheel_state`); type names are
+  Capitalized_Words (`Wheel_State`, `Wire_Name`) (R31, LN-003). Case
+  carries no meaning, so the `constant` keyword is still required.
 - Canadian spelling: `metre`, `litre`, `colour`; US where Canada doesn't
   specify.
 - Unit names are plural, with one spelling per unit declared in the
@@ -488,13 +492,14 @@ with the recipe's file name.
   run.
 
 **Named text types (R95, implemented in stage 0, not native):**
-`type wire_name is text[2];` names a text of a fixed length. A value
+`type Wire_Name is text[2];` names a text of a fixed length. A value
 whose unit is `wire_name` (`target__wire_name`, nullable
 `target__wire_name_n`) is text of exactly 2 characters, padded with
 spaces (also when it arrives as a parameter or a map key), and takes no
-representation letter. The type name is lower case
-like a unit and can't look like a built-in unit, a representation
-letter, or a collection kind (L0819). Only text types can be named so
+representation letter. The type name is Capitalized_Words like every
+type (L0906 warns otherwise, LN-003), and lower case where it is a
+unit; it can't look like a built-in unit, a representation letter, or a
+collection kind (L0819). Only text types can be named so
 far; ranged numeric types come with units.
 
 Whole numbers declare their range on each declaration, in the unit
@@ -737,7 +742,7 @@ unit (stage 0 allows `variable x := 1;`) takes its starting value's.
   one operation: `to_float(n)` and a rounding method convert (L0834).
 - **Character** (`__character`): one character, 0 to 127.
 - **Text** (`__text[n]`): an array of characters; a **named text type**
-  (`type wire_name is text[2]`, R95) is text of exactly that length.
+  (`type Wire_Name is text[2]`, R95) is text of exactly that length.
 - **Flag** (`__flag`): `true` or `false`.
 - **Bit pattern** (`__bits8` to `__bits64`, R61): exactly that many bits.
   A literal (`0x0f`) has no width until it is used.
@@ -2466,8 +2471,8 @@ One family, each a generalization of the last:
      written as one:
      ```
      start context_stuck if (LEFT__CHIP_VALUES_I_N is null) or (RULE__BOT_RULE_N is null) {
-         Next__Factory.faulty__flag := true;
-         return Next__Factory;
+         next__factory.faulty__flag := true;
+         return next__factory;
      } end context_stuck
      // both are present here
      ```
@@ -2534,13 +2539,13 @@ record Wheel_State {
 }
 
 // in code
-variable Front_Left__Wheel_State := Wheel_State {
+variable front_left__wheel_state := Wheel_State {
     speed__metres_per_second_q := 0,
     brake_pressure__pascals_q := 0,
     history__count_i := { all 0 },
 };
-Front_Left__Wheel_State.speed__metres_per_second_q := 0;
-Front_Left__Wheel_State := Front_Left__Wheel_State.braked__wheel_state(BRAKE_PRESSURE__PASCALS_Q);
+front_left__wheel_state.speed__metres_per_second_q := 0;
+front_left__wheel_state := front_left__wheel_state.braked__wheel_state(BRAKE_PRESSURE__PASCALS_Q);
 ```
 - Records are declared in recipes. Type names are Capitalized_Words
   (L0906 warns otherwise; no `__`, L0803). Fields are value names of any
@@ -2551,14 +2556,14 @@ Front_Left__Wheel_State := Front_Left__Wheel_State.braked__wheel_state(BRAKE_PRE
   defaults: setup logic lives in ordinary functions that return a record.
 - Access is `record.field` (L0807); fields are assignable, including
   through arrays
-  (`Wheels__Wheel_State[first + 1].speed__metres_per_second_q` and
-  `Trip__Route.names__character[city: first + 3, letter: first]`).
+  (`wheels__wheel_state[first + 1].speed__metres_per_second_q` and
+  `trip__route.names__character[city: first + 3, letter: first]`).
 - Records are passed, returned (several results from one function),
   stored in arrays, and compared with `==` and `!=` field by field. A
   record or choice goes only where the same type is expected (L0818).
-- A value holding a record is written in capitalized words
-  (`Front__Wheel_State`, R79); the casing warning L0902 also accepts
-  lower case.
+- A value holding a record is lower case like any variable
+  (`front__wheel_state`, R79, LN-003); capitalized words are the casing
+  warning L0902.
 - Private fields are those omitted from the package's `.liner`.
 
 **Methods (R85, implemented):** `x.f(args)` means `f(x, args)` for a
@@ -2885,7 +2890,7 @@ constant LABEL__TEXT := "volts";
 - `text.length` is the capacity; `text.size()` is the used length, up to
   the last non-space (R58). `text[last]` is the last slot of the
   capacity (R99).
-- A named text type (`type wire_name is text[2];`, R95, section 4.3)
+- A named text type (`type Wire_Name is text[2];`, R95, section 4.3)
   fixes a text's length once, in the recipe, for keys and fields.
 - **Text over several lines (LN-343, implemented in stage 0 and
   natively).** Adjacent text literals are joined when compiling, as in

@@ -108,7 +108,7 @@ operator (`not` is allowed inside it):
   `kind__gate == AND__GATE`, `(x__bits8 and MASK__BITS8) != 0x0` (the
   `and` here acts on bits, 5.8, and is not a Boolean operator);
 - a null test: `x is null`, `x is not null` (R94);
-- a flag name, field or element: `done__flag`, `Front__Wheel_State.locked__flag`,
+- a flag name, field or element: `done__flag`, `front__wheel_state.locked__flag`,
   `seen__flag[first + i]`;
 - a call that returns a flag, user-written or built-in
   (`warn__flag(...)`, `s.contains(x)`, `t.starts_with("on")`); the

@@ -14,7 +14,7 @@ pub(crate) fn holes_types() -> Vec<Recipe> {
     }]
 }
 
-const HOLES_TYPES: &str = "type car_name is text[8];
+const HOLES_TYPES: &str = "type Car_Name is text[8];
 record Car {
     speed__count_i range 0 to 300;
     name__car_name;

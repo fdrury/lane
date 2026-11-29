@@ -139,7 +139,7 @@ capacity has three cases:
    with L1011 if it doesn't fit, as today. A certified build
    (`--proven`, R115) refuses to build and lists the store.
 
-Example (a recipe declares `type wire_name is text[2];`):
+Example (a recipe declares `type Wire_Name is text[2];`):
 
 ```
 // The wire named at the start of the line, before its first space, or
@@ -368,7 +368,7 @@ except by length, so neither needs an outcome.
 
 ### 1.10 Named text types
 
-`type wire_name is text[2];` now means a text of capacity 2, holding 0
+`type Wire_Name is text[2];` now means a text of capacity 2, holding 0
 to 2 characters. Everything else stays (R95, 4.3): the type name is the
 unit, it takes no representation letter, it may be a map key, a set
 item, a record field, or an outcome payload.
@@ -562,7 +562,7 @@ write_output("Flew {distance__kilometres_i} km\n");
 ```
 
 - A hole holds a **name**: a constant, variable, or parameter, or a field
-  path (`{Reading__Airspeed_Reading.age__milliseconds_q}`). It holds no
+  path (`{reading__airspeed_reading.age__milliseconds_q}`). It holds no
   expression and no call. A value that needs computing is a constant
   first, so every hole names something a reader can find. (Rust's rule;
   Python and Swift allow any expression, which hides calls and effects
@@ -1008,7 +1008,7 @@ function parsing_checks_status__count_i(void) range 0 to 1 {
 4.4):
 
 ```
-procedure head_status__count_i(Arguments__Head_Command) range 0 to 1 {
+procedure head_status__count_i(arguments__head_command) range 0 to 1 {
     ...
     return status__count_i;
 }
@@ -1209,7 +1209,7 @@ Compared:
 | Where short and long names, help, defaults go | Lane has no attributes on parameters, so a second declaration must match the parameters by name | In the declaration, beside each field |
 | `cut`'s nine options | Nine parameters, beyond the usual limit (R41, HIS: 5) | One |
 | Passing the arguments to a helper | Each one again | The record |
-| Seeing where a value came from | `lines__count_i` looks like any value | `Arguments__Head_Command.lines__count_i` shows it came from the command line |
+| Seeing where a value came from | `lines__count_i` looks like any value | `arguments__head_command.lines__count_i` shows it came from the command line |
 | Tests | Call with a list | Build the record with a literal (R87) and call |
 | Examples elsewhere | PowerShell `param`, Python's `typer` | `clap`, Swift's `ArgumentParser` |
 
@@ -1240,11 +1240,11 @@ constant NEWLINE__BITS8 := byte_of__bits8("\n");
 // Writes up to `lines__count_i` lines of the open file, a chunk at a
 // time, and stops reading after the last of them. Gives 1 if the file
 // can't be read (after reporting it), else 0.
-procedure copied_status__count_i(Input__File, lines__count_i range 0 to NUMBER_LIMIT__COUNT_I, name__file_name) range 0 to 1 {
+procedure copied_status__count_i(input__file, lines__count_i range 0 to NUMBER_LIMIT__COUNT_I, name__file_name) range 0 to 1 {
     variable left__count_i range 0 to NUMBER_LIMIT__COUNT_I := lines__count_i;
     variable read__read_result;
     return 0 if lines__count_i == 0;
-    read__read_result := read_chunk(Input__File);
+    read__read_result := read_chunk(input__file);
     start context_read on read__read_result {
         DATA__READ_RESULT {
             // The whole chunk, unless the last line ends in it.
@@ -1262,7 +1262,7 @@ procedure copied_status__count_i(Input__File, lines__count_i range 0 to NUMBER_L
             } end context_scan
             write_output(read__read_result.data__chunk[first for end__count_i]);
             return 0 if left__count_i == 0;
-            read__read_result := read_chunk(Input__File);
+            read__read_result := read_chunk(input__file);
             restart context_read;
         }
         ENDED__READ_RESULT {
@@ -1294,13 +1294,13 @@ procedure write_header(name__file_name, first__flag) {
 
 // Writes the first lines of each file named. Gives 1 if a file couldn't
 // be opened or read, else 0.
-procedure head_status__count_i(Arguments__Head_Command) range 0 to 1 {
-    constant FILES__COUNT_I := Arguments__Head_Command.files__file_name_queue.size();
+procedure head_status__count_i(arguments__head_command) range 0 to 1 {
+    constant FILES__COUNT_I := arguments__head_command.files__file_name_queue.size();
     variable headers__flag := FILES__COUNT_I > 1;
     variable status__count_i range 0 to 1 := 0;
     // How many headers were written: the first has no blank line before it.
     variable shown__count_i range ? := 0;
-    start context_mode on Arguments__Head_Command.headers__header_mode {
+    start context_mode on arguments__head_command.headers__header_mode {
         BY_COUNT__HEADER_MODE {
             leave context_mode;
         }
@@ -1313,7 +1313,7 @@ procedure head_status__count_i(Arguments__Head_Command) range 0 to 1 {
             leave context_mode;
         }
     } end context_mode
-    start context_files for name__file_name in Arguments__Head_Command.files__file_name_queue {
+    start context_files for name__file_name in arguments__head_command.files__file_name_queue {
         variable open__open_result;
         start context_input if name__file_name == "-" {
             open__open_result := OPENED__OPEN_RESULT(standard_input());
@@ -1331,10 +1331,10 @@ procedure head_status__count_i(Arguments__Head_Command) range 0 to 1 {
                     shown__count_i++;
                     leave context_header;
                 } end context_header
-                copied__count_i := copied_status__count_i(open__open_result.Opened__File, Arguments__Head_Command.lines__count_i, name__file_name);
+                copied__count_i := copied_status__count_i(open__open_result.opened__file, arguments__head_command.lines__count_i, name__file_name);
                 status__count_i := maximum(status__count_i, copied__count_i);
                 start context_close if name__file_name != "-" {
-                    close_file(open__open_result.Opened__File);
+                    close_file(open__open_result.opened__file);
                     leave context_close;
                 } end context_close
                 leave context_open;
@@ -1633,9 +1633,9 @@ The start:
 ```
 // Cuts each file named as its arguments say. Gives 1 for a usage error
 // found here, a bad list, or a file that couldn't be read, else 0.
-procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
-    constant DELIMITER__ONE_BYTE_N := Arguments__Cut_Command.delimiter__one_byte_n;
-    constant OUTPUT__OPTION_VALUE_N := Arguments__Cut_Command.output_delimiter__option_value_n;
+procedure cut_status__count_i(arguments__cut_command) range 0 to 1 {
+    constant DELIMITER__ONE_BYTE_N := arguments__cut_command.delimiter__one_byte_n;
+    constant OUTPUT__OPTION_VALUE_N := arguments__cut_command.output_delimiter__option_value_n;
     variable list__option_value;
     variable bytes__flag := true;
     variable delimiter__bits8 := TAB__BITS8;
@@ -1643,17 +1643,17 @@ procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
     variable output__option_value := "";
     variable delimited__flag := true;
     variable list__cut_list;
-    start context_selection on Arguments__Cut_Command.selection__cut_selection {
+    start context_selection on arguments__cut_command.selection__cut_selection {
         BYTES__CUT_SELECTION {
-            list__option_value := Arguments__Cut_Command.selection__cut_selection.bytes_list__option_value;
+            list__option_value := arguments__cut_command.selection__cut_selection.bytes_list__option_value;
             leave context_selection;
         }
         CHARACTERS__CUT_SELECTION {
-            list__option_value := Arguments__Cut_Command.selection__cut_selection.characters_list__option_value;
+            list__option_value := arguments__cut_command.selection__cut_selection.characters_list__option_value;
             leave context_selection;
         }
         FIELDS__CUT_SELECTION {
-            list__option_value := Arguments__Cut_Command.selection__cut_selection.fields_list__option_value;
+            list__option_value := arguments__cut_command.selection__cut_selection.fields_list__option_value;
             bytes__flag := false;
             leave context_selection;
         }
@@ -1661,7 +1661,7 @@ procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
     start context_mix if bytes__flag and (DELIMITER__ONE_BYTE_N is not null) {
         write_usage_error("an input delimiter may be specified only when operating on fields");
         return 1;
-    } else if bytes__flag and Arguments__Cut_Command.only_delimited__flag {
+    } else if bytes__flag and arguments__cut_command.only_delimited__flag {
         write_usage_error("suppressing non-delimited lines makes sense\n\tonly when operating on fields");
         return 1;
     } else {
@@ -1683,11 +1683,11 @@ procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
             leave context_delimiter;
         }
     } end context_delimiter
-    start context_zero if Arguments__Cut_Command.zero_terminated__flag {
+    start context_zero if arguments__cut_command.zero_terminated__flag {
         end__bits8 := 0x0;
         leave context_zero;
     } end context_zero
-    list__cut_list := parsed__cut_list(list__option_value, Arguments__Cut_Command.complement__flag);
+    list__cut_list := parsed__cut_list(list__option_value, arguments__cut_command.complement__flag);
     start context_refused if list__cut_list.failure__count_i > 0 {
         write_failure(list__cut_list, list__option_value, bytes__flag);
         return 1;
@@ -1713,7 +1713,7 @@ procedure cut_status__count_i(Arguments__Cut_Command) range 0 to 1 {
             leave context_output;
         }
     } end context_output
-    return run_status__count_i(Arguments__Cut_Command.files__file_name_queue, list__cut_list, bytes__flag, delimiter__bits8, output__option_value, delimited__flag, Arguments__Cut_Command.only_delimited__flag, end__bits8);
+    return run_status__count_i(arguments__cut_command.files__file_name_queue, list__cut_list, bytes__flag, delimiter__bits8, output__option_value, delimited__flag, arguments__cut_command.only_delimited__flag, end__bits8);
 }
 ```
 

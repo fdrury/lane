@@ -1878,7 +1878,7 @@ fn text_helpers_match_the_vm() {
 
 /// Types for the programs below: a named text type in a record, beside a
 /// nullable field and an array field, and a choice.
-const EXTRA_TYPES: &str = r#"type tag is text[3];
+const EXTRA_TYPES: &str = r#"type Tag is text[3];
 
 record Entry {
     name__tag;

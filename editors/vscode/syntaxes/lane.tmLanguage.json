@@ -100,7 +100,6 @@
       "patterns": [
         { "include": "#context-name" },
         { "include": "#constant-with-unit" },
-        { "include": "#record-variable" },
         { "include": "#function-with-unit" },
         { "include": "#name-with-unit" },
         { "include": "#type-name" },
@@ -125,14 +124,6 @@
         "5": { "name": "storage.type.representation.lane" },
         "6": { "name": "comment.separator.representation.lane" },
         "7": { "name": "invalid.deprecated.nullable.lane" }
-      }
-    },
-    "record-variable": {
-      "match": "\\b([A-Z][a-z0-9]*(?:_[A-Z][a-z0-9]*)*)(__)([A-Z][a-z0-9]*(?:_[A-Z][a-z0-9]*)*)\\b",
-      "captures": {
-        "1": { "name": "variable.other.record.lane" },
-        "2": { "name": "comment.separator.unit.lane" },
-        "3": { "name": "entity.name.type.record.lane" }
       }
     },
     "function-with-unit": {

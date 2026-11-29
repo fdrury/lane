@@ -6,10 +6,10 @@
 // and 61 is the last position in its KEYWORDS__KEYWORD_WORD.
 
 // A keyword's spelling, padded with spaces: `descending` is the longest.
-type keyword_word is text[10];
+type Keyword_Word is text[10];
 
 // A symbol's spelling, padded with spaces: `<<%` is the longest.
-type spelling is text[3];
+type Spelling is text[3];
 
 // What a token is: the same kinds as stage 0's `Tok` (lexer.rs), with
 // each symbol its own kind, as a parser wants them.

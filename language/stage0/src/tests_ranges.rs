@@ -306,7 +306,7 @@ procedure main(void) {{
     variable g__count_i[3] range 1 to 6 := {{ all 1 }};
     variable m__metres_i range 0 to 99 := 0;
     variable cm__centimetres_i range 0 to 250 := 0;
-    variable Fast__Car := Car {{
+    variable fast__car := Car {{
         speed__count_i := CRUISING__COUNT_I,
         gears__count_i := {{ all 1 }},
         best__count_i_n := null,
@@ -328,7 +328,7 @@ procedure main(void) {{
     }} end context_shown_119
     write_output(\"\\n\");
     g__count_i[first] := n__count_i;
-    Fast__Car.speed__count_i := n__count_i * SPEED_SCALE__COUNT_I;
+    fast__car.speed__count_i := n__count_i * SPEED_SCALE__COUNT_I;
     m__metres_i := length__metres_i_n;
     cm__centimetres_i := m__metres_i;
     write_output(\"{{cm__centimetres_i}}\\n\");

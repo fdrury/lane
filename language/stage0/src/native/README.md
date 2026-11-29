@@ -249,7 +249,7 @@ register:
 `codegen/coll.rs` compiles them with the semantics of
 `crate::collections`, which the VM uses.
 
-- **Named text types** (`type wire_name is text[2];`, R95): a value is an
+- **Named text types** (`type Wire_Name is text[2];`, R95): a value is an
   array of its characters, and an array of them has one more size. Every
   way in fits the text to the type as the VM does (`fit_text`): a
   declaration, a record field, a collection item or key, and a parameter

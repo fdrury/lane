@@ -95,6 +95,9 @@ Recommendation: (a). A reader can then tell "known when compiling" from
 the case alone, and it is one rule. Cost: a rewrite of every file.
 Medium risk.
 Answer: A. Do we need runtime constants or can we do without?
+Superseded by K2 (keyword-review.md, 2026-11-27): one word, `constant`,
+for both kinds, and every constant UPPER; variables, record values
+included, lower; types keep a capital first letter. Built (LN-003).
 
 **LN-004. A parameter or local with the same name as a module constant.**
 Names are case-insensitive, so `TOTAL__TEASPOONS_I` and

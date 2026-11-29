@@ -741,7 +741,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "A value's name has no unit",
         "Every value's name ends with `__` and its unit (R1, R96): a variable, a constant, a \
       parameter, a for-each item, a record's field, an outcome's payload: `steps__count_i`, \
-      `done__flag`, `line__text`, `Front__Wheel_State`. The unit says the value's type, so \
+      `done__flag`, `line__text`, `front__wheel_state`. The unit says the value's type, so \
       every type is known from the names alone, and a store of the wrong kind \
       (`x := \"a\"` into a number) is found when checking, never when the program runs \
       (LN-380). Ada and Pascal declare a type beside every name (`X : Integer`), and Rust \
@@ -1641,7 +1641,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       in each folder above it up to the project root (the folder holding `lane.bakery`; \
       without one, only the file's own folder): a recipe applies to its folder and every \
       folder below it. For now a recipe holds only `record`, `choice`, `outcome`, `encoding`, \
-      named text type (`type wire_name is text[2];`), and `unit` declarations; constants, \
+      named text type (`type Wire_Name is text[2];`), and `unit` declarations; constants, \
       variables, functions, and procedures go in `.lane` files. (Numeric types come later.)",
     ),
     (
@@ -2092,10 +2092,11 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0819",
         "Named text type",
-        "A recipe may name a text of a fixed length (R95): `type wire_name is text[2];`. \
+        "A recipe may name a text of a fixed length (R95): `type Wire_Name is text[2];`. \
       A value whose unit is `wire_name` (`target__wire_name`) is then text of exactly 2 \
       characters, padded with spaces, and takes no representation letter. The name is \
-      lower case like a unit, can't look like a built-in unit (`text`, `flag`, `bits32`, \
+      Capitalized_Words like every type (L0906 warns otherwise, LN-003) and is written \
+      in lower case where it is a unit; it can't look like a built-in unit (`text`, `flag`, `bits32`, \
       ...), a representation letter (`_i`, `_n`), or a collection kind (`_queue`, `_set`, \
       `_map`), and the size is a positive whole number. Only text types can be named for \
       now; ranged numeric types come later.",
@@ -2120,7 +2121,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       are records, choices, named text types, numbers, characters, flags, or bit \
       patterns. They can't be nullable (`first()` and `last()` give null when there is nothing), \
       can't be collections, and can't be plain `text` (name a length with \
-      `type name is text[N];`). Set items and map keys are kept sorted (R88), so they \
+      `type Name is text[N];`). Set items and map keys are kept sorted (R88), so they \
       must be exact: no `_q`, `_r`, or `_f`.",
     ),
     (
@@ -3011,21 +3012,25 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
     (
         "L0901",
         "Constant casing",
-        "Constants are written in UPPER_SNAKE_CASE (R31). Names are case-insensitive, so this \
-      is a style rule the formatter enforces.",
+        "Every constant is written in UPPER_SNAKE_CASE (R31, LN-003), whether its value is \
+      known when compiling (`constant LIMIT__COUNT_I := 10;`) or worked out while running \
+      (`constant TOTAL__COUNT_I := f(x__count_i);`); the compiler tells the two apart. Names \
+      are case-insensitive, so this is a style rule the formatter enforces.",
     ),
     (
         "L0902",
         "Name casing",
-        "Variables, functions, and parameters are written in lower snake_case (R31). A value \
-      holding a record may also be written in capitalized words (`Front__Wheel_State`, R79).",
+        "Variables, functions, parameters, and units are written in lower snake_case (R31, \
+      LN-003). A value holding a record is a variable like any other: \
+      `front__wheel_state`, never in capitalized words (R79).",
     ),
     (
         "L0906",
         "Type name casing",
-        "Record and choice names are written in Capitalized_Words (R79): `Wheel_State`, \
-      `Gate`. Names are case-insensitive (R28), so this is a style rule the formatter will \
-      enforce.",
+        "Type names (records, choices, outcomes, and named text types) are written in \
+      Capitalized_Words (R79, LN-003): `Wheel_State`, `Gate`, `Wire_Name`. Where a type is \
+      a value's unit it is lower case like any unit (`front__wheel_state`). Names are \
+      case-insensitive (R28), so this is a style rule the formatter will enforce.",
     ),
     (
         "L0904",

@@ -42,6 +42,21 @@ use crate::types::Type;
 mod array_ops;
 
 /// The single-value type a plain unit gives (an element's, for text).
+/// `Wire_Name` for `wire_name` or `WIRE_NAME`: a type name's casing (R79).
+fn capitalized_words(text: &str) -> String {
+    text.split('_')
+        .map(|w| {
+            let lower = w.to_ascii_lowercase();
+            let mut chars = lower.chars();
+            match chars.next() {
+                Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
 fn scalar_of_unit(unit: &str) -> Type {
     match unit {
         "flag" => Type::Flag,
@@ -1130,8 +1145,7 @@ impl Checker {
                 "an outcome is never null: give it a member for the missing case instead, and drop the `_n`",
             );
         }
-        let record = matches!(kind, Kind::Record(_));
-        names::check_case(&name.text, is_constant, record, name.span, &mut self.diags);
+        names::check_case(&name.text, is_constant, name.span, &mut self.diags);
         // A malformed name (L0403) has no unit to read a representation
         // letter from, so L0409 would only guess (`__lights__flag_i`).
         if shaped {
@@ -1244,7 +1258,7 @@ impl Checker {
         }
         if unit == "text" {
             return Some(
-                "text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                "text needs a length: declare a named text type in a recipe, `type Wire_Name is text[2];`"
                     .into(),
             );
         }
@@ -1849,25 +1863,13 @@ impl Checker {
             return false;
         }
         if !names::is_capitalized_words(&name.text) {
-            let fixed: Vec<String> = name
-                .text
-                .split('_')
-                .map(|w| {
-                    let lower = w.to_ascii_lowercase();
-                    let mut chars = lower.chars();
-                    match chars.next() {
-                        Some(c) => c.to_ascii_uppercase().to_string() + chars.as_str(),
-                        None => String::new(),
-                    }
-                })
-                .collect();
             self.diags.push(
                 Diagnostic::warning(
                     "L0906",
                     name.span,
                     format!("type `{}` should be Capitalized_Words", name.text),
                 )
-                .with_help(format!("write `{}`", fixed.join("_"))),
+                .with_help(format!("write `{}`", capitalized_words(&name.text))),
             );
         }
         if self.is_type(&name.norm) {
@@ -1884,8 +1886,10 @@ impl Checker {
         true
     }
 
-    /// `type wire_name is text[2];` (R95): a lower-case name that reads as
-    /// a unit, made from `text` with a positive size.
+    /// `type Wire_Name is text[2];` (R95): a type name, Capitalized_Words
+    /// like every type (LN-003, a warning otherwise), that reads as a unit
+    /// in lower case (`name__wire_name`), made from `text` with a positive
+    /// size.
     fn check_text_type(&mut self, t: &TextTypeDecl) {
         if !names::check_shape(&t.name.text, t.name.span, &mut self.diags) {
             return;
@@ -1897,11 +1901,6 @@ impl Checker {
             || ["_i", "_q", "_r", "_f"].iter().any(|s| norm.ends_with(s));
         let problem = if norm.contains("__") || norm.starts_with(names::CONTEXT_PREFIX) {
             Some(format!("`{}` is not a type name", t.name.text))
-        } else if t.name.text.chars().any(|c| c.is_ascii_uppercase()) {
-            Some(format!(
-                "a named text type is written in lower case, like a unit: `{}`",
-                norm
-            ))
         } else if reserved {
             Some(format!(
                 "`{}` reads as a built-in unit, a representation letter, or a collection kind",
@@ -1915,9 +1914,19 @@ impl Checker {
                 "L0819",
                 t.name.span,
                 msg,
-                "e.g. `type wire_name is text[2];`, then `name__wire_name`",
+                "e.g. `type Wire_Name is text[2];`, then `name__wire_name`",
             );
             return;
+        }
+        if !names::is_capitalized_words(&t.name.text) {
+            self.diags.push(
+                Diagnostic::warning(
+                    "L0906",
+                    t.name.span,
+                    format!("type `{}` should be Capitalized_Words", t.name.text),
+                )
+                .with_help(format!("write `{}`", capitalized_words(&t.name.text))),
+            );
         }
         if self.is_type(norm) {
             self.err(
@@ -1935,7 +1944,7 @@ impl Checker {
                 "L0819",
                 t.base.span,
                 format!("a named type is made from `text`, not `{}`", t.base.text),
-                "named number types with ranges come later; for now write `type name is text[N];`",
+                "named number types with ranges come later; for now write `type Name is text[N];`",
             );
         }
         let size = match &t.size.kind {
@@ -2206,7 +2215,7 @@ impl Checker {
                 );
                 continue;
             }
-            names::check_case(&m.text, true, false, m.span, &mut self.diags);
+            names::check_case(&m.text, true, m.span, &mut self.diags);
             let sym = Sym::value(SymKind::Constant, 0, true, None).typed((
                 Kind::Choice(c.name.norm.clone()),
                 false,
@@ -2518,7 +2527,7 @@ impl Checker {
                 );
                 continue;
             }
-            names::check_case(&m.name.text, true, false, m.name.span, &mut self.diags);
+            names::check_case(&m.name.text, true, m.name.span, &mut self.diags);
             let sym = Sym::value(SymKind::Constant, 0, true, None).typed((
                 Kind::Outcome(o.name.norm.clone()),
                 false,
@@ -2565,7 +2574,7 @@ impl Checker {
             Some("a payload can't be a collection".to_string())
         } else if unit == "text" {
             Some(
-                "a payload text needs a length: declare a named text type in a recipe, `type wire_name is text[2];`"
+                "a payload text needs a length: declare a named text type in a recipe, `type Wire_Name is text[2];`"
                     .to_string(),
             )
         } else if before.iter().any(|f| f.name.norm == p.norm) {
@@ -2642,7 +2651,7 @@ impl Checker {
                 }
                 Item::Function(f) => {
                     let shaped = names::check_shape(&f.name.text, f.name.span, &mut self.diags);
-                    names::check_case(&f.name.text, false, false, f.name.span, &mut self.diags);
+                    names::check_case(&f.name.text, false, f.name.span, &mut self.diags);
                     // R66: functions carry their result's unit; a procedure
                     // carries one if it gives a result (R37), and none if
                     // it gives nothing.
