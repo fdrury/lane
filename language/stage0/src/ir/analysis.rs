@@ -199,12 +199,7 @@ fn stmts_use_restarts(stmts: &[Stmt], ctx: &str) -> bool {
         }
         StmtKind::On {
             value, branches, ..
-        } => {
-            e(value)
-                || branches
-                    .iter()
-                    .any(|b| block_uses_restarts(&b.body, ctx))
-        }
+        } => e(value) || branches.iter().any(|b| block_uses_restarts(&b.body, ctx)),
     })
 }
 
