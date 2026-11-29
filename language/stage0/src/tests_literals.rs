@@ -185,7 +185,7 @@ fn a_number_anywhere_else_is_l0851() {
     }
     // A variable's initializer, a fill, a contract, and a return are
     // expressions too.
-    let f = "function f__count_i(x__count_i range 0 to 100) range 0 to 100\n-- requires x__count_i < 50;\n{\n    variable y__count_i range ? := 7;\n    variable z__count_i[4] range ? := { all 3 };\n    return 5 if y__count_i == z__count_i[first];\n    return x__count_i;\n}\n";
+    let f = "function f__count_i(x__count_i range 0 to 100) range 0 to 100\n-- requires x__count_i < 50;\n{\n    variable y__count_i range ? := 7;\n    variable z__count_i[4] range ? := { all := 3 };\n    return 5 if y__count_i == z__count_i[first];\n    return x__count_i;\n}\n";
     assert_eq!(codes(f), vec!["L0851"; 4]);
     // A constant may hold numbers, even beside variables, and so may a
     // module-level constant's record literal and list.

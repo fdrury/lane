@@ -88,7 +88,7 @@ function sum_or_none__count_i(a__count_i_n range 0 to 100, b__count_i_n range 0 
 }
 
 procedure main(void) {
-    variable input__text[CAPACITY__COUNT_I] := { all " " };
+    variable input__text[CAPACITY__COUNT_I] := { all := " " };
     variable start__count_i range 0 to CAPACITY__COUNT_I + 1 := 0;
     variable lines__count_i range 0 to CAPACITY__COUNT_I := 0;
     variable letters__count_i range 0 to CAPACITY__COUNT_I := 0;

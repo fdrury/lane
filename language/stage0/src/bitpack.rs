@@ -1921,7 +1921,7 @@ fn encode_text(l: &Layout, name: &str, record_unit: &str) -> String {
         ));
     }
     format!(
-        "function {name}({value}) {{\n{}{consts}    variable encoding_frame__byte[{}] := {{ all 0x00 }};\n{vars}{stmts}    return encoding_frame__byte;\n}}\n",
+        "function {name}({value}) {{\n{}{consts}    variable encoding_frame__byte[{}] := {{ all := 0x00 }};\n{vars}{stmts}    return encoding_frame__byte;\n}}\n",
         n.declarations(),
         literal(l.bytes as i128)
     )

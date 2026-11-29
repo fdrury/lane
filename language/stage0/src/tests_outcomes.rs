@@ -103,7 +103,7 @@ procedure show(item__parsed) {
 }
 
 procedure main(void) {
-    variable all__parsed[8] := { all NOTHING__PARSED };
+    variable all__parsed[8] := { all := NOTHING__PARSED };
     variable line__line := Line {
         number__count_i := LINE_NUMBER__COUNT_I,
         result__parsed := parsed_of__parsed(1),

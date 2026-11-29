@@ -467,7 +467,7 @@ pub(crate) fn size_bits(v: Value, width: u8, span: Span) -> R<Value> {
     }
 }
 
-/// R113: what `{ all value }` gives the place that now holds
+/// R113: what `{ all := value }` gives the place that now holds
 /// `template`: an array of the same sizes, every element `fill`, with
 /// bit patterns sized as the place's are. Arrays are rectangular, so
 /// one element is built and shared.
@@ -530,7 +530,7 @@ pub(crate) fn fitted_like(template: &Value, value: Value, span: Span) -> R<Value
     }
 }
 
-/// An array of `sizes`, every element `v` (`{ all v }` in a declaration).
+/// An array of `sizes`, every element `v` (`{ all := v }` in a declaration).
 pub(crate) fn filled(v: &Value, sizes: &[usize]) -> Value {
     match sizes.split_first() {
         None => v.clone(),

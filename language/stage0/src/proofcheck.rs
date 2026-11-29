@@ -1136,7 +1136,7 @@ function scaled__count_i(x__count_i range 0 to 100) range 0 to 1000 {
 }
 
 procedure main(void) {
-    variable xs__count_i[4] range 0 to 9 := { all 0 };
+    variable xs__count_i[4] range 0 to 9 := { all := 0 };
     variable i__count_i range 0 to 3 := 0;
     xs__count_i[first + i__count_i] := LIMIT__COUNT_I - 1;
     write_output(scaled__count_i(xs__count_i[first + i__count_i]));

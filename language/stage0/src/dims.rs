@@ -3,7 +3,7 @@
 //! means.
 //!
 //! - **Declarations** name every dimension in one bracket,
-//!   `variable grid__flag[x: 140, y: 140] := { all false };`, as do record
+//!   `variable grid__flag[x: 140, y: 140] := { all := false };`, as do record
 //!   fields and outcome payloads; a parameter leaves the sizes out,
 //!   `grid__flag[x:, y:]`. An array of one dimension names none
 //!   (`line__text[80]`, `row__count_i[]`). The parser checks these forms

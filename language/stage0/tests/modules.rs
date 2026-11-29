@@ -136,7 +136,7 @@ procedure show(line__text[]) {
 }
 
 procedure main(void) {
-    variable limit__count_i[DIGIT_LIMIT__COUNT_I] range ? := { all 0 };
+    variable limit__count_i[DIGIT_LIMIT__COUNT_I] range ? := { all := 0 };
     greet();
     write_output(digit_value__count_i(\"7\"));
     write_output(\"\\n\");

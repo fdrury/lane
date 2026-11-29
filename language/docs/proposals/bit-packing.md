@@ -337,7 +337,7 @@ requires frame__byte.length == FRAME_LENGTH__COUNT_I;
 ```
 Packing writes each run into a zeroed frame:
 ```
-variable frame__byte[8] := { all 0x00 };
+variable frame__byte[8] := { all := 0x00 };
 frame__byte.bits(CHASSIS__BYTE_ORDER, CHASSIS__BIT_NUMBERING)[first + SPEED_AT__COUNT_I
         for SPEED_WIDTH__COUNT_I] :=
         to_bits(to_count(speed__sixteenth_kilometres_per_hour_i));

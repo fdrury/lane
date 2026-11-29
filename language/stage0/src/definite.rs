@@ -400,7 +400,7 @@ impl Analysis {
                     var.line
                 ),
                 format!(
-                    "assign it whole first (`{} := {{ all ... }};` for an array, R113)",
+                    "assign it whole first (`{} := {{ all := ... }};` for an array, R113)",
                     var.text
                 ),
             ),

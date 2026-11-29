@@ -252,7 +252,7 @@ fn listings_are_deterministic() {
 /// and followed by a stop, a restart counter nobody reads, and `last` of
 /// a call's result calling the function again.
 const DEAD_CODE: &str = "function squares__count_i(n__count_i range 0 to 10) range 0 to 1000 {
-    variable out__count_i[4] range ? := { all 0 };
+    variable out__count_i[4] range ? := { all := 0 };
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;
     return out__count_i;
@@ -277,7 +277,7 @@ procedure main(void) {
     constant COUNTED__COUNT_I := 3;
     constant LARGER_SIDE__COUNT_I := 3;
     constant SMALLER_SIDE__COUNT_I := 2;
-    variable steps__count_i[Heading] range ? := { all 0 };
+    variable steps__count_i[Heading] range ? := { all := 0 };
     variable facing__heading := NORTH__HEADING;
     variable total__count_i range 0 to 10 := 0;
     start context_walk if total__count_i < WALK_STEPS__COUNT_I {
@@ -461,7 +461,7 @@ function corner__count_i(block__flag[x:, y:]) range 0 to 100 {
     return lit_in__count_i(block__flag[x: first + 1 for NEAR__COUNT_I, y: first for NEAR__COUNT_I]);
 }
 procedure main(void) {
-    variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all true };
+    variable grid__flag[x: SIZE__COUNT_I, y: SIZE__COUNT_I] := { all := true };
     start context_rows if context_rows.restarts() < STARTS__COUNT_I {
         write_output(lit_in__count_i(grid__flag[x: first + context_rows.restarts() for NEAR__COUNT_I, y: first + 1 for NEAR__COUNT_I]));
         write_output(\"\\n\");

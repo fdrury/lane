@@ -1374,7 +1374,7 @@ Still to decide: the maximum line length, and whether a long expression
 breaks before or after its operator.
 
 #### LN-204: Assigning to a whole array at once
-- Status: fixed (R113, 34ee550): `grid := { all 0 };` and lists, for arrays of any dimension, rows, record array fields, and text; a collection's `{}` is LN-222
+- Status: fixed (R113, 34ee550): `grid := { all 0 };` and lists, for arrays of any dimension, rows, record array fields, and text; a collection's `{}` is LN-222. The fill is written `{ all := 0 }` since LN-482
 - Source: owner, 2026-11-20; related LN-053
 - Rules: R42
 
@@ -2848,7 +2848,7 @@ needs a corpus of correct programs, and the compiler, `lane taste` and the
 random program generator can check its output.
 
 #### LN-482: Keyed fills: `{ all := value }`, with `all` first for the rest
-- Status: decided (owner, 2026-11-26)
+- Status: fixed: `{ all := value }` in declarations and assignments (`{ all value }` is L0233, whose help gives the new form); an array indexed by a choice may start its list with `all := value,` and name only the members that differ, each at most once (L0828), which `check::lower_choice_arrays` fills in member order, on every engine and natively; `all` not first, or `{ all := value, }`, is L0234; every program, test, message, the grammar, the card and the design notes are migrated (decided by the owner, 2026-11-26)
 - Source: owner, 2026-11-26
 - Rules: R42, R102
 
@@ -4152,7 +4152,7 @@ range forms in grammar.md, the card's code, `lane help`, and the lexer's
 comment on `to` (stage 0 source, left for the compiler work).
 
 #### LN-1003: Fills are written `{ all v }` after LN-482 chose `{ all := v }`
-- Status: open
+- Status: fixed with LN-482: the compiler, R42, R56, R113, grammar.md `ListBody`, the card, the design notes, `lane help` and every program write `{ all := v }`; LN-204 points at LN-482
 - Source: consistency audit, 2026-11-29
 - Rules: R42, R56, R113; LN-482, LN-204
 

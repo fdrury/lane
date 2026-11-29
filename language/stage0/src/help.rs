@@ -276,7 +276,7 @@ RANGES OF WHOLE NUMBERS
   A whole number (a name ending in `_i`, or `_i_n` if it may be missing)
   says which values it can hold, after its name and any sizes:
       variable floor__count_i range -10_000 to 10_000 := 0;
-      variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };
+      variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };
       function lights__count_i(grid__flag[x:, y:]) range 0 to 1_000_000 {
       procedure visit(x__count_i range 0 to 511) {
   Parameters, results, record fields, and module-level variables declare
@@ -356,7 +356,7 @@ TWO RULES THAT SHAPE EVERY BLOCK
   Lane proves, along every path, that it is assigned before anything
   reads it (L0628): every arm assigns it, or the ones that don't leave
   or return. A constant always has its value. A whole array is refilled
-  in the form it is declared in: `grid__count_i := { all 0 };`, or a
+  in the form it is declared in: `grid__count_i := { all := 0 };`, or a
   list with one item per line.
   Text escapes are \\ \" \n \t \r \a \b \e \f \v (L0103).
 
@@ -469,7 +469,7 @@ POSITIONS: ANCHORED INDICES
 NAMED DIMENSIONS
   An array of two or more dimensions names each one, so rows and
   columns can't be swapped (R56):
-      variable grid__flag[x: 140, y: 140] := { all false };
+      variable grid__flag[x: 140, y: 140] := { all := false };
       grid__flag[x: first + 3, y: first + 5] := true;
       grid__flag.x.length                  the length of dimension x
       function lit__count_i(grid__flag[x:, y:]) range 0 to 19_600 {
@@ -498,7 +498,7 @@ VIEWS: WINDOWS INTO ARRAYS
   of the view), compared with `==`, copied into an array of its shape
   (`variable b__count_i[y: 3, x: 5] := grid[y: ..., x: ...];`), and
   assigned to, which writes the array: `grid[y: first + 2 for 3, x:
-  first + 4 for 5] := { all 0 };`. It is never stored. Its bounds are checked when it is
+  first + 4 for 5] := { all := 0 };`. It is never stored. Its bounds are checked when it is
   made (L1001), unless constants or ranges prove them (`lane ranges`).
 
 ARRAY OPERATIONS
@@ -525,8 +525,9 @@ ARRAYS INDEXED BY A CHOICE
           SOUTH__HEADING := WEST__HEADING,
           WEST__HEADING := NORTH__HEADING,
       };
-      variable registers__count_i[Register] := { all 0 };
-  The list names every member exactly once. Index it with a value of
+      variable registers__count_i[Register] := { all := 0 };
+  The list names every member exactly once, or starts with `all := 0,`
+  and names only the members that differ. Index it with a value of
   the choice: `RIGHT_OF__HEADING[facing__heading]`. A for-each visits
   the elements in member order.
 

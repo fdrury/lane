@@ -144,7 +144,7 @@ a real name carries its unit (L0406).
 | R39 | Context names start with the reserved prefix `context_`, and are written `start context_x { ... } end context_x`. | Decided; implemented |
 | R40 | Comments are `//` to end of line; there are no block comments. `///` marks Cookbook doc comments (proposed). Newlines are otherwise insignificant to the grammar. | Decided; implemented |
 | R41 | Complexity limits (nesting depth, cyclomatic complexity, statements and parameters per function), HIS-style defaults, configurable per project, enforced by the linter. | Decided (LN-075, LN-528): the `lints` block of the bakery is read and checked; the lint itself is not yet built (LN-662) |
-| R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all <value> }`; a local with no value is allowed (R112). | Decided; implemented; fills written `{ all := v }` are decided, not yet built (LN-482) |
+| R42 | Array declarations give an explicit size. A declaration with a value gives a complete initializer, one item per line with a trailing comma, or the fill form `{ all := <value> }`; an array indexed by a choice may start its list with `all := <value>,` and then name only the members that differ (LN-482); a local with no value is allowed (R112). | Decided; implemented (the fill before LN-482, `{ all <value> }`, is L0233; `all` not first, or a fill alone with a comma, is L0234) |
 | R43 | Packages have a `.liner` spec file and a `.lane` body. The `.liner` declares the public constants and signatures, and the types and units they use (LN-664); an importer lists the constants, types, and units by name like the functions (`use local common.parsing { TEXT_LIMIT__COUNT_I, line_length__count_i };`, LN-340). Implementation substitution (variants, test doubles) happens at the `.liner` boundary through the bakery (R34). | Decided; spec, body, shared constants, and public types implemented in stage 0 (13.3); substitution not yet (LN-068); a recipe still can't name a constant (LN-370); `::` between package names is decided, not yet built (LN-006) |
 | R44 | Counts use the dimensionless unit `count`. In `first__count_i`, `first` is description and `count` is the type and unit. | Decided; implemented (`count` only scales other units) |
 | R45 | A program starts at its **main procedure**, which the bakery names with the key `main:` (`program head {` with `main: head__head_status,`); no procedure is the main one by its name, and libraries have none (K10). On the command line, `lane run file.lane --main <procedure>` names another (`--start` is refused with the new spelling). The main procedure has no parameters; its result, if any, is the program's status (R37, R122, 13.10). Stage 0's convention names a program's main procedure after it, with its status as its result: `procedure head__head_status(void)` in `head.lane` (LN-260). | Decided; implemented: a bakery `program` block names each program's main procedure (13.2, LN-527, K10), and `--main` chooses another |
@@ -158,7 +158,7 @@ a real name carries its unit (L0406).
 | R53 | **No program-wide globals.** State is passed as parameters and returned, often as records. State that persists is the state a task's step takes and returns (LN-500). Tasks and interrupts share data only through shared values and channels; there are no protected objects (LN-502). External data uses the calibration and register storage classes. | Decided; concurrency decided (LN-500 to LN-512), not yet built (LN-072) |
 | R54 | Lane is callable from C: C-ABI exports, C headers generated from `.liner` specs, explicit boundary layouts, an initialization entry point, and validation of incoming values at the boundary. | Decided; planned (LN-023) |
 | R55 | `else if` arms are evaluated in order and the first true arm runs, as in C. Arms need not be exclusive. The prover will flag arms that can never run (dead code). | Decided; implemented |
-| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too; Fills written `{ all := v }` are decided, not yet built (LN-482) |
+| R56 | Multi-dimensional arrays name their dimensions, e.g. `variable grid__flag[x: 140, y: 140] := { all := false };`, indexed `grid__flag[x: first + 3, y: first + 5]`, viewed `grid__flag[x: all, y: first + 2]`, with length `grid__flag.x.length`. Every index and view names every dimension, in declaration order; a parameter names them without sizes, `grid__flag[x:, y:]`, and an argument (or a whole array assigned or returned) names the same ones in the same order, or maps its own to them in the call, in any order, `total__count_i(grid__flag[x is row, y is column])`, which turns it when the order differs (LN-475). A one-dimensional array names none. See 10.1. A view may rename a dimension it keeps whole, `other__count_i[row is x, col is y]`, in the declared order, so arrays of other names meet in one array operation (LN-596, 10.7); the arrays of an operation name the same dimensions in the same order (L0637). | Decided (owner, 2026-11-20; mapping, 2026-11-21); implemented in stage 0, on every engine and natively (L0633-L0639), renaming in a view (LN-596) too |
 | R57 | No overloading of names or operators. | Decided |
 | R58 | `.length` (no parentheses) is a fixed capacity: `array.length`, also on a row: `grid[first].length`. It is known at compile time for a declared array, and at run time for a `name[]` parameter (R75). `.size()` (with parentheses) is how much is currently in use: the used length of padded text (up to the last non-space), and the item count of a collection (R92). Mixing them up is an error (L0215). | Decided; implemented; `.capacity()` and `.used()` replace `.length` and `.size()`, decided, not yet built (LN-006, LN-231) |
 | R59 | Floating point is **allowed but discouraged** (owner decision): float literals end in `f` (`0.5f`), float names end in `_f` (R70), and a lint warns wherever fixed point (`_q`) or fractions (`_r`) would meet the declared range and accuracy. It is an opt-in profile of IEEE 754 binary64 and binary32 (LN-025). | Decided; implemented in stage 0 on every engine and natively (5.1): binary64, and binary32 where a unit's recipe says `float 32` (LN-620); the opt-in waits for the bakery (LN-625); the lint is not built |
@@ -204,7 +204,7 @@ a real name carries its unit (L0406).
 | R99 | Every index and view start is written relative to an anchor: `first`, `last`, or `x.size()`, optionally plus or minus a count: `x[first]`, `x[first + i]`, `x[last - 1]`, `line__text[line__text.size()]`, `x[first + context_walk.restarts()]`, `line__text[first + 6 for 7]`. A context's pass number is a count, not an anchor (LN-316): `x[context_walk.restarts()]` is L0827, whose fix-it adds `first + `, so nobody needs to know where counting starts. Bare numbers and bare variables are not indices, so there is no 0-or-1 question. Positions held in variables (from `find`, `index_of`) count from `first`. An index outside the array is an error, never a wrap-around. The anchor is written once: a count after it holds no `first` or `last` (`x[first + (first + w)]` is L0826). | Decided; implemented in stage 0, natively too (L0827, L0826; an index into an empty array says it is empty, L1001); a constant position inside a declared array (`x[first]`, `x[last - 1]`) has no run-time check natively (R100); `.used()` replaces `.size()`, decided, not yet built (LN-006) |
 | R100 | No dead code, including no "defensive" checks the compiler can prove never fire. Values from outside the program (hardware, files, other partitions) enter with their raw range and are validated where they enter; that validation is live code, not defensive code. Protection against hardware faults (bit flips) belongs to the system (ECC, lockstep cores), not to unreachable checks. | Decided; applied to native output in stage 0: no range check a range proves (R22), no overflow, division, or bounds check the intervals prove (5.2a), no bounds check on a choice index or a constant position, no stop after an `on` (its last branch is the fall-through), no stop after a body every path of which returns, no jump that could never run, no restart counter nobody reads, `last` of a call's result without a second call, and a type error certain from the program is a check error (L0834) rather than a compiled stop. `lane build --listing` shows every check kept or left out, with the reason (certification.md 4) |
 | R101 | Readings and differences are distinct units. A recipe declares a reading scale on a difference unit with the keyword `reading`, optionally with an offset: `unit kelvin;`, `unit celsius is reading of kelvin offset 27_315/100;`, `unit timestamp_seconds is reading of seconds;`. Reading minus reading gives a difference; reading plus or minus a difference gives a reading; adding two readings, or scaling or multiplying a reading, is an error. Converting a reading applies the scale and the offset; converting a difference applies only the scale. | Decided; implemented in stage 0 (4.3-4.5), on every engine and natively; the earlier `is point of` is L0850, which names `reading` (LN-096) |
-| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
+| R102 | An array may be indexed by a choice instead of a position: `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` lists every member exactly once, or starts with `all := value,` and names only the members that differ, each at most once (`{ all := 0, NORTH__HEADING := 5, }`, LN-482), and `x[kind__gate]` reads it. | Decided; implemented in stage 0, natively too (L0828), with no bounds check: a choice always holds one of its members (R100) |
 | R103 | A set's sort order may be chosen per set, not per record type. Without an `order` clause, items sort ascending by their fields in declaration order (as map keys always do; maps take no `order`). With one, it names every field exactly once and gives each a direction: `order (count__count_i descending, letter__character ascending)`. A set of single values gives one direction and no field: `order (descending)`. An `order` clause identical to the default is an error. The order decides which items are equal and is part of the set's type, so a parameter or a function's result that takes such a set writes it too (10.5). `order`, `ascending`, and `descending` are keywords. | Decided; implemented in stage 0, on every engine and natively (L0833) |
 | R104 | Whole-number division `/` that can leave a remainder must say how it rounds, with the same five methods as conversions: `(total__count_i / parts__count_i).round_toward_zero()`. Division the compiler proves exact needs none: the divisor is the constant 1 (or -1), or both sides are constants that divide evenly (5.3). `rem` and `mod` are unchanged. | Decided; implemented in stage 0 (5.3, L0717) on every engine and natively, in ranges and units too; the Advent of Code and coreutils programs say how each of their 42 divisions rounds (LN-064) |
 | R105 | Digit separators: `_` between digits. A decimal literal of five or more digits must group by threes from the right (`4_294_967_295`), and a fraction's digits by threes from the point (`0.000_25`); hex and binary literals of more than four digits group by fours from the right (`0xFFFF_FFFF`); four or fewer digits have no `_` (5.1). | Decided; implemented in stage 0 (L0107, whose message shows the number grouped); the editor grammars colour grouped numbers (LN-063) |
@@ -215,7 +215,7 @@ a real name carries its unit (L0406).
 | R110 | The prover never changes the generated code: proofs remove nothing and add nothing by themselves; code generation follows fixed rules from the source and declared ranges. | Decided (LN-542): the relational domains join the fixed rules (built, prover phase 2: relations, congruences, loop exits, inferred loop bounds, 5.2a); the decision procedure only accepts or rejects (built, prover phase 3: it shows proof lines, never removes a check, 5.2a); the build mode is a fixed rule too: a proven build has no code for proof lines, which it proves instead (13.1) |
 | R111 | A division whose result is also converted names both roundings, one per operation: `(d__feet_i / n__count_i).round_toward_zero().round_nearest_even()`. | Decided; implemented |
 | R112 | A variable may be declared with no value (`variable space__count_i_n;`); the compiler proves it is assigned before anything reads it, so guards can come between declaration and assignment (LN-199). A predicate after such a declaration (`-- invariant`, LN-546) holds from its first store. | Decided; implemented in stage 0 (4.7, L0628, L0629) on every engine, and natively with no store where it is declared |
-| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4); Fills written `{ all := v }` are decided, not yet built (LN-482) |
+| R113 | Whole-array assignment uses the same forms as a declaration: `grid := { all := 0 };` (LN-204). | Decided; implemented in stage 0 (10.1) on every engine and natively: arrays of any dimension, rows, record array fields, text, and views of a variable's array (10.4) |
 | R114 | A nullable value must be proven present before it is compared with anything but `null`; comparing two nullables needs both proven (LN-062). | Decided; implemented |
 | R115 | Development builds keep run-time checks the compiler can't yet prove; a proven build (`--proven`, LN-256) refuses to build while any check remains unproven, and lists each one (LN-145). Outside-world failures handled through outcomes don't count against it; a built-in that stops the program on one isn't allowed (LN-223). A proven build proves every proof line written too (LN-552). | Decided; implemented in stage 0 (13.1): `lane build --proven` and `lane check --proven --main` list each check the listing keeps (L0853), each call of a built-in that stops on an outside failure (L0872), and each proof line not proved (L0916, L0917; a precondition not shown at its call is an error in every build, L0909, LN-601), for a person or as JSON; after prover phase 2, 703 checks remain unproven in the Advent of Code's 50 `solve`s and 4,094 in the 35 coreutils tools (887 and 4,618 before; 5.2a), and the calls of `argument` and `read_file` are refused; no Advent of Code day passes yet (LN-221, LN-360) |
 | R116 | Floating point (R59): no NaN and no infinity (every operation that could produce one is proven not to, or checked as whole-number arithmetic is: a divisor of zero is L1002, a result too large is L1009); one rounding mode, nearest with ties to even; no fused multiply-add; no flushing tiny values to zero; float to whole number only through the five rounding methods (LN-025, LN-202). | Decided; implemented in stage 0 (5.1) for binary64 and binary32 (LN-620), checked at run time on every engine and natively with SSE2 scalar instructions (single-precision ones at binary32); proofs wait for the prover (LN-623) |
@@ -235,7 +235,6 @@ points at its entry in the register.
 | Decision | Entry |
 |---|---|
 | Ranges are written `a .. b`, in views and in declared ranges; `to` and `for` go (`narrow(raw to dest)` keeps `to`) | LN-010, K9 |
-| A fill is `{ all := v }`, with `all` first for the rest | LN-482 |
 | `.capacity()` and `.used()` replace `.length` and `.size()`; `::` joins package names | LN-006, LN-231 |
 | Text is its own type with a capacity and a stored length, compared by its used characters; character arrays are plain arrays | LN-195, LN-230 to LN-233 |
 | One return point, after the guards | LN-483 |
@@ -1166,7 +1165,7 @@ hold, after its name and any array sizes:
 ```
 constant GRID_SIZE__COUNT_I := 512;
 variable floor__count_i range -10_000 to 10_000 := 0;
-variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };  // each element
+variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };  // each element
 variable q__count_i_queue[64] range 0 to 99 := {};          // every whole number it holds
 variable total__count_i range ? := 0;                        // calculated
 function lights__count_i(grid__flag[x:, y:]) range 0 to 1_000_000 {
@@ -2453,7 +2452,7 @@ One family, each a generalization of the last:
    a final `_n`, always last: after a number's representation letter
    (`best__position_i_n`; `_q_n`, `_r_n`, `_f_n` likewise), after the
    unit or type otherwise (`found__flag_n`, `start__wheel_state_n`); on
-   an array's name it makes each element nullable (`signals__count_i_n[729] := { all null };`).
+   an array's name it makes each element nullable (`signals__count_i_n[729] := { all := null };`).
    `null` goes only into nullable names (L0813). Tests are
    `x is null` and `x is not null`; `== null` is an error (L0814).
    There is no default for a null value (R91, L0825). Anywhere else (arithmetic, an
@@ -2550,7 +2549,7 @@ record Wheel_State {
 variable front_left__wheel_state := Wheel_State {
     speed__metres_per_second_q := 0,
     brake_pressure__pascals_q := 0,
-    history__count_i := { all 0 },
+    history__count_i := { all := 0 },
 };
 front_left__wheel_state.speed__metres_per_second_q := 0;
 front_left__wheel_state := front_left__wheel_state.braked__wheel_state(BRAKE_PRESSURE__PASCALS_Q);
@@ -2621,11 +2620,11 @@ constant SAMPLES__VOLTS_Q[3] delta 0.5 := {
     2.0,
     3.0,
 };
-variable history__volts_q[64] range 0.0 to 5.0 delta 0.5 := { all 0.0 };
+variable history__volts_q[64] range 0.0 to 5.0 delta 0.5 := { all := 0.0 };
 constant LABEL__TEXT := "volts";
 ```
 - Explicit size. A declaration with a value gives a complete initializer
-  or the fill form `{ all v }` with any value; a local may have no value (R112). A size (or a collection's capacity) is constant
+  or the fill form `{ all := v }` with any value; a local may have no value (R112). A size (or a collection's capacity) is constant
   arithmetic, folded when checking (L0615): integer literals, constants
   whose value is constant arithmetic, `+ - *`, `/` (exact, or rounded as written, R104), `rem`,
   `mod`, negation, and parentheses, e.g. `ways__count_i[CAPACITY__LITRES_I + 1]`
@@ -2633,13 +2632,13 @@ constant LABEL__TEXT := "volts";
   divides by zero or leaves the 64-bit range is a compile error (L0625). The item count must match the size (L0601). One item
   per line, with a trailing comma (L0602, L0603).
 - **A whole array is assigned in the same forms (R113, implemented in
-  stage 0, on every engine and natively):** `grid__count_i := { all 0 };`
+  stage 0, on every engine and natively):** `grid__count_i := { all := 0 };`
   refills every element, and a list (`row__count_i := { a, b, c, };`, one
   item per line) gives each, checked as a declaration's are (L0601,
   L0603, the items' units and ranges, R108's named numbers, and the
   members of an array indexed by a choice, R102). The place is a
-  variable, a row of one (`grid__count_i[first + y] := { all 0 };`), a
-  record's array field, or text (`line__text := { all " " };`); its own
+  variable, a row of one (`grid__count_i[first + y] := { all := 0 };`), a
+  record's array field, or text (`line__text := { all := " " };`); its own
   sizes are the declaration's. A list is built apart before it is
   stored, so its items may read the place. A single value takes no
   braces (L0616), and a collection changes through its methods.
@@ -2724,7 +2723,7 @@ constant LABEL__TEXT := "volts";
 - **Indexed by a choice (R102).** A dimension may be a choice instead of
   a size, with one element per member:
   `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };`,
-  `variable registers__count_i[Register] := { all 0 };`, and in a recipe
+  `variable registers__count_i[Register] := { all := 0 };`, and in a recipe
   a record field `registers__count_i[Register];`. A list names every
   member exactly once, one `MEMBER := value,` per line, in any order; a
   missing, repeated, or foreign member is L0828, which lists them, as
@@ -2746,9 +2745,9 @@ constant LABEL__TEXT := "volts";
   natively).** An array of two or more dimensions names them, so rows
   and columns can't be confused:
   ```
-  variable grid__flag[x: 140, y: 140] := { all false };
+  variable grid__flag[x: 140, y: 140] := { all := false };
   grid__flag[x: first + 3, y: first + 5] := true;      // an element
-  grid__flag[x: all, y: first + 2] := { all false };   // a column
+  grid__flag[x: all, y: first + 2] := { all := false };   // a column
   grid__flag[x: first + 2, y: all]                      // a row
   grid__flag[x: first + 2 for 3, y: all]                // three rows
   grid__flag.x.length                                   // a dimension's length
@@ -3078,8 +3077,8 @@ dimension, rather than NumPy's views that outlive the expression.
   the block (a view of one fewer dimension), so two nested for-eaches
   visit every element, row after row.
 - **A view of a variable is a place:** `grid__count_i[y: first + 2 for
-  3, x: first + 4 for 5] := { all 0 };` writes the array's elements in place,
-  with the forms of R113: `{ all v }`, an array or view of the view's
+  3, x: first + 4 for 5] := { all := 0 };` writes the array's elements in place,
+  with the forms of R113: `{ all := v }`, an array or view of the view's
   shape (another length is L1011, text is padded), or a list when every
   length is a constant (checked as a declaration's list, L0601; otherwise
   L0823). The value is evaluated first, then the view (its brackets
@@ -3178,7 +3177,7 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   `v.clear()`, Ada's `Clear (Container)`, and C++'s `c.clear()` are
   methods that change their receiver, which Lane's methods never do
   (R92), and Python's `q = deque()` builds a new one of no capacity;
-  Lane's `{}` is the declaration's own form, as `grid := { all 0 };`
+  Lane's `{}` is the declaration's own form, as `grid := { all := 0 };`
   refills an array (R113).
 - **Order (R88).** Sets and maps are always sorted by key: numbers
   numerically, characters and text by ASCII, records field by field in

@@ -120,14 +120,14 @@ procedure main(void) {
     variable masks__bits8[SIZE__COUNT_I];
     variable by_shade__count_i[Shade] range 0 to 9;
     total__count_i := FIVE__COUNT_I;
-    grid__count_i := { all 0 };
+    grid__count_i := { all := 0 };
     grid__count_i[x: last, y: all] := {
         1,
         FIVE__COUNT_I,
         NINE__COUNT_I,
     };
     plot__plot := Plot {
-        cells__count_i := { all 1 },
+        cells__count_i := { all := 1 },
         label__text := "ab",
     };
     plot__plot.cells__count_i := {
@@ -135,12 +135,12 @@ procedure main(void) {
         0,
         grid__count_i[x: last, y: first + 1],
     };
-    plot__plot.label__text := { all "z" };
+    plot__plot.label__text := { all := "z" };
     shade__shade := flipped__shade(LIGHT__SHADE);
     word__code := "xy";
     maybe__count_i_n := last_even__count_i_n(EVENS__COUNT_I);
     line__text := "hi";
-    masks__bits8 := { all ALL_ONES__BITS8 };
+    masks__bits8 := { all := ALL_ONES__BITS8 };
     by_shade__count_i := {
         LIGHT__SHADE := 1,
         DARK__SHADE := NINE__COUNT_I,
@@ -180,7 +180,7 @@ procedure main(void) {
     write_output("\n");
     write_output(sign__count_i(0));
     write_output("\n");
-    line__text := { all "-" };
+    line__text := { all := "-" };
     write_output("{line__text}\n");
     line__text := {
         "a",
@@ -253,7 +253,7 @@ procedure main(void) {
     variable maybe__count_f_n;
     variable last__count_f;
     measured__count_f := HALF__COUNT_F;
-    levels__count_f := { all HALF__COUNT_F };
+    levels__count_f := { all := HALF__COUNT_F };
     levels__count_f[last] := measured__count_f + HALF__COUNT_F;
     maybe__count_f_n := null;
     last__count_f := levels__count_f[last];
@@ -367,7 +367,7 @@ fn a_read_that_may_come_first_names_the_read_and_the_path() {
 procedure main(void) {
     variable xs__count_i[SIZE__COUNT_I] range 0 to 9;
     xs__count_i[first] := 1;
-    xs__count_i := { all 0 };
+    xs__count_i := { all := 0 };
     return;
 }
 ";
@@ -380,7 +380,7 @@ procedure main(void) {
         .help
         .as_deref()
         .unwrap()
-        .contains("`xs__count_i := { all ... };`"));
+        .contains("`xs__count_i := { all := ... };`"));
     // Reported once per variable.
     let twice = with_x("    return x__count_i + x__count_i;\n");
     assert_eq!(codes(&twice), vec!["L0628"]);
@@ -415,7 +415,7 @@ fn refills_are_checked_as_declarations_are() {
             "constant SIZE__COUNT_I := 3;\nprocedure main(void) {{\n{decls}{body}    return;\n}}\n"
         )
     };
-    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 to 9 := { all 0 };\n";
+    let grid = "    variable grid__count_i[SIZE__COUNT_I] range 0 to 9 := { all := 0 };\n";
     // Too few items (L0601), one per line (L0603), a single value (L0616).
     assert_eq!(
         codes(&main(
@@ -431,12 +431,12 @@ fn refills_are_checked_as_declarations_are() {
     assert_eq!(
         codes(&main(
             "    variable n__count_i range 0 to 9 := 0;\n",
-            "    n__count_i := { all 0 };\n"
+            "    n__count_i := { all := 0 };\n"
         )),
         vec!["L0616"]
     );
     // A fill value always outside the range is caught as a store (L0724).
-    let codes_out = codes(&main(grid, "    grid__count_i := { all -1 };\n"));
+    let codes_out = codes(&main(grid, "    grid__count_i := { all := -1 };\n"));
     assert_eq!(codes_out, vec!["L0724"]);
     // Numbers in a list follow R108.
     assert_eq!(
@@ -449,8 +449,8 @@ fn refills_are_checked_as_declarations_are() {
     // A constant can't be refilled; a collection isn't an array.
     assert_eq!(
         codes(&main(
-            "    constant FIXED__COUNT_I[SIZE__COUNT_I] := { all 0 };\n",
-            "    FIXED__COUNT_I := { all 1 };\n"
+            "    constant FIXED__COUNT_I[SIZE__COUNT_I] := { all := 0 };\n",
+            "    FIXED__COUNT_I := { all := 1 };\n"
         )),
         vec!["L0606"]
     );
@@ -467,14 +467,14 @@ fn refills_are_checked_as_declarations_are() {
         Vec::<&str>::new()
     );
     assert_eq!(
-        codes(&queue("    q__count_i_queue := { all 1 };\n")),
+        codes(&queue("    q__count_i_queue := { all := 1 };\n")),
         vec!["L0616"]
     );
     assert_eq!(
         codes(&queue("    q__count_i_queue := {\n        1,\n    };\n")),
         vec!["L0616"]
     );
-    let d = diags(&queue("    q__count_i_queue := { all 1 };\n"));
+    let d = diags(&queue("    q__count_i_queue := { all := 1 };\n"));
     assert_eq!(
         d[0].message,
         "`q__count_i_queue` is a collection: `{}` empties it, and nothing else in braces is assigned to it"

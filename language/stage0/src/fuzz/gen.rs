@@ -115,7 +115,7 @@ pub enum Pos {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Init {
     E(E),
-    /// `{ all e }`.
+    /// `{ all := e }`.
     Fill(E),
     /// `{ a, b, }`, one item per line.
     List(Vec<E>),
@@ -405,7 +405,7 @@ impl Out {
 fn render_init(out: &mut Out, indent: usize, head: &str, init: &Init, id: u32) {
     match init {
         Init::E(e) => out.line(indent, &format!("{head}{};", e.render()), id),
-        Init::Fill(e) => out.line(indent, &format!("{head}{{ all {} }};", e.render()), id),
+        Init::Fill(e) => out.line(indent, &format!("{head}{{ all := {} }};", e.render()), id),
         Init::List(items) => {
             out.line(indent, &format!("{head}{{"), id);
             for e in items {

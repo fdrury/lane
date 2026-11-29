@@ -204,7 +204,7 @@ fn same_unit_for_addition_comparison_and_their_friends() {
     bad("    d__metres_i := d__metres_i mod t__seconds_i;\n");
     bad("    n__count_i := n__count_i rem d__metres_i;\n");
     // `last` is a position, so it is a count (R99).
-    let array = "    variable a__metres_i[3] range ? := { all 0 };\n";
+    let array = "    variable a__metres_i[3] range ? := { all := 0 };\n";
     ok(&format!(
         "{array}    d__metres_i := a__metres_i[last - n__count_i];\n"
     ));
@@ -283,17 +283,17 @@ fn stores_need_the_destination_unit() {
         "    variable d__metres_i range ? := 0;\n    d__metres_i := t__seconds_i;\n",
         "    variable d__metres_i range ? := stretch__metres_i(t__seconds_i);\n",
         "    variable d__metres_i[2] range ? := {\n        1,\n        t__seconds_i,\n    };\n",
-        "    variable d__metres_i[2] range ? := { all t__seconds_i };\n",
+        "    variable d__metres_i[2] range ? := { all := t__seconds_i };\n",
         // A count destination takes no other unit.
         "    variable n__count_i range ? := t__seconds_i;\n",
         // For-each items, collection items, and map keys and values.
-        "    variable ts__seconds_i[2] range ? := { all 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
+        "    variable ts__seconds_i[2] range ? := { all := 0 };\n    start context_each for d__metres_i in ts__seconds_i {\n        restart context_each;\n    } end context_each\n",
         "    variable q__metres_i_queue[2] range ? := {};\n    q__metres_i_queue := q__metres_i_queue.add(t__seconds_i);\n",
         "    variable q__metres_i_set[2] range ? := {};\n    variable found__flag := q__metres_i_set.index_of(t__seconds_i) is null;\n",
         "    variable q__metres_i_set[2] range ? := {};\n    write_output(q__metres_i_set.contains(t__seconds_i));\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    write_output(m__metres_i_to_count_i_map.contains(t__seconds_i));\n",
         // A whole row takes the array's unit.
-        "    variable ts__seconds_i[2] range ? := { all 0 };\n    variable g__metres_i[x: 2, y: 2] range ? := { all 0 };\n    g__metres_i[x: first + 1, y: all] := ts__seconds_i;\n",
+        "    variable ts__seconds_i[2] range ? := { all := 0 };\n    variable g__metres_i[x: 2, y: 2] range ? := { all := 0 };\n    g__metres_i[x: first + 1, y: all] := ts__seconds_i;\n",
         // `find_last` gives a count, as `find` does.
         "    variable at__seconds_i_n range ? := \"a-b\".find_last(\"-\");\n",
         "    variable m__metres_i_to_count_i_map[2] range ? := {};\n    m__metres_i_to_count_i_map[t__seconds_i] := 1;\n",
@@ -344,7 +344,7 @@ fn record_fields_take_their_names_units() {
 
 #[test]
 fn indices_and_sizes_are_counts() {
-    let decls = "    constant SLOT__COUNT_I := 2;\n    constant TAIL__COUNT_I := 3;\n    constant SPAN__COUNT_I := 2;\n    variable d__metres_i range ? := 1;\n    variable a__count_i[4] range ? := { all 0 };\n    variable line__text[8] := \"abcdefgh\";\n";
+    let decls = "    constant SLOT__COUNT_I := 2;\n    constant TAIL__COUNT_I := 3;\n    constant SPAN__COUNT_I := 2;\n    variable d__metres_i range ? := 1;\n    variable a__count_i[4] range ? := { all := 0 };\n    variable line__text[8] := \"abcdefgh\";\n";
     let check = |line: &str| body_codes(&format!("{decls}{line}"));
     for fine in [
         "    a__count_i[first + SLOT__COUNT_I] := a__count_i[first + to_count(d__metres_i)];\n",
@@ -366,7 +366,7 @@ fn indices_and_sizes_are_counts() {
         vec!["L0714"]
     );
     assert_eq!(
-        codes("constant SIZE__METRES_I := 3;\nvariable a__count_i[SIZE__METRES_I] range -1_000_000_000 to 1_000_000_000 := { all 0 };\n"),
+        codes("constant SIZE__METRES_I := 3;\nvariable a__count_i[SIZE__METRES_I] range -1_000_000_000 to 1_000_000_000 := { all := 0 };\n"),
         vec!["L0714"]
     );
     assert_eq!(
@@ -374,7 +374,7 @@ fn indices_and_sizes_are_counts() {
         vec!["L0714"]
     );
     // `to_count` folds, so a size may strip a unit.
-    let size = "constant SIZE__METRES_I := 3;\nvariable a__count_i[to_count(SIZE__METRES_I) + 1] range -1_000_000_000 to 1_000_000_000 := { all 0 };\n";
+    let size = "constant SIZE__METRES_I := 3;\nvariable a__count_i[to_count(SIZE__METRES_I) + 1] range -1_000_000_000 to 1_000_000_000 := { all := 0 };\n";
     assert!(codes(size).is_empty(), "{:?}", codes(size));
 }
 
@@ -530,7 +530,7 @@ procedure main(void) {
     variable flown__seconds_i range ? := HALF_HOUR__SECONDS_I;
     variable far__kilometres_i range ? := (speed__kilometres_per_hour_i * flown__seconds_i).round_nearest_even();
     variable halves__half_metres_i[6] range ? := TIES__HALF_METRES_I;
-    variable row__metres_i[2] range ? := { all k__kilometres_i };
+    variable row__metres_i[2] range ? := { all := k__kilometres_i };
     variable n__metres_i_n range ? := k__kilometres_i;
     variable q__metres_i_queue[2] range ? := {
         k__kilometres_i,
@@ -742,7 +742,7 @@ fn every_implicit_conversion_is_listed() {
 
 #[test]
 fn conversions_only_where_a_value_is_stored() {
-    let decls = "    constant WIDTH__METRES_I := 2;\n    constant STRIDE__FEET_I := 3;\n    constant SCALE_NUMERATOR__COUNT_I := 1250;\n    constant SCALE_DENOMINATOR__COUNT_I := 381;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable fs__feet_i[2] range ? := { all STRIDE__FEET_I };\n    variable on__flag := false;\n";
+    let decls = "    constant WIDTH__METRES_I := 2;\n    constant STRIDE__FEET_I := 3;\n    constant SCALE_NUMERATOR__COUNT_I := 1250;\n    constant SCALE_DENOMINATOR__COUNT_I := 381;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable fs__feet_i[2] range ? := { all := STRIDE__FEET_I };\n    variable on__flag := false;\n";
     let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
     // Operations need the same scale: the message says how to convert.
     for line in [
@@ -811,7 +811,7 @@ fn conversions_only_where_a_value_is_stored() {
 
 #[test]
 fn rounding_is_written_where_a_conversion_can_round() {
-    let decls = "    constant WIDTH__METRES_I := 2;\n    constant TRAIL__KILOMETRES_I := 3;\n    constant STRIDE__FEET_I := 3;\n    constant DOUBLING__COUNT_I := 2;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable k__kilometres_i range ? := TRAIL__KILOMETRES_I;\n    variable fs__feet_i[2] range ? := { all STRIDE__FEET_I };\n";
+    let decls = "    constant WIDTH__METRES_I := 2;\n    constant TRAIL__KILOMETRES_I := 3;\n    constant STRIDE__FEET_I := 3;\n    constant DOUBLING__COUNT_I := 2;\n    variable a__feet_i range ? := 1;\n    variable b__metres_i range ? := WIDTH__METRES_I;\n    variable k__kilometres_i range ? := TRAIL__KILOMETRES_I;\n    variable fs__feet_i[2] range ? := { all := STRIDE__FEET_I };\n";
     let check = |line: &str| conversion_codes(&format!("{decls}{line}"));
     // Exact conversions are implicit; one that can round says how.
     for line in [

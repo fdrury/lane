@@ -178,7 +178,7 @@ struct Sym {
     /// Empty when no dimension is a choice.
     choice_dims: Vec<Option<String>>,
     /// For a declared array: the size of each dimension (a named text
-    /// type's characters last), for `grid := { all 0 };` (R113). Empty if
+    /// type's characters last), for `grid := { all := 0 };` (R113). Empty if
     /// not known.
     sizes: Vec<usize>,
     /// The name as declared, so a clash that differs only in case can
@@ -1634,7 +1634,7 @@ impl Checker {
                     crate::units::show(of)
                 ),
                 format!(
-                    "a choice indexes only an array declared with it as a dimension: `variable counts__count_i[{text}] range ? := {{ all 0 }};` (R102)"
+                    "a choice indexes only an array declared with it as a dimension: `variable counts__count_i[{text}] range ? := {{ all := 0 }};` (R102)"
                 ),
             );
             return;
@@ -3187,7 +3187,7 @@ impl Checker {
                 *span,
                 "a collection starts empty or with its items, not filled",
                 format!(
-                    "write `{}[...] := {{}};`; `{{ all ... }}` is for arrays",
+                    "write `{}[...] := {{}};`; `{{ all := ... }}` is for arrays",
                     d.name.text
                 ),
             ),
@@ -3329,7 +3329,7 @@ impl Checker {
                             self.show(e),
                             sizes.len()
                         ),
-                        "fill every element with it: `{ all ... }`",
+                        "fill every element with it: `{ all := ... }`",
                     );
                     return;
                 }
@@ -3376,7 +3376,7 @@ impl Checker {
                                 items.len()
                             ),
                         )
-                        .with_help("list every item, or use a fill form such as `{ all 0 }`"),
+                        .with_help("list every item, or use a fill form such as `{ all := 0 }`"),
                     );
                 }
                 self.check_list_layout(items, *open, *close);
@@ -3410,7 +3410,7 @@ impl Checker {
                 "L0828",
                 open.to(close),
                 format!("`{what}` is indexed by the choice `{text}`, so each item names its member"),
-                format!("write one `MEMBER := value,` per line, such as `{example} := ...,`, or fill it with `{{ all ... }}` (R102)"),
+                format!("write one `MEMBER := value,` per line, such as `{example} := ...,`, or fill it with `{{ all := ... }}` (R102)"),
             );
             return;
         }
@@ -3419,7 +3419,10 @@ impl Checker {
             .get(c)
             .map_or(Vec::new(), |t| t.members.clone());
         let mut count: HashMap<String, usize> = HashMap::new();
-        for k in keys {
+        // `all := value,` first stands for every member not named after
+        // it (LN-482).
+        let rest = keys.first().is_some_and(|k| k.norm == "all");
+        for k in keys.iter().skip(usize::from(rest)) {
             if members.iter().any(|m| m.norm == k.norm) {
                 *count.entry(k.norm.clone()).or_default() += 1;
             } else {
@@ -3440,7 +3443,7 @@ impl Checker {
         }
         let missing: Vec<String> = members
             .iter()
-            .filter(|m| !count.contains_key(&m.norm))
+            .filter(|m| !rest && !count.contains_key(&m.norm))
             .map(|m| format!("`{}`", m.text))
             .collect();
         let twice: Vec<String> = members
@@ -3463,7 +3466,7 @@ impl Checker {
                     "`{what}` must give every member of `{text}` exactly once: {}",
                     problems.join("; ")
                 ),
-                "list each member on its own line, `MEMBER := value,`, or fill the array with `{ all ... }`",
+                "list each member on its own line, `MEMBER := value,`, or start with `all := value,` for the members not listed (LN-482)",
             );
         }
         let _ = items;
@@ -4964,7 +4967,7 @@ impl Checker {
 
     /// The type a value assigned to `target` must have. `m[key] := value;`
     /// stores a value, never null (R92).
-    /// `grid := { all 0 };` or `row := { a, b, c, };` (R113): the forms a
+    /// `grid := { all := 0 };` or `row := { a, b, c, };` (R113): the forms a
     /// declaration takes, checked as a declaration checks them against
     /// the place's own sizes.
     fn assign_list(&mut self, target: &Expr, init: &Init) {
@@ -4984,7 +4987,7 @@ impl Checker {
             return;
         }
         if let ExprKind::View { .. } = &target.kind {
-            // A view's place (R84, R113): `{ all v }` fills it; a list
+            // A view's place (R84, R113): `{ all := v }` fills it; a list
             // needs every length known when compiling, to be checked as a
             // declaration's is.
             let elem = Ty {
@@ -5004,7 +5007,7 @@ impl Checker {
                     "L0823",
                     init.span(),
                     format!("a list fills `{what}` only when its lengths are known when compiling"),
-                    "give the view constant lengths, `x[first + i for 3][first + j for 2]`, or fill it with `{ all v }`, or assign an array of its shape",
+                    "give the view constant lengths, `x[first + i for 3][first + j for 2]`, or fill it with `{ all := v }`, or assign an array of its shape",
                 ),
             }
             return;
@@ -5224,7 +5227,7 @@ impl Checker {
                         "L0823",
                         target.span,
                         "only a view of a variable's array can be assigned to",
-                        "assign to a view of a variable, such as `grid__count_i[first + 2 for 3][first + 4 for 5] := { all 0 };`",
+                        "assign to a view of a variable, such as `grid__count_i[first + 2 for 3][first + 4 for 5] := { all := 0 };`",
                     ),
                 }
                 return;
@@ -7626,6 +7629,11 @@ impl Lower {
         }
     }
 
+    /// The members, in order, of the choice `key` is a member of.
+    fn members_of(&self, key: &Name) -> Option<&Vec<String>> {
+        self.members.values().find(|m| m.contains(&key.norm))
+    }
+
     /// A member's position in its choice.
     fn position(&self, key: &Name) -> Option<usize> {
         self.members
@@ -7646,6 +7654,30 @@ impl Lower {
             Init::List { items, keys, .. } => {
                 items.iter_mut().for_each(|i| self.init(i));
                 if keys.is_empty() || keys.len() != items.len() {
+                    return;
+                }
+                if keys[0].norm == "all" {
+                    // `{ all := d, MEMBER := v, ... }` (LN-482): every
+                    // member, `d` where none is named.
+                    let Some(order) = keys.get(1).and_then(|k| self.members_of(k)) else {
+                        return;
+                    };
+                    let mut full: Vec<Option<Init>> = vec![None; order.len()];
+                    for (k, item) in keys[1..].iter().zip(&items[1..]) {
+                        let Some(at) = order.iter().position(|m| *m == k.norm) else {
+                            return;
+                        };
+                        if full[at].is_some() {
+                            return;
+                        }
+                        full[at] = Some(item.clone());
+                    }
+                    let rest = items[0].clone();
+                    *items = full
+                        .into_iter()
+                        .map(|i| i.unwrap_or_else(|| rest.clone()))
+                        .collect();
+                    keys.clear();
                     return;
                 }
                 let at: Option<Vec<usize>> = keys.iter().map(|k| self.position(k)).collect();

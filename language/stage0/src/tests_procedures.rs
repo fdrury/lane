@@ -54,7 +54,7 @@ procedure counted__tally(tally__tally, n__count_i range 0 to 1000) {
 }
 
 procedure take__taken(n__count_i range 0 to 3) {
-    variable items__count_i[3] range 0 to 1000 := { all 0 };
+    variable items__count_i[3] range 0 to 1000 := { all := 0 };
     write_output(\"take\\n\");
     return EMPTY__TAKEN if n__count_i == 0;
     items__count_i[first] := SEVEN__COUNT_I;
@@ -62,7 +62,7 @@ procedure take__taken(n__count_i range 0 to 3) {
 }
 
 procedure squares__count_i(n__count_i range 0 to 9) range 0 to 81 {
-    variable out__count_i[3] range 0 to 81 := { all 0 };
+    variable out__count_i[3] range 0 to 81 := { all := 0 };
     write_output(\"squares\\n\");
     out__count_i[first] := n__count_i * n__count_i;
     out__count_i[last] := n__count_i;

@@ -87,7 +87,7 @@ fn whole_numbers_declare_where_ranges_are_required() {
     );
     // Arrays, collections, and nullable whole numbers need one too.
     for decl in [
-        "    variable a__count_i[3] := { all 0 };\n",
+        "    variable a__count_i[3] := { all := 0 };\n",
         "    variable q__count_i_queue[4] := {};\n",
         "    variable m__count_i_to_count_i_map[4] := {};\n",
         "    variable b__count_i_n := null;\n",
@@ -143,11 +143,11 @@ fn range_bounds_are_constant_and_ordered() {
     let not_constant = "procedure main(void) {\n    constant GUESS__COUNT_I := 3;\n    variable k__count_i range 0 to 9 := GUESS__COUNT_I;\n    variable n__count_i range 0 to k__count_i := 0;\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
     assert_eq!(codes(not_constant), vec!["L0722"]);
     // Constants and arithmetic fold; bounds may be negative.
-    let folded = "constant SIZE__COUNT_I := 10;\nprocedure main(void) {\n    variable n__count_i range -SIZE__COUNT_I to (SIZE__COUNT_I * 2) - 1 := -SIZE__COUNT_I;\n    variable g__count_i[SIZE__COUNT_I] range 0 to SIZE__COUNT_I - 1 := { all SIZE__COUNT_I - 1 };\n    write_output(\"{n__count_i}\\n\");\n    write_output(g__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let folded = "constant SIZE__COUNT_I := 10;\nprocedure main(void) {\n    variable n__count_i range -SIZE__COUNT_I to (SIZE__COUNT_I * 2) - 1 := -SIZE__COUNT_I;\n    variable g__count_i[SIZE__COUNT_I] range 0 to SIZE__COUNT_I - 1 := { all := SIZE__COUNT_I - 1 };\n    write_output(\"{n__count_i}\\n\");\n    write_output(g__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}\n";
     assert!(codes(folded).is_empty(), "{:?}", messages(folded));
     assert_eq!(run(folded).unwrap(), "-10\n9\n");
     // Sizes come before the range.
-    let order = "procedure main(void) {\n    variable g__count_i range 0 to 9 [3] := { all 0 };\n    return;\n}\n";
+    let order = "procedure main(void) {\n    variable g__count_i range 0 to 9 [3] := { all := 0 };\n    return;\n}\n";
     assert!(codes(order).contains(&"L0722"));
 }
 
@@ -170,7 +170,7 @@ function score__count_i(cells__count_i[] range 0 to 9) range 0 to 1000 {
     variable row__count_i range ? := 0;
     variable capped__count_i range ? := 0;
     variable down__count_i range ? := COUNTDOWN__COUNT_I;
-    variable grid__count_i[x: ROWS__COUNT_I, y: 3] range ? := { all 1 };
+    variable grid__count_i[x: ROWS__COUNT_I, y: 3] range ? := { all := 1 };
     start context_passes if context_passes.restarts() < PASSES__COUNT_I {
         steps__count_i := steps__count_i + STEP__COUNT_I;
         restart context_passes;
@@ -303,12 +303,12 @@ procedure main(void) {{
     variable length__metres_i_n range ? := digits__text.parse_integer();
     variable n__count_i range 0 to 100 := 0;
     variable h__count_i_n range 0 to 20 := null;
-    variable g__count_i[3] range 1 to 6 := {{ all 1 }};
+    variable g__count_i[3] range 1 to 6 := {{ all := 1 }};
     variable m__metres_i range 0 to 99 := 0;
     variable cm__centimetres_i range 0 to 250 := 0;
     variable fast__car := Car {{
         speed__count_i := CRUISING__COUNT_I,
-        gears__count_i := {{ all 1 }},
+        gears__count_i := {{ all := 1 }},
         best__count_i_n := null,
     }};
     return if input__count_i_n is null;
@@ -407,7 +407,7 @@ fn checks_are_omitted_where_the_range_is_proved() {
         vec!["L0724: `OVER_LIMIT__COUNT_I` is always outside the range of `n__count_i`: it is 11 to 11, and the range is 0 to 10"]
     );
     // An array stored whole must fit inside the destination's range.
-    let whole = "function double__count_i(values__count_i[] range 0 to 9) range 0 to 9 {\n    variable out__count_i[2] range ? := { all 0 };\n    out__count_i[first] := values__count_i[first] * FACTOR__COUNT_I;\n    return out__count_i;\n}\nconstant FACTOR__COUNT_I := 2;\n";
+    let whole = "function double__count_i(values__count_i[] range 0 to 9) range 0 to 9 {\n    variable out__count_i[2] range ? := { all := 0 };\n    out__count_i[first] := values__count_i[first] * FACTOR__COUNT_I;\n    return out__count_i;\n}\nconstant FACTOR__COUNT_I := 2;\n";
     let m = messages(whole);
     assert_eq!(m.len(), 1, "{m:?}");
     assert!(

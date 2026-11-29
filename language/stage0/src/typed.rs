@@ -1183,7 +1183,7 @@ impl<'p> Typer<'p> {
         self.frame.scopes.pop();
     }
 
-    /// The type an initializer gives: a value, `{ all v }` (one element),
+    /// The type an initializer gives: a value, `{ all := v }` (one element),
     /// or a list (its first item, one dimension more).
     fn init(&mut self, i: &'p Init) -> Type {
         match i {

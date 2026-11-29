@@ -78,7 +78,7 @@ function line_total__count_i(line__count_i[] range 0 to 99) range 0 to 10_000 {
 // dimensions are named after the array it returns.
 function made_grid__count_i(void) range 0 to 99 {
     constant TEN__COUNT_I := 10;
-    variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all 0 };
+    variable made__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all := 0 };
     start context_rows if context_rows.restarts() < made__count_i.row.length {
         start context_columns if context_columns.restarts() < made__count_i.column.length {
             made__count_i[row: first + context_rows.restarts(), column: first + context_columns.restarts()] := (context_rows.restarts() * TEN__COUNT_I) + context_columns.restarts();
@@ -95,8 +95,8 @@ procedure main(void) {
             \"rows {ROWS__COUNT_I}, \"
             \"columns {COLUMNS__COUNT_I}\\n\";
     variable copy__count_i[row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := GRID__COUNT_I;
-    variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all 1 };
-    variable names__character[name: ROWS__COUNT_I, letter: COLUMNS__COUNT_I] := { all \" \" };
+    variable cube__count_i[layer: LAYERS__COUNT_I, row: ROWS__COUNT_I, column: COLUMNS__COUNT_I] range 0 to 99 := { all := 1 };
+    variable names__character[name: ROWS__COUNT_I, letter: COLUMNS__COUNT_I] := { all := \" \" };
     variable board__board := Board {
         cells__count_i := GRID__COUNT_I,
         moves__count_i := 0,
@@ -119,11 +119,11 @@ procedure main(void) {
     write_output(\"block {at__count_i}\\n\");
     at__count_i := total__count_i(SQUARE__COUNT_I);
     write_output(\"square {at__count_i}\\n\");
-    copy__count_i[row: all, column: last] := { all NINE__COUNT_I };
-    copy__count_i[row: first, column: all] := { all SEVEN__COUNT_I };
+    copy__count_i[row: all, column: last] := { all := NINE__COUNT_I };
+    copy__count_i[row: first, column: all] := { all := SEVEN__COUNT_I };
     at__count_i := total__count_i(copy__count_i);
     write_output(\"copy {at__count_i}\\n\");
-    cube__count_i[layer: last, row: all, column: first + 1] := { all NINE__COUNT_I };
+    cube__count_i[layer: last, row: all, column: first + 1] := { all := NINE__COUNT_I };
     at__count_i := total__count_i(cube__count_i[layer: last, row: all, column: all]);
     write_output(\"layer {at__count_i}\\n\");
     names__character[name: first + 1, letter: all] := \"abc\";
@@ -177,7 +177,7 @@ fn errors(body: &str) -> Vec<(&'static str, String, Option<String>)> {
         .collect()
 }
 
-const GRID: &str = "    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all 0 };\n";
+const GRID: &str = "    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all := 0 };\n";
 
 #[test]
 fn every_dimension_is_named_in_declaration_order() {
@@ -219,7 +219,7 @@ fn every_dimension_is_named_in_declaration_order() {
     assert!(help
         .unwrap()
         .starts_with("write `grid__count_i[x: first + 1, y: first]`"));
-    let (code, _, help) = one("    grid__count_i[all][first + 1] := { all 1 };\n");
+    let (code, _, help) = one("    grid__count_i[all][first + 1] := { all := 1 };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
@@ -239,7 +239,8 @@ fn every_dimension_is_named_in_declaration_order() {
     let (code, _, _) = one("    write_output(grid__count_i.x);\n");
     assert_eq!(code, "L0634");
     // A one-dimensional array names nothing.
-    let (code, message, help) = one("    variable row__count_i[x: 4] range 0 to 9 := { all 0 };\n");
+    let (code, message, help) =
+        one("    variable row__count_i[x: 4] range 0 to 9 := { all := 0 };\n");
     assert_eq!(code, "L0638");
     assert_eq!(
         message,
@@ -247,20 +248,20 @@ fn every_dimension_is_named_in_declaration_order() {
     );
     assert!(help.unwrap().starts_with("write `row__count_i[4]`"));
     let (code, _, help) = one(
-        "    variable row__count_i[4] range 0 to 9 := { all 0 };\n    row__count_i[x: first] := 1;\n",
+        "    variable row__count_i[4] range 0 to 9 := { all := 0 };\n    row__count_i[x: first] := 1;\n",
     );
     assert_eq!(code, "L0638");
     assert!(help.unwrap().starts_with("write `row__count_i[first]`"));
     // A declaration names every dimension, each once, never a keyword.
-    let (code, _, help) = one("    variable old__count_i[4][3] range 0 to 9 := { all 0 };\n");
+    let (code, _, help) = one("    variable old__count_i[4][3] range 0 to 9 := { all := 0 };\n");
     assert_eq!(code, "L0633");
     assert!(help
         .unwrap()
         .starts_with("write `old__count_i[x: 4, y: 3]`"));
-    let (code, _, _) = one("    variable dup__count_i[x: 4, x: 3] range 0 to 9 := { all 0 };\n");
+    let (code, _, _) = one("    variable dup__count_i[x: 4, x: 3] range 0 to 9 := { all := 0 };\n");
     assert_eq!(code, "L0635");
     let (code, message, _) =
-        one("    variable kw__count_i[set: 4, y: 3] range 0 to 9 := { all 0 };\n");
+        one("    variable kw__count_i[set: 4, y: 3] range 0 to 9 := { all := 0 };\n");
     assert_eq!(
         (code, message.as_str()),
         (
@@ -268,7 +269,7 @@ fn every_dimension_is_named_in_declaration_order() {
             "`set` is a keyword, so it can't name a dimension (R56)"
         )
     );
-    let (code, _, _) = one("    variable half__count_i[x: 4, 3] range 0 to 9 := { all 0 };\n");
+    let (code, _, _) = one("    variable half__count_i[x: 4, 3] range 0 to 9 := { all := 0 };\n");
     assert_eq!(code, "L0633");
     // Every dimension whole is the array itself.
     let (code, _, help) =
@@ -283,7 +284,7 @@ fn every_dimension_is_named_in_declaration_order() {
 fn arguments_name_their_parameters_dimensions() {
     let program = |param: &str, body: &str| {
         format!(
-            "function first__count_i(grid__count_i{param} range 0 to 9) range 0 to 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3, x: 4] range 0 to 9 := {{ all 0 }};\n    variable n__count_i range 0 to 9 := 0;\n{body}    return;\n}}\n"
+            "function first__count_i(grid__count_i{param} range 0 to 9) range 0 to 9 {{\n    return 0;\n}}\nprocedure main(void) {{\n{GRID}    variable turned__count_i[y: 3, x: 4] range 0 to 9 := {{ all := 0 }};\n    variable n__count_i range 0 to 9 := 0;\n{body}    return;\n}}\n"
         )
     };
     assert!(codes(&program(
@@ -397,7 +398,7 @@ function second_row__count_i(grid__count_i[row:, column:] range 0 to 99) range 0
     return total__count_i(grid__count_i[row: first + 1 for 1, column: all]);
 }
 procedure main(void) {
-    variable g__count_i[x: 2, y: 3] range 0 to 99 := { all 1 };
+    variable g__count_i[x: 2, y: 3] range 0 to 99 := { all := 1 };
     g__count_i[x: first, y: last] := TWO__COUNT_I;
     g__count_i[x: last, y: first] := SIX__COUNT_I;
     write_output(total__count_i(g__count_i[x is row, y is column]));
@@ -429,7 +430,7 @@ function turned__count_i(grid__count_i[row:, column:] range 0 to 9) range 0 to 9
     return second__count_i(grid__count_i[row is b, column is a]);
 }
 procedure main(void) {
-    variable g__count_i[row: 3, column: 2] range 0 to 9 := { all 1 };
+    variable g__count_i[row: 3, column: 2] range 0 to 9 := { all := 1 };
     write_output(turned__count_i(g__count_i[row: all, column: first + TWO__COUNT_I for all]));
     write_output(\"\\n\");
     return;

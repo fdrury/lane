@@ -1340,7 +1340,7 @@ impl<'a> Parser<'a> {
             let span = self.span();
             self.diags.push(
                 Diagnostic::error("L0722", span, "array sizes come before the range").with_help(
-                    "write `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };`",
+                    "write `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };`",
                 ),
             );
             return Err(());
@@ -1490,24 +1490,87 @@ impl<'a> Parser<'a> {
         self.nested(Self::init_list)
     }
 
-    /// `{ all value }` or `{ item, item, }`.
+    /// `{ all := value }` (LN-482), `{ item, item, }`, or, for an array
+    /// indexed by a choice (R102), `{ MEMBER := value, ... }`, which may
+    /// start with `all := value,` for the members it doesn't name. That
+    /// `all` is kept as the first key, named `all`, until
+    /// `check::lower_choice_arrays` fills in the members it stands for.
     fn init_list(&mut self) -> PResult<Init> {
         let open = self.bump().span;
-        if self.eat_kw(Kw::All) {
-            let value = self.expr()?;
-            let close = self.expect(Tok::RBrace, "`}`")?;
-            return Ok(Init::Fill {
-                value,
-                span: open.to(close),
-            });
-        }
         let mut items = Vec::new();
+        let mut keys: Vec<Name> = Vec::new();
+        if self.at_kw(Kw::All) {
+            let all = self.bump().span;
+            if !self.eat(&Tok::Assign) {
+                // `{ all value }`, the fill before LN-482.
+                let value = self.expr()?;
+                self.diags.push(
+                    Diagnostic::error("L0233", all, "a fill is written `{ all := value }`")
+                        .with_help(format!(
+                            "write `{{ all := {} }}` (LN-482): `all` is a key, the rest of the positions",
+                            crate::units::show(&value)
+                        )),
+                );
+                let close = self.expect(Tok::RBrace, "`}`")?;
+                return Ok(Init::Fill {
+                    value,
+                    span: open.to(close),
+                });
+            }
+            let value = self.expr()?;
+            if !self.eat(&Tok::Comma) {
+                let close = self.expect(Tok::RBrace, "`,` or `}`")?;
+                return Ok(Init::Fill {
+                    value,
+                    span: open.to(close),
+                });
+            }
+            if *self.peek() == Tok::RBrace {
+                // `{ all := value, }`: one way to write a fill.
+                let close = self.bump().span;
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0234",
+                        open.to(close),
+                        "a fill alone has no comma: `{ all := value }`",
+                    )
+                    .with_help(format!(
+                        "write `{{ all := {} }}`; `all := value,` is followed by the members it doesn't cover, one per line",
+                        crate::units::show(&value)
+                    )),
+                );
+                return Ok(Init::Fill {
+                    value,
+                    span: open.to(close),
+                });
+            }
+            keys.push(Name {
+                id: crate::ast::NodeId::NONE,
+                text: "all".into(),
+                norm: "all".into(),
+                span: all,
+            });
+            items.push(Init::Expr(value));
+        }
         // R102: `{ NORTH__HEADING := EAST__HEADING, ... }` names each item's
         // choice member; then every item does.
-        let mut keys: Vec<Name> = Vec::new();
         loop {
             if *self.peek() == Tok::RBrace {
                 break;
+            }
+            if self.at_kw(Kw::All) && *self.peek_at(1) == Tok::Assign {
+                let span = self.span();
+                self.diags.push(
+                    Diagnostic::error(
+                        "L0234",
+                        span,
+                        "`all` comes first in a list, before the members it doesn't cover",
+                    )
+                    .with_help(
+                        "move `all := value,` to the first line: `{ all := 0, NORTH__HEADING := 5, }` gives every member 0 but `NORTH__HEADING` (LN-482)",
+                    ),
+                );
+                return Err(());
             }
             let keyed = matches!(self.peek(), Tok::Ident(_)) && *self.peek_at(1) == Tok::Assign;
             if !items.is_empty() && keyed == keys.is_empty() {
@@ -2364,7 +2427,7 @@ impl<'a> Parser<'a> {
                         ));
                     }
                     if *self.peek() == Tok::LBrace {
-                        // R113: `grid := { all 0 };` or a list, as in a
+                        // R113: `grid := { all := 0 };` or a list, as in a
                         // declaration.
                         let init = self.init()?;
                         let end = self.expect(Tok::Semi, "`;`")?;

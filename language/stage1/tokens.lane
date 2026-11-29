@@ -325,9 +325,9 @@ procedure write_token(source__byte[], token__token) {
 // refused whole, with the limit named, rather than listed in part.
 procedure lexed__tokens_status(source__byte[]) {
     variable state__lexer_state := START__LEXER_STATE;
-    variable tokens__token[TOKEN_LIMIT__COUNT_I] := { all BLANK__TOKEN };
+    variable tokens__token[TOKEN_LIMIT__COUNT_I] := { all := BLANK__TOKEN };
     variable token_count__count_i range 0 to TOKEN_LIMIT__COUNT_I := 0;
-    variable comments__count_i[COMMENT_LIMIT__COUNT_I] range 0 to LINE_LIMIT__COUNT_I := { all 0 };
+    variable comments__count_i[COMMENT_LIMIT__COUNT_I] range 0 to LINE_LIMIT__COUNT_I := { all := 0 };
     variable comment_count__count_i range 0 to COMMENT_LIMIT__COUNT_I := 0;
     start context_lex {
         -- decreases source__byte.length - state__lexer_state.cursor__cursor.at__count_i;
@@ -372,7 +372,7 @@ procedure lexed__tokens_status(source__byte[]) {
 // Reads the file named `name__byte` whole, a chunk at a time, then lexes
 // and lists it.
 procedure from_file__tokens_status(name__byte[]) {
-    variable source__byte[SOURCE_LIMIT__COUNT_I] := { all 0x00 };
+    variable source__byte[SOURCE_LIMIT__COUNT_I] := { all := 0x00 };
     variable size__count_i range 0 to SOURCE_LIMIT__COUNT_I := 0;
     constant OPEN__OPEN_RESULT := open_file(name__byte);
     start context_open on OPEN__OPEN_RESULT {

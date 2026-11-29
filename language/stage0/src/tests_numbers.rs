@@ -255,12 +255,12 @@ fn a_division_says_how_it_rounds_unless_proved_exact() {
     }
     // Sizes, capacities, and range bounds too.
     assert_eq!(
-        codes("variable a__count_i[10 / 3] range 0 to 9 := { all 0 };\n"),
+        codes("variable a__count_i[10 / 3] range 0 to 9 := { all := 0 };\n"),
         vec!["L0717"]
     );
-    assert!(codes("variable a__count_i[10 / 2] range 0 to 9 := { all 0 };\n").is_empty());
+    assert!(codes("variable a__count_i[10 / 2] range 0 to 9 := { all := 0 };\n").is_empty());
     assert!(
-        codes("variable a__count_i[(10 / 3).round_toward_positive()] range 0 to 9 := { all 0 };\nprocedure main(void) {\n    write_output(a__count_i.length);\n    write_output(\"\\n\");\n    return;\n}\n")
+        codes("variable a__count_i[(10 / 3).round_toward_positive()] range 0 to 9 := { all := 0 };\nprocedure main(void) {\n    write_output(a__count_i.length);\n    write_output(\"\\n\");\n    return;\n}\n")
             .is_empty()
     );
     assert_eq!(
@@ -284,7 +284,7 @@ fn a_division_says_how_it_rounds_unless_proved_exact() {
     );
     // A constant rounded when compiling gives its value to sizes.
     let sizes = main_with(
-        "    constant HALF__COUNT_I := (7 / 2).round_toward_positive();\n    constant DEBT_HALF__COUNT_I := (-7 / 2).round_away_from_zero();\n    variable a__count_i[HALF__COUNT_I] range ? := { all 0 };\n    write_output(a__count_i.length);\n    write_output(\"\\n\");\n    write_output(\"{DEBT_HALF__COUNT_I}\\n\");\n",
+        "    constant HALF__COUNT_I := (7 / 2).round_toward_positive();\n    constant DEBT_HALF__COUNT_I := (-7 / 2).round_away_from_zero();\n    variable a__count_i[HALF__COUNT_I] range ? := { all := 0 };\n    write_output(a__count_i.length);\n    write_output(\"\\n\");\n    write_output(\"{DEBT_HALF__COUNT_I}\\n\");\n",
     );
     assert_eq!(run(&sizes).unwrap(), "4\n-4\n");
 }

@@ -1327,7 +1327,7 @@ impl Compiler<'_> {
         (self.ir.paths.len() - 1) as u32
     }
 
-    /// Push the value `grid := { all 0 };` or `row := { a, b, };` stores
+    /// Push the value `grid := { all := 0 };` or `row := { a, b, };` stores
     /// (R113): the place's value now, then the fill value or the list,
     /// fitted to the place's sizes as a declaration fits it.
     fn list_value(&mut self, target: &Expr, init: &Init, span: Span) {

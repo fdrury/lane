@@ -357,7 +357,7 @@ fn stage0_test_programs_match_the_vm() {
 const KITCHEN_SINK: &str = concat!(
     r#"
 constant LIMIT__COUNT_I := 4;
-variable totals__count_i[LIMIT__COUNT_I] range -1_000_000_000 to 1_000_000_000 := { all 0 };
+variable totals__count_i[LIMIT__COUNT_I] range -1_000_000_000 to 1_000_000_000 := { all := 0 };
 variable log__text[16] := "start";
 constant PRIMES__COUNT_I[4] := {
     2,
@@ -405,7 +405,7 @@ function sum_all__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_00
 }
 
 function reversed__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
-    variable out__count_i[4] range ? := { all 0 };
+    variable out__count_i[4] range ? := { all := 0 };
     start context_each for value__count_i in values__count_i {
         out__count_i[first + ((LIMIT__COUNT_I - 1) - context_each.restarts())] := value__count_i;
         restart context_each;
@@ -414,7 +414,7 @@ function reversed__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_0
 }
 
 function shout__text(word__text[]) {
-    variable out__text[8] := { all " " };
+    variable out__text[8] := { all := " " };
     out__text := word__text;
     out__text[first] := "!";
     return out__text;
@@ -422,8 +422,8 @@ function shout__text(word__text[]) {
 
 procedure main(void) {
     variable order__count_i[4] range ? := PRIMES__COUNT_I;
-    variable flags__flag[3] := { all true };
-    variable grid__character[x: 2, y: 3] := { all "x" };
+    variable flags__flag[3] := { all := true };
+    variable grid__character[x: 2, y: 3] := { all := "x" };
     variable empty__text[4] := "";
     variable small__bits8 := HIGH_NIBBLE__BITS8;
     variable wide__bits64 := ALL_ONES__BITS64;
@@ -637,11 +637,11 @@ procedure main(void) {
     fails("to_bits", to_bits, &[], "L1017", 4);
     let shift = "procedure main(void) {\n    constant BACKWARDS__COUNT_I := -3;\n    variable a__bits32 := 0x1;\n    variable n__count_i range ? := BACKWARDS__COUNT_I;\n    write_output(to_count(a__bits32 << n__count_i));\n    return;\n}\n";
     fails("negative_shift", shift, &[], "L1015", 5);
-    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all 0 };\n    variable i__count_i range ? := -1;\n    write_output(grid__count_i[x: first + 1, y: first + i__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let negative_index = "procedure main(void) {\n    variable grid__count_i[x: 2, y: 3] range ? := { all := 0 };\n    variable i__count_i range ? := -1;\n    write_output(grid__count_i[x: first + 1, y: first + i__count_i]);\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("negative_index", negative_index, &[], "L1001", 4);
     let compare = "procedure main(void) {\n    start context_shown_20 if \"ab\" == \"ab\" {\n        write_output(\"true\");\n        leave context_shown_20;\n    } else {\n        write_output(\"false\");\n        leave context_shown_20;\n    } end context_shown_20\n    write_output(\"\\n\");\n    write_output(\"ab\" == \"abc\");\n    return;\n}\n";
     fails("text_compare", compare, &[], "L1011", 10);
-    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all 1 };\n    write_output(first_three__count_i(two__count_i)[first]);\n    write_output(\"\\n\");\n    return;\n}\n";
+    let short = "function first_three__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    variable out__count_i[3] range ? := values__count_i;\n    return out__count_i;\n}\nprocedure main(void) {\n    variable two__count_i[2] range ? := { all := 1 };\n    write_output(first_three__count_i(two__count_i)[first]);\n    write_output(\"\\n\");\n    return;\n}\n";
     fails("declare_length", short, &[], "L1011", 2);
     let char_plus =
         "procedure main(void) {\n    write_output(\"1\\n\");\n    write_output(\"a\" + 1);\n    return;\n}\n";
@@ -654,9 +654,9 @@ procedure main(void) {
 }
 
 const READ: &str = "procedure main(void) {
-    variable data__text[32] := { all \" \" };
+    variable data__text[32] := { all := \" \" };
     variable exact__text[5] := read_file(\"data.txt\");
-    variable tiny__text[4] := { all \" \" };
+    variable tiny__text[4] := { all := \" \" };
     data__text := read_file(\"data.txt\");
     write_output(\"{data__text}\\n\");
     write_output(data__text.size());
@@ -1109,17 +1109,17 @@ function cell_at__cell(where__point) {
         best__count_i_n := null,
         near__point_n := null,
         label__text := "cell",
-        grid__count_i := { all 1 },
-        path__point := { all where__point },
-        marks__count_i_n := { all null },
+        grid__count_i := { all := 1 },
+        path__point := { all := where__point },
+        marks__count_i_n := { all := null },
     };
 }
 
 procedure main(void) {
     variable zero__count_i range ? := 0;
     variable q__count_i_n range ? := SHOWN__COUNT_I;
-    variable gates__gate_n[3] := { all null };
-    variable flags__flag_n[2] := { all true };
+    variable gates__gate_n[3] := { all := null };
+    variable flags__flag_n[2] := { all := true };
     drift(home__point);
     write_output("Point {{ ");
     write_output("x__count_i := ");
@@ -1257,7 +1257,7 @@ procedure main(void) {
         write_output("{visits__count_i}\n");
         show_point(last__point_n, ORIGIN__POINT);
         start context_cells {
-            variable cells__cell[2] := { all c__cell };
+            variable cells__cell[2] := { all := c__cell };
             cells__cell[first].at__point := ORIGIN__POINT;
             start context_shown_126 if cells__cell[first] == cells__cell[first + 1] {
                 write_output("true\n");
@@ -1430,7 +1430,7 @@ fn record_errors_match_the_vm() {
             slip__count_i := 0,
             brake__flag := false,
         },
-        history__count_i := { all 0 },
+        history__count_i := { all := 0 },
         name__text := \"car\",
         best__count_i_n := null,
     };
@@ -1523,7 +1523,7 @@ fn units_are_compile_time_only() {
     variable t__seconds_i range ? := DURATION__SECONDS_I;
     variable v__metres_per_second_i range ? := (d__metres_i / t__seconds_i).round_toward_zero();
     constant SIZE__METRES_I := 7;
-    variable a__count_i[to_count(SIZE__METRES_I)] range ? := { all 1 };
+    variable a__count_i[to_count(SIZE__METRES_I)] range ? := { all := 1 };
     write_output(\"{v__metres_per_second_i}\\n\");
     write_output(to_count(d__metres_i) + 1);
     write_output(\"\\n\");
@@ -1843,14 +1843,14 @@ fn block_views_match_the_vm() {
     // A fill value stored into a view meets the array's range (L1020).
     ok(
         "block_view_fill",
-        &v::view_store("    grid__count_i[x: all, y: first + 1] := { all n__count_i };\n"),
+        &v::view_store("    grid__count_i[x: all, y: first + 1] := { all := n__count_i };\n"),
         "main",
         &[],
         "{{1, 7, 1}, {1, 7, 1}}\n",
     );
     fails(
         "block_view_fill_range",
-        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all, y: first + 1] := { all n__count_i };\n"),
+        &v::view_store("    n__count_i := HUGE__COUNT_I;\n    grid__count_i[x: all, y: first + 1] := { all := n__count_i };\n"),
         &[],
         "L1020",
         9,
@@ -1858,10 +1858,10 @@ fn block_views_match_the_vm() {
     // A text helper reads characters side by side: on a column it isn't
     // compiled natively yet (LN-270), and neither is a parameter that a
     // column may be passed to.
-    let column = "procedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all \"a.b\" };\n    start context_dot if lines__text[x: all, y: first + 1].starts_with(\".\") {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
+    let column = "procedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all := \"a.b\" };\n    start context_dot if lines__text[x: all, y: first + 1].starts_with(\".\") {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
     let e = build(column, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
-    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all \"a.b\" };\n    start context_dot if dotted__flag(lines__text[x: all, y: first + 1]) {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
+    let passed = "function dotted__flag(x__text[]) {\n    return x__text.starts_with(\".\");\n}\nprocedure main(void) {\n    variable lines__text[x: 2, y: 3] := { all := \"a.b\" };\n    start context_dot if dotted__flag(lines__text[x: all, y: first + 1]) {\n        write_output(\"true\\n\");\n        leave context_dot;\n    } end context_dot\n    return;\n}\n";
     let e = build(passed, "main").unwrap_err();
     assert!(e.starts_with("error[L0701]"), "{e}");
 }
@@ -1968,7 +1968,7 @@ function entry__entry(name__tag, rank__count_i_n range -1_000_000_000 to 1_000_0
     return Entry {
         name__tag := name__tag,
         rank__count_i_n := rank__count_i_n,
-        marks__count_i := { all mark__count_i },
+        marks__count_i := { all := mark__count_i },
     };
 }
 
@@ -2546,14 +2546,14 @@ function shout__tag(name__tag) {
 }
 
 procedure main(void) {
-    variable grid__count_i[x: 3, y: 4] range ? := { all 1 };
+    variable grid__count_i[x: 3, y: 4] range ? := { all := 1 };
     variable line__text[20] := "  12 -7 abc 0042";
     variable names__tag[3] := {
         "a",
         "bb",
         "ccc",
     };
-    variable more__tag[2] := { all "z" };
+    variable more__tag[2] := { all := "z" };
     variable maybe__tag_n := null;
     variable tags__tag_set[4] := {
         "b",
@@ -2884,7 +2884,7 @@ fn text_and_collection_errors_match_the_vm() {
             format!(
                 "    constant TURN_LENGTH__COUNT_I := 4;\n{line}    variable e__entry := Entry {{\n        \
                  name__tag := line__text[first for TURN_LENGTH__COUNT_I],\n        \
-                 rank__count_i_n := null,\n        marks__count_i := {{ all 0 }},\n    }};\n    write_output(\"{{e__entry.name__tag}}\\n\");\n"
+                 rank__count_i_n := null,\n        marks__count_i := {{ all := 0 }},\n    }};\n    write_output(\"{{e__entry.name__tag}}\\n\");\n"
             ),
             "L1011",
             5,
@@ -3033,6 +3033,18 @@ fn choice_indexed_arrays_match_the_vm() {
     );
 }
 
+/// A fill with keys (LN-482) natively: `all := value,` and the members
+/// it doesn't cover.
+#[test]
+fn a_keyed_fill_matches_the_vm() {
+    recipes_ok(
+        "keyed_fill",
+        shared::KEYED_FILL,
+        &shared::choice_array_types(),
+        shared::KEYED_FILL_OUTPUT,
+    );
+}
+
 /// Every anchor of R99 natively (`first`, `last`, `x.size()`, and
 /// `restarts()`, with and without a count), and a position before `first`.
 #[test]
@@ -3044,7 +3056,7 @@ fn anchored_positions_match_the_vm() {
         shared::ANCHORS_OUTPUT,
     );
     let src = shared::main_with(
-        "    variable xs__count_i[2] range ? := { all 0 };
+        "    variable xs__count_i[2] range ? := { all := 0 };
     write_output(xs__count_i[first - 1]);
     write_output(\"\\n\");
 ",
@@ -3068,7 +3080,7 @@ fn last_and_return_guards_match_the_vm() {
     {
         let src = shared::main_with(&format!(
             "    constant XS_LENGTH__COUNT_I := 2;
-    variable xs__count_i[2] range ? := {{ all 0 }};
+    variable xs__count_i[2] range ? := {{ all := 0 }};
     write_output(xs__count_i[{index}]);
 "
         ));
@@ -4286,8 +4298,8 @@ fn no_value_refill_and_escapes_match_the_vm() {
 procedure main(void) {
     variable grid__count_i[x: SIZE__COUNT_I, y: SIZE__COUNT_I] range 0 to 9;
     variable at__count_i range ? := SIZE__COUNT_I;
-    grid__count_i := { all 0 };
-    grid__count_i[x: first + at__count_i, y: all] := { all 1 };
+    grid__count_i := { all := 0 };
+    grid__count_i[x: first + at__count_i, y: all] := { all := 1 };
     return;
 }
 ";
@@ -4316,12 +4328,12 @@ fn code_bytes(src: &str) -> usize {
 fn a_variable_with_no_value_is_not_written_where_declared() {
     let with = |decl: &str| {
         format!(
-            "constant SIZE__COUNT_I := 100;\nprocedure main(void) {{\n    {decl}\n    x__count_i := {{ all 1 }};\n    write_output(x__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}}\n"
+            "constant SIZE__COUNT_I := 100;\nprocedure main(void) {{\n    {decl}\n    x__count_i := {{ all := 1 }};\n    write_output(x__count_i[last]);\n    write_output(\"\\n\");\n    return;\n}}\n"
         )
     };
     let none = code_bytes(&with("variable x__count_i[SIZE__COUNT_I] range 0 to 9;"));
     let zero = code_bytes(&with(
-        "variable x__count_i[SIZE__COUNT_I] range 0 to 9 := { all 0 };",
+        "variable x__count_i[SIZE__COUNT_I] range 0 to 9 := { all := 0 };",
     ));
     assert!(
         none < zero,
@@ -4389,7 +4401,7 @@ function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 
     return xs__count_i[first + k__count_i];
 }
 procedure main(void) {
-    constant XS__COUNT_I[SIZE__COUNT_I] := { all 1 };
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all := 1 };
     variable total__count_i range 0 to 5;
     total__count_i := at__count_i(XS__COUNT_I, SIZE__COUNT_I) * BIG__COUNT_I;
     write_output(\"{total__count_i}\\n\");
@@ -4561,8 +4573,8 @@ function at__count_i(xs__count_i[] range 0 to 9, k__count_i range 0 to 9) range 
     return xs__count_i[first + k__count_i];
 }
 procedure main(void) {
-    constant LARGE_ONES__COUNT_I[LARGE__COUNT_I] := { all 1 };
-    constant SMALL_TWOS__COUNT_I[SMALL__COUNT_I] := { all 2 };
+    constant LARGE_ONES__COUNT_I[LARGE__COUNT_I] := { all := 1 };
+    constant SMALL_TWOS__COUNT_I[SMALL__COUNT_I] := { all := 2 };
     write_output(at__count_i(LARGE_ONES__COUNT_I, POSITION__COUNT_I));
     write_output(\"\\n\");
     write_output(at__count_i(SMALL_TWOS__COUNT_I, POSITION__COUNT_I));
@@ -4588,7 +4600,7 @@ procedure walk(xs__count_i[] range 0 to 9) {
     return;
 }
 procedure main(void) {
-    constant XS__COUNT_I[SIZE__COUNT_I] := { all 7 };
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all := 7 };
     walk(XS__COUNT_I);
     return;
 }
@@ -4621,7 +4633,7 @@ procedure main(void) {
             "constant SIZE__COUNT_I := 4;
 constant FAR__COUNT_I := 10;
 procedure main(void) {
-    variable xs__count_i[SIZE__COUNT_I] range 0 to 9 := { all 1 };
+    variable xs__count_i[SIZE__COUNT_I] range 0 to 9 := { all := 1 };
     variable i__count_i range 0 to 20 := 0;
     start context_a if i__count_i < SIZE__COUNT_I {
         start context_b if i__count_i == 0 {
@@ -4651,7 +4663,7 @@ function peek__count_i(xs__count_i[] range 0 to 9, x__count_i range 0 to 100) ra
     return 0;
 }
 procedure main(void) {
-    constant XS__COUNT_I[SIZE__COUNT_I] := { all 3 };
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all := 3 };
     write_output(peek__count_i(XS__COUNT_I, START__COUNT_I));
     write_output(\"\\n\");
     return;
@@ -4687,8 +4699,8 @@ function peek__count_i(xs__count_i[] range 0 to 9, x__count_i range 0 to 100) ra
     return 0;
 }
 procedure main(void) {
-    constant XS__COUNT_I[SIZE__COUNT_I] := { all 3 };
-    constant FOUR__COUNT_I[FEW__COUNT_I] := { all 5 };
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all := 3 };
+    constant FOUR__COUNT_I[FEW__COUNT_I] := { all := 5 };
     start context_each if context_each.restarts() < XS__COUNT_I.length {
         write_output(XS__COUNT_I[first + context_each.restarts()]);
         write_output(\"\\n\");
@@ -4756,7 +4768,7 @@ fn the_audit_catches_a_wrong_proof() {
     let src = "constant SIZE__COUNT_I := 3;
 constant LARGEST__COUNT_I := 9_223_372_036_854_775_807;
 procedure main(void) {
-    constant XS__COUNT_I[SIZE__COUNT_I] := { all 1 };
+    constant XS__COUNT_I[SIZE__COUNT_I] := { all := 1 };
     variable k__count_i range 0 to 5 := SIZE__COUNT_I;
     variable big__count_i range ? := LARGEST__COUNT_I;
     write_output(big__count_i + 1);
@@ -4849,9 +4861,9 @@ fn array_operations_match_the_vm() {
     ] {
         ok(name, src, "main", &[], out);
     }
-    let shape = "constant FOUR__COUNT_I := 4;\nconstant THREE__COUNT_I := 3;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all 1 };\n    variable b__count_i[FOUR__COUNT_I] range 0 to 8 := { all 1 };\n    variable n__count_i range 0 to 4 := THREE__COUNT_I;\n    a__count_i := b__count_i[first for n__count_i] + 1;\n    return;\n}\n";
+    let shape = "constant FOUR__COUNT_I := 4;\nconstant THREE__COUNT_I := 3;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all := 1 };\n    variable b__count_i[FOUR__COUNT_I] range 0 to 8 := { all := 1 };\n    variable n__count_i range 0 to 4 := THREE__COUNT_I;\n    a__count_i := b__count_i[first for n__count_i] + 1;\n    return;\n}\n";
     fails("array_shape", shape, &[], "L1011", 7);
-    let range = "constant FOUR__COUNT_I := 4;\nconstant NINE__COUNT_I := 9;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all 1 };\n    a__count_i[last] := NINE__COUNT_I;\n    a__count_i := a__count_i + 1;\n    return;\n}\n";
+    let range = "constant FOUR__COUNT_I := 4;\nconstant NINE__COUNT_I := 9;\nprocedure main(void) {\n    variable a__count_i[FOUR__COUNT_I] range 0 to 9 := { all := 1 };\n    a__count_i[last] := NINE__COUNT_I;\n    a__count_i := a__count_i + 1;\n    return;\n}\n";
     fails("array_range", range, &[], "L1020", 6);
 }
 
@@ -4873,7 +4885,7 @@ fn named_dimensions_match_the_vm() {
         "{}",
         o.stderr
     );
-    let past = "constant FOUR__COUNT_I := 4;\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all 0 };\n    variable at__count_i range 0 to 9 := FOUR__COUNT_I;\n    write_output(grid__count_i[x: first + 1, y: first + at__count_i]);\n    return;\n}\n";
+    let past = "constant FOUR__COUNT_I := 4;\nprocedure main(void) {\n    variable grid__count_i[x: 4, y: 3] range 0 to 9 := { all := 0 };\n    variable at__count_i range 0 to 9 := FOUR__COUNT_I;\n    write_output(grid__count_i[x: first + 1, y: first + at__count_i]);\n    return;\n}\n";
     let o = fails("named_past_end", past, &[], "L1001", 5);
     assert!(o.stderr.contains("index 4 is outside 0..2"), "{}", o.stderr);
 }

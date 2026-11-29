@@ -235,7 +235,7 @@ function present__gear_state(g__gear_state_n) {
 }
 
 procedure show(f__frame) {
-    variable tally__count_i[Gear_State] range 0 to 9 := { all 0 };
+    variable tally__count_i[Gear_State] range 0 to 9 := { all := 0 };
     start context_gear on f__frame.gear__gear_state_n {
         null {
             write_output("null");
@@ -413,7 +413,7 @@ last park
     variable page__page := Page {
         length__count_i := 0,
     };
-    variable spare__count_i[3] range 0 to 99 := { all 0 };
+    variable spare__count_i[3] range 0 to 99 := { all := 0 };
     variable word__text[4] := "";
     start context_at on AT__COUNT_I_N {
         null {
@@ -424,10 +424,10 @@ last park
                 AT__COUNT_I_N,
                 AT__COUNT_I_N,
             };
-            variable fill__count_i[2] range 0 to 99 := { all AT__COUNT_I_N };
+            variable fill__count_i[2] range 0 to 99 := { all := AT__COUNT_I_N };
             page__page.length__count_i := AT__COUNT_I_N;
             spare__count_i[first + 1] := AT__COUNT_I_N;
-            spare__count_i := { all AT__COUNT_I_N };
+            spare__count_i := { all := AT__COUNT_I_N };
             write_output(list__count_i.sum());
             write_output(fill__count_i.sum());
             write_output(page__page.length__count_i);
@@ -460,8 +460,8 @@ function low__bits8(b__bits8) {
 }
 
 procedure main(void) {
-    variable xs__count_i[5] range 0 to 99 := { all 1 };
-    variable grid__count_i[row: 2, col: 3] range 0 to 99 := { all 1 };
+    variable xs__count_i[5] range 0 to 99 := { all := 1 };
+    variable grid__count_i[row: 2, col: 3] range 0 to 99 := { all := 1 };
     variable n__count_i range 0 to 5 := TWO__COUNT_I;
     constant ONE__BITS8 := low__bits8(0x1);
     start context_each for x__count_i in xs__count_i[first + 1 for n__count_i] {

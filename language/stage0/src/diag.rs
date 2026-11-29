@@ -425,6 +425,28 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       knows what a line is about from where it stands.",
     ),
     (
+        "L0233",
+        "A fill is written `{ all := value }`",
+        "A fill gives every element of an array one value: `variable grid__flag[x: 140, y: \
+      140] := { all := false };`, and `grid__flag := { all := false };` refills it (R113). \
+      `all` is a key, like a choice member in `{ NORTH__HEADING := 1, ... }` (R102), so a \
+      fill is written as a keyed list with one key (LN-482). The form before, `{ all false \
+      }`, had no `:=`. Ada writes `(others => False)`; C fills with `{0}` or `memset`; Rust \
+      with `[false; 140]`. Fix: write `:=` after `all`.",
+    ),
+    (
+        "L0234",
+        "`all` comes first, and alone has no comma",
+        "In an array indexed by a choice, a list may start with `all := value,` and then name \
+      only the members that differ, one per line (LN-482): `{ all := 0, NORTH__HEADING := \
+      5, }` gives every member 0 but `NORTH__HEADING`. `all` comes first, so the default \
+      reads before the exceptions; a member named twice is L0828. A fill with nothing after \
+      it is written without a comma, `{ all := 0 }`, so each array has one spelling. Ada's \
+      aggregates put `others` last, `(North => 5, others => 0)`; Lane puts it first, as \
+      the owner chose. Fix: move `all := value,` to the first line, or drop the comma of a \
+      fill alone.",
+    ),
+    (
         "L0235",
         "An encoding names its type first",
         "An encoding gives a choice's or a record's values at a boundary, in a recipe, the \
@@ -829,7 +851,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0603",
         "One item per line",
         "Array initializer items each go on their own line, with the closing brace on its \
-      own line (R42). Fill forms such as `{ all 0 }` may stay on one line. Record fields \
+      own line (R42). Fill forms such as `{ all := 0 }` may stay on one line. Record fields \
       (in a recipe and in a record literal) and choice members also go one per line.",
     ),
     (
@@ -968,14 +990,14 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0616",
         "Scalar initialized with a list",
         "Only arrays take `{ ... }` initializers, in a declaration or an assignment \
-      (`grid := { all 0 };`, R113). A single value is assigned itself, and a collection \
+      (`grid := { all := 0 };`, R113). A single value is assigned itself, and a collection \
       changes through its methods or by assigning another collection.",
     ),
     (
         "L0617",
         "Array needs a list initializer",
         "Arrays are initialized with `{ ... }` listing every item, or a fill form \
-      `{ all <value> }`.",
+      `{ all := <value> }`.",
     ),
     (
         "L0618",
@@ -1206,7 +1228,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Missing range",
         "A whole number (`_i`, or nullable `_i_n`) declares the values it can hold (R22), \
       written after its name and any sizes: `variable floor__count_i range -10_000 to 10_000 \
-      := 0;`, `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all 0 };` (each \
+      := 0;`, `variable grid__count_i[x: 10, y: 10] range 0 to 9 := { all := 0 };` (each \
       element), `variable q__count_i_queue[64] range 0 to 99 := {};` (every whole number a \
       collection holds: items, keys, and values). Parameters (`x__count_i range 0 to 100`), \
       function results (after the parameter list: `function lights__count_i(grid__flag[x:, y:]) range 0 \
@@ -1864,7 +1886,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "L0633",
         "Name every dimension",
         "An array of two or more dimensions names them (R56), so rows and columns can't be \
-      mixed up: `variable grid__flag[x: 140, y: 140] := { all false };`, a record field \
+      mixed up: `variable grid__flag[x: 140, y: 140] := { all := false };`, a record field \
       `cells__count_i[x: 10, y: 10];`, a parameter `grid__flag[x:, y:]` (any length, R75). \
       Every index and view names every dimension, in one bracket: \
       `grid__flag[x: first + 3, y: first + 5]` is an element, `grid__flag[x: all, y: \
@@ -2214,7 +2236,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       over with `for` (row by row: each item is a row of the view, or an element of a one-dimensional view), \
       compared with `==` / `!=` (same lengths), or copied into an array of its shape on the right of `:=` (text \
       is padded). A view of a variable's array may be the place of `:=`, which writes the array's elements in \
-      place: `grid[x: first + 2 for 3, y: first + 4 for 5] := { all 0 };`, an array or view of the same shape, \
+      place: `grid[x: first + 2 for 3, y: first + 4 for 5] := { all := 0 };`, an array or view of the same shape, \
       or a list when its lengths are constants. It can't \
       be stored, returned, or made from a single value, and a view of a parameter or a call's result can't be \
       assigned to. Its bounds are checked when it is made (L1001).",
@@ -2297,10 +2319,10 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
         "Arrays indexed by a choice",
         "An array's dimension may be a choice instead of a size (R102): \
       `constant RIGHT_OF__HEADING[Heading] := { NORTH__HEADING := EAST__HEADING, ... };` \
-      or `variable registers__count_i[Register] range ? := { all 0 };`, also a record field's \
+      or `variable registers__count_i[Register] range ? := { all := 0 };`, also a record field's \
       (`registers__count_i[Register];` in a recipe). It has one element per member. A list \
       names every member exactly once, one `MEMBER := value,` per line (a missing, \
-      repeated, or foreign member is an error that lists them, as with `on`); `{ all v }` \
+      repeated, or foreign member is an error that lists them, as with `on`); `{ all := v }` \
       fills it. It is indexed with a value of that choice, `x[kind__gate]`, never with a \
       position (`first`, `last`, ... don't apply, R99), and has no views. Any other array \
       is indexed by position, so a choice can't index it, and its list doesn't name \
@@ -2393,7 +2415,7 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       (`if 5`), `+` on bit patterns (they use `+%`), a built-in given an argument of a type \
       it never takes (`to_count(c__character)`, or a flag to `write_output`), a bit-pattern literal too wide for \
       its name, or a single value as an array's starting value (`variable g__count_i[x: 2, y: 2] \
-      range ? := ZERO__COUNT_I;`: write `{ all ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
+      range ? := ZERO__COUNT_I;`: write `{ all := ZERO__COUNT_I }` to fill it). `lane run` would stop here with L1010 or L1017 every time it got here, and a \
       native program would contain a stop that can never do anything else, so it is reported \
       when checking (R100: no code that can never run). The types come from the names' units \
       and the literals; an expression whose type isn't certain (a name without a unit, a \

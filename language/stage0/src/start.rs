@@ -347,8 +347,7 @@ procedure quiet(void) {
     fn an_encoding_covers_every_member_once_in_0_to_255() {
         let choice =
             "choice Tool_Status {\n    SUCCESS__TOOL_STATUS,\n    FAILED__TOOL_STATUS,\n}\n";
-        let with =
-            |body: &str| format!("{choice}\nencoding Tool_Status exit_code {{\n{body}}}\n");
+        let with = |body: &str| format!("{choice}\nencoding Tool_Status exit_code {{\n{body}}}\n");
         // Members may share a value, and come in any order.
         assert_eq!(
             encoding_codes(&with(

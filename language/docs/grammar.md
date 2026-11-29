@@ -407,16 +407,19 @@ Direction = "ascending" | "descending" .
 Initializer = Expression | InitList .
 
 (* A list in braces: empty `{}` for a collection (R83, R121), a fill
-   `{ all 0 }`, or items, each followed by a comma, the last too
-   (L0602). *)
+   `{ all := 0 }` (LN-482; `{ all 0 }` is L0233), or items, each
+   followed by a comma, the last too (L0602). *)
 InitList = "{" [ ListBody ] "}" .
 
 (* A fill, or items. Either every item names its choice member, `{
    NORTH__HEADING := EAST__HEADING, ... }` (R102), or none does (L0828).
-   The first item is left-factored, so its key is read as an expression
-   (LN-393). Checked: that key is a choice member's name; every member
-   once (L0828). *)
-ListBody = "all" Expression
+   A keyed list may start with `all := value,` for the members it
+   doesn't name (LN-482): `{ all := 0, NORTH__HEADING := 5, }`; `all`
+   comes only first, and a fill alone has no comma (L0234). The first
+   item is left-factored, so its key is read as an expression (LN-393).
+   Checked: that key is a choice member's name; every member once, or at
+   most once after `all` (L0828). *)
+ListBody = "all" ":=" Initializer [ "," name ":=" Initializer "," KeyedItems ]
          | InitList "," PlainItems
          | Expression ( "," PlainItems | ":=" Initializer "," KeyedItems ) .
 

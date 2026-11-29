@@ -239,7 +239,7 @@ fn a_motorola_frame_decodes_and_its_scale_is_the_unit() {
     let out = run("procedure main(void) {
     constant TOP__COUNT_I := 95;
     constant NEXT__COUNT_I := 255;
-    variable frame__byte[8] := { all to_byte(NEXT__COUNT_I) };
+    variable frame__byte[8] := { all := to_byte(NEXT__COUNT_I) };
     variable wheel__wheel_speed;
     variable speed__kilometres_per_hour_i range 0 to 256;
     frame__byte[first] := to_byte(TOP__COUNT_I);
@@ -367,7 +367,7 @@ fn a_register_has_a_bias_a_null_code_and_reserved_bits() {
         divider__count_i := DIVIDER__COUNT_I,
         pending__flag := true,
     };
-    variable register__byte[4] := { all to_byte(ALL_SET__COUNT_I) };
+    variable register__byte[4] := { all := to_byte(ALL_SET__COUNT_I) };
     variable read__timer_control;
     show(encoded(TIMER__TIMER_CONTROL, timer_register));
     register__byte[first] := to_byte(LOW_BYTE__COUNT_I);
@@ -497,7 +497,7 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
     // random programs found it, seed 455).
     let out = run("procedure main(void) {
     constant TAG__BITS8 := 0x80;
-    variable grid__count_i[row: 2, col: 3] range 0 to 1023 := { all 0 };
+    variable grid__count_i[row: 2, col: 3] range 0 to 1023 := { all := 0 };
     grid__count_i[row: last, col: first + 1] := 1;
     write_output(to_count(encoded(Mixed {
         level__count_i := grid__count_i[row: last, col: first + 1],
@@ -517,7 +517,7 @@ fn a_named_index_inside_what_last_indexes_is_lowered() {
 fn a_frame_of_another_length_stops_at_the_call() {
     let src = format!(
         "{SHOW}\nprocedure main(void) {{
-    variable frame__byte[7] := {{ all 0x00 }};
+    variable frame__byte[7] := {{ all := 0x00 }};
     variable wheel__wheel_speed;
     wheel__wheel_speed := decoded(frame__byte, chassis_can);
     write_output(\"{{wheel__wheel_speed.speed__sixteenth_kilometres_per_hour_i}}\\n\");
@@ -682,7 +682,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all 0x00 };
+    variable frame__byte[3] := { all := 0x00 };
     variable level__count_i range 0 to 1023;
     level__count_i := decoded(frame__byte, lsb_stream);
     write_output(level__count_i);
@@ -693,7 +693,7 @@ fn encoded_and_decoded_name_their_boundary_and_their_type() {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all 0x00 };
+    variable frame__byte[3] := { all := 0x00 };
     write_output(decoded(frame__byte, lsb_stream).level__count_i);
     return;
 }
@@ -715,7 +715,7 @@ procedure main(void) {
         ),
         (
             "procedure main(void) {
-    variable frame__byte[3] := { all 0x00 };
+    variable frame__byte[3] := { all := 0x00 };
     variable mixed__mixed;
     mixed__mixed := decoded(frame__byte);
     return;

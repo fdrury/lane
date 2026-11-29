@@ -142,7 +142,7 @@ procedure declarations(void) {
     variable space__count_i_n range ?;
     variable share__count_f;
     variable line__text[80] := GREETING__TEXT;
-    variable tally__count_i[LETTERS__COUNT_I] range 0 to 1000 := { all 0 };
+    variable tally__count_i[LETTERS__COUNT_I] range 0 to 1000 := { all := 0 };
     variable todo__count_i_queue[64] range 0 to 99 := {};
     variable age__log_line_to_count_i_map[16] range 0 to 150 := {};
     space__count_i_n := line__text.find(" ");
@@ -163,7 +163,8 @@ procedure declarations(void) {
   need a real range. A file-level `variable` (`trips__kilometres_i`, `mean__count_f`)
   needs a value; any procedure may assign it. Floats, flags, and constants take no range.
 - An array has a size `[64]`, named dimensions `[x: 10, y: 10]`, or a choice `[Gear_State]`.
-  Fill it `{ all v }` or list every item, one per line (`LOG__LOG_LINE`, section 10).
+  Fill it `{ all := v }` or list every item, one per line (`LOG__LOG_LINE`, section 10). An
+  array indexed by a choice may start with `all := v,` and list only the members that differ.
   Text is a fixed array of characters padded with spaces: `.length` is its capacity,
   `.size()` its used part. A constant takes its size from its value.
 - A collection starts `{}`; `q := {};` empties it. Change it by assignment only:
@@ -263,8 +264,8 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
 constant NINE__COUNT_I := 9;
 
 procedure arrays(void) {
-    variable grid__count_i[x: 4, y: 3] range 0 to 99 := { all 1 };
-    variable capped__count_i[4] range 0 to 99 := { all 0 };
+    variable grid__count_i[x: 4, y: 3] range 0 to 99 := { all := 1 };
+    variable capped__count_i[4] range 0 to 99 := { all := 0 };
     constant COLUMNS__COUNT_I := grid__count_i.x.length;
     variable nines__count_i range ?;
     grid__count_i := grid__count_i + 1;

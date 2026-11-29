@@ -463,7 +463,7 @@ fn one_version_of_each_package() {
 const BIG: &str = "constant N__COUNT_I := 200_000;
 
 procedure main(void) {
-    variable g__count_i[N__COUNT_I] range ? := { all 0 };
+    variable g__count_i[N__COUNT_I] range ? := { all := 0 };
     write_output(g__count_i.length);
     write_output(\"\\n\");
     return;
@@ -559,7 +559,7 @@ fn limits_come_from_the_bakery() {
     );
     f.write(
         "cube.lane",
-        "procedure main(void) {\n    variable g__count_i[a: 2, b: 2, c: 2] range ? := { all 0 };\n    write_output(g__count_i.a.length);\n    return;\n}\n",
+        "procedure main(void) {\n    variable g__count_i[a: 2, b: 2, c: 2] range ? := { all := 0 };\n    write_output(g__count_i.a.length);\n    return;\n}\n",
     );
     let (_, err, _) = f.lane(".", &["check", "cube.lane"]);
     assert!(

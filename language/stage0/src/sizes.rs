@@ -617,7 +617,7 @@ impl Pass {
                 Shape::Sized(dims)
             }
             Init::Fill { .. } => {
-                Shape::Unsized("a fill `{ all ... }` has no length of its own".into(), 1)
+                Shape::Unsized("a fill `{ all := ... }` has no length of its own".into(), 1)
             }
         }
     }

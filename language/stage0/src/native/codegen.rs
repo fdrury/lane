@@ -2935,7 +2935,7 @@ impl<'p> Cg<'p> {
         self.copy_array(&src, r, span, StoreMode::Declare)
     }
 
-    /// `{ all value }` for an array of records or nullable values: `null`
+    /// `{ all := value }` for an array of records or nullable values: `null`
     /// is zero bytes; anything else is built once and copied to each item.
     pub(super) fn fill_agg(&mut self, r: &ArrRef, value: X, span: Span) -> CR<()> {
         let count: u64 = r.fixed_dims().expect("fixed sizes").iter().product();

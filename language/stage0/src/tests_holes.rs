@@ -176,7 +176,7 @@ fn only_whole_numbers_characters_and_text_have_a_default() {
             "a bit pattern has no plain form",
         ),
         (
-            "    variable xs__count_i[2] range ? := { all 0 };\n",
+            "    variable xs__count_i[2] range ? := { all := 0 };\n",
             "xs__count_i",
             "an array has no plain form",
         ),

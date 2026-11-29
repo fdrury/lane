@@ -100,7 +100,7 @@ fn local_mentions(op: &Op) -> Vec<(u32, bool)> {
     }
 }
 
-/// A starting value, read from the IR: a value, `{ all value }`, or a
+/// A starting value, read from the IR: a value, `{ all := value }`, or a
 /// list (each item one of these), as the declaration or field wrote it.
 #[derive(Clone)]
 pub(super) enum IInit {
@@ -2362,7 +2362,7 @@ impl<'p> Cg<'p> {
         Ok(())
     }
 
-    /// `grid := { all 0 };` or `row := { a, b, };` (R113): into the
+    /// `grid := { all := 0 };` or `row := { a, b, };` (R113): into the
     /// place's own storage, as a declaration fills its own. The place
     /// first (a row's bounds check), then the value, as in the VM. A list
     /// is built apart (its items may read the place), then copied in.

@@ -108,7 +108,7 @@ pub(crate) const EMPTY_INDEX: &str = "procedure at(xs__count_i[] range 0 to 9) {
 }
 
 procedure main(void) {
-    variable x__count_i[3] range 0 to 9 := { all 1 };
+    variable x__count_i[3] range 0 to 9 := { all := 1 };
     at(x__count_i[first for 0]);
     return;
 }
@@ -172,7 +172,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
     assert_eq!(run(EMPTY_INDEX), Err(vec!["L1001"]));
     // A store, and an array that isn't empty.
     let src = main_with(
-        "    constant PAST_END__COUNT_I := 3;\n    constant MARK__COUNT_I := 2;\n    variable x__count_i[3] range 0 to 9 := { all 1 };\n    variable i__count_i range 0 to 9 := PAST_END__COUNT_I;\n    x__count_i[first + i__count_i] := MARK__COUNT_I;\n",
+        "    constant PAST_END__COUNT_I := 3;\n    constant MARK__COUNT_I := 2;\n    variable x__count_i[3] range 0 to 9 := { all := 1 };\n    variable i__count_i range 0 to 9 := PAST_END__COUNT_I;\n    x__count_i[first + i__count_i] := MARK__COUNT_I;\n",
     );
     let errors = crate::tests::run_shown(&[], &src, "main", ".".into())
         .1
@@ -184,7 +184,7 @@ fn an_index_into_an_empty_array_says_it_is_empty() {
 fn anchors_are_written_once() {
     let src = |index: &str| {
         main_with(&format!(
-            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 to 9 := {{ all 0 }};\n    variable w__count_i range 1 to 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
+            "    constant WIDTH__COUNT_I := 2;\n    constant REACH__COUNT_I := 3;\n    variable x__count_i[5] range 0 to 9 := {{ all := 0 }};\n    variable w__count_i range 1 to 3 := WIDTH__COUNT_I;\n    write_output(x__count_i[{index}]);\n"
         ))
     };
     // Finding 46: L0827's help keeps the one `first` and groups the count.
@@ -236,7 +236,7 @@ fn anchors_are_written_once() {
         .contains("counts from `last` and then from `last` again"));
     // A position inside another index is that index's own.
     let nested = main_with(
-        "    variable x__count_i[5] range 0 to 4 := { all 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
+        "    variable x__count_i[5] range 0 to 4 := { all := 0 };\n    write_output(x__count_i[first + x__count_i[first]]);\n    write_output(\"\\n\");\n",
     );
     assert!(diags(&nested).is_empty(), "{:#?}", diags(&nested));
     assert_eq!(run(&nested).unwrap(), "0\n");
@@ -268,7 +268,7 @@ fn a_nullable_value_is_compared_after_a_test() {
     ));
     // An array (or a view) that may hold null isn't compared whole either.
     let arrays = main_with(
-        "    variable a__count_i_n[2] range 0 to 9 := { all null };\n    variable b__count_i_n[2] range 0 to 9 := { all 1 };\n    write_output(a__count_i_n[first for 1] == b__count_i_n[first for 1]);\n",
+        "    variable a__count_i_n[2] range 0 to 9 := { all := null };\n    variable b__count_i_n[2] range 0 to 9 := { all := 1 };\n    write_output(a__count_i_n[first for 1] == b__count_i_n[first for 1]);\n",
     );
     let d = diags(&arrays);
     assert_eq!(d.len(), 2, "{d:#?}");

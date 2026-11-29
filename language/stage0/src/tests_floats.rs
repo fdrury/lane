@@ -474,7 +474,7 @@ fn floats_take_units() {
         main_with("    variable d__metres_f := 1.0f;\n    variable f__feet_f := d__metres_f;\n");
     assert_eq!(codes_in(&scaled), Vec::<&str>::new());
     let array = main_with(
-        "    variable d__metres_f[2] := { all 1.0f };\n    variable f__feet_f[2] := d__metres_f;\n",
+        "    variable d__metres_f[2] := { all := 1.0f };\n    variable f__feet_f[2] := d__metres_f;\n",
     );
     assert_eq!(codes_in(&array), vec!["L0713"]);
 }
@@ -845,7 +845,7 @@ fn floats_are_held_in_arrays_queues_and_nullable_names() {
 
 procedure main(void) {
     variable q__count_f_queue[4] := {};
-    variable xs__count_f[3] := { all HALF__COUNT_F };
+    variable xs__count_f[3] := { all := HALF__COUNT_F };
     variable m__count_f_n := null;
     q__count_f_queue := q__count_f_queue.add(HALF__COUNT_F);
     xs__count_f[first + 1] := 1.0f;

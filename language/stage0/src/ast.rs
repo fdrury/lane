@@ -757,7 +757,7 @@ pub enum Init {
         open: Span,
         close: Span,
     },
-    /// `{ all value }`
+    /// `{ all := value }`
     Fill {
         value: Expr,
         span: Span,
@@ -1028,7 +1028,7 @@ pub enum StmtKind {
         target: Expr,
         value: Expr,
     },
-    /// `grid := { all 0 };` or `row := { 1, 2, 3, };`: a whole array (a
+    /// `grid := { all := 0 };` or `row := { 1, 2, 3, };`: a whole array (a
     /// variable, a record's array field, or a row) assigned in the form a
     /// declaration uses (R113). `init` is a fill or a list, never a plain
     /// expression (that is `Assign`).

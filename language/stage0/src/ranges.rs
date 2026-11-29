@@ -2688,7 +2688,7 @@ impl<'p, 'g> Fa<'p, 'g> {
     }
 
     /// The stores of an assignment.
-    /// Where `grid := { all 0 };` (R113) stores its items: the range of
+    /// Where `grid := { all := 0 };` (R113) stores its items: the range of
     /// the place's whole numbers, the place's rank, and its description.
     /// `None` if it holds none.
     fn list_dest(&self, target: &Expr) -> Option<(Dest, usize, String)> {

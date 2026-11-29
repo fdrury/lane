@@ -165,7 +165,7 @@ fn arrays_have_at_most_8_dimensions() {
     };
     let dims = |n: usize| {
         format!(
-            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all 0 }};\n    write_output(g__count_i.a.length);\n    return;\n}}\n",
+            "procedure main(void) {{\n    variable g__count_i{} range ? := {{ all := 0 }};\n    write_output(g__count_i.a.length);\n    return;\n}}\n",
             named(n)
         )
     };
@@ -191,7 +191,7 @@ fn arrays_have_at_most_8_dimensions() {
 
 #[test]
 fn arrays_have_at_most_2_to_the_27_elements() {
-    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
+    let src = "constant N__COUNT_I := 4_294_967_296;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I, z: N__COUNT_I] range ? := { all := 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
     let d = diags(src);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(d[0].code, "L0871");
@@ -201,7 +201,7 @@ fn arrays_have_at_most_2_to_the_27_elements() {
         "{}",
         d[0].message
     );
-    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
+    let big = "constant N__COUNT_I := 65_536;\nprocedure main(void) {\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range ? := { all := 0 };\n    write_output(g__count_i.x.length);\n    return;\n}\n";
     let d = diags(big);
     assert_eq!(d.len(), 1, "{d:#?}");
     assert_eq!(
@@ -230,7 +230,7 @@ fn a_single_value_is_not_an_array() {
         d[0].message
     );
     // Filled, it is fine; and a character is a text of one (R21).
-    let filled = src.replace(":= ZERO__COUNT_I;", ":= { all ZERO__COUNT_I };");
+    let filled = src.replace(":= ZERO__COUNT_I;", ":= { all := ZERO__COUNT_I };");
     assert!(codes(&filled).is_empty(), "{:?}", codes(&filled));
     let text = "constant DASH__CHARACTER := \"-\";\nprocedure main(void) {\n    variable t__text[4] := DASH__CHARACTER;\n    write_output(t__text);\n    return;\n}\n";
     assert!(codes(text).is_empty(), "{:?}", codes(text));

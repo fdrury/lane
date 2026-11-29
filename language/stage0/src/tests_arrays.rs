@@ -72,13 +72,13 @@ procedure show_flag(shown__flag) {
 }
 
 procedure main(void) {
-    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable b__count_i[N__COUNT_I] range 0 to 10 := { all TWO__COUNT_I };
-    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
-    variable g__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 to 50 := { all 1 };
-    variable h__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 to 50 := { all TWO__COUNT_I };
-    variable hot__flag[N__COUNT_I] := { all false };
-    variable cold__flag[N__COUNT_I] := { all false };
+    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable b__count_i[N__COUNT_I] range 0 to 10 := { all := TWO__COUNT_I };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all := 0 };
+    variable g__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 to 50 := { all := 1 };
+    variable h__count_i[x: TWO__COUNT_I, y: N__COUNT_I] range 0 to 50 := { all := TWO__COUNT_I };
+    variable hot__flag[N__COUNT_I] := { all := false };
+    variable cold__flag[N__COUNT_I] := { all := false };
     a__count_i[first + 1] := TWO__COUNT_I + TWO__COUNT_I;
     c__count_i := a__count_i + b__count_i;
     show(c__count_i[first]);
@@ -125,8 +125,8 @@ fn operators_work_element_by_element() {
 #[test]
 fn array_operations_lower_to_well_formed_stack_code() {
     let late = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all := 0 };
     variable short__count_i range 0 to 4 := THREE__COUNT_I;
     c__count_i := a__count_i[first for short__count_i] + 1;
 ",
@@ -149,7 +149,7 @@ fn array_operations_lower_to_well_formed_stack_code() {
 /// of nothing are 0, and `.all_of` of nothing is true.
 #[test]
 fn reductions_of_an_empty_view() {
-    let body = "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
+    let body = "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
     variable none__count_i range 0 to 4 := 0;
     variable low__count_i_n range ? := a__count_i[first for none__count_i].minimum();
     variable top__count_i range ? := a__count_i.maximum();
@@ -170,7 +170,7 @@ fn reductions_of_an_empty_view() {
 ";
     assert_eq!(run(&program(body)).unwrap(), "none\n1\n0\n0\n1\n");
     // A minimum that may be null is checked before it is used (R82).
-    let body = "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
+    let body = "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
     variable none__count_i range 0 to 4 := 0;
     show(a__count_i[first for none__count_i].minimum());
 ";
@@ -185,7 +185,7 @@ fn reductions_of_an_empty_view() {
 fn reduction_ranges_come_from_declarations() {
     let with = |range: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all TEN__COUNT_I }};
+            "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all := TEN__COUNT_I }};
     variable total__count_i range {range} := a__count_i.sum();
     show(total__count_i);
 "
@@ -202,8 +202,8 @@ fn reduction_ranges_come_from_declarations() {
     // A count of `n` elements is `0 to n`; an element-wise result is the
     // element's range, worked out from the operands' (LN-590).
     let counted = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all := 0 };
     variable many__count_i range 0 to 4 := a__count_i.count_of(1);
     c__count_i := a__count_i + a__count_i;
     show(many__count_i);
@@ -220,15 +220,15 @@ fn reduction_ranges_come_from_declarations() {
     assert_eq!(run(&counted).unwrap(), "4\n8\n");
     // An element that leaves the target's range stops at that element.
     let over = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all TEN__COUNT_I };
-    variable c__count_i[N__COUNT_I] range 0 to 10 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := TEN__COUNT_I };
+    variable c__count_i[N__COUNT_I] range 0 to 10 := { all := 0 };
     c__count_i := a__count_i + 1;
 ",
     );
     assert_eq!(run(&over).unwrap_err(), vec!["L1020"]);
     let some = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 10 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 10 := { all := 0 };
     a__count_i[last] := TEN__COUNT_I;
     c__count_i := a__count_i + 1;
 ",
@@ -242,9 +242,9 @@ fn reduction_ranges_come_from_declarations() {
 #[test]
 fn shapes_must_match() {
     let fixed = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable b__count_i[THREE__COUNT_I] range 0 to 10 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable b__count_i[THREE__COUNT_I] range 0 to 10 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all := 0 };
     c__count_i := a__count_i + b__count_i;
 ",
     );
@@ -252,23 +252,23 @@ fn shapes_must_match() {
     assert_eq!(m.iter().map(|m| m.0).collect::<Vec<_>>(), vec!["L0922"]);
     assert!(m[0].1.contains("4 and 3"), "{m:?}");
     let late = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 20 := { all := 0 };
     variable short__count_i range 0 to 4 := THREE__COUNT_I;
     c__count_i := a__count_i[first for short__count_i] + 1;
 ",
     );
     assert_eq!(run(&late).unwrap_err(), vec!["L1011"]);
     let ranks = program(
-        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all 1 };
-    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable a__count_i[N__COUNT_I] range 0 to 10 := { all := 1 };
+    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := { all := 0 };
     g__count_i := g__count_i + a__count_i;
 ",
     );
     assert_eq!(codes(&ranks), vec!["L0922"]);
     let names = program(
-        "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := { all 0 };
-    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := { all 0 };
+        "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := { all := 0 };
+    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := { all := 0 };
     g__count_i := g__count_i + h__count_i;
 ",
     );
@@ -287,7 +287,7 @@ fn array_operations_stand_in_places() {
         let src = format!(
             "function total__count_i(xs__count_i[] range 0 to 100) range 0 to 10_000 {{\n    return xs__count_i.sum();\n}}\n{}",
             program(&format!(
-                "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all 1 }};\n{line}"
+                "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all := 1 }};\n{line}"
             ))
         );
         assert!(codes(&src).contains(&"L0920"), "{line}: {:?}", codes(&src));
@@ -304,7 +304,7 @@ fn array_operations_stand_in_places() {
 fn overlap_is_refused() {
     let with = |line: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all 1 }};\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range -100 to 100 := {{ all 1 }};\n{line}"
+            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all := 1 }};\n    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range -100 to 100 := {{ all := 1 }};\n{line}"
         ))
     };
     for (line, want) in [
@@ -334,7 +334,7 @@ fn overlap_is_refused() {
 fn kinds_of_elements() {
     let with = |line: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all 1 }};\n    variable f__flag[N__COUNT_I] := {{ all false }};\n    variable n__count_i_n[N__COUNT_I] range -100 to 100 := {{ all null }};\n    variable one__count_i range ? := 1;\n{line}"
+            "    variable a__count_i[N__COUNT_I] range -100 to 100 := {{ all := 1 }};\n    variable f__flag[N__COUNT_I] := {{ all := false }};\n    variable n__count_i_n[N__COUNT_I] range -100 to 100 := {{ all := null }};\n    variable one__count_i range ? := 1;\n{line}"
         ))
     };
     for (line, want) in [
@@ -384,9 +384,9 @@ procedure show(shown__count_i range -1_000_000 to 1_000_000) {
 }
 
 procedure main(void) {
-    variable a__count_i[N__COUNT_I] range 0 to 100 := { all 1 };
-    variable c__count_i[N__COUNT_I] range 0 to 100 := { all 0 };
-    variable d__count_i[N__COUNT_I] range 0 to 300 := { all 0 };
+    variable a__count_i[N__COUNT_I] range 0 to 100 := { all := 1 };
+    variable c__count_i[N__COUNT_I] range 0 to 100 := { all := 0 };
+    variable d__count_i[N__COUNT_I] range 0 to 300 := { all := 0 };
     a__count_i[first + 1] := STEP__COUNT_I * STEP__COUNT_I;
     c__count_i := a__count_i.each(clamped__count_i, CAP__COUNT_I);
     show(c__count_i[first + 1]);
@@ -409,7 +409,7 @@ fn each_applies_a_function() {
         format!(
             "function twice__count_i(v__count_i range 0 to 10) range 0 to 20 {{\n    return v__count_i + v__count_i;\n}}\nprocedure note(v__count_i range 0 to 10) {{\n    return;\n}}\n{}",
             program(&format!(
-                "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all 1 }};\n    variable c__count_i[N__COUNT_I] range 0 to 20 := {{ all 1 }};\n{line}"
+                "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all := 1 }};\n    variable c__count_i[N__COUNT_I] range 0 to 20 := {{ all := 1 }};\n{line}"
             ))
         )
     };
@@ -458,9 +458,9 @@ procedure show(shown__count_i range -1_000_000 to 1_000_000) {
 }
 
 procedure main(void) {
-    variable grid__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 to 100 := { all 1 };
-    variable other__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I] range 0 to 10 := { all ROWS__COUNT_I };
-    variable wide__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I + 1] range 0 to 10 := { all 1 };
+    variable grid__count_i[x: ROWS__COUNT_I, y: COLUMNS__COUNT_I] range 0 to 100 := { all := 1 };
+    variable other__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I] range 0 to 10 := { all := ROWS__COUNT_I };
+    variable wide__count_i[row: ROWS__COUNT_I, col: COLUMNS__COUNT_I + 1] range 0 to 10 := { all := 1 };
     other__count_i[row: first, col: last] := COLUMNS__COUNT_I;
     grid__count_i := grid__count_i + other__count_i[row is x, col is y];
     show(grid__count_i.sum());
@@ -480,7 +480,7 @@ fn views_rename_their_dimensions() {
     assert_eq!(run(RENAMED_VIEWS).unwrap(), RENAMED_VIEWS_OUTPUT);
     let with = |line: &str| {
         program(&format!(
-            "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := {{ all 0 }};\n    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := {{ all 0 }};\n{line}"
+            "    variable g__count_i[x: N__COUNT_I, y: N__COUNT_I] range 0 to 20 := {{ all := 0 }};\n    variable h__count_i[row: N__COUNT_I, col: N__COUNT_I] range 0 to 20 := {{ all := 0 }};\n{line}"
         ))
     };
     assert!(codes(&with(
@@ -524,7 +524,7 @@ fn lints(src: &str) -> Vec<(&'static str, String)> {
 fn loops_that_are_array_operations_are_flagged() {
     let with = |lines: &str| {
         program(&format!(
-            "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all 1 }};\n    variable c__count_i[N__COUNT_I] range 0 to 20 := {{ all 0 }};\n    variable f__flag[N__COUNT_I] := {{ all true }};\n    variable total__count_i range ? := 0;\n    variable on__count_i range ? := 0;\n    variable best__count_i range ? := 0;\n{lines}    show(total__count_i + on__count_i + best__count_i);\n"
+            "    variable a__count_i[N__COUNT_I] range 0 to 10 := {{ all := 1 }};\n    variable c__count_i[N__COUNT_I] range 0 to 20 := {{ all := 0 }};\n    variable f__flag[N__COUNT_I] := {{ all := true }};\n    variable total__count_i range ? := 0;\n    variable on__count_i range ? := 0;\n    variable best__count_i range ? := 0;\n{lines}    show(total__count_i + on__count_i + best__count_i);\n"
         ))
     };
     let flagged = [

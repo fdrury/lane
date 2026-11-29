@@ -111,7 +111,7 @@ array's length, because the array must be fully initialized:
 
 ```
 variable row__character[5] := "12345";
-variable blank__character[5] := { all " " };
+variable blank__character[5] := { all := " " };
 ```
 
 `variable row__character[5] := "123";` is an error: "`"123"` has 3
@@ -302,7 +302,7 @@ room:
 ```
 // The five most common letters of a name, ties in alphabetical order.
 function checksum_of__checksum(name__room_name) {
-    variable counts__count_i[ALPHABET_LENGTH__COUNT_I] range 0 to NAME_CAPACITY__COUNT_I := { all 0 };
+    variable counts__count_i[ALPHABET_LENGTH__COUNT_I] range 0 to NAME_CAPACITY__COUNT_I := { all := 0 };
     variable tallies__letter_tally_set[ALPHABET_LENGTH__COUNT_I] order (count__count_i descending, letter__character ascending) := {};
     variable common__checksum := "";
     start context_count for symbol__character in name__room_name {
@@ -352,7 +352,7 @@ visits only the letters in use.
   trailing spaces too: nothing is trimmed behind the program's back.
 - **Text to characters:** `to_characters(line__text, ".")` gives the
   text's characters and then the fill character up to the destination's
-  length, as `{ all x }` takes its size from the destination (R113):
+  length, as `{ all := x }` takes its size from the destination (R113):
   `row__character := to_characters(line__text, ".");`. A text longer
   than the array is the proof of 1.4.
 - **Text into a `name__character[]` parameter** passes its used part as
@@ -491,7 +491,7 @@ Counts from the 78 `.lane` files (about 15_500 lines) of
 | `.size()` on text | 69 | Same spelling; now instant |
 | `.length` on text | 15 | Review each: capacity or size? |
 | Index writes into text (building a line or a row) | 25 | Become `t := t.add(c)` (lines) or character arrays (rows, grids) |
-| `{ all " " }` text initializers | 20 | Become `""`, or stay as character arrays |
+| `{ all := " " }` text initializers | 20 | Become `""`, or stay as character arrays |
 | Two-dimensional text (2016 day 2's keypads) | 5 | Become two-dimensional character arrays |
 | Comparisons with `" "` to skip padding | 7 | Mostly deleted |
 | `find` patterns with a trailing space (`" -> "`) | a few | Re-check: the space now counts |

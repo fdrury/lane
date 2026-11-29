@@ -518,7 +518,7 @@ procedure main(void) {
 #[test]
 fn inserted_checks_count_and_fail() {
     let src = "procedure main(void) {
-    variable a__count_i[2] range 0 to 9 := { all 0 };
+    variable a__count_i[2] range 0 to 9 := { all := 0 };
     variable k__count_i range 0 to 9 := 1;
     write_output(a__count_i[first + k__count_i]);
     k__count_i := k__count_i + 1;

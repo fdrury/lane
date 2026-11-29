@@ -1025,7 +1025,7 @@ function double__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) r
 
 procedure main(void) {
     variable result__count_i range ? := sum_to__count_i(SUM_UP_TO__COUNT_I);
-    variable grid__count_i[x: 2, y: 3] range ? := { all FILL__COUNT_I };
+    variable grid__count_i[x: 2, y: 3] range ? := { all := FILL__COUNT_I };
     variable name__text[8] := "lane";
     result__count_i := double__count_i(result__count_i);
     write_output("{result__count_i}\n");
@@ -1041,7 +1041,7 @@ procedure main(void) {
 }
 "#;
 
-    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };\n    write_output(a__count_i[first + SIZE__COUNT_I]);\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2;\n";
+    pub(crate) const CHECK_BOUNDS: &str = "procedure main(void) {\n    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };\n    write_output(a__count_i[first + SIZE__COUNT_I]);\n    write_output(\"\\n\");\n    return;\n}\nconstant SIZE__COUNT_I := 2;\n";
 
     pub(crate) const CHECK_DIVIDE: &str = "constant DIVIDEND__COUNT_I := 7;\nconstant DIVISOR__COUNT_I := 3;\nconstant HALVING__COUNT_I := 2;\nprocedure main(void) {\n    write_output((DIVIDEND__COUNT_I / HALVING__COUNT_I).round_toward_zero());\n    write_output(\"\\n\");\n    write_output(DIVIDEND__COUNT_I rem DIVISOR__COUNT_I);\n    write_output(\"\\n\");\n    write_output(-DIVIDEND__COUNT_I rem DIVISOR__COUNT_I);\n    write_output(\"\\n\");\n    write_output(DIVIDEND__COUNT_I mod DIVISOR__COUNT_I);\n    write_output(\"\\n\");\n    write_output(-DIVIDEND__COUNT_I mod DIVISOR__COUNT_I);\n    write_output(\"\\n\");\n    return;\n}\n";
 
@@ -1058,7 +1058,7 @@ constant ARM_B2__COUNT_I := 5;
 constant ARM_B3__COUNT_I := 6;
 procedure main(void) {
     variable n__count_i range ? := START__COUNT_I;
-    variable a__count_i[SIZE__COUNT_I] range ? := { all 0 };
+    variable a__count_i[SIZE__COUNT_I] range ? := { all := 0 };
     variable i__count_i range ? := SIZE__COUNT_I;
     start context_a if n__count_i > LOW_BAR__COUNT_I {
         write_output(\"1\\n\");
@@ -1176,7 +1176,7 @@ constant ODD_PROBE__COUNT_I := 7;
 
     pub(crate) const COMPOUND_ASSIGNMENT: &str = "constant START__COUNT_I := 10;\nconstant GAIN__COUNT_I := 5;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {\n    variable n__count_i range ? := START__COUNT_I;\n    n__count_i := n__count_i + GAIN__COUNT_I;\n    n__count_i := n__count_i - (LOSS__COUNT_I + 1);\n    write_output(\"{n__count_i}\\n\");\n    return;\n}\n";
 
-    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[x: 3, y: 5] range ? := { all 0 };\n    write_output(name__text.length);\n    write_output(\"\\n\");\n    write_output(name__text.size());\n    write_output(\"\\n\");\n    write_output(grid__count_i.x.length);\n    write_output(\"\\n\");\n    write_output(grid__count_i.y.length);\n    write_output(\"\\n\");\n    return;\n}\n";
+    pub(crate) const LENGTH_AND_SIZE: &str = "procedure main(void) {\n    variable name__text[8] := \"lane\";\n    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };\n    write_output(name__text.length);\n    write_output(\"\\n\");\n    write_output(name__text.size());\n    write_output(\"\\n\");\n    write_output(grid__count_i.x.length);\n    write_output(\"\\n\");\n    write_output(grid__count_i.y.length);\n    write_output(\"\\n\");\n    return;\n}\n";
 
     /// Writes a bit pattern as `0x` and `digits` hex digits, and a line
     /// break: a bit pattern has no default format in a hole (LN-253).
@@ -1300,8 +1300,8 @@ procedure main(void) {
 
     pub(crate) const ARRAY_COPY: &str = "constant FILL__COUNT_I := 7;
 procedure main(void) {
-    variable a__count_i[3] range ? := { all FILL__COUNT_I };
-    variable b__count_i[3] range ? := { all 0 };
+    variable a__count_i[3] range ? := { all := FILL__COUNT_I };
+    variable b__count_i[3] range ? := { all := 0 };
     b__count_i := a__count_i;
     write_output(\"{{\");
     start context_shown_172 for shown_172__count_i in b__count_i {
@@ -1335,8 +1335,8 @@ function first_of_three__count_i(values__count_i[] range -1_000_000_000 to 1_000
 }
 
 procedure main(void) {
-    variable short__count_i[2] range ? := { all SHORT_FILL__COUNT_I };
-    variable long__count_i[4] range ? := { all 1 };
+    variable short__count_i[2] range ? := { all := SHORT_FILL__COUNT_I };
+    variable long__count_i[4] range ? := { all := 1 };
     write_output(total__count_i(short__count_i));
     write_output("\n");
     write_output(total__count_i(long__count_i));
@@ -1357,7 +1357,7 @@ constant DIGIT_PLACE__COUNT_I := 10;
 
 procedure main(void) {
     variable word__text[8] := "lane";
-    variable grid__count_i[x: 2, y: 3] range ? := { all FILL__COUNT_I };
+    variable grid__count_i[x: 2, y: 3] range ? := { all := FILL__COUNT_I };
     start context_letters for letter__character in word__text {
         start context_stop if letter__character == " " {
             leave context_letters;
@@ -1410,7 +1410,7 @@ constant INITIAL_SAMPLES__VOLTS_I[SAMPLE_COUNT__COUNT_I] := {
     3,
 };
 variable samples__volts_i[SAMPLE_COUNT__COUNT_I] range -1_000_000_000 to 1_000_000_000 := INITIAL_SAMPLES__VOLTS_I;
-variable history__volts_i[64] range -1_000_000_000 to 1_000_000_000 := { all 0 };
+variable history__volts_i[64] range -1_000_000_000 to 1_000_000_000 := { all := 0 };
 
 function add_wind__knots_i(
     true_airspeed__knots_i range -1_000_000_000 to 1_000_000_000,
@@ -1836,7 +1836,7 @@ function other__flag(a__flag, b__flag, n__count_i range 0 to 9) {
         assert_eq!(run(INCREMENTS).unwrap(), "2\n");
         assert_eq!(run(COMPOUND_ASSIGNMENT).unwrap(), "12\n");
         let with = |line: &str| {
-            format!("constant START__COUNT_I := 10;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {{\n    variable n__count_i range ? := START__COUNT_I;\n    variable xs__count_i[3] range ? := {{ all 0 }};\n{line}    return;\n}}\n")
+            format!("constant START__COUNT_I := 10;\nconstant LOSS__COUNT_I := 2;\nprocedure main(void) {{\n    variable n__count_i range ? := START__COUNT_I;\n    variable xs__count_i[3] range ? := {{ all := 0 }};\n{line}    return;\n}}\n")
         };
         // Each shortcut is one targeted error whose fix-it is the
         // assignment, and nothing cascades from it.
@@ -2003,7 +2003,7 @@ variable letter__character := \"a\";
     fn the_nullable_marker_goes_last() {
         let fine = "procedure report(void) {
     variable best__count_i_n range 0 to 9 := null;
-    variable signals__count_i_n[3] range 0 to 9 := { all null };
+    variable signals__count_i_n[3] range 0 to 9 := { all := null };
     variable found__flag_n := null;
     best__count_i_n := signals__count_i_n[first];
     found__flag_n := best__count_i_n is null;
@@ -2140,11 +2140,11 @@ function on__lights__count_i(a__count_i range -1_000_000_000 to 1_000_000_000) r
     pub(crate) const CONSTANT_SIZES: &str = "constant CAPACITY__COUNT_I := 25;
 constant SIZE__COUNT_I := CAPACITY__COUNT_I + 1;
 constant MIXED__COUNT_I := ((SIZE__COUNT_I * 2) - (7 / 2).round_toward_zero()) + ((-7 rem 3) + (-7 mod 3));
-variable table__count_i[x: SIZE__COUNT_I, y: CAPACITY__COUNT_I - 20] range -1_000_000_000 to 1_000_000_000 := { all 0 };
+variable table__count_i[x: SIZE__COUNT_I, y: CAPACITY__COUNT_I - 20] range -1_000_000_000 to 1_000_000_000 := { all := 0 };
 procedure main(void) {
     constant ROWS__COUNT_I := MIXED__COUNT_I / 10;
-    variable ways__count_i[CAPACITY__COUNT_I + 1] range ? := { all 0 };
-    variable grid__count_i[x: ROWS__COUNT_I, y: (ROWS__COUNT_I * 3) mod 4] range ? := { all 1 };
+    variable ways__count_i[CAPACITY__COUNT_I + 1] range ? := { all := 0 };
+    variable grid__count_i[x: ROWS__COUNT_I, y: (ROWS__COUNT_I * 3) mod 4] range ? := { all := 1 };
     write_output(ways__count_i.length);
     write_output(\"\\n\");
     write_output(table__count_i.x.length);
@@ -2166,16 +2166,16 @@ procedure main(void) {
         let check = |decls: &str| codes(&format!("{decls}{}", main_with("    write_output(1);\n")));
         // Not constant: a variable, a call, `.length`.
         assert_eq!(
-            check("variable n__count_i range -1_000_000_000 to 1_000_000_000 := 1;\nvariable a__count_i[n__count_i + 1] range -1_000_000_000 to 1_000_000_000 := { all 0 };\n"),
+            check("variable n__count_i range -1_000_000_000 to 1_000_000_000 := 1;\nvariable a__count_i[n__count_i + 1] range -1_000_000_000 to 1_000_000_000 := { all := 0 };\n"),
             vec!["L0615"]
         );
         assert_eq!(
-            check("constant N__COUNT_I := 0;\nvariable a__count_i[N__COUNT_I * 5] range -1_000_000_000 to 1_000_000_000 := { all 0 };\n"),
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[N__COUNT_I * 5] range -1_000_000_000 to 1_000_000_000 := { all := 0 };\n"),
             vec!["L0615"]
         );
         // Division by zero and leaving the 64-bit range fail when checking.
         assert_eq!(
-            check("constant N__COUNT_I := 0;\nvariable a__count_i[4 / N__COUNT_I] range -1_000_000_000 to 1_000_000_000 := { all 0 };\n"),
+            check("constant N__COUNT_I := 0;\nvariable a__count_i[4 / N__COUNT_I] range -1_000_000_000 to 1_000_000_000 := { all := 0 };\n"),
             vec!["L0625"]
         );
         assert_eq!(
@@ -2212,7 +2212,7 @@ procedure main(void) {
         assert!(codes(exact).contains(&"L0413"));
         let scalar_to_array = "function f__count_i(values__count_i[] range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return values__count_i[first];\n}\nprocedure main(void) {\n    write_output(f__count_i(1));\n    write_output(\"\\n\");\n    return;\n}\n";
         assert!(codes(scalar_to_array).contains(&"L0411"));
-        let array_to_scalar = "function f__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] range ? := { all 0 };\n    write_output(f__count_i(a__count_i));\n    write_output(\"\\n\");\n    return;\n}\n";
+        let array_to_scalar = "function f__count_i(value__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    return value__count_i;\n}\nprocedure main(void) {\n    variable a__count_i[2] range ? := { all := 0 };\n    write_output(f__count_i(a__count_i));\n    write_output(\"\\n\");\n    return;\n}\n";
         assert!(codes(array_to_scalar).contains(&"L0411"));
     }
 
@@ -2445,11 +2445,11 @@ choice Gate {
     start context_car {{
         variable my__car := Car {{
             front__wheel_state := front__wheel_state,
-            history__count_i := {{ all 0 }},
+            history__count_i := {{ all := 0 }},
             name__text := \"lane\",
             best__count_i_n := null,
         }};
-        variable wheels__wheel_state[2] := {{ all front__wheel_state }};
+        variable wheels__wheel_state[2] := {{ all := front__wheel_state }};
         my__car.history__count_i[first + 1] := LOGGED__COUNT_I;
         my__car.front__wheel_state.slip__count_i := SLIPPING__COUNT_I;
         write_output(\"{{{{\");
@@ -2586,7 +2586,7 @@ choice Gate {
         // Fields exist, belong to records, and arrays are indexed first.
         let field = main_with(&format!(
             "{WHEEL}    variable n__count_i range ? := 1;
-    variable all__wheel_state[2] := {{ all front__wheel_state }};
+    variable all__wheel_state[2] := {{ all := front__wheel_state }};
     write_output(front__wheel_state.grip__count_i);
     write_output(n__count_i.speed__count_i);
     write_output(all__wheel_state.speed__count_i);
@@ -2673,7 +2673,7 @@ procedure report(wheel__wheel_state) {{
 {}",
             main_with(&format!(
                 "{WHEEL}    variable n__count_i range ? := START__COUNT_I;
-    variable wheels__wheel_state[2] := {{ all front__wheel_state }};
+    variable wheels__wheel_state[2] := {{ all := front__wheel_state }};
     write_output(front__wheel_state.total__count_i());
     write_output(\"\\n\");
     front__wheel_state := front__wheel_state.braked__wheel_state(LIGHT_BRAKING__COUNT_I);
@@ -2719,7 +2719,7 @@ function apply__count_i(kind__gate, a__count_i range -1_000_000_000 to 1_000_000
 {}",
             main_with(
                 "    variable kind__gate := OR__GATE;
-    variable gates__gate[2] := { all NOT__GATE };
+    variable gates__gate[2] := { all := NOT__GATE };
     start context_shown_25 on kind__gate {
         AND__GATE {
             write_output(\"AND__GATE\");
@@ -2892,7 +2892,7 @@ procedure main(void) {
         // No arithmetic and no ordering on choices.
         let arithmetic = main_with(
             "    variable kind__gate := AND__GATE;
-    variable a__count_i[3] range ? := { all 0 };
+    variable a__count_i[3] range ? := { all := 0 };
     write_output(kind__gate + 1);
     write_output(kind__gate < OR__GATE);
     write_output(minimum(kind__gate, OR__GATE));
@@ -2956,14 +2956,14 @@ function plus_one__count_i(value__count_i range -1_000_000_000 to 1_000_000_000)
                 "    variable values__count_i[4] range ? := SAMPLE_VALUES__COUNT_I;
     variable where__count_i_n range ? := find__count_i_n(values__count_i, PRESENT__COUNT_I);
     variable seen__flag_n := null;
-    variable nothing__count_i_n[2] range ? := { all null };
+    variable nothing__count_i_n[2] range ? := { all := null };
     variable my__car := Car {
         front__wheel_state := Wheel_State {
             speed__count_i := 1,
             slip__count_i := 0,
             brake__flag := false,
         },
-        history__count_i := { all 0 },
+        history__count_i := { all := 0 },
         name__text := \"car\",
         best__count_i_n := null,
     };
@@ -3094,7 +3094,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 to 1_000_000_000)
             "    variable n__count_i_n range ? := find__count_i_n(1);
     variable flag__flag_n := null;
     variable m__count_i range ? := n__count_i_n;
-    variable a__count_i[3] range ? := { all 0 };
+    variable a__count_i[3] range ? := { all := 0 };
     write_output(n__count_i_n + 1);
     write_output(plus_one__count_i(n__count_i_n));
     write_output(\"\\n\");
@@ -3113,7 +3113,7 @@ function plus_one__count_i(value__count_i range -1_000_000_000 to 1_000_000_000)
         // variable may be assigned again.
         let lost = check(
             "    variable n__count_i_n range ? := find__count_i_n(1);
-    variable a__count_i_n[2] range ? := { all null };
+    variable a__count_i_n[2] range ? := { all := null };
     start context_a if n__count_i_n is not null {
         n__count_i_n := null;
         write_output(n__count_i_n + 1);
@@ -3312,7 +3312,7 @@ procedure touch(void) {
         // the assignment itself, are not covered: here a condition.
         let condition = check(
             "    variable x__count_i_n range ? := 1;
-    variable a__count_i_n[3] range ? := { all null };
+    variable a__count_i_n[3] range ? := { all := null };
     start context_a if x__count_i_n is not null {
         a__count_i_n[first + x__count_i_n] := x__count_i_n;
         start context_b if x__count_i_n > 0 {
@@ -3626,7 +3626,7 @@ record Link {
     pub(crate) fn named_text_program() -> (String, &'static str) {
         let src = main_with(
             "    variable name__wire_name := \"a\";
-    variable names__wire_name[2] := { all \"b\" };
+    variable names__wire_name[2] := { all := \"b\" };
     variable link__link := Link {
         from__wire_name := \"e\",
         to__wire_name_n := null,
@@ -4056,7 +4056,7 @@ function total__count_i(numbers__count_i_queue range -1_000_000_000 to 1_000_000
             vec!["L0820"]
         );
         assert_eq!(
-            check("    variable q__count_i_queue[2] range ? := { all 0 };\n"),
+            check("    variable q__count_i_queue[2] range ? := { all := 0 };\n"),
             vec!["L0820"]
         );
         assert_eq!(
@@ -4238,7 +4238,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
             main_with(
                 "    variable line__text[LINE_CAPACITY__COUNT_I] := \"turn on 0,0\";
     variable word__text[6] := line__text[first + SWITCH_START__COUNT_I for SWITCH_LENGTH__COUNT_I];
-    variable grid__count_i[x: 2, y: 4] range ? := { all 1 };
+    variable grid__count_i[x: 2, y: 4] range ? := { all := 1 };
     write_output(line__text[first + SWITCH_START__COUNT_I for SWITCH_LENGTH__COUNT_I]);
     write_output(\"\\n\");
     start context_shown_16 if line__text[first + SWITCH_START__COUNT_I for SWITCH_LENGTH__COUNT_I] == \"on\" {
@@ -4436,8 +4436,8 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
     constant SECOND_WORD_START__COUNT_I := 5;
     constant SECOND_WORD_LENGTH__COUNT_I := 3;
     constant WINDOW__COUNT_I := 3;
-    variable grid__count_i[x: 3, y: 5] range ? := { all 0 };
-    variable cube__count_i[x: 2, y: 2, z: 3] range ? := { all CUBE_FILL__COUNT_I };
+    variable grid__count_i[x: 3, y: 5] range ? := { all := 0 };
+    variable cube__count_i[x: 2, y: 2, z: 3] range ? := { all := CUBE_FILL__COUNT_I };
     variable my__car := Car {
         front__wheel_state := Wheel_State {
             speed__count_i := 1,
@@ -4539,7 +4539,7 @@ function count_spaces__count_i(text__text[]) range -1_000_000_000 to 1_000_000_0
                 let src = format!(
                     "{}{names}",
                     main_with(&format!(
-                        "    variable grid__count_i[x: 3, y: 5] range ? := {{ all 0 }};\n    variable at__count_i range 0 to 9 := LAST_COLUMN__COUNT_I;\n{line}"
+                        "    variable grid__count_i[x: 3, y: 5] range ? := {{ all := 0 }};\n    variable at__count_i range 0 to 9 := LAST_COLUMN__COUNT_I;\n{line}"
                     ))
                 );
                 let errors = run_errors(&types(), &src);
@@ -4700,7 +4700,7 @@ variable total__count_i range -1_000_000_000 to 1_000_000_000 := twice__count_i(
 constant TABLE__COUNT_I[3] := make_table__count_i(SIX__COUNT_I);
 
 function make_table__count_i(x__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {
-    variable t__count_i[3] range ? := { all x__count_i };
+    variable t__count_i[3] range ? := { all := x__count_i };
     t__count_i[first + LAST_SLOT__COUNT_I] := plus_six__count_i(1);
     return t__count_i;
 }
@@ -5437,9 +5437,9 @@ procedure main(void) {
     variable names__wire_name_set[4] := {};
     variable signals__wire_name_to_count_i_map[4] range ? := {};
     variable line__text[16] := "ab-cd-ef[xy]";
-    variable sides__count_i[x: 2, y: 3] range ? := { all 0 };
-    variable rows__text[x: 2, y: 5] := { all "." };
-    variable words__wire_name[x: 2, y: 2] := { all "zz" };
+    variable sides__count_i[x: 2, y: 3] range ? := { all := 0 };
+    variable rows__text[x: 2, y: 5] := { all := "." };
+    variable words__wire_name[x: 2, y: 2] := { all := "zz" };
     seen__count_i_set := seen__count_i_set.add(FIRST_SEEN__COUNT_I);
     seen__count_i_set := seen__count_i_set.add(SECOND_SEEN__COUNT_I);
     start context_shown_58 if seen__count_i_set.contains(SECOND_SEEN__COUNT_I) {
@@ -5737,12 +5737,12 @@ c
     /// length (L1011), also as a list item; text longer than its row is
     /// never truncated.
     pub(crate) fn row_errors() -> Vec<(String, &'static str, u32)> {
-        let row_of = "function row_of__count_i(first__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    variable row__count_i[2] range ? := { all first__count_i };\n    return row__count_i;\n}\n";
+        let row_of = "function row_of__count_i(first__count_i range -1_000_000_000 to 1_000_000_000) range -1_000_000_000 to 1_000_000_000 {\n    variable row__count_i[2] range ? := { all := first__count_i };\n    return row__count_i;\n}\n";
         [
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    write_output(g__count_i[x: first + at__count_i, y: first]);\n", "L1001", 8),
-            ("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    g__count_i[x: first, y: all] := row_of__count_i(1);\n", "L1011", 7),
-            ("    variable g__text[x: 2, y: 3] := { all \" \" };\n    g__text[x: first + 1, y: all] := \"abcd\";\n", "L1011", 7),
+            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    g__count_i[x: first + at__count_i, y: all] := g__count_i[x: first, y: all];\n", "L1001", 8),
+            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    variable at__count_i range ? := ROWS__COUNT_I;\n    write_output(g__count_i[x: first + at__count_i, y: first]);\n", "L1001", 8),
+            ("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    g__count_i[x: first, y: all] := row_of__count_i(1);\n", "L1011", 7),
+            ("    variable g__text[x: 2, y: 3] := { all := \" \" };\n    g__text[x: first + 1, y: all] := \"abcd\";\n", "L1011", 7),
             ("    variable g__count_i[x: 2, y: 3] range ? := {\n        row_of__count_i(0),\n        row_of__count_i(1),\n    };\n    write_output(g__count_i[x: first, y: first]);\n", "L1011", 7),
         ]
         .into_iter()
@@ -5764,7 +5764,7 @@ c
         }
         // A row plus a number is an array operation, which is no argument
         // (L0920, LN-590); a dimension the array lacks is L0634 (R56).
-        let src = main_with("    variable g__count_i[x: 2, y: 3] range ? := { all 1 };\n    write_output(g__count_i[x: first + 1, y: all] + 1);\n    write_output(g__count_i[x: first + 1, y: first + 1, z: first]);\n    write_output(\"\\n\");\n");
+        let src = main_with("    variable g__count_i[x: 2, y: 3] range ? := { all := 1 };\n    write_output(g__count_i[x: first + 1, y: all] + 1);\n    write_output(g__count_i[x: first + 1, y: first + 1, z: first]);\n    write_output(\"\\n\");\n");
         assert_eq!(codes(&src), vec!["L0920", "L0634"]);
     }
 
@@ -5832,7 +5832,7 @@ function final__character(letters__character[]) {
 }
 
 function digits__count_i(void) range -1_000_000_000 to 1_000_000_000 {
-    variable result__count_i[3] range ? := { all DIGIT_FILL__COUNT_I };
+    variable result__count_i[3] range ? := { all := DIGIT_FILL__COUNT_I };
     result__count_i[last] := LAST_DIGIT__COUNT_I;
     return result__count_i;
 }
@@ -5858,7 +5858,7 @@ procedure main(void) {
             6,
         },
     };
-    variable xs__count_i[4] range ? := { all FILL__COUNT_I };
+    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };
     variable word__text[8] := "abcdef";
     variable k__count_i range ? := 1;
     variable my__car := Car {
@@ -5867,7 +5867,7 @@ procedure main(void) {
             slip__count_i := 0,
             brake__flag := false,
         },
-        history__count_i := { all HISTORY_FILL__COUNT_I },
+        history__count_i := { all := HISTORY_FILL__COUNT_I },
         name__text := "car",
         best__count_i_n := null,
     };
@@ -5954,7 +5954,7 @@ procedure main(void) {
             "last - FAR_BACK__COUNT_I",
         ] {
             let src = main_with(&format!(
-                "    constant XS_LENGTH__COUNT_I := 2;\n    constant FAR_BACK__COUNT_I := 9;\n    variable xs__count_i[2] range ? := {{ all 0 }};\n    write_output(xs__count_i[{index}]);\n"
+                "    constant XS_LENGTH__COUNT_I := 2;\n    constant FAR_BACK__COUNT_I := 9;\n    variable xs__count_i[2] range ? := {{ all := 0 }};\n    write_output(xs__count_i[{index}]);\n"
             ));
             assert_eq!(run(&src), Err(vec!["L1001"]), "{index}");
         }
@@ -5997,7 +5997,7 @@ procedure main(void) {
         // Counting back by hand: unanchored, it is L0827 with the `last`
         // form; after `first +`, a warning with the `last` form.
         let d = check_source(&main_with(
-            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all 0 };\n    write_output(xs__count_i[xs__count_i.length - 1]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + (xs__count_i.length - FROM_END__COUNT_I)]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + SKIP__COUNT_I for xs__count_i.length - SKIP__COUNT_I].sum());\n",
+            "    constant FROM_END__COUNT_I := 3;\n    constant SKIP__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := 0 };\n    write_output(xs__count_i[xs__count_i.length - 1]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + (xs__count_i.length - FROM_END__COUNT_I)]);\n    write_output(\"\\n\");\n    write_output(xs__count_i[first + SKIP__COUNT_I for xs__count_i.length - SKIP__COUNT_I].sum());\n",
         ));
         assert_eq!(
             d.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -6018,7 +6018,7 @@ procedure main(void) {
         assert_eq!(d[1].severity, super::Severity::Warning);
         // Another array's length is not the same thing.
         assert!(check_source(&main_with(
-            "    variable xs__count_i[4] range ? := { all 0 };\n    variable ys__count_i[2] range ? := { all 0 };\n    write_output(xs__count_i[first + (ys__count_i.length - 1)]);\n    write_output(\"\\n\");\n"
+            "    variable xs__count_i[4] range ? := { all := 0 };\n    variable ys__count_i[2] range ? := { all := 0 };\n    write_output(xs__count_i[first + (ys__count_i.length - 1)]);\n    write_output(\"\\n\");\n"
         ))
         .is_empty());
     }
@@ -6101,7 +6101,7 @@ function stepped__machine(current__machine, register__register) {
 
 procedure main(void) {
     variable facing__heading := NORTH__HEADING;
-    variable steps__count_i[Heading] range ? := { all 0 };
+    variable steps__count_i[Heading] range ? := { all := 0 };
     variable grid__count_i[x: Heading, y: 2] range ? := START_GRID__COUNT_I;
     variable cpu__machine := Machine {
         registers__count_i := START_REGISTERS__COUNT_I,
@@ -6219,7 +6219,7 @@ procedure main(void) {
         };
         let body = |line: &str| {
             main_with(&format!(
-                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[Heading] range ? := {{ all 0 }};\n    variable plain__count_i[4] range ? := {{ all 0 }};\n{line}"
+                "    variable facing__heading := NORTH__HEADING;\n    variable steps__count_i[Heading] range ? := {{ all := 0 }};\n    variable plain__count_i[4] range ? := {{ all := 0 }};\n{line}"
             ))
         };
         for (line, says) in [
@@ -6279,11 +6279,96 @@ procedure main(void) {
         assert!(d.iter().any(|d| d.0 == "L0828"), "{d:?}");
     }
 
+    /// A fill with keys (LN-482): `all := value,` first, then the members
+    /// it doesn't cover, in a declaration and an assignment (R113).
+    pub(crate) const KEYED_FILL: &str = r#"procedure main(void) {
+    constant FIVE__COUNT_I := 5;
+    constant SEVEN__COUNT_I := 7;
+    variable steps__count_i[Heading] range ? := {
+        all := 0,
+        WEST__HEADING := SEVEN__COUNT_I,
+        EAST__HEADING := FIVE__COUNT_I,
+    };
+    start context_each for s__count_i in steps__count_i {
+        write_output("{s__count_i} ");
+        restart context_each;
+    } end context_each
+    write_output("\n");
+    steps__count_i := {
+        all := 1,
+        NORTH__HEADING := FIVE__COUNT_I,
+    };
+    start context_again for s__count_i in steps__count_i {
+        write_output("{s__count_i} ");
+        restart context_again;
+    } end context_again
+    write_output("\n");
+    return;
+}
+"#;
+
+    pub(crate) const KEYED_FILL_OUTPUT: &str = "0 5 0 7 \n5 1 1 1 \n";
+
+    #[test]
+    fn a_keyed_fill_gives_all_the_rest_and_comes_first() {
+        let types = choice_array_types();
+        assert_eq!(
+            run_in(&types, KEYED_FILL, "main", ".".into()).unwrap(),
+            KEYED_FILL_OUTPUT
+        );
+        let found = |decl: &str| -> Vec<(&'static str, String, Option<String>)> {
+            super::front_end_with(&format!("{decl}{}", main_with("")), &types)
+                .1
+                .iter()
+                .filter(|d| d.severity == crate::diag::Severity::Error)
+                .map(|d| (d.code, d.message.clone(), d.help.clone()))
+                .collect()
+        };
+        // The fill before LN-482.
+        assert_eq!(
+            found("variable g__count_i[4] range 0 to 9 := { all 0 };\n"),
+            vec![(
+                "L0233",
+                "a fill is written `{ all := value }`".to_string(),
+                Some(
+                    "write `{ all := 0 }` (LN-482): `all` is a key, the rest of the positions"
+                        .to_string()
+                ),
+            )]
+        );
+        // `all` comes first, and a fill alone has no comma.
+        let d = found(
+            "constant R__COUNT_I[Heading] := {\n    NORTH__HEADING := 1,\n    all := 0,\n};\n",
+        );
+        assert!(
+            d.iter()
+                .any(|d| d.0 == "L0234" && d.1.contains("comes first")),
+            "{d:?}"
+        );
+        let d = found("variable g__count_i[4] range 0 to 9 := { all := 0, };\n");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].0, "L0234");
+        // A member named twice, and keys on an array indexed by position.
+        let d = found("constant R__COUNT_I[Heading] := {\n    all := 0,\n    NORTH__HEADING := 1,\n    NORTH__HEADING := 1,\n};\n");
+        assert!(
+            d.iter().any(|d| d.0 == "L0828"
+                && d.1.contains("listed more than once: `NORTH__HEADING`")
+                && !d.1.contains("missing")),
+            "{d:?}"
+        );
+        let d = found("constant R__COUNT_I[4] := {\n    all := 0,\n    NORTH__HEADING := 1,\n};\n");
+        assert!(
+            d.iter()
+                .any(|d| d.0 == "L0828" && d.1.contains("indexed by position")),
+            "{d:?}"
+        );
+    }
+
     /// Every anchor of R99, with and without a count, and a chain of `+`
     /// counts (natively too).
     pub(crate) fn anchors_program() -> String {
         main_with(
-            "    constant FILL__COUNT_I := 7;\n    constant SECOND_MARK__COUNT_I := 2;\n    constant THIRD_MARK__COUNT_I := 3;\n    constant LAST_MARK__COUNT_I := 9;\n    constant WORLD_START__COUNT_I := 6;\n    constant WORLD_LENGTH__COUNT_I := 5;\n    constant WORLD_FROM_END__COUNT_I := 9;\n    constant PREFIX_LENGTH__COUNT_I := 3;\n    constant XS_LENGTH__COUNT_I := 4;\n    constant TAIL_LENGTH__COUNT_I := 2;\n    constant TAIL_START__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all FILL__COUNT_I };\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n    xs__count_i[first] := 1;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start context_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if context_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart context_shown_17;\n    } end context_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I for WORLD_LENGTH__COUNT_I]);\n    write_output(\"\\n\");\n    write_output(line__text[line__text.size() - 1]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I for PREFIX_LENGTH__COUNT_I]);\n    write_output(\"\\n\");\n    start context_walk if context_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(xs__count_i[first + context_walk.restarts()]);\n        write_output(\"\\n\");\n        restart context_walk;\n    } end context_walk\n    start context_back if context_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(xs__count_i[first + context_back.restarts() + TAIL_START__COUNT_I]);\n        write_output(\"\\n\");\n        restart context_back;\n    } end context_back\n",
+            "    constant FILL__COUNT_I := 7;\n    constant SECOND_MARK__COUNT_I := 2;\n    constant THIRD_MARK__COUNT_I := 3;\n    constant LAST_MARK__COUNT_I := 9;\n    constant WORLD_START__COUNT_I := 6;\n    constant WORLD_LENGTH__COUNT_I := 5;\n    constant WORLD_FROM_END__COUNT_I := 9;\n    constant PREFIX_LENGTH__COUNT_I := 3;\n    constant XS_LENGTH__COUNT_I := 4;\n    constant TAIL_LENGTH__COUNT_I := 2;\n    constant TAIL_START__COUNT_I := 2;\n    variable xs__count_i[4] range ? := { all := FILL__COUNT_I };\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n    xs__count_i[first] := 1;\n    xs__count_i[first + i__count_i] := SECOND_MARK__COUNT_I;\n    xs__count_i[first + i__count_i + 1] := THIRD_MARK__COUNT_I;\n    xs__count_i[last] := LAST_MARK__COUNT_I;\n    write_output(\"{{\");\n    start context_shown_17 for shown_17__count_i in xs__count_i {\n        start context_shown_19 if context_shown_17.restarts() > 0 {\n            write_output(\", \");\n            leave context_shown_19;\n        } end context_shown_19\n        write_output(\"{shown_17__count_i}\");\n        restart context_shown_17;\n    } end context_shown_17\n    write_output(\"}}\");\n    write_output(\"\\n\");\n    write_output(line__text[first + WORLD_START__COUNT_I for WORLD_LENGTH__COUNT_I]);\n    write_output(\"\\n\");\n    write_output(line__text[line__text.size() - 1]);\n    write_output(\"\\n\");\n    write_output(line__text[last - WORLD_FROM_END__COUNT_I for PREFIX_LENGTH__COUNT_I]);\n    write_output(\"\\n\");\n    start context_walk if context_walk.restarts() < XS_LENGTH__COUNT_I {\n        write_output(xs__count_i[first + context_walk.restarts()]);\n        write_output(\"\\n\");\n        restart context_walk;\n    } end context_walk\n    start context_back if context_back.restarts() < TAIL_LENGTH__COUNT_I {\n        write_output(xs__count_i[first + context_back.restarts() + TAIL_START__COUNT_I]);\n        write_output(\"\\n\");\n        restart context_back;\n    } end context_back\n",
         )
     }
 
@@ -6296,7 +6381,7 @@ procedure main(void) {
     fn positions_are_written_from_an_anchor() {
         let body = |line: &str| {
             main_with(&format!(
-                "    constant FILL__COUNT_I := 7;\n    variable xs__count_i[4] range ? := {{ all FILL__COUNT_I }};\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n{line}"
+                "    constant FILL__COUNT_I := 7;\n    variable xs__count_i[4] range ? := {{ all := FILL__COUNT_I }};\n    variable line__text[16] := \"hello world\";\n    variable i__count_i range ? := 1;\n{line}"
             ))
         };
         for (line, fix) in [
