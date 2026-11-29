@@ -4048,32 +4048,40 @@ runs; a later pass of the showcase can call `square_root`, whose result
 is correctly rounded where the loop's is not guaranteed to be.
 
 #### LN-980: A nullable choice dispatches on the VM but not natively
-- Status: open
+- Status: fixed (f2ede60; fuzz ed9bb85; a checked program native refuses fails the tests, 88b8054)
 - Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/can-decoding/WRITING-LOG-2.md
 - Rules: R27; related LN-443
 
 Dispatching on a nullable choice held in a constant runs under `lane run` but `lane build` refuses it (L0701); a nested `on` over it fails with L0811. Only a `variable` assigned inside the `not null` arm works on both engines. Every program that checks must build natively the same way (VM and native agree, R110).
 
 #### LN-981: Misleading message for a start procedure named like a function
-- Status: open
+- Status: fixed (ae3c40f)
 - Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/pid-controller/WRITING-LOG-2.md
 - Rules: related LN-243, K10
 
 A start procedure that gives nothing, named `cruise__report`, gets L0409 suggesting `__report_i`; the rule is that such a start is named plain `report` (and K10 renames the entry point `main`). The message should state the naming rule.
 
 #### LN-982: Names that differ only in case clash without a hint
-- Status: open
+- Status: fixed (4bb3832)
 - Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/kalman-filter/WRITING-LOG-2.md
 - Rules: R3; related LN-003
 
 `SEED__COUNT_I` (constant) and `seed__count_i` (variable) clash because names ignore case, but L0604/L0607 give no hint of that. Add the reason to the message.
 
 #### LN-983: Reference card gaps found by the rerun
-- Status: open
+- Status: fixed (05cf1a9)
 - Source: Haiku rerun from the updated reference card, 2026-11-28; projects/examples/kalman-filter/WRITING-LOG-2.md
 - Rules: related LN-480
 
 The card does not state: the no-result start procedure name; L0508 (code after a context whose arms all return); whether a float local may be declared with no value; whether float record fields and file-level variables need ranges, with an example of a file-level variable; that `use local` imports `.liner` constants; how to dispatch on a nullable choice; what encoding writes to `unused` bits.
+
+#### LN-984: Writing an array of numbers passed the check and stopped when run
+- Status: fixed (659b8ce)
+- Source: fixing LN-980, 2026-11-28
+- Rules: R100; L0834
+
+`write_output` of an array of whole numbers passed `lane check`, then
+stopped on both engines. It is a check error now (L0834).
 
 ## Compiler and checker
 
@@ -4203,7 +4211,7 @@ A context with one arm that never leaves to the lines after it now
 proves its condition false, like a guard.
 
 #### LN-089: A nullable choice proved present can't be acted on
-- Status: open
+- Status: fixed (f2ede60)
 - Source: AoC 2016 finding 30
 - Rules: R81, R82; L0811, L0701
 
@@ -4466,7 +4474,7 @@ digits that don't fit 64 bits, on every engine.
 - Rules: R82; L0701
 
 #### LN-119: Native gaps found by coreutils
-- Status: open
+- Status: fixed (33172f2)
 - Source: coreutils finding 9
 - Rules: L0701
 
@@ -5340,7 +5348,7 @@ intermediate, proved in range by its result (`0 to m - 1`), or a
 `bits64` widening multiply giving two words.
 
 #### LN-407: A call that gives a choice can't be compared with `==`
-- Status: open
+- Status: fixed (afef061)
 - Source: coreutils third chunk (`comm`)
 - Rules: R80, R81
 
@@ -5352,7 +5360,7 @@ Suggested fix: allow `==` and `!=` on a call whose result is a choice,
 or at least say that the call is the problem.
 
 #### LN-408: Natively, a nullable proven present by a context can't be stored
-- Status: open
+- Status: fixed (ed0475e)
 - Source: coreutils third chunk (`comm`)
 - Rules: R82, R100; related LN-119
 
