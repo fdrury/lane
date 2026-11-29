@@ -3641,7 +3641,11 @@ interference need abstract cache models or measurement.
   contexts, and it would enable a browser playground.
 - Self-hosting: Stage 1 is written in Lane and compiled by stage 0.
   Stage 2 must reproduce Stage 1's output byte for byte. Diverse
-  double-compiling addresses "trusting trust".
+  double-compiling addresses "trusting trust". The plan, its subset,
+  milestones, and estimates are in [self-hosting.md](self-hosting.md);
+  milestone 1, the lexer, is built in `language/stage1/` and gives the
+  same tokens as stage 0 on every `.lane` file in the repository but
+  one, a stage 0 quirk (LN-1128).
 
 ### 13.1a Native optimisation rules (implemented in stage 0)
 

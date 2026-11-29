@@ -1,0 +1,523 @@
+# Self-hosting Lane: the plan
+
+Status: milestone 1 (the lexer) is built, in `language/stage1/`. This
+file is the plan for the rest. It is kept as the current state: when a
+part changes, it is rewritten here, and git history keeps the old text.
+
+## 1. The idea in one page
+
+Today one compiler exists, **stage 0**: about 113,700 lines of Rust in
+`language/stage0/src/`. Self-hosting means Lane compiles itself:
+
+- **Stage 1** is a Lane compiler written in Lane. Stage 0 compiles it.
+- **Stage 2** is stage 1's source compiled *by stage 1*. It must give
+  exactly the same output as stage 1, byte for byte. When it does, the
+  compiler has reached a **fixed point**: compiling it again changes
+  nothing.
+
+A small picture, with `lane0` for stage 0 and `lane1.lane` for stage 1's
+source:
+
+```
+lane0  compiles lane1.lane  ->  lane1-a      (stage 1, built by Rust)
+lane1-a compiles lane1.lane ->  lane1-b      (stage 2, built by Lane)
+lane1-b compiles lane1.lane ->  lane1-c      (stage 3)
+fixed point:  lane1-b and lane1-c are identical files
+```
+
+Why bother: a compiler written in its own language is the largest Lane
+program there will be, so it finds what Lane makes hard (it already has:
+section 11); Lane then stands alone (R15, R52), with no Rust needed to
+build it; and the fixed point plus "diverse double-compiling" (section
+7) give evidence that the compiler's binary is what its source says.
+
+How it is tested at every step: **stage 1 must agree with stage 0.** For
+each milestone, both compilers produce the same intermediate result
+(tokens, then syntax, then diagnostics, then IR), and a script compares
+them on every `.lane` file in the repository. Milestone 1 does this
+already: 157 of 158 files give identical token listings, and the one
+difference is a stage 0 quirk (LN-1128).
+
+## 2. What stage 1 must do
+
+A compiler is a pipeline. For one line, `total__count_i := a__count_i + 1;`:
+
+1. **Lex**: bytes to tokens. `total__count_i` is a name, `:=` a symbol,
+   `1` a whole number, each with its line and column.
+2. **Parse**: tokens to a syntax tree: an assignment whose target is a
+   name and whose value is a `+` of a name and a literal.
+3. **Check names**: `total__count_i` and `a__count_i` are declared, in
+   scope, and don't clash (names ignore case, R28).
+4. **Check types and units**: both sides are whole numbers in `count`;
+   `+` needs one unit on both sides.
+5. **Check ranges and nullables**: if `total__count_i` is `range 0 to
+   99`, can `a__count_i + 1` be 100? If the ranges prove it can't, no
+   run-time check is needed; otherwise one is kept. A nullable value is
+   used only where it is known present (L0815).
+6. **Lower to IR**: the Lane IR (design notes 13.11), stack code:
+   `load a`, `const 1`, `add`, `store total`.
+7. **Emit**: the IR becomes machine code (stage 0's native back end
+   writes Windows and Linux executables), or the VM runs it.
+
+### Where each job lives in stage 0, and where it goes in stage 1
+
+Line counts are of stage 0's files today and include their tests where a
+file has them (about 30,000 of the 113,700 lines are tests and test
+tools).
+
+| Job | Stage 0 files (lines) | Stage 1 module | First version |
+|-----|-----------------------|----------------|---------------|
+| Lex | `lexer.rs` 1,405 | `lexer` (built: about 670 lines) | done; diagnostics next |
+| Parse | `parser.rs` 3,958, `ast.rs` 1,435, `literals.rs` 310, `limits.rs` 122 | `syntax`, `parser` | the subset's grammar |
+| Files, project, bakery, imports | `project.rs` 1,920, `bakery.rs` 1,657, `start.rs` 442, `fetch.rs` 273 | `files`, `project` | one program, `use local`, `program` and `format` keys |
+| Names, scopes, contexts, flow | `check.rs` 7,709, `flow.rs` 855, `definite.rs` 674, `names.rs` 285, `walk.rs` 281, `recursion.rs` 219, `outcomes.rs` 217 | `names`, `contexts`, `checks` | the subset's checks |
+| Types and built-ins | `typed.rs` 1,792, `scalars.rs` 920, `types.rs` 870, `builtins.rs` 562 | `types` | whole numbers, flags, bytes, characters, `bits64`, text constants |
+| Units | `units.rs` 4,653 (with 1,207 of tests in `units/`) | `units` | `count` and declared units, no conversions |
+| Ranges, nullables, proofs | `ranges.rs` 6,951 and `ranges/` 2,831, `decide.rs` 925, `proofcheck.rs` 1,240, `narrow.rs` 338 | `ranges` | declared ranges, nullables; every check kept |
+| Arrays, views, sizes | `arrays/` 1,769, `dims.rs` 1,589, `sizes.rs` 840, `check/array_ops.rs` 906, `arrays.rs` 122 | `arrays` | one dimension, views |
+| Text holes and formats | `formats.rs` 811 | `holes` | holes, one `base`/`digits` format |
+| Bit encodings | `bitpack.rs` 2,028 | later | not in the subset |
+| Floats, fixed point | `floats.rs` 555, `fixed.rs` 264 | later | not in the subset |
+| Lower to IR | `ir/lower.rs` 2,135, `ir/mod.rs` 1,062, `ir/print.rs` 388, `ir/analysis.rs` 356, `arrays/lower.rs` 1,139 | `lower`, `ir_text` | IR text equal to `lane ir` |
+| VM | `vm.rs` 1,014, `value.rs` 702, `operators.rs` 450, `collections.rs` 1,151, `semantics.rs` 203 | not ported | stage 0's VM runs stage 1's IR |
+| Native back end | `native/` 24,728 (about 14,000 of it the code generator, encoder, runtime and file writers; the rest tests, listings, disassembler) | `x86`, `codegen`, `runtime`, `pe`, `elf` | milestone 9 |
+| Diagnostics and help | `diag.rs` 2,979, `help.rs` 687 | `diagnostics` | same codes, words, and positions |
+| Tools | `taster/` 2,639, `fuzz/` 5,339, `process.rs` 580, `sha256.rs` 143 | not ported first | |
+| Command line | `main.rs` 6,211 (about 940 without its tests) | `lane1` | `check`, `ir`, later `build` |
+
+The milestone 1 lexer gives a ratio to plan with: about 1,200 lines of
+Rust (without tests) became about 670 lines of Lane for the lexer plus 420 for
+its driver and listing, and it does not yet report diagnostics. Lane is
+longer per idea (names carry types, records are rebuilt, every branch
+ends explicitly), but has no tests or keyword-table machinery inline.
+Expect stage 1's front end for the subset at 25,000 to 35,000 lines of
+Lane, and the back end at about 15,000.
+
+## 3. The subset strategy
+
+Wirth's Pascal-P (1973) was a Pascal compiler written in a subset of
+Pascal, "Pascal-P", that emitted P-code for a small stack machine; to
+bring Pascal to a new computer you wrote only a P-code interpreter. Go
+1.5 (2015) translated its C compiler to Go mechanically, and to this day
+the Go compiler must build with an older Go (first 1.4, now two releases
+back), so it is written in a smaller, older language than it compiles.
+Rust builds each release with the previous beta (its own "stage 0"), and
+OCaml keeps a compiled bytecode compiler in its repository to start from.
+
+Lane takes the same two ideas:
+
+- **Stage 1 is written in a subset**, small enough that stage 1 can
+  compile it early. The subset is what the lexer already uses:
+  - whole numbers (`_i`) in `count`, with declared ranges and no
+    `range ?`; flags; bytes; characters; `bits64` for bit patterns;
+  - one-dimensional fixed arrays and their views; text constants;
+  - records (nested), choices, the built-in outcomes (`Open_Result`,
+    `Read_Result`), nullable whole numbers (`_ni`);
+  - contexts, `for` over arrays, `on`, guards, `-- decreases` lines;
+  - functions, procedures, `.liner` modules, one recipe;
+  - `write_output`, `write_error` with holes, `open_file`,
+    `read_chunk`, `create_file`, `write_file`, `close_file`,
+    `argument`.
+
+  Not in it: floats, fixed point, other units and their conversions,
+  collections, arrays of two or more dimensions, array operations, bit
+  encodings, `narrow`, recursion, and formats beyond one hex format.
+- **Stage 1 compiles that subset first, and nothing more.** Anything
+  else gets one clear error, "not in stage 1 yet", never a wrong
+  program. The subset grows only after the fixed point (milestone 11),
+  one feature at a time, each checked against stage 0 on the projects
+  that use it.
+
+A small example of the rule: the lexer prints a byte as `\x0a` with a
+bakery format (`format hex2 { base: 16, digits: 2, }`). So stage 1 must
+compile holes with that one format; it need not compile `places` or
+`rounding` until a program it compiles uses them.
+
+## 4. Data structures with no heap
+
+Lane has no heap, no pointers, and bounded recursion. A compiler
+usually leans on all three: trees of boxed nodes, strings that grow, and
+a recursive walk. Stage 1 uses the classic replacements, the ones stage
+0 should adopt too (LN-359).
+
+### Tokens (built)
+
+A token holds no text. It is a kind and two places in the source:
+
+```
+record Token {
+    kind__token_kind;
+    keyword__count_i range 0 to 61;    // which keyword, for a keyword
+    value__bits64;                     // a bit pattern's value
+    start__cursor;                     // offset, line, column
+    end__cursor;
+}
+```
+
+Its text is the source between its two places, read again when needed:
+the printer does it, and the parser will. The tokens of a file go in a
+fixed array, `tokens__token[262_144]`.
+
+### The syntax tree as node arrays linked by index
+
+Every node is a fixed-size record in one big array, and "pointers" are
+positions in that array. A node points to its first child and its next
+sibling, so any number of children fit in a fixed record:
+
+```
+record Node {
+    kind__node_kind;
+    token__count_i range 0 to 262_144;     // where it starts
+    child__count_i range 0 to 524_288;     // first child, 0 for none
+    sibling__count_i range 0 to 524_288;   // next sibling, 0 for none
+}
+```
+
+For `total__count_i := a__count_i + 1;` (position 0 means "none"):
+
+| node | kind | child | sibling |
+|-----:|------|------:|--------:|
+| 1 | assignment | 2 | 0 |
+| 2 | name `total__count_i` | 0 | 3 |
+| 3 | chain of `+` | 4 | 0 |
+| 4 | name `a__count_i` | 0 | 5 |
+| 5 | literal `1` | 0 | 0 |
+
+Nodes are only added, never freed, so the array is a stack that grows
+until the file is done. Later passes keep their facts in arrays indexed
+by node position (each node's type, unit, range), as stage 0's
+`typed.rs` keeps a table keyed by node.
+
+### Interned names in a text pool
+
+Every name is stored once, in one byte array (the pool), and is then a
+small number. A hash table finds a name's number from its bytes:
+
+```
+names__byte[2_097_152]           the pool: every name's bytes, end to end
+record Name {                    one per name
+    at__count_i ...;             where its bytes start in the pool
+    length__count_i ...;
+}
+slots__count_i[131_072]          hash table: a name's number, or 0
+```
+
+To intern `Total__Count_I`: hash its bytes *lowercased* (names ignore
+case, R28), for example FNV-1a with `xor` and the wrapping multiply `*%`
+on a `bits64`; look in `slots` from that position on until an empty slot
+or a name with the same lowercased bytes. Comparing two names is then
+comparing two numbers. Each token of kind name gets its name's number in
+a side array, so later passes never touch bytes. Text literal values go
+in a second pool as bytes and a length: a padded `text` would lose a
+value's trailing spaces (LN-195).
+
+### Work stacks instead of deep recursion
+
+A recursive walk's depth is the program's nesting, which a hostile or
+generated file makes deep. Stage 1 walks with an explicit stack instead,
+an array with a fixed depth:
+
+```
+open__count_i[256]               nodes still being built or walked
+depth__count_i range 0 to 256
+```
+
+Lane's grammar helps: there is no operator precedence, a chain repeats
+one operator (`a + b + c`), and anything else is parenthesized, so the
+parser needs no precedence climbing, only a stack of open parentheses,
+calls, and blocks. Stage 0 already refuses nesting deeper than 256
+(L0120), so 256 is enough by rule, and the checker's walks reuse it:
+push a node with "children next", pop it later with "children done".
+Lane allows recursion with `-- recursion <= N;`, but an explicit stack
+keeps the limit in one place and the frame small.
+
+### How a phase is written: a step function and a loop
+
+A Lane procedure can't fill an array its caller holds (parameters are
+read-only, LN-400), and there are no package-level variables (LN-545).
+So each phase is written as the lexer is: a **pure step function** that
+takes the small state and gives the next result, and **one loop** in
+the procedure that owns the tables, storing each result:
+
+```
+start context_lex {
+    -- decreases source__byte.length - state__lexer_state.cursor__cursor.at__count_i;
+    constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
+    state__lexer_state := SCAN__SCAN.state__lexer_state;
+    ... store SCAN__SCAN.token__token in tokens__token ...
+} end context_lex
+```
+
+The parser will be the same shape: its step gives "add this node" or
+"close the open node", and the loop applies it. All tables are then
+locals of one procedure, which makes a very large frame (LN-1125 asks
+to make that frame static memory by rule).
+
+### Limits, reported cleanly
+
+Every table has a named limit, and passing it stops the compile with a
+message that names the limit, never a crash and never a partial
+result. The lexer does this for its three tables:
+
+```
+$ tokens huge.lane
+tokens: the file has more than 262144 tokens, the lexer's limit
+(exit status 65)
+```
+
+Stage 1 will have about thirty tables. A budget for stage 1 compiling
+itself (about 30,000 lines, 1.2 MB of source):
+
+| Table | Items | Bytes |
+|-------|------:|------:|
+| source of all files | 1.2 M bytes | 2 MiB |
+| tokens | 300,000 | 15 MiB (5 MiB if a token keeps only its offset and a line table gives lines) |
+| syntax nodes | 300,000 | 10 MiB |
+| names and their hash table | 20,000 | 1 MiB |
+| symbols and types | 50,000 | 3 MiB |
+| IR instructions | 600,000 | 40 MiB |
+| total | | about 70 MiB |
+
+Each limit should become a diagnostic with its own code and the position
+where it was passed (LN-1122).
+
+## 5. Milestone 1: the lexer (built)
+
+In `language/stage1/`:
+
+- `stage1.recipe`: the token kinds, `Token`, the lexer's state.
+- `lexer.liner`, `lexer.lane`: the lexer, about 670 lines, pure functions.
+  Each part names the part of stage 0's `lex` it mirrors.
+- `tokens.lane`: reads a file, lexes it into fixed arrays, and prints
+  one token per line.
+- `stage0-tokens/`: a tiny Rust program that compiles stage 0's own
+  `lexer.rs` unchanged (by path, with a stand-in for its diagnostics) and
+  prints the same listing, since stage 0 has no `lane tokens` (LN-1120).
+- `difftest.sh`: runs stage 0's lexer, stage 1 on the VM, and stage 1
+  built natively, on every `.lane` file in the repository, and compares
+  the listings byte for byte.
+- `tests/`: inputs stage 0 reports errors for (every symbol, bad
+  numbers, bad escapes, broken holes, proof lines, control bytes,
+  UTF-8, files that end inside a string or a comment).
+
+The listing, for these two lines of a file:
+
+```
+constant X__COUNT_I := 20_000;
+    write_output("a {X__COUNT_I} b {r.f:col} \t\"q\" {{x}}\n");
+```
+
+is one line per token: where it starts and ends (line:column), its kind,
+and its text (a number without `_`, a text's value with other bytes as
+`\xHH`, each hole's names with the places they start):
+
+```
+2:1-2:9 keyword constant
+2:10-2:20 name X__COUNT_I
+2:21-2:23 symbol :=
+2:24-2:30 int 20000
+2:30-2:31 symbol ;
+8:5-8:17 name write_output
+8:17-8:18 symbol (
+8:18-8:62 holes "a " {X__COUNT_I@8:22} " b " {r@8:37.f@8:39:col@8:41} " \x09\"q\" {x}\x0a"
+8:62-8:63 symbol )
+8:63-8:64 symbol ;
+```
+
+Results: 157 of 158 files match on both engines; the one difference is
+stage 0's (LN-1128). The largest file, `numfmt.lane` (135 KB, 13,975
+tokens), lexes in 0.05 s natively and 0.4 s on the VM, compile included;
+262,144 tokens take 0.2 s natively and 7 s on the VM. The whole test
+takes under a minute.
+
+Run it:
+
+```
+cd language/stage1
+lane run tokens.lane -- ../../projects/coreutils/cat.lane
+lane build tokens.lane -o tokens.exe
+LANE=path/to/lane.exe ./difftest.sh          # both engines; --vm or --native for one
+```
+
+It took about 1.5 agent hours and 3M tokens, with this plan.
+
+## 6. What stage 1 emits first
+
+| | (a) Stage 0's IR as text | (b) x86-64 directly | (c) C |
+|---|---|---|---|
+| What stage 1 writes | the IR `lane ir` prints | executables | C source |
+| First program built end to end | milestone 7 | milestone 9 | — |
+| What it is compared with | `lane ir`, line by line | `lane build`, byte for byte | — |
+| Stands alone | not until milestone 9: stage 0's back end builds the IR | yes | no: needs a C compiler |
+| Certification | the IR is already the reviewed seam (13.11) | the templates are ported and reviewed again | a C compiler joins the trusted chain |
+| Stage 0 work needed | read IR text back; a mode that keeps every check (LN-1129) | none | none |
+
+**(c) C is rejected by R52, Lane stands alone.** Three reasons, in plain
+words. A C compiler would sit between Lane and the machine, so it would
+have to be qualified as a certification tool, and the promise that every
+machine instruction traces to a Lane line (R15) would pass through a
+program Lane doesn't control. C's own rules (overflow is undefined,
+evaluation order is loose) would need care in every line written, the
+opposite of Lane's exact semantics. And Lane would need a C compiler on
+every new computer forever, which is the dependency self-hosting removes.
+R52 says it directly: a self-hosted native toolchain takes priority over
+using existing tools as a certification shortcut.
+
+**(b) x86-64 directly** is the end state, but it puts about 14,000 lines
+of back end (encoder, templates, runtime, PE and ELF writers) before the
+first program stage 1 can build, and until then nothing tests the
+front end end to end.
+
+**Recommendation: (a), then (b).** Stage 1 first writes the IR text, and
+stage 0's back end builds it: Pascal-P's plan, with the Lane IR as the
+P-code. The IR text is an excellent oracle, since stage 0 prints it for
+any program, and the first self-compile (milestone 8) comes about 20
+agent hours sooner. It needs two stage 0 changes (LN-1129): read the IR
+text back (`lane build --ir`), and a mode that keeps every run-time
+check, so stage 1's IR matches before stage 1 has a range prover. Then
+milestone 9 ports the back end, checked by byte-identical executables.
+
+## 7. The bootstrap and the fixed point
+
+With the IR first, the bootstrap is:
+
+```
+1. lane0 build lane1.lane                 -> lane1-a.exe     (built by Rust)
+2. lane1-a lane1.lane                     -> a.ir
+   lane0 build --ir a.ir                  -> lane1-b.exe     (Lane's front end)
+3. lane1-b lane1.lane                     -> b.ir
+fixed point:  a.ir and b.ir are the same file
+check:        lane0 ir lane1.lane gives a.ir too
+```
+
+After milestone 9 stage 1 writes executables itself, and the fixed point
+is on executables: `lane1-b` builds `lane1-c.exe`, `lane1-c` builds
+`lane1-d.exe`, and `c` and `d` must be identical. Nothing in Lane's
+output may depend on time, paths, or memory addresses, so they can be.
+
+**Diverse double-compiling** (David A. Wheeler, 2005 and 2009) answers
+Ken Thompson's "trusting trust": a compiler binary could add a hidden
+back door to programs, and to its own successors, with nothing in the
+source. The test: take a second, independent compiler, compile stage 1's
+source with it, use that result to compile the source again, and compare
+with the binary everyone uses. If they are identical, the binary is what
+the source says, unless both compilers were subverted in the same way.
+Lane has the second compiler already: **stage 0, in Rust, built by
+rustc**, a different language and toolchain. So:
+
+```
+lane0 build lane1.lane        -> X        (different bytes, same behaviour)
+X lane1.lane                  -> Y
+Y must equal the released lane1, byte for byte
+```
+
+Lane adds one cheap diversity of its own: stage 1 runs on the VM and as
+a native executable, and the two must give the same output (the lexer's
+test already checks this).
+
+## 8. Milestones
+
+Each milestone has its own test against stage 0 and is useful alone.
+Estimates are agent hours and tokens, as the decision sheet gives them,
+calibrated on milestone 1; their spread is about 40 percent either way.
+
+| # | Milestone | Its test | Hours | Tokens |
+|--:|-----------|----------|------:|-------:|
+| 0 | Stage 0 hooks, in Rust: `lane tokens`, `lane syntax`, IR text read back, keep-every-check mode (LN-1120, LN-1129) | stage 0's own tests | 4 | 10M |
+| 1 | **Lexer** (built) | 157 of 158 files identical, VM and native | 1.5 | 3M |
+| 1b | Lexer diagnostics L0101 to L0116 | codes, lines, columns equal on the test inputs | 1 | 2M |
+| 2 | Parser into node arrays | `lane syntax` equal on every file | 6 | 15M |
+| 3 | Files and project: bakery keys of the subset, recipes, liners, `use local` | the items each program loads equal | 4 | 10M |
+| 4 | Names, scopes, contexts, flow, purity, definite assignment | `lane check --format json` equal on the subset corpus | 10 | 25M |
+| 5 | Types and units of the subset | the same, with type and unit errors | 6 | 15M |
+| 6 | Ranges and nullables, development level (every check kept) | the same, with range and nullable errors | 5 | 12M |
+| 7 | Lower to IR text | IR equal to stage 0's; stage 0 builds and runs it | 8 | 20M |
+| 8 | **Self-compile**: stage 1 compiles itself | `a.ir` equals `b.ir` | 3 | 8M |
+| 9 | Native back end in Lane | executables identical to `lane build` | 20 | 50M |
+| 10 | Fixed point on executables, and diverse double-compiling | `lane1-c` equals `lane1-d`; DDC equal | 2 | 5M |
+| 11 | The rest of Lane: floats, fixed point, collections, bit encodings, formats, the range prover, the proof checker | difftests over every project | 40 | 100M |
+
+Totals: to a self-hosted front end (milestone 8), about 48 agent hours
+and 120M tokens; to a stand-alone compiler at its fixed point
+(milestone 10), about 70 hours and 175M tokens; the whole language,
+about 110 hours and 275M tokens. Migrations for syntax changes (section
+9) come on top.
+
+## 9. What must be stable first
+
+The owner's pending syntax decisions are being built over the next days.
+Each changes stage 1's source, and the first two change what stage 1
+must accept, so the lexer and the checker follow them. What each costs
+today, on milestone 1's 1,300 lines:
+
+| Change | What it touches in stage 1 today | Kind of rewrite |
+|--------|----------------------------------|-----------------|
+| Nullable `_i_n` instead of `_ni` | four names; the checker's reading of names (milestone 5) | mechanical |
+| `..` ranges | 45 `range a to b`; both lexers' number rule (LN-1127) | mechanical, plus a lexer change in stage 0 and stage 1 together |
+| `main` instead of `start` | the start procedure and the bakery's `start:` key; the keyword table if keywords change | mechanical |
+| `.capacity()` and `.used()` | 16 uses of `.length` and `.size()` | mechanical |
+| Literals carrying names | about 120 uses of `0`, `1`, `-1` | mechanical; may remove LN-1131's constants |
+| One return point | 149 `return`s, about 90 of them guards (`return x if c;`) | **not mechanical**: each function is restructured |
+| No package-level variables | none used; but see LN-1125 | none now |
+
+Text as its own type (LN-195, LN-230, decision sheet batch 3) will also
+change how stage 1 holds source and literal values.
+
+Plan: milestone 0 and milestone 1b can go ahead now. Each change, once
+built in stage 0, is applied to stage 1 by a migration subagent, as the
+other Lane code is (about 0.3 hours and 1M tokens each; one return point
+about 1 hour and 3M). **Milestone 2 should start after the surface
+freeze** (decision sheet, part 3), above all after one return point is
+settled: rewriting 1,300 lines is cheap, rewriting 30,000 is not.
+
+## 10. Risks
+
+1. **The language moves under stage 1.** Every change is built twice,
+   in Rust and in Lane. The surface freeze first, and the difftests
+   after, keep the two from drifting silently.
+2. **Matching stage 0 means matching its quirks.** Exact comparison
+   finds them (LN-1128), and each must be fixed in stage 0 or listed as a
+   known difference; a long list would weaken the test.
+3. **The range analysis is the hardest port.** About 10,000 lines of
+   stage 0 decide which checks are left out, and the IR records each
+   decision, so stage 1's IR can't match until it is ported. The
+   keep-every-check mode (LN-1129) moves it to milestone 11.
+4. **Lane's structure for big programs.** A phase can't fill its
+   caller's tables (LN-400), and with no package-level variables every
+   table is a local of one procedure (LN-1125): the step-function shape
+   in section 4 works for the lexer, but the parser and checker will
+   test it harder, and copying state records each step costs time.
+5. **The compiler can't be a proven build yet** (LN-1124): the lexer
+   alone has 75 unproven checks. Stage 1 will run as a development
+   build, with every check in place, until the prover reads guards on
+   lengths.
+6. **The VM is slow for a compiler.** The lexer runs at about 36,000
+   tokens a second on the VM; a whole compile of stage 1 there would
+   take minutes. Day to day, stage 1 runs natively.
+7. **The oracles are fragile.** `stage0-tokens` works only while
+   `lexer.rs` needs nothing else of stage 0 (LN-1120); later milestones
+   need stage 0's own dump commands (milestone 0).
+8. **Budget.** About 175M tokens to a stand-alone fixed point, with a
+   wide spread; and about 50,000 lines of Lane for someone to review.
+9. **No unit tests** below whole programs (LN-1130): a 30,000-line
+   compiler tested only end to end finds bugs late.
+
+## 11. What Lane made hard, so far
+
+Each is in the [findings register](findings.md), source "stage 1 lexer":
+
+- Stage 0 has no token or syntax dump (LN-1120); an IR it can read back
+  is needed for the plan (LN-1129).
+- A choice-indexed array has no `others` (LN-1121); a brace character is
+  `"{{"` (LN-1123); small offsets need names (LN-1131).
+- Limits are checked by hand (LN-1122); reading a named file is a long
+  loop (LN-1126); there are no unit tests (LN-1130).
+- The prover can't use a view's length (LN-1124); the tables' home
+  (LN-1125).
+- `..` will change both lexers (LN-1127); stage 0's open-hole quirk
+  (LN-1128).
+- Already in the register, with this source added: a result can't be
+  named like its function (LN-004), changing one field rebuilds a record
+  (LN-054), padded text loses trailing spaces (LN-195), a bit pattern
+  has no hex form (LN-293), a recipe can't name a constant (LN-370), a
+  procedure can't fill its caller's array (LN-400).
