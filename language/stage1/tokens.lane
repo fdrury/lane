@@ -266,8 +266,8 @@ procedure write_text(source__byte[], token__token, holes__flag) {
         write_output("\"");
         leave context_quote;
     } end context_quote
-    start context_steps if cursor__cursor.at__count_i <= source__byte.length {
-        -- decreases source__byte.length - cursor__cursor.at__count_i;
+    start context_steps if cursor__cursor.at__count_i <= source__byte.capacity() {
+        -- decreases source__byte.capacity() - cursor__cursor.at__count_i;
         constant PIECE__TEXT_STEP := text_step__text_step(source__byte, cursor__cursor);
         constant INNER__COUNT_I := PIECE__TEXT_STEP.inner__cursor.at__count_i;
         cursor__cursor := PIECE__TEXT_STEP.after__cursor;
@@ -405,7 +405,7 @@ procedure lexed__tokens_status(source__byte[]) {
     variable comments__count_i[COMMENT_LIMIT__COUNT_I] range 0 .. LINE_LIMIT__COUNT_I := { all := 0 };
     variable comment_count__count_i range 0 .. COMMENT_LIMIT__COUNT_I := 0;
     start context_lex {
-        -- decreases source__byte.length - state__lexer_state.cursor__cursor.at__count_i;
+        -- decreases source__byte.capacity() - state__lexer_state.cursor__cursor.at__count_i;
         constant SCAN__SCAN := scanned__scan(source__byte, state__lexer_state);
         state__lexer_state := SCAN__SCAN.state__lexer_state;
         start context_kind on SCAN__SCAN.kind__scan_kind {
