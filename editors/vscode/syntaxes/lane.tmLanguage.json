@@ -98,8 +98,7 @@
         { "name": "keyword.operator.word.lane", "match": "\\b(and|or|not|xor|rem|mod|is)\\b" },
         { "name": "constant.language.lane", "match": "\\b(true|false|null)\\b" },
         { "name": "keyword.other.lane", "match": "\\b(all|first|last)\\b" },
-        { "name": "support.type.collection.lane", "match": "\\b(queue|set|map)\\b" },
-        { "name": "support.type.collection.planned.lane", "match": "\\b(channel|shared)\\b" }
+        { "name": "support.type.collection.lane", "match": "\\b(queue|set|map|channel|shared)\\b" }
       ]
     },
     "names": {

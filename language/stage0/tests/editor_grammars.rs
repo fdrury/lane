@@ -116,7 +116,11 @@ fn every_kind_is_known() {
 #[test]
 fn every_current_keyword_appears_in_every_grammar() {
     let files = [TEXTMATE, VIM, NOTEPAD].map(|f| (f, read_repo_file(f)));
-    for k in shared_keywords().iter().filter(|k| !k.planned) {
+    // The bakery's words are in no `.lane` grammar (K11, LN-512).
+    for k in shared_keywords()
+        .iter()
+        .filter(|k| !k.planned && k.scope != "bakery")
+    {
         for (name, text) in &files {
             assert!(
                 contains_word(text, &k.word),

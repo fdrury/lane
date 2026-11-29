@@ -168,20 +168,26 @@ impl Scope {
 }
 
 /// One entry of the shared keyword list. `token` is the lexer's keyword for
-/// a current keyword, and `None` for a planned one. Planned keywords are not
-/// reserved yet, so they still lex as names. A current keyword is reserved
-/// everywhere in its `scope` (R93, K11): a proof-line word is a name
-/// outside proof lines.
+/// a source or proof-line keyword, and `None` for a word of the bakery or
+/// a name's last word, which lex as names and get their meaning from
+/// their scope's reader. Planned keywords are not reserved yet, so they
+/// still lex as names. A current keyword is reserved everywhere in its
+/// `scope` (R93, K11): a proof-line word is a name outside proof lines.
 pub struct KeywordEntry {
     pub word: &'static str,
     pub kind: KeywordKind,
     pub token: Option<Kw>,
     pub scope: Scope,
+    /// Built: reserved in its scope. A word of the bakery or a name's
+    /// last word is built with no token of its own (LN-512): the bakery
+    /// reader refuses a bakery word as a block's name, and a name that
+    /// ends in `_channel` or `_shared` names a connection.
+    pub built: bool,
 }
 
 impl KeywordEntry {
     pub fn status(&self) -> &'static str {
-        if self.token.is_some() {
+        if self.token.is_some() || self.built {
             "current"
         } else {
             "planned"
@@ -195,6 +201,7 @@ const fn current(word: &'static str, kind: KeywordKind, token: Kw) -> KeywordEnt
         kind,
         token: Some(token),
         scope: Scope::Source,
+        built: true,
     }
 }
 
@@ -205,16 +212,19 @@ const fn proof(word: &'static str, token: Kw) -> KeywordEntry {
         kind: KeywordKind::Contract,
         token: Some(token),
         scope: Scope::Proof,
+        built: true,
     }
 }
 
-/// A word decided but not built: a name until it is (LN-512).
-const fn planned(word: &'static str, kind: KeywordKind, scope: Scope) -> KeywordEntry {
+/// A word of the bakery, or a name's last word, built (LN-512): the
+/// lexer reads it as a name, and its scope's reader gives it its meaning.
+const fn scoped(word: &'static str, kind: KeywordKind, scope: Scope) -> KeywordEntry {
     KeywordEntry {
         word,
         kind,
         token: None,
         scope,
+        built: true,
     }
 }
 
@@ -325,22 +335,22 @@ pub const KEYWORDS: &[KeywordEntry] = &[
     // `start context_x on compare(a, b) { above { ... } overlap { ... }
     // below { ... } } end context_x` (R20): only that head writes it.
     current("compare", KeywordKind::Control, Kw::Compare),
-    // Concurrency (LN-500 to LN-512), decided and not built (LN-072):
-    // `channel` and `shared` end a connection's name, as `queue` ends a
-    // collection's; the scheduling words belong to the bakery alone.
-    planned("channel", KeywordKind::Collection, Scope::NameEnd),
-    planned("shared", KeywordKind::Collection, Scope::NameEnd),
-    planned("task", KeywordKind::Other, Scope::Bakery),
-    planned("interrupt", KeywordKind::Other, Scope::Bakery),
-    planned("step", KeywordKind::Other, Scope::Bakery),
-    planned("initial", KeywordKind::Other, Scope::Bakery),
-    planned("every", KeywordKind::Other, Scope::Bakery),
-    planned("separation", KeywordKind::Other, Scope::Bakery),
-    planned("deadline", KeywordKind::Other, Scope::Bakery),
-    planned("budget", KeywordKind::Other, Scope::Bakery),
-    planned("vector", KeywordKind::Other, Scope::Bakery),
-    planned("clock", KeywordKind::Other, Scope::Bakery),
-    planned("core", KeywordKind::Other, Scope::Bakery),
+    // Concurrency (LN-500 to LN-512, LN-072): `channel` and `shared` end a
+    // connection's name, as `queue` ends a collection's; the scheduling
+    // words belong to the bakery alone.
+    scoped("channel", KeywordKind::Collection, Scope::NameEnd),
+    scoped("shared", KeywordKind::Collection, Scope::NameEnd),
+    scoped("task", KeywordKind::Other, Scope::Bakery),
+    scoped("interrupt", KeywordKind::Other, Scope::Bakery),
+    scoped("step", KeywordKind::Other, Scope::Bakery),
+    scoped("initial", KeywordKind::Other, Scope::Bakery),
+    scoped("every", KeywordKind::Other, Scope::Bakery),
+    scoped("separation", KeywordKind::Other, Scope::Bakery),
+    scoped("deadline", KeywordKind::Other, Scope::Bakery),
+    scoped("budget", KeywordKind::Other, Scope::Bakery),
+    scoped("vector", KeywordKind::Other, Scope::Bakery),
+    scoped("clock", KeywordKind::Other, Scope::Bakery),
+    scoped("core", KeywordKind::Other, Scope::Bakery),
 ];
 
 /// `lane keywords [--json]`: print the shared keyword list.
@@ -1517,7 +1527,7 @@ mod tests {
     }
 
     #[test]
-    fn planned_keywords_still_lex_as_names() {
+    fn scoped_keywords_still_lex_as_names() {
         for entry in KEYWORDS.iter().filter(|e| e.token.is_none()) {
             let mut diags = Vec::new();
             let tokens = lex(entry.word, &mut diags, &mut Vec::new());

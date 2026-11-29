@@ -178,6 +178,56 @@ pub fn collection(unit: &str) -> Option<(CollKind, &str)> {
     None
 }
 
+/// The two kinds of connection between tasks (LN-502).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnKind {
+    /// The latest value, one writer, any readers, seen under logical
+    /// execution time (LN-503).
+    Shared,
+    /// A queue of items, oldest first, one receiver, delivered at once.
+    Channel,
+}
+
+impl ConnKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            ConnKind::Shared => "shared",
+            ConnKind::Channel => "channel",
+        }
+    }
+
+    /// What it is called in a message: "shared value" or "channel".
+    pub fn noun(self) -> &'static str {
+        match self {
+            ConnKind::Shared => "shared value",
+            ConnKind::Channel => "channel",
+        }
+    }
+}
+
+/// A connection's unit names its kind last, after what it carries, as a
+/// collection's does (LN-512, R89): `pedal_reading_shared`,
+/// `fault_event_channel`, `millimetres_i_shared`. Returns the kind and the
+/// item's unit.
+pub fn connection(unit: &str) -> Option<(ConnKind, &str)> {
+    for (suffix, kind) in [
+        ("_shared", ConnKind::Shared),
+        ("_channel", ConnKind::Channel),
+    ] {
+        if let Some(inner) = unit.strip_suffix(suffix) {
+            if !inner.is_empty() {
+                return Some((kind, inner));
+            }
+        }
+    }
+    None
+}
+
+/// The connection a value name names, if any (`faults__fault_event_channel`).
+pub fn connection_of(norm: &str) -> Option<(ConnKind, &str)> {
+    unit(norm).and_then(connection)
+}
+
 /// The collection a value name holds, if any (`seen__point_set`).
 pub fn collection_of(norm: &str) -> Option<(CollKind, &str)> {
     unit(norm).and_then(collection)
@@ -265,6 +315,18 @@ pub fn representation_problem(norm: &str, is_type: &dyn Fn(&str) -> bool) -> Opt
         }
         return Some(format!(
             "the nullable marker goes last, after the representation letter: `__{new_unit}`, not `__{full}` (LN-005)"
+        ));
+    }
+    // A connection (LN-512) carries a value whose unit comes before its
+    // kind: that unit follows the rules of a value's.
+    if let Some((kind, inner)) = connection(full) {
+        return representation_problem(&format!("x__{inner}"), is_type)
+            .map(|p| format!("what a {} carries is named as a value is: {p}", kind.word()));
+    }
+    if let Some((kind, _)) = connection(strip_nullable(full)) {
+        return Some(format!(
+            "a connection is never null, so `__{full}` takes no `_n`: a {} connection always exists",
+            kind.word()
         ));
     }
     let nullable = full.ends_with("_n");

@@ -191,10 +191,10 @@ the proof-line words (scope `proof`: `requires`, `ensures`, `decreases`,
 `invariant`, `recursion`, `derives`, `from`) only inside a proof line,
 so a record may be called `Invariant`. VS Code and Vim colour those only
 in proof lines; a Notepad++ UDL can't keep a list to one delimiter, so
-it colours them everywhere. The bakery's words (scope `bakery`, planned)
-are in no `.lane` grammar, and `channel` and `shared` (scope
-`name-end`, planned) end a connection's name, as `queue` ends a
-collection's.
+it colours them everywhere. The bakery's words (scope `bakery`) are
+reserved only in the bakery, where they name no block, so they are in no
+`.lane` grammar; `channel` and `shared` (scope `name-end`) end a
+connection's name, as `queue` ends a collection's (LN-512).
 
 The editor files are written by hand, not generated. `cargo test` checks
 them against the list (`language/stage0/tests/editor_grammars.rs`): every
