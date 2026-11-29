@@ -168,9 +168,9 @@ Parameters have no initializer, so their type comes from the name alone
 (no type means whole number). A function's result type is that of its
 `return` values, which must all agree, or the record or nullable type
 its name gives. `_q` and `_r` names are rejected (L0701), and so
-are nullable plain text and bit patterns (`__text_n`, `__bits8_n`: the
-VM stores into a null one without sizing it); a nullable named text
-type (`__wire_name_n`) has a size, so it is compiled. Every value is in
+is nullable plain text (`__text_n`); a nullable bit pattern
+(`__bits8_n`) is a bit pattern and a presence byte, and a nullable
+named text type (`__wire_name_n`) has a size, so both are compiled. Every value is in
 a numbered slot of the IR, which carries the slot's declared name (for
 what its unit implies) and its static type from the type table
 (`typed.rs`); each instruction's static type is in the IR too.

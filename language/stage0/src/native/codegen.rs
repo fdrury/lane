@@ -1179,14 +1179,14 @@ impl<'p> Cg<'p> {
                 }
                 None => match plain_unit(&base, name, &self.widths)? {
                     Some(Implied::Sc(
-                        s @ (Sc::Int | Sc::Float | Sc::Float32 | Sc::Char | Sc::Bool),
+                        s @ (Sc::Int | Sc::Float | Sc::Float32 | Sc::Char | Sc::Bool | Sc::Bits(_)),
                     )) => s,
                     _ => {
                         return Err(unsupported(
                             name.span,
                             format!(
-                                "`{}`: nullable plain text and bit patterns are not supported by \
-                                 the native back end yet",
+                                "`{}`: nullable plain text is not supported by the native back \
+                                 end yet",
                                 name.text
                             ),
                         ))

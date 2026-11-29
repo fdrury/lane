@@ -5315,7 +5315,7 @@ so validation where the value enters can't help. Proposed: null for
 digits that don't fit 64 bits, on every engine.
 
 #### LN-118: Nullable text and bit patterns don't build natively
-- Status: open
+- Status: open; nullable bit patterns build natively (LN118-COMMIT): a bit pattern and a presence byte, as a nullable number; nullable plain text (`name__text_n[20]`) still doesn't
 - Source: AoC 2016 note after finding 43, pain point 4; notes 13.7
 - Rules: R82; L0701
 

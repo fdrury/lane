@@ -523,4 +523,61 @@ procedure main(void) {
 "#;
         assert_eq!(super::native_too(src), "254 254 254 65534\n");
     }
+
+    /// LN-118: a nullable bit pattern is a bit pattern and a presence
+    /// byte, as a nullable number is: kept at module level and in arrays,
+    /// passed, returned, set to null, and read where known present.
+    #[test]
+    fn nullable_bit_patterns_run_natively() {
+        let src = r#"constant MASK__BITS8 := 0x0F;
+constant FULL__BITS8 := 0x3C;
+constant NONE__BITS8 := 0x00;
+
+variable last__bits8_n := null;
+
+function low__bits8_n(b__bits8) {
+    return null if b__bits8 == NONE__BITS8;
+    return b__bits8 and MASK__BITS8;
+}
+
+procedure show_bits(b__bits8_n) {
+    start context_m on b__bits8_n {
+        null {
+            write_output("null\n");
+            leave context_m;
+        }
+        not null {
+            constant FLIPPED__BITS8 := not b__bits8_n;
+            write_output(to_count(b__bits8_n));
+            write_output(" ");
+            write_output(to_count(FLIPPED__BITS8));
+            write_output("\n");
+            last__bits8_n := b__bits8_n;
+            leave context_m;
+        }
+    } end context_m
+    return;
+}
+
+procedure main(void) {
+    variable mask__bits8_n := null;
+    constant LOWER__BITS8_N := low__bits8_n(NONE__BITS8);
+    variable many__bits8_n[3] := { all null };
+    show_bits(mask__bits8_n);
+    mask__bits8_n := FULL__BITS8;
+    show_bits(mask__bits8_n);
+    show_bits(LOWER__BITS8_N);
+    show_bits(low__bits8_n(FULL__BITS8));
+    many__bits8_n[first + 1] := MASK__BITS8;
+    show_bits(many__bits8_n[first]);
+    show_bits(many__bits8_n[first + 1]);
+    show_bits(last__bits8_n);
+    return;
+}
+"#;
+        assert_eq!(
+            super::native_too(src),
+            "null\n60 195\nnull\n12 243\nnull\n15 240\n15 240\n"
+        );
+    }
 }

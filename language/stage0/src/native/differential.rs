@@ -1475,16 +1475,6 @@ function speed__count_i(wheel__wheel_state) range -1_000_000_000 .. 1_000_000_00
     assert!(o.stderr.contains("called from line 13"), "{}", o.stderr);
 }
 
-/// Nullable plain text and bit patterns are not compiled natively yet
-/// (nullable named text types are).
-#[test]
-fn nullable_text_and_bit_patterns_are_rejected_natively() {
-    let src = "procedure main(void) {\n    variable mask__bits8_n := null;\n    variable gone__flag := mask__bits8_n is null;\n    return;\n}\n";
-    let e = build(src, "main").unwrap_err();
-    assert!(e.starts_with("error[L0701]"), "{e}");
-    assert!(e.contains("bit patterns"), "{e}");
-}
-
 // ----- named text types, collections, views, text helpers (R84, R92, R95)
 
 /// `ok` for a program using `recipes` and starting at `main`.
