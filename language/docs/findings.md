@@ -7629,7 +7629,7 @@ works (`RIGHT_OF__GRID_DIRECTION` in `grid.lane`, `RIGHT_OF__HEADING` in
 Rust keep an array's index type across a package or crate boundary.
 
 #### LN-1102: A `-- decreases` line that reads `.restarts()` crashes the compiler
-- Status: open
+- Status: fixed (3e6d14d): a proof line that reads `.restarts()` gives its loop a counter, as a statement does; at a `restart`, a measure that reads its loop's counter is the next pass's, with the counter already stepped. A proven build still refuses such a measure (L0917): LN-1160
 - Source: AoC starter kit, 2026-11-29
 - Rules: R7; related LN-548
 
@@ -7952,3 +7952,22 @@ Only `0`, `1`, and `-1` appear in expressions, so the lexer names
 bytes are the grammar itself, and three names for one small number are
 noise. Typed literals (LN-317, `2__count_i`) may answer it, if a typed
 literal may appear in an expression.
+
+#### LN-1160: A loop measure that reads `.restarts()` isn't proved
+- Status: open
+- Source: LN-1102's fix, 2026-11-29
+- Rules: R7, R100; related LN-548
+
+`-- decreases LIMIT__COUNT_I - context_loop.restarts();` runs in a
+development build since LN-1102, but a proven build refuses it (L0917):
+the ranges prove a measure only when it is a sum of variables each
+stepped toward 0 (`measure_proof` in `ranges/relations.rs`), and a
+counter is not a variable there. A counter steps up by exactly 1 on
+every `restart`, so `N - c.restarts()` always shrinks; what remains is
+showing it at least 0 where the block starts, which needs a bound on the
+passes, the thing the measure is meant to give. SPARK's `Loop_Variant`
+accepts any discrete expression and proves it from the loop's own
+facts. Options: (a) the ranges treat `.restarts()` as a counter that
+moves the measure down by 1 on every pass, and prove the lower bound
+from a written invariant; (b) leave it, and L0917's help says a measure
+over `.restarts()` runs only in a development build.
