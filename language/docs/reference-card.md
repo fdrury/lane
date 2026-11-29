@@ -87,7 +87,8 @@ function parsed__parsed_leg(line__log_line);
   (`flights.lane`, L0889). It gives nothing (exit 0; no `__` part, like `declarations`:
   `report(void)` with `start: report,`; `cruise__report` reads as a result, L0409) or a
   status choice its name ends in (`flights__flights_status`). `encoding exit_code` gives
-  each member its code; a failed run-time check exits 70.
+  each member its code; a failed run-time check exits 70. One program per file (LN-665):
+  a second program that shares code is its own file, importing what it shares.
 
 ## 2. Names
 

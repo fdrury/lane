@@ -2449,7 +2449,9 @@ pub const EXPLANATIONS: &[(&str, &str, &str)] = &[
       between folders (LN-527): `program tools::compare_routes` is \
       `tools/compare_routes.lane`. Its `start` names the procedure it starts at (R45), so \
       `lane run tools/compare_routes.lane` needs no `--start` (and `--start` still chooses \
-      another).\n\
+      another). A file holds one program (LN-665): a second program that shares its code \
+      goes in its own file and imports what it shares, as coreutils' `bracket.lane` (the \
+      program `bracket`, built as `[`) imports `evaluated__test_status` from `test`.\n\
       Fix: name the program by its file, or create the file.",
     ),
     (

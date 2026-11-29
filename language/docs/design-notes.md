@@ -3761,6 +3761,17 @@ for the owner (LN-833).
   `lane run`, `check --proven`, and `build` start there unless `--start`
   says otherwise; a block whose file doesn't exist is L0889. Packages
   have no program block.
+  **One program per file (LN-665, decided).** Since a block is named by
+  its file, a file holds one program. Two programs that share code are
+  two files, and the second imports what it shares from the first,
+  whose `.liner` lists it: coreutils' `[`, which no file can be named,
+  is `bracket.lane` (`program bracket`, start `bracket__test_status`),
+  importing `evaluated__test_status` from `test`, and the build script
+  names its executable `[`. (A `file` key that let a block name a file
+  other than its own was option (b), not taken: one rule, and a
+  program's name always says where it is, as Cargo's `[[bin]]`
+  defaults to `src/bin/<name>.rs` and Go's one `main` package per
+  folder.)
 - **`limits`** sets the parser's `nesting` (256 by default, up to 4096),
   the `operators` in one expression (10,000, up to 100,000), and an
   array's `dimensions` (8, at most 8), for every file of the build

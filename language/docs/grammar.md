@@ -863,8 +863,9 @@ BakeryBlock = name [ BakeryName ] "{" { BakeryPair } "}" .
 
 (* A block's name. A program's is its file's path from the project root,
    its parts joined by `::` with no space between the colons (LN-527):
-   `program tools::compare_routes` is `tools/compare_routes.lane`.
-   Checked: only a program's name is a path (L0883). *)
+   `program tools::compare_routes` is `tools/compare_routes.lane`, so a
+   file holds one program (LN-665). Checked: only a program's name is a
+   path (L0883). *)
 BakeryName = BakeryWord { ":" ":" BakeryWord } .
 
 (* A part of a block's name: a name, or `true` or `false`, so that
