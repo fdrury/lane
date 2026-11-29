@@ -5495,6 +5495,19 @@ literal into a nullable bit pattern that held null, or returning one,
 did the same. A checked program must give the same output on every
 engine.
 
+#### LN-1181: Text that isn't a literal, where bytes are held, runs on the VM but doesn't build
+- Status: open
+- Source: building LN-405, 2026-11-29
+- Rules: R21, R100; related LN-405, LN-246
+
+`constant T__TEXT := "abc"; show(T__TEXT);` with `procedure
+show(data__byte[])` passes `lane check`; the VM passes the characters
+as they are, so `data__byte.length` works but `to_count(b__byte)` of an
+element stops with L1010, and `variable d__byte[2] := "xy";` stops with
+L1010 when it runs. `lane build` refuses both (L0701). Suggested fix:
+refuse text where bytes are held in `lane check`, except a literal
+(LN-405), or convert it on every engine.
+
 ---
 
 ## Standard library
@@ -6197,7 +6210,7 @@ scope payload names to their member, or say in L0829's help why they
 must differ.
 
 #### LN-405: Natively, a text literal can't be passed where bytes are expected
-- Status: open
+- Status: fixed (LN405-COMMIT): a text literal passed to a `name__byte[]` parameter is lowered as its bytes, so every engine holds bytes, and `""` is the empty byte array; `split` passes `""`. A text name passed there is LN-1181
 - Source: coreutils third chunk (`split`)
 - Rules: R21, notes 13.10 (bytes); related LN-119
 

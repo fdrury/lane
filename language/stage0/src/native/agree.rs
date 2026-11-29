@@ -580,4 +580,30 @@ procedure main(void) {
             "null\n60 195\nnull\n12 243\nnull\n15 240\n15 240\n"
         );
     }
+
+    /// LN-405: a text literal passed where bytes are held is its bytes on
+    /// every engine, and `""` is no bytes.
+    #[test]
+    fn text_literals_pass_as_bytes() {
+        let src = r#"procedure show(data__byte[]) {
+    start context_each for b__byte in data__byte {
+        write_output(to_count(b__byte));
+        write_output(" ");
+        restart context_each;
+    } end context_each
+    write_output(data__byte.length);
+    write_output("\n");
+    return;
+}
+
+procedure main(void) {
+    show("--");
+    show("ab");
+    show("");
+    write_output("hi\n");
+    return;
+}
+"#;
+        assert_eq!(super::native_too(src), "45 45 2\n97 98 2\n0\nhi\n");
+    }
 }

@@ -2236,6 +2236,8 @@ impl<'p> Cg<'p> {
         };
         match &self.ir.consts[*k as usize] {
             Value::Char(c) => Some(vec![*c]),
+            // Bytes are not text (LN-405).
+            Value::Array(items) if matches!(items.first(), Some(Value::Bits { .. })) => None,
             Value::Array(items) => Some(
                 items
                     .iter()

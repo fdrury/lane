@@ -87,6 +87,9 @@ struct Compiler<'p> {
     /// Each routine's parameters' bit-pattern widths, by its name: a
     /// bit-pattern literal argument takes its parameter's width.
     param_bits: HashMap<String, Vec<Option<u8>>>,
+    /// Each routine's parameters that hold bytes (`name__byte[]`), by its
+    /// name: a text literal argument is passed as its bytes (LN-405).
+    param_bytes: HashMap<String, Vec<bool>>,
     /// The bit-pattern width of the result of the routine being compiled.
     result_bits: Option<u8>,
 }
@@ -202,6 +205,20 @@ fn lower_with(program: &Program, cov: Option<probes::Cover>) -> (Ir, Option<prob
             })
             .collect(),
         result_bits: None,
+        param_bytes: program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Function(f) => Some((
+                    f.name.norm.clone(),
+                    f.params
+                        .iter()
+                        .map(|p| p.dims.len() == 1 && names::unit(&p.name.norm) == Some("byte"))
+                        .collect(),
+                )),
+                _ => None,
+            })
+            .collect(),
     };
     c.type_id(&Type::Void);
     for item in &program.items {
@@ -572,8 +589,9 @@ fn value_type(v: &Value) -> Type {
         Value::Char(_) => Type::Character,
         Value::Bits { width, .. } => Type::Bits(*width),
         Value::Null => Type::Null,
+        // Text, or the bytes of a text literal passed as bytes (LN-405).
         Value::Array(items) => Type::Array(
-            Box::new(Type::Character),
+            Box::new(items.first().map_or(Type::Character, value_type)),
             vec![crate::types::Dim::Fixed(items.len() as u64)],
         ),
         _ => Type::Unknown,
@@ -1857,11 +1875,27 @@ impl Compiler<'_> {
             .get(&callee.norm)
             .cloned()
             .unwrap_or_default();
+        let bytes = self
+            .param_bytes
+            .get(&callee.norm)
+            .cloned()
+            .unwrap_or_default();
         let first = usize::from(receiver.is_some());
         for (k, a) in args.iter().enumerate() {
             match &a.kind {
                 // Text with holes is written exactly (LN-253).
                 ExprKind::Holes { parts, .. } if process => self.holes(parts, None, a.span),
+                // A text literal where bytes are held is its bytes (LN-405).
+                ExprKind::Str(text) if bytes.get(first + k) == Some(&true) => {
+                    let items = text
+                        .bytes()
+                        .map(|b| Value::Bits {
+                            value: u64::from(b),
+                            width: 8,
+                        })
+                        .collect();
+                    self.constant(Value::array(items), a.span);
+                }
                 _ => self.expr_sized(a, widths.get(first + k).copied().flatten()),
             }
         }

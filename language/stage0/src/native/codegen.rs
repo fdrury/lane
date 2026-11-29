@@ -436,6 +436,27 @@ impl ArrRef {
     }
 }
 
+/// The element of an array literal: a text literal's characters, or the
+/// bytes of one passed where bytes are held (LN-405).
+fn const_elem(items: &[Value]) -> Sc {
+    match items.first() {
+        Some(Value::Bits { .. }) => Sc::Bits(8),
+        _ => Sc::Char,
+    }
+}
+
+/// The bytes of an array literal (`const_elem`).
+fn const_bytes(items: &[Value]) -> Vec<u8> {
+    items
+        .iter()
+        .map(|v| match v {
+            Value::Char(c) => *c,
+            Value::Bits { value, .. } => *value as u8,
+            _ => b'?',
+        })
+        .collect()
+}
+
 /// A record or nullable value in memory.
 #[derive(Clone, Copy, Debug)]
 struct ObjRef {
@@ -2342,7 +2363,10 @@ impl<'p> Cg<'p> {
                 _ => Err(not()),
             },
             Op::Const(k) => match &self.ir.consts[k as usize] {
-                Value::Array(items) => Ok(Ty::A(Sc::Char, vec![Dim::Fixed(items.len() as u64)])),
+                Value::Array(items) => Ok(Ty::A(
+                    const_elem(items),
+                    vec![Dim::Fixed(items.len() as u64)],
+                )),
                 _ => Err(not()),
             },
             Op::Holes(id) => match self.ir.holes[id as usize].1 {
@@ -2424,12 +2448,13 @@ impl<'p> Cg<'p> {
                 Ok(r.rows(args.len(), ABase::Via(slot)))
             }
             Op::Const(k) => match &self.ir.consts[k as usize] {
-                Value::Array(_) => {
-                    let s = self.text_const(e).expect("text");
+                Value::Array(items) => {
+                    let elem = const_elem(items);
+                    let s = const_bytes(items);
                     let sym = self.string(&s);
                     Ok(ArrRef {
                         base: ABase::At(Loc::Sym(sym, 0)),
-                        elem: Sc::Char,
+                        elem,
                         dims: vec![DimV::K(s.len() as u64)],
                         steps: None,
                     })
@@ -3132,6 +3157,13 @@ impl<'p> Cg<'p> {
                         ));
                     }
                     let mut r = self.arr(arg)?;
+                    // `""` is no bytes too (LN-405).
+                    if r.elem == Sc::Char
+                        && *pe == Sc::Bits(8)
+                        && self.text_const(arg).is_some_and(|t| t.is_empty())
+                    {
+                        r.elem = *pe;
+                    }
                     let sizes_fit = r.dims.iter().zip(pdims).all(|(d, p)| match p {
                         Dim::Fixed(n) => matches!(d, DimV::K(m) if m == n),
                         Dim::Dynamic => true,
