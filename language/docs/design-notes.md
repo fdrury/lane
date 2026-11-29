@@ -97,7 +97,9 @@ and GNU coreutils rewritten in Lane, compared with GNU's, in
 ## 3. Rules
 
 IDs are stable. A retired rule keeps its row so references never change
-meaning.
+meaning. Short sketches in a rule's text may use bare names such as
+`q := q.add(x);` or `grid := step(grid);`; they show a shape only, and
+a real name carries its unit (L0406).
 
 | # | Rule | Status |
 |---|------|--------|
@@ -1763,7 +1765,8 @@ mix__bits32 := (b__bits32 and c__bits32) or ((not b__bits32) and d__bits32);
   `<<`/`>>` discard the bits shifted out. C has no rotate operator (it
   is written `(x << n) | (x >> (32 - n))`, undefined when `n` is 0).
 - `and`, `or`, `xor`, `not` act per bit on bit patterns and logically
-  on flags; mixing them is an error.
+  on flags; mixing them is an error. `xor` on flags is decided and not
+  yet built (LN-144, L0834).
 - Literals are hex or binary (R61). They take the width of where they
   are used and must fit. An encoding's raw codes are written the same
   way (LN-985, 5.9).
@@ -2017,7 +2020,7 @@ start context_walk if position__count_i < INPUT_LENGTH__COUNT_I {
   are tried in order and the first true one runs (R55). If none is true
   and there is no `else`, the context is skipped.
 - Every arm ends in `leave`, `restart`, or `return`. Falling off the end
-  is an error (L0502, L0503).
+  is an error (L0502).
 - `leave context_x if cond;` and `restart context_x if cond;` are
   conditional jumps. Any enclosing context may be named, giving
   multi-level break and continue. `return if cond;` (a procedure) and
@@ -3145,8 +3148,8 @@ variable signals__wire_name_to_count_i_map[1024] := {};
   record; `count_i`; `character`; a named text type). A map's key type
   comes before `_to_` and its value type after it; the key is everything
   before the first `_to_`. Items can't be nullable, plain `text`, or
-  collections. Set items and map keys must be exact: no `_q`, `_r`, or
-  `_f` (L0821).
+  collections. Set items and map keys must be exact: no `_r` or `_f` (L0821). A
+  `_q` is exact, but a collection of `_q` is not built yet (L0310).
 - **Declarations** (L0820): exactly one capacity, a positive constant
   (all memory is static); `{}`, the listed items (not for a map), or
   another collection of the same kind (copied; the new one keeps its own
@@ -4531,8 +4534,9 @@ covers them).
   passed to a `name__byte[]` parameter, written, looped over, indexed,
   viewed (`argument(k)[first + 1 for argument(k).length - 1]`), or
   `.length`. Built-ins, not a parameter of the start, so a procedure
-  anywhere can read them; they never change while the program runs, so
-  functions may call them. `lane run file.lane --start main -- args...`
+  anywhere can read them; they never change while the program runs. The
+  decision is that only procedures may read the outside world
+  (LN-015, LN-201); stage 0 still lets a function call them. `lane run file.lane --start main -- args...`
   passes them to the VM.
 - **Output (decided in part, LN-166, LN-244, R120):** `write_output(value)`
   and `write_error(value)` write bytes (a `byte` or `bits8` array, view,

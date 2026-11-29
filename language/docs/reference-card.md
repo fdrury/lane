@@ -5,6 +5,11 @@ Lane as the stage 0 compiler accepts it today (LN-480). Every code block below p
 `lane run f.lane [--start proc] [-- args]` runs; `lane build f.lane [-o out]` writes native
 code with the same output for every checked program. `lane explain L0301` explains a code.
 
+The owner has decided some changes that are not built yet; the card shows the form the
+compiler accepts, and the design notes list the changes in section 3.1. Short sketches
+that use bare names, such as `m[key] := v;`, `grid := grid + 1;` and `x.f(a);`, show a
+shape only: they are placeholders, and a real name carries its unit (L0406).
+
 ## 1. A project's files
 
 `lane.bakery` marks the project root, where `use local` paths start. A `.recipe` declares
@@ -212,7 +217,8 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
 
 - No precedence. A chain may repeat one of `+ * and or xor +% *%`; anything else takes
   parentheses: `(a * b) - c`, `(x > 0) and p` (L0301). `-`, `/`, and comparisons never
-  chain: `(a - b) - c` (L0302). `not x` and `-x` apply to the one operand after them.
+  chain: `(a - b) - c` (L0302). `not x` and `-x` apply to the one operand after them; the
+  decision is parentheses whenever `not` meets `and` or `or`, not yet built (LN-007).
 - Whole-number `/` names its rounding (L0717): `.round_toward_zero()`,
   `.round_toward_negative()`, `.round_toward_positive()`, `.round_away_from_zero()`, or
   `.round_nearest_even()`. `rem` and `mod` need none. Overflow stops the program.
@@ -223,7 +229,7 @@ function stepped__metres_q(at__metres_q range 0.0 to 1000.0 delta 0.01,
   (`K__KILOMETRES_I := d__metres_i.round_nearest_even();`). `+` never converts.
 - `and` and `or` stop early. Built-ins: `minimum`, `maximum`, `absolute_value` (whole
   numbers only), `character_code`, `character_from_code`; no `clamp` (LN-734).
-- Bit patterns (`bits8` to `bits64`): `and or xor not` (not `xor` of flags, L0834), `<< >>`
+- Bit patterns (`bits8` to `bits64`): `and or xor not` (`xor` of flags is L0834 today; decided to work, not yet built, LN-144), `<< >>`
   (bits fall off), `<<% >>%` (rotate), `+% -% *%` (wrap). `to_bits32(n)` makes one from a
   count; `to_count(b)` gives the value of a bit pattern or a `byte` (not `to_bits8(byte)`).
 - Floats: `+ - * /`; compare only with `compare` (section 6), never `<` or `==`, so never
@@ -336,7 +342,7 @@ procedure control(input__text[], raw__count_i range 0 to 1000) {
   false), `for item__unit in array { }`, `on value { }` (never outside a context, L0201),
   or `on compare(a, b) { }`, whose arms `above`, `overlap` (equal), `below` appear once.
 - Every path through a context ends in `leave context_x;`, `restart context_x;` (run it
-  again: `if` is tested again, `for` takes the next item), or `return` (L0502, L0503).
+  again: `if` is tested again, `for` takes the next item), or `return` (L0502).
   Any enclosing context may be named; when every path returns, nothing follows (L0508).
   There is no bare `if`, `while`, or `for`.
 - Guards: `leave context_x if c;`, `restart context_x if c;`, `return if c;`,
@@ -438,7 +444,8 @@ procedure io__flights_status(void) {
 - `write_output(x)` and `write_error(x)` write text, a character, a whole number, or bytes,
   exactly as given: add `\n` yourself. There is no `print`. A long text is adjacent
   literals, one per line. Escapes: `\\ \" \n \t \r \a \b \e \f \v`.
-- Only procedures read input: `read_file("f.txt")` (a file next to the program, as text),
+- Procedures read input (the decision is that only procedures may, LN-015; stage 0 still
+  accepts `read_file`, `file_length` and `argument_count` in a function): `read_file("f.txt")` (a file next to the program, as text),
   `argument_count()`, `argument(k)` (bytes), `open_file(path)`, `create_file(path)`,
   `append_file(path)` (an `Open_Result`: `OPENED__OPEN_RESULT` with `.file__count_i`, or
   `FAILED__OPEN_RESULT`), `read_chunk(f)` (above), `write_file(f, bytes)`, `close_file(f)`.
